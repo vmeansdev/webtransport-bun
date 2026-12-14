@@ -46,7 +46,8 @@ impl ClientUniSendHandle {
             budget,
             // A handle built without a bridge (tests) still gets the state a
             // waiting write settles on.
-            write_error_slot: write_error_slot.unwrap_or_else(WriteState::new),
+            write_error_slot: write_error_slot
+                .unwrap_or_else(|| WriteState::new(BridgeRuntime::Server)),
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
@@ -75,7 +76,8 @@ impl ClientUniSendHandle {
     }
 
     fn dispose_resources(&self) {
-        self.end_half();
+        self.finished.store(true, Ordering::Release);
+        self.write_error_slot.cancel_enqueues();
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
@@ -164,8 +166,11 @@ impl ClientUniSendHandle {
             .and_then(|guard| guard.as_ref().cloned());
         // A write in flight queues the FIN as it ends, or resets the half if
         // it leaves part of itself queued.
-        if self.write_error_slot.gate.finish() {
-            send_ctrl_lossless(&tx, StreamCmd::Finish);
+        let state = &self.write_error_slot;
+        if state.gate.finish(&state.abort) {
+            if let Some(tx) = tx {
+                state.send_finish(&tx);
+            }
         }
         Ok(())
     }
@@ -217,7 +222,8 @@ impl ClientUniSendHandle {
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
-            Err(_) => Err(napi::Error::from_reason("E_STREAM_RESET")),
+            // Queue drain can drop the reply after recording STOP_SENDING or closure.
+            Err(_) => Err(ended_half_error(Some(state))),
         }
     }
 

@@ -15,6 +15,16 @@ CANDIDATE_REF="${CANDIDATE_REF:-}"
 COMMITTED_ABORT_MB="${COMMITTED_ABORT_MB:-1500}"
 WORKFLOW_REF="${WORKFLOW_REF:-}"
 WORKFLOW_SHA="${WORKFLOW_SHA:-}"
+HEAP_DEBUG="${HEAP_DEBUG:-0}"
+
+# Reject overflow before invoking shell arithmetic or passing values to JS.
+safe_decimal() {
+	[[ "$1" =~ ^(0|[1-9][0-9]{0,15})$ ]] && [ "$1" -le 9007199254740991 ]
+}
+if [[ "$HEAP_DEBUG" != 0 && "$HEAP_DEBUG" != 1 ]]; then
+	echo "::error::heap_debug must be 0 or 1"
+	exit 1
+fi
 
 if [[ ! "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
 	echo "::error::candidate_commit must be an exact lowercase 40-character commit SHA"
@@ -32,7 +42,7 @@ if [[ ! "$CONTINUITY_TOKEN" =~ ^[-A-Za-z0-9._:/+=]+$ ]] || [ "${#CONTINUITY_TOKE
 	echo "::error::continuity_token must be 1-256 shell-safe characters"
 	exit 1
 fi
-if [[ ! "$SEGMENT_INDEX" =~ ^[0-9]+$ ]] || [[ ! "$SEGMENT_COUNT" =~ ^[0-9]+$ ]]; then
+if ! safe_decimal "$SEGMENT_INDEX" || ! safe_decimal "$SEGMENT_COUNT"; then
 	echo "::error::segment_index and segment_count must be positive integers"
 	exit 1
 fi
@@ -54,15 +64,15 @@ if [ "$SEGMENT_INDEX" -lt 1 ] || [ "$SEGMENT_INDEX" -gt "$SEGMENT_COUNT" ]; then
 	echo "::error::segment_index must be between 1 and segment_count"
 	exit 1
 fi
-if [[ ! "$DATAGRAM_BATCH" =~ ^[0-9]+$ ]] || [ "$DATAGRAM_BATCH" -gt 256 ]; then
+if ! safe_decimal "$DATAGRAM_BATCH" || [ "$DATAGRAM_BATCH" -gt 256 ]; then
 	echo "::error::datagram_batch must be a decimal integer between 0 and 256"
 	exit 1
 fi
-if [[ ! "$RSS_CEILING_MB" =~ ^[0-9]+$ ]] || [ "$RSS_CEILING_MB" -lt 1 ]; then
+if ! safe_decimal "$RSS_CEILING_MB" || [ "$RSS_CEILING_MB" -lt 1 ]; then
 	echo "::error::rss_ceiling_mb must be a positive decimal integer"
 	exit 1
 fi
-if [[ ! "$COMMITTED_ABORT_MB" =~ ^[0-9]+$ ]]; then
+if ! safe_decimal "$COMMITTED_ABORT_MB"; then
 	echo "::error::committed_abort_mb must be a non-negative decimal integer"
 	exit 1
 fi
@@ -71,7 +81,15 @@ fi
 # suffix is the candidate commit. Everything about that lane is preregistered,
 # so any drift must fail here — before the runner spends minutes on setup and
 # hours on the run — rather than being discovered in the evidence afterwards.
-if [[ "$CANDIDATE_REF" =~ ^refs/tags/h7-batch-delivery-([0-9a-f]{40})$ ]]; then
+if [[ "$CANDIDATE_REF" == refs/tags/h7-batch-delivery-* || "$WORKFLOW_REF" == refs/tags/h7-batch-delivery-* ]]; then
+	if [[ "$HEAP_DEBUG" != 0 ]]; then
+		echo "::error::h7 runs require heap_debug=0"
+		exit 1
+	fi
+	if [[ ! "$CANDIDATE_REF" =~ ^refs/tags/h7-batch-delivery-([0-9a-f]{40})$ ]]; then
+		echo "::error::h7 runs require an immutable candidate_ref"
+		exit 1
+	fi
 	H7_TAG_SUFFIX="${BASH_REMATCH[1]}"
 	# Computed here, never passed in: the workflow must not be able to assert
 	# its own checkout. ACTUAL_HEAD exists only so the policy suites can drive

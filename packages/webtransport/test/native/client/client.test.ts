@@ -2,7 +2,9 @@ import { describe, expect, it } from "bun:test";
 import {
 	connect,
 	createServer,
+	E_HANDSHAKE_TIMEOUT,
 	E_INVALID_ARGUMENT,
+	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 } from "../../../src/index.js";
 import {
@@ -38,7 +40,20 @@ describe("webtransport client", () => {
 	});
 
 	it("connect rejects when server unreachable", async () => {
-		await expect(connect("https://127.0.0.1:19999")).rejects.toThrow();
+		const sink = await Bun.udpSocket({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: { data() {} },
+		});
+		try {
+			await expect(
+				connect(`https://127.0.0.1:${sink.port}`, {
+					limits: { handshakeTimeoutMs: 300 },
+				}),
+			).rejects.toMatchObject({ code: E_HANDSHAKE_TIMEOUT });
+		} finally {
+			sink.close();
+		}
 	}, 15000);
 
 	it("connect rejects malformed URL with E_INVALID_ARGUMENT", async () => {
@@ -58,38 +73,44 @@ describe("webtransport client", () => {
 
 	it("connect rejects self-signed cert when not using insecureSkipVerify (P0-3)", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(22450, 2000);
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					host: "127.0.0.1",
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: () => {},
 				}),
 			);
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					/* no tls.insecureSkipVerify - cert verification enabled */
-				}),
-			).rejects.toThrow();
+				connect(`https://127.0.0.1:${server.address.port}`),
+			).rejects.toMatchObject({ code: E_TLS });
 		});
 	}, 15000);
 
 	it("connect with insecureSkipVerify emits warning log", async () => {
-		const logs: Array<{ level: string; msg: string }> = [];
-		const connectPromise = connect("https://127.0.0.1:19998", {
-			tls: { insecureSkipVerify: true },
-			log: (e) => logs.push(e),
+		await withHarness(async (h) => {
+			const server = h.track(
+				createServer({
+					host: "127.0.0.1",
+					port: 0,
+					tls: { certPem: "", keyPem: "" },
+					onSession: () => {},
+				}),
+			);
+			const logs: Array<{ level: string; msg: string }> = [];
+			h.track(
+				await connect(`https://127.0.0.1:${server.address.port}`, {
+					tls: { insecureSkipVerify: true },
+					log: (e) => logs.push(e),
+				}),
+			);
+			expect(logs.filter((e) => e.msg.includes("insecureSkipVerify"))).toEqual([
+				{
+					level: "warn",
+					msg: "tls.insecureSkipVerify is enabled — dev only, never use in production",
+				},
+			]);
 		});
-		await Bun.sleep(100);
-		expect(logs.length).toBeGreaterThanOrEqual(1);
-		const entry = logs.find((e) => e.msg?.includes("insecureSkipVerify"));
-		expect(entry).toBeDefined();
-		expect(entry?.msg).toContain("dev only");
-		try {
-			await Promise.race([connectPromise, Bun.sleep(3000)]);
-		} catch {
-			// connection fails, ignore
-		}
 	}, 5000);
 
 	it("connect succeeds when server is running and datagrams work", async () => {
@@ -146,9 +167,9 @@ describe("webtransport client", () => {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
-			expect(client.id).toBeDefined();
-			expect(client.peer).toBeDefined();
-			expect(client.peer.port).toBeGreaterThan(0);
+			expect(typeof client.id).toBe("string");
+			expect(client.peer.ip).toBe("127.0.0.1");
+			expect(client.peer.port).toBe(port);
 
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();

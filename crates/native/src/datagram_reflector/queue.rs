@@ -1,6 +1,8 @@
 //! Reflector sender queue and per-server rule registry.
 
 use super::*;
+use once_cell::sync::OnceCell;
+use std::io;
 
 /// One reflected send, already built by the read task: running it performs the
 /// `send_datagram` and records the metrics.
@@ -16,8 +18,7 @@ const REFLECT_QUEUE_CAPACITY: usize = 65_536;
 pub enum ReflectQueueError {
     /// The sender thread is behind by a full queue.
     Full,
-    /// The sender thread is gone. Unreachable while the queue lives in a
-    /// process-global `OnceLock` and the drain loop catches job panics.
+    /// No sender is available.
     Disconnected,
 }
 
@@ -63,7 +64,7 @@ impl ReflectQueue {
         )
     }
 
-    pub(super) fn spawn(capacity: usize) -> Self {
+    pub(super) fn spawn(capacity: usize) -> io::Result<Self> {
         let (queue, rx) = Self::detached(capacity);
         std::thread::Builder::new()
             .name("wt-reflect-sender".to_string())
@@ -80,9 +81,8 @@ impl ReflectQueue {
                         });
                     }
                 }
-            })
-            .expect("spawn wt-reflect-sender thread");
-        queue
+            })?;
+        Ok(queue)
     }
 
     pub(super) fn enqueue(&self, job: ReflectJob) -> Result<(), ReflectQueueError> {
@@ -111,24 +111,26 @@ impl ReflectQueue {
     }
 }
 
+// Starting the sender when its first rule is installed lets setup report a
+// thread-creation error before any datagram can match the rule. A later
+// install retries transient startup failures.
+static SENDER: OnceCell<ReflectQueue> = OnceCell::new();
+
 pub(crate) fn send_call_interval() -> Option<crate::send_path_diagnostics::Interval> {
-    sender()
+    SENDER
+        .get()?
         .diagnostics
         .as_ref()
         .and_then(|diag| diag.start(crate::send_path_diagnostics::IntervalKind::ReflectSendCall))
 }
 
-/// Started on the first reflected datagram, so a process with no rule installed
-/// never pays for the thread.
-fn sender() -> &'static ReflectQueue {
-    static SENDER: OnceLock<ReflectQueue> = OnceLock::new();
-    SENDER.get_or_init(|| ReflectQueue::spawn(REFLECT_QUEUE_CAPACITY))
-}
-
 /// Hand one reflected send to the sender thread. On `Err` the caller must drop
 /// the reply.
 pub fn enqueue(job: ReflectJob) -> Result<(), ReflectQueueError> {
-    sender().enqueue(job)
+    SENDER
+        .get()
+        .ok_or(ReflectQueueError::Disconnected)?
+        .enqueue(job)
 }
 
 fn store() -> &'static RwLock<HashMap<u64, Arc<CompiledRule>>> {
@@ -148,23 +150,34 @@ pub fn any_installed() -> bool {
     INSTALLED.load(Ordering::Relaxed) > 0
 }
 
-pub fn set_rule(owner_server_id: u64, rule: Option<Arc<CompiledRule>>) {
+pub fn set_rule(owner_server_id: u64, rule: Option<Arc<CompiledRule>>) -> io::Result<()> {
+    match rule {
+        Some(rule) => install_rule(owner_server_id, rule, || {
+            SENDER
+                .get_or_try_init(|| ReflectQueue::spawn(REFLECT_QUEUE_CAPACITY))
+                .map(|_| ())
+        }),
+        None => {
+            clear_owner(owner_server_id);
+            Ok(())
+        }
+    }
+}
+
+pub(super) fn install_rule(
+    owner_server_id: u64,
+    rule: Arc<CompiledRule>,
+    start_sender: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    start_sender()?;
     let _ = monotonic_ns();
     let mut map = store()
         .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match rule {
-        Some(rule) => {
-            if map.insert(owner_server_id, rule).is_none() {
-                INSTALLED.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-        None => {
-            if map.remove(&owner_server_id).is_some() {
-                INSTALLED.fetch_sub(1, Ordering::Relaxed);
-            }
-        }
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if map.insert(owner_server_id, rule).is_none() {
+        INSTALLED.fetch_add(1, Ordering::Relaxed);
     }
+    Ok(())
 }
 
 pub fn rule_for(owner_server_id: u64) -> Option<Arc<CompiledRule>> {
@@ -175,5 +188,10 @@ pub fn rule_for(owner_server_id: u64) -> Option<Arc<CompiledRule>> {
 }
 
 pub fn clear_owner(owner_server_id: u64) {
-    set_rule(owner_server_id, None);
+    let mut map = store()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if map.remove(&owner_server_id).is_some() {
+        INSTALLED.fetch_sub(1, Ordering::Relaxed);
+    }
 }

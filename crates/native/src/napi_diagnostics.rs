@@ -130,11 +130,10 @@ pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
 
 /// Force-return freed native allocator memory to the OS.
 ///
-/// mimalloc heaps are per-thread, so the collection runs on the calling
-/// thread and is dispatched onto both long-lived runtime threads (each wait
-/// bounded to 500 ms; an idle runtime cannot hang the caller). Intended for
-/// long-lived servers after load spikes and for the release memory evidence
-/// after drain + GC; it is never required for correctness.
+/// Collect on the calling thread, then dispatch one collection task to each
+/// dedicated runtime. Each task collects on the worker that executes it.
+/// Each wait is bounded to 500 ms. The result reports the calling thread's
+/// collection. Runtime sampling and operators can request this after load.
 #[napi]
 pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {

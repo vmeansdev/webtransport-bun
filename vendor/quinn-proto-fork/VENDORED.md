@@ -43,7 +43,7 @@ shows exactly the fork commit and the local changes above.
 cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 ```
 
-runs the crate's own suite (325 unit tests, one more ignored, plus 3 doc tests) against the
+runs the crate's unit tests and doctests against the
 published `Cargo.lock` with the bumps listed above. CI runs it next to the wtransport fork's suite.
 
 ## Regenerating for a new quinn-proto release X
@@ -55,9 +55,9 @@ published `Cargo.lock` with the bumps listed above. CI runs it next to the wtran
    published `quinn-proto-X` crate (`cargo fetch` puts it in
    `~/.cargo/registry/src/`), keeping this file, and re-add the empty
    `[workspace]` table.
-3. Apply the fork commit (`git -C <fork> format-patch -1 <commit>`, then
-   `git apply -p2 --directory=vendor/quinn-proto-fork` from the repository
-   root), in its own commit.
+3. Reapply each still-needed change in the patch table, including local
+   patches and test lockfile adjustments. Compare the resulting source tree
+   with the registry copy and record upstream equivalents in the ledger.
 4. Bump the version in every `quinn-proto` pin that names it (`crates/native`
    pins it exactly), refresh the four lockfiles with
    `cargo update -p quinn-proto` in each workspace, and check that
@@ -72,9 +72,8 @@ quinn-proto without it lets one stream take every connection credit increase
 while the others wait (re-measure with `STREAM_FAIRNESS_RUN=1
 STREAM_FAIRNESS_ONLY=i-256-wide bun tools/bench/stream-fairness.ts`).
 
-When a quinn-proto release ships an equivalent counter (or upstream accepts the
-fork commit), delete this directory and the four `[patch.crates-io]`
-entries, switch the reads of `ConnectionStats::datagrams_dropped` to the
-upstream field, and refresh the lockfiles. Until then `cargo audit` does not
-see this crate (it is a path package), so quinn-proto advisories must be
-watched by hand; see `docs/FORK_MAINTENANCE.md`.
+Retire the vendored copy after upstream covers both drop counters, close
+delivery, duplicate-reset handling and the required credit-sharing behavior.
+Verify both engines, the standalone suite and fairness before removing this
+directory and all four workspace patches and refreshing their lockfiles.
+Monitor advisories manually while Cargo resolves this path package.

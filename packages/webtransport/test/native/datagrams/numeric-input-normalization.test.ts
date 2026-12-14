@@ -5,11 +5,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { createServer } from "../../../src/index.js";
 import {
 	MIRROR_REPORTS_RING_CAP,
 	normalizeMirrorReportsMax,
 } from "../../../src/native/datagrams/datagram-mirror.js";
-import { createServer } from "../../../src/index.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
@@ -40,7 +40,8 @@ describe("readMirrorReports(max)", () => {
 		expect(normalizeMirrorReportsMax(0.5)).toBe(0);
 		expect(normalizeMirrorReportsMax(1.5)).toBe(1);
 		expect(normalizeMirrorReportsMax(7)).toBe(7);
-		expect(normalizeMirrorReportsMax(2 ** 40)).toBe(MIRROR_REPORTS_RING_CAP);
+		expect(MIRROR_REPORTS_RING_CAP).toBe(4096);
+		expect(normalizeMirrorReportsMax(2 ** 40)).toBe(4096);
 		expect(normalizeMirrorReportsMax("3")).toBe(0);
 	});
 
@@ -52,7 +53,6 @@ describe("readMirrorReports(max)", () => {
 		});
 		try {
 			for (const max of [...AWKWARD, undefined]) {
-				expect(() => server.readMirrorReports(max)).not.toThrow();
 				expect(server.readMirrorReports(max)).toEqual([]);
 			}
 			expect(server.readMirrorReports("8" as never)).toEqual([]);
@@ -92,7 +92,11 @@ describe("openReadSink framing numbers", () => {
 				};
 				expect(() =>
 					openReadSinkOnNativeHandle(neverCalled, { framing } as never),
-				).toThrow(/^E_SINK_BAD_OPTIONS: framing\./);
+				).toThrow(
+					key === "lengthWidth"
+						? "E_SINK_BAD_OPTIONS: framing.lengthWidth must be 1, 2, 4, or 8"
+						: `E_SINK_BAD_OPTIONS: framing.${key} must be an integer 0..4294967295`,
+				);
 			}
 		});
 	}

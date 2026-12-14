@@ -25,6 +25,65 @@ pub struct ConnectStream {
 mod tests {
     use super::*;
     use crate::driver::streams::test_support::{bounded, pair, partial, session};
+    use crate::driver::Driver;
+    use crate::zerortt::ZeroRtt;
+
+    #[tokio::test]
+    async fn an_acknowledged_close_survives_a_pending_connect_stream_registration() {
+        let (_server, _client, server, client) = pair().await;
+        bounded(async {
+            let (mut sender, _receiver) = client.open_bi().await.unwrap();
+            let frame = capsules::CloseWebTransportSession::new(7, "done")
+                .to_capsule()
+                .into_frame();
+            let mut bytes = Vec::new();
+            frame.write(&mut bytes).unwrap();
+            sender.write_all(&bytes).await.unwrap();
+            sender.finish().unwrap();
+            let (send, recv) = server.accept_bi().await.unwrap();
+            assert_eq!(sender.stopped().await.unwrap(), None);
+            client.close(0x100u32.into(), b"");
+            assert!(matches!(
+                server.closed().await,
+                quinn::ConnectionError::ApplicationClosed(close)
+                    if close.error_code.into_inner() == 0x100
+            ));
+
+            // The transport has the complete capsule and the connection close.
+            // Register the unread stream before the driver gets its first poll.
+            let stream = session(send, recv);
+            let id = stream.session_id();
+            let driver = Driver::init(server.clone(), ZeroRtt::Off, 0);
+            driver.register_session(stream).await.unwrap();
+            let connection = crate::Connection::new(server, driver, id, ZeroRtt::Off);
+            match connection.accept_bi().await.unwrap_err() {
+                crate::error::ConnectionError::ApplicationClosed(close) => {
+                    assert_eq!(close.code(), VarInt::from_u32(7));
+                    assert_eq!(close.reason(), b"done");
+                }
+                error => panic!("expected the buffered close capsule, got {error:?}"),
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_close_deadline_ends_the_session_and_connection_while_connect_is_pending() {
+        let (_server, _client, server, _peer) = pair().await;
+        tokio::time::pause();
+        let driver = Driver::init(server.clone(), ZeroRtt::Off, 0);
+        let start = tokio::time::Instant::now();
+        driver.close_session(7, "done");
+        // The worker has no registered CONNECT yet, so it cannot consume its command.
+        bounded(driver.session_ended()).await;
+        let elapsed = start.elapsed();
+        assert!(elapsed >= std::time::Duration::from_secs(3));
+        assert!(elapsed < std::time::Duration::from_secs(4));
+        assert!(matches!(
+            server.close_reason(),
+            Some(quinn::ConnectionError::LocallyClosed)
+        ));
+    }
 
     #[tokio::test]
     async fn replacement_discards_partial_connect_frame_state() {

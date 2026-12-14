@@ -11,11 +11,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type {
-	WasmPayloadReservation,
-	WasmSession,
-	WasmStream,
-} from "../../../src/wasm/api.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -26,11 +21,16 @@ import {
 	WebTransportError,
 } from "../../../src/shared/errors.js";
 import { StreamActivity } from "../../../src/shared/stream-idle.js";
-import { WasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
+import type {
+	WasmPayloadReservation,
+	WasmSession,
+	WasmStream,
+} from "../../../src/wasm/api.js";
 import {
 	WasmWebTransport,
 	WasmWebTransportSendGroup,
 } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { WasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 
 type ScriptedStream = {
@@ -356,6 +356,13 @@ describe("wasm facade incoming streams", () => {
 		await readable.cancel();
 		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
 		expect(retained.released).toBe(true);
+		const late = reservation(1);
+		incoming.pushData(Uint8Array.of(7), false, late);
+		expect(late.released).toBe(true);
+		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
+		expect(() =>
+			(readable as unknown as { openReadSink(): unknown }).openReadSink(),
+		).toThrow("E_SINK_READ_ACTIVE");
 	});
 
 	// The cancel reason IS the STOP_SENDING application code, matching what the
@@ -586,10 +593,15 @@ describe("wasm facade send groups", () => {
 
 		expect(() =>
 			facade.datagrams.createWritable({ sendGroup: foreign.createSendGroup() }),
-		).toThrow(DOMException);
+		).toThrow(expect.objectContaining({ name: "InvalidStateError" }));
 		expect(() =>
 			facade.datagrams.createWritable({ sendGroup: {} as never }),
-		).toThrow(/another transport/);
+		).toThrow(
+			expect.objectContaining({
+				name: "InvalidStateError",
+				message: expect.stringMatching(/another transport/),
+			}),
+		);
 		// No [EnforceRange] on sendOrder: a fraction truncates, it never throws.
 		expect(() =>
 			facade.datagrams.createWritable({ sendOrder: 1.5 }),
@@ -646,17 +658,21 @@ describe("wasm facade waitUntilAvailable", () => {
 	});
 
 	test("a non-retryable open error propagates unchanged", async () => {
+		let attempts = 0;
+		const error = new WebTransportError(E_SESSION_CLOSED, "session gone");
 		const scripted = scriptedSession({
 			backpressureTimeoutMs: 1_000,
 			openBidi: () => {
-				throw new WebTransportError(E_SESSION_CLOSED, "session gone");
+				attempts += 1;
+				throw error;
 			},
 		});
 		const facade = new WasmWebTransport(scripted.session);
 
 		await expect(
 			facade.createBidirectionalStream({ waitUntilAvailable: true }),
-		).rejects.toMatchObject({ code: E_SESSION_CLOSED });
+		).rejects.toBe(error);
+		expect(attempts).toBe(1);
 	});
 
 	test("gives up with E_BACKPRESSURE_TIMEOUT once the configured budget elapses", async () => {
@@ -673,9 +689,17 @@ describe("wasm facade waitUntilAvailable", () => {
 		});
 		const facade = new WasmWebTransport(scripted.session);
 
+		const started = performance.now();
 		await expect(
 			facade.createBidirectionalStream({ waitUntilAvailable: true }),
-		).rejects.toMatchObject({ code: E_BACKPRESSURE_TIMEOUT });
+		).rejects.toMatchObject({
+			code: E_BACKPRESSURE_TIMEOUT,
+			message: expect.stringContaining("30ms"),
+		});
+		const elapsed = performance.now() - started;
+		// Deadline timers use whole milliseconds. Allow a timer tick of rounding.
+		expect(elapsed).toBeGreaterThanOrEqual(28);
+		expect(elapsed).toBeLessThan(2000);
 		expect(attempts).toBeGreaterThan(1);
 	});
 
@@ -711,6 +735,48 @@ describe("wasm facade waitUntilAvailable", () => {
 });
 
 describe("wasm facade datagram readable cancel", () => {
+	for (const queued of [true, false]) {
+		test(`a terminal ${queued ? "pull" : "arrival"} error releases unread and subsequent datagrams`, async () => {
+			const scripted = scriptedSession();
+			const facade = new WasmWebTransport(scripted.session, {
+				datagramsReadableType: "bytes",
+			});
+			const reader = facade.datagrams.readable.getReader({ mode: "byob" });
+			const tooLarge = reservation(3);
+			const unread = reservation(1);
+			const arrive = () => {
+				scripted.pushDatagram(Uint8Array.of(1, 2, 3), tooLarge);
+				scripted.pushDatagram(Uint8Array.of(4), unread);
+			};
+			if (queued) arrive();
+			const failure = readWithTimeout(
+				reader,
+				READ_TIMEOUT_MS,
+				"undersized BYOB read",
+				new Uint8Array(2),
+			);
+			if (!queued) {
+				await Bun.sleep(0);
+				arrive();
+			}
+			await expect(failure).rejects.toThrow(RangeError);
+			expect(tooLarge.released).toBe(true);
+			expect(unread.released).toBe(true);
+			const late = reservation(1);
+			scripted.pushDatagram(Uint8Array.of(5), late);
+			expect(late.released).toBe(true);
+			reader.releaseLock();
+		});
+	}
+
+	test("empty byte-mode datagrams release their reservation before a reader arrives", () => {
+		const scripted = scriptedSession();
+		new WasmWebTransport(scripted.session, { datagramsReadableType: "bytes" });
+		const empty = reservation(1);
+		scripted.pushDatagram(new Uint8Array(), empty);
+		expect(empty.released).toBe(true);
+	});
+
 	test("cancelling the datagram readable releases queued reservations", async () => {
 		const scripted = scriptedSession();
 		const facade = new WasmWebTransport(scripted.session);

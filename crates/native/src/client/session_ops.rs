@@ -99,35 +99,27 @@ impl ClientSessionHandle {
         })
     }
 
+    // The receive state only waits on Tokio synchronization primitives.
+    // Keep both reads on the N-API executor, just like server delivery.
     pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
         let state = self.datagram_read_state();
         env.spawn_future(async move {
-            CLIENT_RUNTIME
-                .spawn(async move {
-                    Ok(state
-                        .read_one()
-                        .await
-                        .map(crate::payload_buffer::PayloadBuffer::from))
-                })
+            Ok(state
+                .read_one()
                 .await
-                .map_err(wt_from_upstream_error)?
+                .map(crate::payload_buffer::PayloadBuffer::from))
         })
     }
 
     pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
         let state = self.datagram_read_state();
         env.spawn_future(async move {
-            CLIENT_RUNTIME
-                .spawn(async move {
-                    Ok(state.read_batch(max).await.map(|batch| {
-                        batch
-                            .into_iter()
-                            .map(crate::payload_buffer::PayloadBuffer::from)
-                            .collect::<Vec<_>>()
-                    }))
-                })
-                .await
-                .map_err(wt_from_upstream_error)?
+            Ok(state.read_batch(max).await.map(|batch| {
+                batch
+                    .into_iter()
+                    .map(crate::payload_buffer::PayloadBuffer::from)
+                    .collect::<Vec<_>>()
+            }))
         })
     }
 

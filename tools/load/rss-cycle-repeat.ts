@@ -15,13 +15,11 @@ import { dirname, resolve } from "node:path";
 import {
 	connect,
 	createServer,
+	releaseNativeMemory,
 	type ServerSession,
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
-import {
-	type AllocatorReliefTelemetry,
-	toAllocatorReliefTelemetry,
-} from "./distributed-scale.ts";
+import type { AllocatorReliefTelemetry } from "./distributed-scale.ts";
 
 /**
  * One uncounted warmup cycle precedes the three measured cycles: the first
@@ -46,7 +44,7 @@ export type CycleSample = {
 	sessionsObserved: number;
 	streamsObserved: number;
 	datagramsObserved: number;
-	allocatorRelief: AllocatorReliefTelemetry | null;
+	allocatorRelief: AllocatorReliefTelemetry;
 };
 
 export function evaluateCycleRepeat(
@@ -63,17 +61,26 @@ export function evaluateCycleRepeat(
 	}
 	const first = cycles[0] as { postCloseRssMb: number };
 	const last = cycles[CYCLES - 1] as { postCloseRssMb: number };
-	if (!(first.postCloseRssMb > 0)) {
+	if (!Number.isFinite(maxRatio) || maxRatio <= 0)
 		return {
 			ratioCycle3ToCycle1: null,
-			failures: ["cycle-1 post-close RSS was not a positive sample"],
+			failures: ["invalid maximum RSS ratio"],
 		};
+	for (const [index, sample] of cycles.entries()) {
+		if (!Number.isFinite(sample.postCloseRssMb) || sample.postCloseRssMb <= 0)
+			return {
+				ratioCycle3ToCycle1: null,
+				failures: [
+					`cycle-${index + 1} post-close RSS was not a positive sample`,
+				],
+			};
 	}
-	const ratio = Number((last.postCloseRssMb / first.postCloseRssMb).toFixed(4));
+	const rawRatio = last.postCloseRssMb / first.postCloseRssMb;
+	const ratio = Number(rawRatio.toFixed(4));
 	return {
 		ratioCycle3ToCycle1: ratio,
 		failures:
-			ratio > maxRatio
+			rawRatio > maxRatio
 				? [
 						`cycle-3 post-close RSS ${last.postCloseRssMb.toFixed(3)}MB exceeded cycle-1 ${first.postCloseRssMb.toFixed(3)}MB * ${maxRatio} (ratio ${ratio})`,
 					]
@@ -149,13 +156,15 @@ async function runCycle(
 	await Bun.sleep(250);
 	client.close();
 	await Promise.race([Promise.allSettled(serverTasks), Bun.sleep(2_000)]);
-	const closeResult = await Promise.race([
+	await Promise.race([
 		server.close(),
 		Bun.sleep(CLOSE_TIMEOUT_MS).then(() => {
 			throw new Error(`cycle ${cycle} server.close timed out`);
 		}),
 	]);
 	serverTasks.length = 0;
+	const applied = releaseNativeMemory();
+	const disabled = process.env.WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF === "1";
 
 	return {
 		cycle,
@@ -163,7 +172,13 @@ async function runCycle(
 		sessionsObserved,
 		streamsObserved,
 		datagramsObserved,
-		allocatorRelief: toAllocatorReliefTelemetry("campaign", closeResult),
+		allocatorRelief: {
+			scope: cycle === 0 ? "warmup" : "campaign",
+			platform: process.platform,
+			applied,
+			reportedBytesReleased: null,
+			refusedReason: applied ? null : disabled ? "disabled" : "not-applied",
+		},
 	};
 }
 
@@ -209,12 +224,27 @@ export async function runCycleRepeat(): Promise<{
 			(sample) =>
 				`cycle ${sample.cycle} did not exercise the stack: sessions=${sample.sessionsObserved} streams=${sample.streamsObserved} datagrams=${sample.datagramsObserved}`,
 		);
+	const expectedRelief =
+		process.env.WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF !== "1";
+	const reliefFailures: string[] = [];
+	for (const sample of [warmup, ...cycles]) {
+		if (sample && sample.allocatorRelief.applied !== expectedRelief) {
+			reliefFailures.push(
+				`cycle ${sample.cycle} allocator relief applied=${sample.allocatorRelief.applied}, expected ${expectedRelief}`,
+			);
+		}
+	}
 	const verdict = evaluateCycleRepeat(cycles);
 	return {
 		warmup,
 		cycles,
 		ratioCycle3ToCycle1: verdict.ratioCycle3ToCycle1,
-		failures: [...warmupFailures, ...workloadFailures, ...verdict.failures],
+		failures: [
+			...warmupFailures,
+			...workloadFailures,
+			...reliefFailures,
+			...verdict.failures,
+		],
 	};
 }
 

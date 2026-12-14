@@ -1,4 +1,5 @@
 /** Shared sendOrder / sendGroup scheduling for native and wasm facades. */
+import { removeGroupFromRotation } from "./send-rotation.js";
 
 /**
  * WebIDL `long long` conversion without `[EnforceRange]`, which is what
@@ -9,10 +10,8 @@
  * double, which is all the scheduler compares.
  */
 export function webIdlLongLong(value: unknown): number {
-	if (typeof value === "bigint") {
-		throw new TypeError("Cannot convert a BigInt value to a number");
-	}
-	const x = Number(value);
+	// Number() permits BigInt, including after object coercion. ToNumber rejects it.
+	const x = +(value as number);
 	if (!Number.isFinite(x)) return 0;
 	return Number(BigInt.asIntN(64, BigInt(Math.trunc(x))));
 }
@@ -92,9 +91,10 @@ export class SendScheduler {
 
 	#removeGroup(groupId: number): void {
 		this.#queues.delete(groupId);
-		const idx = this.#groupOrder.indexOf(groupId);
-		if (idx >= 0) this.#groupOrder.splice(idx, 1);
-		if (this.#rrIdx > idx && idx >= 0) this.#rrIdx--;
-		if (this.#rrIdx < 0) this.#rrIdx = 0;
+		this.#rrIdx = removeGroupFromRotation(
+			this.#groupOrder,
+			groupId,
+			this.#rrIdx,
+		);
 	}
 }

@@ -192,13 +192,20 @@ pub(super) async fn wait_sink_exit(sink: Arc<ActiveSink>, timeout_ms: f64) -> bo
 }
 
 pub(super) fn sink_release_buffer_common(env: Env, slot: &Mutex<Option<Arc<ActiveSink>>>) -> bool {
+    release_after_exit(slot, |pin| release_sink_buffer_ref(env, pin))
+}
+
+pub(super) fn release_after_exit(
+    slot: &Mutex<Option<Arc<ActiveSink>>>,
+    release: impl FnOnce(&SinkBufferRef),
+) -> bool {
     let Some(sink) = sink_of(slot) else {
         return true;
     };
     if !sink.exited.fired() {
         return false;
     }
-    release_sink_buffer_ref(env, &sink.buffer_ref);
+    release(&sink.buffer_ref);
     true
 }
 

@@ -4,7 +4,7 @@
  * facade where it needs a client) and asserts the normalised results are
  * equal; the rig and shared helpers live in test/helpers/engine-parity-rig.ts.
  *
- * Adding a case: push `{ name, run }` onto `cases`, where `run(engine)` returns
+ * Adding a case: push `{ name, run, expected }` onto `cases`, where `run(engine)` returns
  * a plain value. Wrap calls that may throw in `outcome()` so an error becomes
  * `{ error: { code, message } }` instead of failing the run.
  */
@@ -134,13 +134,13 @@ const LIMIT_RANGES: {
 	},
 	{
 		key: "maxQueuedBytesGlobal",
-		values: [-1, 0, 1, U32_MAX],
-		base: { maxQueuedBytesPerSession: 0, maxQueuedBytesPerStream: 0 },
+		values: [-1, 1, U32_MAX],
+		base: { maxQueuedBytesPerSession: 1, maxQueuedBytesPerStream: 1 },
 	},
 	{
 		key: "maxQueuedBytesPerSession",
-		values: [-1, 0, 1, 1.5],
-		base: { maxQueuedBytesPerStream: 0 },
+		values: [-1, 1, 1.5],
+		base: { maxQueuedBytesPerStream: 1 },
 	},
 	{
 		key: "maxQueuedBytesPerStream",
@@ -474,7 +474,9 @@ const TLS_ARGUMENT_REFUSALS: [string, (s: TlsServer) => unknown, string][] = [
 	],
 ];
 
-function tlsArgumentCases(): ParityCase[] {
+type OptionCase = ParityCase & { expected: unknown };
+
+function tlsArgumentCases(): OptionCase[] {
 	return [
 		{
 			name: "the server TLS methods refuse malformed arguments with the same code and change nothing",
@@ -590,7 +592,33 @@ async function sessionMembersAfterEnd(engine: Engine) {
 	}
 }
 
-const cases: ParityCase[] = [
+const invalidArgument = {
+	error: { code: "E_INVALID_ARGUMENT", message: expect.any(String) },
+};
+const invalidClose = Object.fromEntries(
+	[...BAD_CLOSE_VALUES, ...BAD_REASONS].map(([label]) => [
+		label,
+		invalidArgument,
+	]),
+);
+
+// Independent accepted points from SPEC.md, “Accepted limit ranges”.
+const allowedLimits: Record<string, number[]> = {
+	maxSessions: [1],
+	maxHandshakesInFlight: [1],
+	maxDatagramSize: [1, 1200],
+	maxStreamsPerSessionBidi: [0, 1, 65536],
+	maxStreamsPerSessionUni: [0, 1, 65536],
+	maxStreamsGlobal: [0, 1],
+	maxQueuedBytesGlobal: [1, 4294967295],
+	maxQueuedBytesPerSession: [1],
+	maxQueuedBytesPerStream: [1],
+	backpressureTimeoutMs: [100, 2147483647],
+	handshakeTimeoutMs: [100, 2147483647],
+	idleTimeoutMs: [1000, 2147483647],
+};
+
+const cases: OptionCase[] = [
 	{
 		name: "the client and server sessions carry every CommonSession member, and a client drain() resolves the server session's draining",
 		run: sessionMembers,
@@ -733,6 +761,16 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "LIMIT_RANGES: every limits field accepts and refuses the same values",
+		expected: Object.fromEntries(
+			LIMIT_RANGES.flatMap(({ key, values }) =>
+				values.map((value) => [
+					`${key}=${value}`,
+					allowedLimits[key]?.includes(value)
+						? { ok: "accepted" }
+						: invalidArgument,
+				]),
+			),
+		),
 		async run(engine) {
 			const results: Record<string, Outcome> = {};
 			for (const { key, values, base } of LIMIT_RANGES) {
@@ -748,6 +786,11 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "server session close(closeInfo) refuses malformed arguments",
+		expected: {
+			results: { ...invalidClose, "not an object": invalidArgument },
+			stillOpen: "pending",
+			closed: { code: 42, reason: "bye" },
+		},
 		async run(engine) {
 			return withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
@@ -776,6 +819,11 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "client W3C close(closeInfo) refuses malformed arguments",
+		expected: {
+			results: invalidClose,
+			stillOpen: "pending",
+			closed: { closeCode: 7, reason: "done" },
+		},
 		async run(engine) {
 			return withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
@@ -800,6 +848,16 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: 'closed reports reason "" when no reason was given',
+		expected: {
+			serverClose: {
+				server: { code: 5, reason: "" },
+				client: { closeCode: 5, reason: "" },
+			},
+			clientClose: {
+				server: { code: 6, reason: "" },
+				client: { closeCode: 6, reason: "" },
+			},
+		},
 		async run(engine) {
 			const serverClose = await withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
@@ -824,6 +882,18 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "session metricsSnapshot keeps its last counters after close",
+		expected: {
+			before: { datagramsOut: 3, streamsActive: 1 },
+			after: {
+				datagramsIn: 0,
+				datagramsOut: 3,
+				streamsActive: 0,
+				streamsIdle: 0,
+				streamWriteWaitCount: 0,
+				streamWriteTimeoutCount: 0,
+				queuedBytes: 0,
+			},
+		},
 		async run(engine) {
 			return withRig(engine, {}, async (rig) => {
 				await rig.open();
@@ -849,6 +919,13 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "createServer accepts IP literals only for host",
+		expected: {
+			"not an ip": invalidArgument,
+			localhost: invalidArgument,
+			"1.2.3": invalidArgument,
+			"fe80::1%en0": invalidArgument,
+			"[::1]": { ok: "::1" },
+		},
 		async run(engine) {
 			const results: Record<string, Outcome> = {};
 			for (const host of ["not an ip", "localhost", "1.2.3", "fe80::1%en0"]) {
@@ -868,6 +945,12 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "WebTransportLike adapters expose getStats with the shared fields",
+		expected: {
+			bytesSent: "number",
+			bytesReceived: "number",
+			packetsSent: "number",
+			packetsReceived: "number",
+		},
 		async run(engine) {
 			return withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
@@ -900,7 +983,7 @@ const cases: ParityCase[] = [
 		},
 	},
 	...[false, true].map(
-		(strict): ParityCase => ({
+		(strict): OptionCase => ({
 			name: `every facade failure carries its E_* code and, with strictW3CErrors ${strict ? "on" : "off"}, the name SPEC's mapping table gives that code`,
 			expected: expectedFacadeErrorShapes(strict),
 			run: (engine) => facadeErrorShapes(engine, strict),
@@ -910,25 +993,27 @@ const cases: ParityCase[] = [
 ];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
+	for (const field of ["maxQueuedBytesGlobal", "maxQueuedBytesPerSession"]) {
+		test(`zero ${field} is native-only because WASM requires ordered byte limits`, async () => {
+			const limits = {
+				maxQueuedBytesPerSession: 1,
+				maxQueuedBytesPerStream: 1,
+				[field]: 0,
+			};
+			expect(await rootServerAccepts("native", limits)).toStrictEqual({
+				ok: "accepted",
+			});
+			expect(await rootServerAccepts("wasm", limits)).toMatchObject({
+				error: { code: "E_INVALID_ARGUMENT" },
+			});
+		});
+	}
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

@@ -1,38 +1,32 @@
 import { describe, expect, test } from "bun:test";
+import { E_TLS } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
 } from "../../../src/wasm/api.js";
 import {
-	WasmEndpoint,
-	type WasmSessionEvents,
-} from "../../../src/wasm/endpoint/endpoint.js";
-import { E_TLS } from "../../../src/shared/errors.js";
-import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
-import {
 	wasmCaFingerprint,
 	wasmPoolKey,
 } from "../../../src/wasm/client/wasm-endpoint-pool.js";
+import {
+	WasmEndpoint,
+	type WasmSessionEvents,
+} from "../../../src/wasm/endpoint/endpoint.js";
+import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
 } from "../../helpers/wasm-availability.js";
+import { generateTestCaChain } from "../../helpers/wasm-test-ca.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
-// Test-only FFI: the CA chain generator is compiled in under `dev-insecure`
-// only, so it exists in `pkg` builds and never in a shipped artifact.
 const wasmTestFfi = wasm as unknown as {
-	wt_generate_ca_signed_cert_for_test(
-		commonName: string,
-		validityDays: number,
-		notBeforeUnix: number,
-	): string;
 	wt_new_server_with_options(configJson: string): string;
 };
 
@@ -46,23 +40,6 @@ function generatedCert(commonName: string) {
 		keyPem: string;
 		hashBase64: string;
 	};
-}
-
-function generatedChain(commonName: string) {
-	const parsed = JSON.parse(
-		wasmTestFfi.wt_generate_ca_signed_cert_for_test(
-			commonName,
-			14,
-			notBefore(),
-		),
-	) as {
-		caPem?: string;
-		certPem?: string;
-		keyPem?: string;
-		error?: string;
-	};
-	if (parsed.error) throw new Error(`chain generation failed: ${parsed.error}`);
-	return parsed as Required<Omit<typeof parsed, "error">>;
 }
 
 /**
@@ -146,28 +123,29 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 			"127.0.0.1:4433",
 			ca.certPem,
 		);
-		expect(endpoint).toBeDefined();
+		expect(endpoint).toBeInstanceOf(WasmEndpoint);
 		endpoint.close();
 	});
 
-	test("accepts a multi-anchor bundle", () => {
-		const relay = new InMemoryRelay();
-		const first = generatedCert("ca1.example");
-		const second = generatedCert("ca2.example");
-		const endpoint = WasmEndpoint.createCaVerifiedClient(
-			wasm,
-			relay.a,
-			"127.0.0.1:5544",
-			"127.0.0.1:4433",
-			`${first.certPem}\n${second.certPem}`,
-		);
-		expect(endpoint).toBeDefined();
-		endpoint.close();
+	test("both anchors of a bundle validate their own issuing chains", async () => {
+		const first = generateTestCaChain(wasm, "localhost");
+		const second = generateTestCaChain(wasm, "localhost");
+		expect(first.caPem).not.toBe(second.caPem);
+		const bundle = `${first.caPem}\n${second.caPem}`;
+		for (const chain of [first, second]) {
+			const pair = caTrustedPair(chain, bundle);
+			try {
+				expect(await until(pair.established)).toBe(true);
+			} finally {
+				pair.client.close();
+				pair.server.close();
+			}
+		}
 	});
 
 	test("distinct CA fixtures produce distinct pooled trust identities", async () => {
-		const first = generatedChain("localhost");
-		const second = generatedChain("other.example");
+		const first = generateTestCaChain(wasm, "localhost");
+		const second = generateTestCaChain(wasm, "other.example");
 		const firstKey = wasmPoolKey({
 			scheme: "https",
 			host: "localhost",
@@ -232,8 +210,8 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 	});
 
 	test("completes a handshake and echoes over a CA-verified chain", async () => {
-		const chain = generatedChain("localhost");
-		let echo: Uint8Array | null = null;
+		const chain = generateTestCaChain(wasm, "localhost");
+		const echo: number[] = [];
 		let serverRef: WasmEndpoint | null = null;
 		let clientRef: WasmEndpoint | null = null;
 		const pair = caTrustedPair(
@@ -251,30 +229,30 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 				onStreamOpened: (_conn, _session, stream) =>
 					clientRef?.streamResume(stream),
 				onStreamData: (_conn, _stream, data) => {
-					if (data.length > 0) echo = data.slice();
+					echo.push(...data);
 				},
 			},
 		);
 		serverRef = pair.server;
 		clientRef = pair.client;
 
-		expect(await until(pair.established)).toBe(true);
-
-		const stream = pair.client.openStream(pair.conn, 0n, true);
-		expect(stream).toBeGreaterThanOrEqual(0);
-		pair.client.streamWrite(stream, new TextEncoder().encode("ca-verified"));
-		expect(await until(() => echo !== null)).toBe(true);
-		expect(new TextDecoder().decode(echo as unknown as Uint8Array)).toBe(
-			"ca-verified",
-		);
-
-		pair.client.close();
-		pair.server.close();
+		try {
+			expect(await until(pair.established)).toBe(true);
+			const stream = pair.client.openStream(pair.conn, 0n, true);
+			expect(stream).toBeGreaterThan(0);
+			const bytes = new TextEncoder().encode("ca-verified");
+			pair.client.streamWrite(stream, bytes);
+			expect(await until(() => echo.length >= bytes.length)).toBe(true);
+			expect(echo).toEqual(Array.from(bytes));
+		} finally {
+			pair.client.close();
+			pair.server.close();
+		}
 	});
 
 	test("a client trusting a different CA fails the handshake with E_TLS", async () => {
-		const chain = generatedChain("localhost");
-		const foreign = generatedChain("other.example");
+		const chain = generateTestCaChain(wasm, "localhost");
+		const foreign = generateTestCaChain(wasm, "other.example");
 		const pair = caTrustedPair(chain, foreign.caPem);
 
 		expect(await until(() => pair.closed() !== null)).toBe(true);
@@ -289,8 +267,8 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 	});
 
 	test("createUnifiedClient hands caPem to the engine", async () => {
-		const chain = generatedChain("localhost");
-		const foreign = generatedChain("other.example");
+		const chain = generateTestCaChain(wasm, "localhost");
+		const foreign = generateTestCaChain(wasm, "other.example");
 		const relay = new InMemoryRelay();
 		const serverAddr = { address: "127.0.0.1", port: 4433 };
 		const server = await createWasmServer({
@@ -337,14 +315,18 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 
 	test("an empty trust configuration is refused wasm-side", () => {
 		const relay = new InMemoryRelay();
-		expect(() =>
+		let failure: unknown;
+		try {
 			WasmEndpoint.createCaVerifiedClient(
 				wasm,
 				relay.a,
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 				"",
-			),
-		).toThrow(/certHashesBase64 missing|E_TLS/);
+			);
+		} catch (error) {
+			failure = error;
+		}
+		expect(failure).toMatchObject({ code: E_TLS });
 	});
 });

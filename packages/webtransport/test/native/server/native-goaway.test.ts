@@ -18,6 +18,7 @@ import { describe, expect, it } from "bun:test";
 import { createServer, type ServerSession } from "../../../src/index.js";
 import {
 	nextWithTimeout,
+	readWithTimeout,
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
@@ -123,9 +124,29 @@ describe("native GOAWAY send path", () => {
 			// and still able to carry a fresh stream.
 			expect(closedEarly).toBe(false);
 			const stream = await client.createBidirectionalStream();
-			stream.write(Buffer.from([1, 2, 3]), () => {});
-			stream.end();
-			await Bun.sleep(50);
+			const incoming = session.incomingBidirectionalStreams.getReader();
+			const payload = Buffer.from([1, 2, 3]);
+			stream.end(payload);
+			const accepted = await readWithTimeout(
+				incoming,
+				5000,
+				"accept after GOAWAY",
+			);
+			if (accepted.done) throw new Error("GOAWAY ended incoming streams");
+			const reader = accepted.value.readable.getReader();
+			const chunks: Uint8Array[] = [];
+			for (;;) {
+				const part = await readWithTimeout(reader, 5000, "stream after GOAWAY");
+				if (part.done) break;
+				chunks.push(part.value);
+			}
+			expect(Buffer.concat(chunks)).toEqual(payload);
+			await withTimeout(
+				accepted.value.writable.close(),
+				5000,
+				"finish after GOAWAY",
+			);
+			expect(closedEarly).toBe(false);
 
 			client.close();
 			await server.close();

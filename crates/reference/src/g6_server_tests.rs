@@ -38,6 +38,15 @@ fn scheduler_due_counts_and_tick_classes_match_the_registered_client() {
 fn observe_tick_never_reports_negative_lag_or_future_intended_time() {
     let scheduled = tokio::time::Instant::now();
     let observed = scheduled + Duration::from_millis(503);
+    // An early observation cannot produce a negative lag or a future timestamp.
+    assert_eq!(
+        observe_tick(observed, scheduled, 123, Duration::from_millis(250)),
+        TickObservation {
+            intended_ns: 123,
+            lag_ns: 0,
+            skipped_ticks: 0,
+        }
+    );
     let tick = observe_tick(
         scheduled,
         observed,
@@ -198,7 +207,22 @@ fn publishes_atomic_source_owned_readiness_marker() {
     ));
     let temp = ready_marker_temp_path(&marker);
 
+    // A staging failure must leave the published generation intact.
+    std::fs::write(&marker, "previous").expect("old marker");
+    std::fs::create_dir(&temp).expect("block staging path");
+    let blocked = publish_ready_marker(&marker, 4_433);
+    std::fs::remove_dir(&temp).expect("unblock staging path");
+    assert!(blocked.is_err());
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "previous");
+
+    // An in-place write could satisfy the final contents and cleanup checks,
+    // but would change what an already-open reader observes.
+    let mut previous = std::fs::File::open(&marker).expect("hold previous generation");
     publish_ready_marker(&marker, 4_433).expect("publish marker");
+    let mut contents = String::new();
+    std::io::Read::read_to_string(&mut previous, &mut contents).unwrap();
+    assert_eq!(contents, "previous");
+    drop(previous);
 
     assert_eq!(
         std::fs::read_to_string(&marker).expect("read marker"),

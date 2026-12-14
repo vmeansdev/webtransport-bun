@@ -243,8 +243,8 @@ describe("wasm 0-RTT product surface", () => {
 			expect(manager.endpoint.enable0Rtt()).toBe(false);
 			expect(session.has0Rtt).toBe(false);
 			expect(session.accepted0Rtt).toBe(false);
-			manager.close();
-			server.close();
+			await manager.close();
+			await server.close();
 		},
 	);
 
@@ -252,6 +252,8 @@ describe("wasm 0-RTT product surface", () => {
 		"enable0Rtt + shareProcess0RttTicketStore yields has0Rtt on reconnect",
 		async () => {
 			const relay = new InMemoryRelay();
+			// A new authority isolates this cold connect from the process cache.
+			const authority = `shared-${crypto.randomUUID()}.test`;
 			const shared = {
 				enable0Rtt: true,
 				shareProcess0RttTicketStore: true,
@@ -273,16 +275,14 @@ describe("wasm 0-RTT product surface", () => {
 			const first = await connectWasm(
 				wasm,
 				relay.endpoint({ address: "127.0.0.1", port: 5544 }),
-				"localhost",
+				authority,
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 				shared,
 			);
 			await withDeadline(first.session.ready, 5_000, "first.ready");
 			expect(first.manager.endpoint.enable0Rtt()).toBe(true);
-			// Process-shared OnceLock may already hold tickets from earlier suite
-			// tests; cold-start has0Rtt===false is not guaranteed in full runs.
-			const firstHad0Rtt = first.session.has0Rtt;
+			expect(first.session.has0Rtt).toBe(false);
 			// Flush NewSessionTicket into the shared store (Rust poll_transmits NST rounds).
 			for (let i = 0; i < 100; i++) {
 				server.endpoint.pump();
@@ -290,12 +290,12 @@ describe("wasm 0-RTT product surface", () => {
 				await Bun.sleep(5);
 			}
 			first.session.close();
-			first.manager.close();
+			await first.manager.close();
 
 			const second = await connectWasm(
 				wasm,
 				relay.endpoint({ address: "127.0.0.1", port: 5545 }),
-				"localhost",
+				authority,
 				"127.0.0.1:5545",
 				"127.0.0.1:4433",
 				shared,
@@ -303,10 +303,8 @@ describe("wasm 0-RTT product surface", () => {
 			await withDeadline(second.session.ready, 5_000, "second.ready");
 			expect(second.manager.endpoint.enable0Rtt()).toBe(true);
 			expect(second.session.has0Rtt).toBe(true);
-			// Cold or warm first connect: second must still resume.
-			expect(typeof firstHad0Rtt).toBe("boolean");
-			second.manager.close();
-			server.close();
+			await second.manager.close();
+			await server.close();
 		},
 	);
 
@@ -356,7 +354,7 @@ describe("wasm 0-RTT product surface", () => {
 			const dumped = await first.manager.dumpTicketsToHost("localhost");
 			expect(dumped).toBe(true);
 			first.session.close();
-			first.manager.close();
+			await first.manager.close();
 
 			const second = await connectWasm(
 				wasm,
@@ -373,8 +371,8 @@ describe("wasm 0-RTT product surface", () => {
 			await withDeadline(second.session.ready, 5_000, "pinned.second.ready");
 			expect(second.manager.endpoint.enable0Rtt()).toBe(true);
 			expect(second.session.has0Rtt).toBe(true);
-			second.manager.close();
-			server.close();
+			await second.manager.close();
+			await server.close();
 		},
 	);
 
@@ -405,7 +403,7 @@ describe("wasm 0-RTT product surface", () => {
 			// A second close must not re-release the transport.
 			await client.manager.close();
 			expect(closes.count).toBe(1);
-			client.server.close();
+			await client.server.close();
 		},
 	);
 
@@ -429,7 +427,7 @@ describe("wasm 0-RTT product surface", () => {
 			);
 			expect(closes.count).toBe(1);
 			expect(client.manager.resourceSnapshot().hostReservationsActive).toBe(0);
-			client.server.close();
+			await client.server.close();
 		},
 	);
 });

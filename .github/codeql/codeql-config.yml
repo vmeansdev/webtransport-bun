@@ -1,5 +1,2 @@
 name: "webtransport-bun CodeQL config"
-
-paths-ignore:
-  - "vendor/**"
-  - "tools/fuzz/**"
+# Include the maintained forks and fuzz targets in both PR and tag analyses.

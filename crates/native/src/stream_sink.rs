@@ -197,6 +197,7 @@ pub struct SinkCounters {
 }
 
 mod framing;
+mod geometry;
 mod options;
 mod ring;
 mod ring_push;

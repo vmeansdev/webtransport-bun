@@ -70,7 +70,26 @@ mod imp {
         flags: u64,
     }
 
+    #[cfg(test)]
+    thread_local! {
+        static SUBSTITUTE_PIN_FDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[cfg(test)]
+    mod tests;
+
     fn bpf_call<T>(cmd: libc::c_int, attr: &mut T) -> std::io::Result<RawFd> {
+        // Substitute only pin lookup and insertion. Each OBJ_GET hands off
+        // a fresh owned descriptor, leaving the real setsockopt to reject it.
+        #[cfg(test)]
+        if SUBSTITUTE_PIN_FDS.get() {
+            use std::os::fd::IntoRawFd;
+            return match cmd {
+                BPF_OBJ_GET => Ok(std::fs::File::open("/dev/null")?.into_raw_fd()),
+                BPF_MAP_UPDATE_ELEM => Ok(0),
+                _ => unreachable!(),
+            };
+        }
         // SAFETY: attr is a properly sized repr(C) struct for this command;
         // the kernel reads exactly `size` bytes.
         let ret = unsafe {

@@ -58,7 +58,7 @@ describe("Getting Started samples", () => {
 			);
 			writeFileSync(join(dir, "server.ts"), serverSample);
 			writeFileSync(join(dir, "client.ts"), clientSample);
-		});
+		}, 60_000);
 		afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 		const documentedLib = (
@@ -138,7 +138,7 @@ describe("Getting Started samples", () => {
 			}
 			for (const run of runs) {
 				expect(run).toStartWith("exit 0\n");
-				expect(run).toContain("received: hello");
+				expect(run.split(/\r?\n/)).toContain("received: hello");
 				expect(run).not.toContain("unhandled");
 			}
 		} finally {

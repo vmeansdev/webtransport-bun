@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_commit:
-        description: "Exact commit SHA to check out and bind the proof to (defaults to the dispatched ref)"
+        description: "Optional assertion that the dispatched ref points to this exact commit SHA"
         required: false
         default: ""
         type: string
@@ -34,12 +34,18 @@ jobs:
       CC_wasm32_unknown_unknown: clang
       AR_wasm32_unknown_unknown: llvm-ar
     steps:
+      - name: Validate IWA candidate
+        id: candidate
+        env:
+          REQUESTED_COMMIT: ${{ inputs.candidate_commit }}
+        run: |
+          if [[ -n "$REQUESTED_COMMIT" && "$REQUESTED_COMMIT" != "$GITHUB_SHA" ]]; then
+            echo "::error::Dispatch on the candidate ref. Its head SHA must equal candidate_commit."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Release evidence must bind to the exact candidate commit even when
-          # the workflow definition rides a later branch head (same pattern as
-          # soak-long.yml's candidate_commit input).
-          ref: ${{ github.event.inputs.candidate_commit || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
@@ -68,20 +74,12 @@ jobs:
           cd packages/webtransport
           bun build src/wasm.ts --outfile ../../examples/webtransport-wasm-iwa/vendor/webtransport-wasm.js --target browser --format esm
           
-      - name: Setup IWA packaging tools
+      - name: Install locked IWA packaging tools
+        working-directory: tools/iwa
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Install interop dependencies and browsers
         run: |
-          # npm's arborist crashes resolving inside the bun workspace root
-          # ("Cannot read properties of null (reading 'matches')"), so the
-          # bundling tools live in an isolated prefix; NODE_PATH covers the
-          # CJS require of wbn-sign and PATH covers the wbn CLI. Browser deps
-          # come from the interop package's own pinned lockfile.
-          mkdir -p "$RUNNER_TEMP/iwa-tools"
-          cd "$RUNNER_TEMP/iwa-tools"
-          npm init -y >/dev/null
-          npm install --ignore-scripts wbn@0.0.9 wbn-sign@0.3.1
-          cd "$GITHUB_WORKSPACE"
-          echo "NODE_PATH=$RUNNER_TEMP/iwa-tools/node_modules" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/iwa-tools/node_modules/.bin" >> "$GITHUB_PATH"
           cd tools/interop
           bun install --frozen-lockfile
           timeout 10m bun run playwright install chromium chrome-beta
@@ -114,9 +112,9 @@ jobs:
         run: |
           mkdir -p .release-evidence/iwa
           openssl genpkey -algorithm Ed25519 -out "$RUNNER_TEMP/iwa-signing.key.pem"
-          npx wbn --dir examples/webtransport-wasm-iwa --output .release-evidence/iwa/webtransport-wasm-iwa.wbn --formatVersion b2
+          tools/iwa/node_modules/.bin/wbn --dir examples/webtransport-wasm-iwa --output .release-evidence/iwa/webtransport-wasm-iwa.wbn --formatVersion b2
           node -e '
-            const { NodeCryptoSigningStrategy, IntegrityBlockSigner, WebBundleId } = require("wbn-sign");
+            const { NodeCryptoSigningStrategy, IntegrityBlockSigner, WebBundleId } = require("./tools/iwa/node_modules/wbn-sign");
             const crypto = require("node:crypto"), fs = require("node:fs");
             const path = require("node:path");
             const key = crypto.createPrivateKey(fs.readFileSync(path.join(process.env.RUNNER_TEMP, "iwa-signing.key.pem")));
@@ -153,7 +151,7 @@ jobs:
           xvfb-run node tools/interop/run-iwa.mjs
 
       - name: Upload immutable IWA evidence
-        if: always()
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
           name: iwa-proof-${{ github.sha }}

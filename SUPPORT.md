@@ -12,8 +12,9 @@ protocol/security fixes may require coordinated upgrades of this package and
 the fork together.
 
 Both engines also build `quinn-proto` 0.11.19 from a vendored copy carrying
-one added counter (`vendor/quinn-proto-fork/`), so a quinn-proto fix reaches
-this package only when that copy is re-vendored; see the same document.
+receive and send datagram-drop counters, close-packet delivery, flow-control
+credit sharing and duplicate-reset handling. Both engines receive upstream
+fixes through a reviewed re-vendor. [Patch ledger](vendor/quinn-proto-fork/VENDORED.md)
 
 ## What we support
 

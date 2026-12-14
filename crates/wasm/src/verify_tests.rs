@@ -30,7 +30,11 @@ fn validity(der: &[u8]) -> (u64, u64) {
 
 fn verify_with_matching_pin(der: &[u8], now: u64) -> Result<(), rustls::Error> {
     let digest: [u8; 32] = Sha256::digest(der).into();
-    let verifier = PinnedCertVerifier::new(vec![digest]);
+    verify_with_pins(der, now, vec![digest])
+}
+
+fn verify_with_pins(der: &[u8], now: u64, pins: Vec<[u8; 32]>) -> Result<(), rustls::Error> {
+    let verifier = PinnedCertVerifier::new(pins);
     let cert = rustls::pki_types::CertificateDer::from(der);
     let server_name =
         rustls::pki_types::ServerName::try_from("localhost").expect("static server name");
@@ -68,6 +72,13 @@ fn verify_server_cert_valid_p256_pin_should_pass() {
     let (not_before, not_after) = validity(&der);
     verify_with_matching_pin(&der, not_before + (not_after - not_before) / 2)
         .expect("valid pinned certificate");
+    verify_with_matching_pin(&der, not_before).expect("inclusive start");
+    verify_with_matching_pin(&der, not_after).expect("inclusive end");
+    let digest: [u8; 32] = Sha256::digest(&der).into();
+    let mut other = digest;
+    other[31] ^= 1;
+    assert_application_verification_failure(verify_with_pins(&der, not_before, vec![other]));
+    verify_with_pins(&der, not_before, vec![other, digest]).expect("second pin matches");
 }
 
 #[test]
@@ -166,6 +177,11 @@ fn parse_hashes_accepts_csv_and_client_crypto_builds() {
     let hashes =
         PinnedCertVerifier::parse_hashes(&format!(" ,{encoded}, ")).expect("trimmed valid hash");
     assert_eq!(hashes, vec![digest]);
+    let second = base64::engine::general_purpose::STANDARD.encode([1u8; 32]);
+    assert_eq!(
+        PinnedCertVerifier::parse_hashes(&format!("{encoded}, {second}")).unwrap(),
+        vec![digest, [1; 32]]
+    );
 
     let cfg = super::client_crypto_pinned(hashes).expect("pinned client crypto");
     assert_eq!(cfg.alpn_protocols, vec![b"h3".to_vec()]);
@@ -226,6 +242,8 @@ fn ca_roots_verifier_accepts_a_leaf_issued_by_the_trusted_anchor_only() {
     };
 
     verify_against(&chain.ca_pem).expect("leaf must verify against its own CA");
+    verify_against(&format!("{}\n{}", chain.ca_pem, other.ca_pem)).expect("trusted first anchor");
+    verify_against(&format!("{}\n{}", other.ca_pem, chain.ca_pem)).expect("trusted second anchor");
     let rejected = verify_against(&other.ca_pem).expect_err("foreign CA must not verify");
     assert!(
         matches!(
@@ -275,7 +293,7 @@ fn client_trust_from_config_picks_pinning_or_ca_roots() {
 
     let err =
         ClientTrust::from_config(&serde_json::json!({})).expect_err("no trust model supplied");
-    assert!(err.contains("certHashesBase64 missing"));
+    assert_eq!(err, "E_TLS: certHashesBase64 missing");
 
     // A malformed pin still maps to the pin-specific E_TLS error.
     let err = ClientTrust::from_config(&serde_json::json!({ "certHashesBase64": "!!" }))

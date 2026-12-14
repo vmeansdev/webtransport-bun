@@ -146,8 +146,11 @@ export function writeNodeChunk(
 	callback: Callback,
 	onFail: (err: Error) => void,
 ): void {
-	if (state.sessionEnded) callback(sessionClosedError());
-	else if (state.sendError) callback(state.sendError);
+	if (state.sessionEnded) {
+		const error = sessionClosedError();
+		onFail(error);
+		callback(error);
+	} else if (state.sendError) callback(state.sendError);
 	else if (!state.handle) callback(streamError("E_STREAM_RESET"));
 	else writeNativeChunk(state.handle, chunk, callback, onFail);
 }
@@ -162,8 +165,11 @@ export function finishNodeWriter(
 	callback: Callback,
 	onFail: (err: Error) => void,
 ): void {
-	if (state.sessionEnded) callback(sessionClosedError());
-	else if (!state.handle) callback();
+	if (state.sessionEnded) {
+		const error = sessionClosedError();
+		onFail(error);
+		callback(error);
+	} else if (!state.handle) callback();
 	else finishNativeWriter(state.handle, callback, onFail);
 }
 

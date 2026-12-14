@@ -7,7 +7,7 @@ fn wt_bidi_stream_echo() {
     let mut client_est = false;
     let mut client_stream: Option<u32> = None;
     let mut sent = false;
-    let mut echo: Option<Vec<u8>> = None;
+    let mut echo = Vec::new();
     // server side: map of accepted bidi stream -> echo it
     for _ in 0..600 {
         let a = relay_client_to_server(&mut client, &mut server);
@@ -26,14 +26,14 @@ fn wt_bidi_stream_echo() {
             match ev {
                 WtEvent::SessionEstablished { .. } => client_est = true,
                 WtEvent::StreamData { data, .. } if !data.is_empty() => {
-                    echo = Some(data);
+                    echo.extend(data);
                 }
                 _ => {}
             }
         }
         if server_est && client_est && client_stream.is_none() {
             let s = client.open_stream(cid, 0, true);
-            assert!(s >= 0);
+            assert!(s > 0);
             client_stream = Some(s as u32);
         }
         if let Some(s) = client_stream {
@@ -42,7 +42,7 @@ fn wt_bidi_stream_echo() {
                 sent = true;
             }
         }
-        if echo.is_some() {
+        if echo.len() >= b"hello-bidi".len() {
             break;
         }
         if !a && !b {
@@ -51,7 +51,7 @@ fn wt_bidi_stream_echo() {
             client.handle_timeout(now);
         }
     }
-    assert_eq!(echo.as_deref(), Some(&b"hello-bidi"[..]));
+    assert_eq!(echo, b"hello-bidi");
 }
 
 #[test]
@@ -85,7 +85,7 @@ fn wt_uni_stream_oneway() {
         }
         if server_est && client_est && !opened {
             let s = client.open_stream(cid, 0, false);
-            assert!(s >= 0);
+            assert!(s > 0);
             client.stream_write(s as u32, b"uni-msg");
             client.stream_finish(s as u32);
             opened = true;
@@ -115,7 +115,7 @@ fn finished_streams_are_pruned() {
 
     let mut server_est = false;
     let mut client_est = false;
-    let mut fins = 0usize;
+    let mut fins = std::collections::HashSet::new();
     let mut opened = 0usize;
     const ROUNDS: usize = 5;
 
@@ -126,7 +126,9 @@ fn finished_streams_are_pruned() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
                 WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
-                WtEvent::StreamData { fin: true, .. } => fins += 1,
+                WtEvent::StreamData {
+                    stream, fin: true, ..
+                } => assert!(fins.insert(stream), "duplicate FIN"),
                 _ => {}
             }
         }
@@ -135,16 +137,16 @@ fn finished_streams_are_pruned() {
                 client_est = true;
             }
         }
-        if server_est && client_est && opened < ROUNDS && fins == opened {
+        if server_est && client_est && opened < ROUNDS && fins.len() == opened {
             let s = client.open_stream(cid, 0, false);
-            assert!(s >= 0);
+            assert!(s > 0);
             client.stream_write(s as u32, b"cycle");
             client.stream_finish(s as u32);
             opened += 1;
         }
         // A send half is held until its FIN is acknowledged, and the last
         // ack can trail the server's FIN event by a delayed-ack timer.
-        if fins == ROUNDS && client.stream_index.is_empty() {
+        if fins.len() == ROUNDS && client.stream_index.is_empty() {
             break;
         }
         if !a && !b {
@@ -153,7 +155,7 @@ fn finished_streams_are_pruned() {
             client.handle_timeout(now);
         }
     }
-    assert_eq!(fins, ROUNDS, "all {ROUNDS} uni streams should FIN");
+    assert_eq!(fins.len(), ROUNDS, "all {ROUNDS} uni streams should FIN");
 
     // Server side: every finished uni stream's recv state and index entry
     // must be gone (control/qpack/CONNECT streams legitimately remain).
@@ -186,6 +188,7 @@ fn finished_bidi_streams_are_pruned() {
     let mut server_est = false;
     let mut client_est = false;
     let mut echoes = 0usize;
+    let mut received = Vec::new();
     let mut opened = 0usize;
     let mut open_handle: Option<u32> = None;
     const ROUNDS: usize = 3;
@@ -198,14 +201,14 @@ fn finished_bidi_streams_are_pruned() {
                 WtEvent::SessionEstablished { .. } => server_est = true,
                 WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData {
-                    stream,
-                    fin: true,
-                    data,
-                    ..
+                    stream, fin, data, ..
                 } => {
-                    // Echo the full request back and finish our half.
-                    server.stream_write(stream, &data);
-                    server.stream_finish(stream);
+                    if !data.is_empty() {
+                        assert_eq!(server.stream_write(stream, &data) as usize, data.len());
+                    }
+                    if fin {
+                        server.stream_finish(stream);
+                    }
                 }
                 _ => {}
             }
@@ -213,9 +216,17 @@ fn finished_bidi_streams_are_pruned() {
         while let Some(ev) = client.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => client_est = true,
-                WtEvent::StreamData { fin: true, .. } => {
-                    echoes += 1;
-                    open_handle = None;
+                WtEvent::StreamData {
+                    stream, data, fin, ..
+                } => {
+                    assert_eq!(open_handle, Some(stream));
+                    received.extend(data);
+                    if fin {
+                        assert_eq!(received, b"bidi-cycle");
+                        received.clear();
+                        echoes += 1;
+                        open_handle = None;
+                    }
                 }
                 _ => {}
             }
@@ -223,7 +234,7 @@ fn finished_bidi_streams_are_pruned() {
         if server_est && client_est && opened < ROUNDS && open_handle.is_none() && echoes == opened
         {
             let s = client.open_stream(cid, 0, true);
-            assert!(s >= 0);
+            assert!(s > 0);
             let s = s as u32;
             client.stream_write(s, b"bidi-cycle");
             client.stream_finish(s);
@@ -310,77 +321,60 @@ fn uni_push_stream_bytes_do_not_accumulate() {
 
 #[test]
 fn stream_pause_resume_reset_stop_and_close_all_on_live_session() {
-    let (mut server, mut client, cid) = endpoints();
-    let mut client_est = false;
-    let mut server_est = false;
-    let mut opened = false;
-    let mut stream: u32 = 0;
-    let mut saw_data = false;
-    let mut saw_reset = false;
-    let mut saw_stopped = false;
-
-    for _ in 0..800 {
-        let a = relay_client_to_server(&mut client, &mut server);
-        let b = relay_server_to_client(&mut server, &mut client);
-        while let Some(ev) = server.poll_event() {
-            match ev {
-                WtEvent::SessionEstablished { .. } => server_est = true,
-                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
-                WtEvent::StreamData { .. } => saw_data = true,
-                WtEvent::StreamReset { .. } => saw_reset = true,
-                WtEvent::StreamStopped { .. } => saw_stopped = true,
-                _ => {}
-            }
-        }
-        while let Some(ev) = client.poll_event() {
-            match ev {
-                WtEvent::SessionEstablished { .. } => client_est = true,
-                WtEvent::StreamReset { .. } => saw_reset = true,
-                WtEvent::StreamStopped { .. } => saw_stopped = true,
-                _ => {}
-            }
-        }
-        if server_est && client_est && !opened {
-            let s = client.open_stream(cid, 0, true);
-            assert!(s >= 0);
-            stream = s as u32;
-            client.stream_write(stream, b"pause-me");
-            opened = true;
-        }
-        if opened && saw_data {
-            server.stream_pause(stream);
-            // Pausing a stream that may not exist on this side is still safe.
-            server.stream_pause(9_999);
-            server.stream_resume(stream);
-            server.stream_resume(9_999);
-            client.stream_reset(stream, 0x11);
-            // Open a second stream so stop/reset both have a live handle.
-            let s2 = client.open_stream(cid, 0, true);
-            if s2 >= 0 {
-                let stream2 = s2 as u32;
-                client.stream_write(stream2, b"stop-me");
-                // Give the peer a chance to accept before STOP_SENDING.
-                for _ in 0..40 {
-                    relay_client_to_server(&mut client, &mut server);
-                    relay_server_to_client(&mut server, &mut client);
-                    while server.poll_event().is_some() {}
-                    while client.poll_event().is_some() {}
+    let (mut server, mut client, cid) = establish_pair(1);
+    let stream = u32::try_from(client.open_stream(cid, 0, true)).expect("client bidi");
+    assert_eq!(client.stream_write(stream, b"pause-me"), 8);
+    let mut peer = None;
+    let mut received = Vec::new();
+    for _ in 0..600 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        while let Some(event) = server.poll_event() {
+            match event {
+                WtEvent::StreamOpened { stream, .. } => {
+                    assert!(peer.replace(stream).is_none());
+                    server.stream_resume(stream);
                 }
-                server.stream_stop(stream2, 0x22);
-                client.stream_stop(stream2, 0x22);
+                WtEvent::StreamData { stream, data, .. } => {
+                    assert_eq!(peer, Some(stream));
+                    received.extend(data);
+                }
+                _ => {}
             }
+        }
+        if received.len() >= 8 {
             break;
         }
-        if !a && !b {
-            let now = Instant::now();
-            server.handle_timeout(now);
-            client.handle_timeout(now);
+    }
+    assert_eq!(received, b"pause-me");
+    let peer = peer.expect("server accepted stream");
+    server.stream_pause(peer);
+    assert!(server.paused.contains(&peer));
+    server.stream_resume(peer);
+    assert!(!server.paused.contains(&peer));
+
+    // Reset our send half and stop the opposite direction. Both notifications
+    // must reach the peer on the accepted handle with their own code.
+    client.stream_reset(stream, 0x11);
+    client.stream_stop(stream, 0x22);
+    let mut resets = Vec::new();
+    let mut stops = Vec::new();
+    for _ in 0..600 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        while let Some(event) = server.poll_event() {
+            match event {
+                WtEvent::StreamReset { stream, code, .. } => resets.push((stream, code)),
+                WtEvent::StreamStopped { stream, code, .. } => stops.push((stream, code)),
+                _ => {}
+            }
+        }
+        if !resets.is_empty() && !stops.is_empty() {
+            break;
         }
     }
-
-    assert!(opened, "bidi stream should open");
-    let _ = (saw_reset, saw_stopped);
-
+    assert_eq!(resets, [(peer, 0x11)]);
+    assert_eq!(stops, [(peer, 0x22)]);
     let now = Instant::now();
     client.close_all(0x5c, b"bye", now);
     server.close_all(0x5c, b"bye", now);
@@ -411,6 +405,7 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
     );
 
     let events: Vec<_> = endpoint.events.drain(..).collect();
+    assert_eq!(events.len(), 2, "unknown IDs produce no events");
     assert!(events.iter().any(|e| matches!(
         e,
         WtEvent::StreamReset {
@@ -436,6 +431,10 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
     assert_eq!(endpoint.stream_write(99, b"x"), -1);
+    assert_eq!(
+        endpoint.take_last_error().as_deref(),
+        Some("E_STREAM_RESET: unknown stream")
+    );
     endpoint.stream_finish(99);
     endpoint.stream_reset(99, 1);
     endpoint.stream_stop(99, 1);
@@ -462,7 +461,7 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
 fn stream_write_blocked_and_reset_error_arms() {
     let (mut server, mut client, cid) = establish_pair(2);
     let stream = client.open_stream(cid, 0, true);
-    assert!(stream >= 0);
+    assert!(stream > 0);
     let stream = stream as u32;
     // Deliver STREAM frames so the stream exists, then stop pumping so the
     // send window cannot grow — subsequent large writes block.
@@ -478,10 +477,8 @@ fn stream_write_blocked_and_reset_error_arms() {
         let n = client.stream_write(stream, &chunk);
         if n == 0 {
             assert!(
-                client
-                    .take_last_error()
-                    .unwrap_or_default()
-                    .contains("E_BACKPRESSURE_TIMEOUT"),
+                client.take_last_error().unwrap_or_default()
+                    == "E_BACKPRESSURE_TIMEOUT: stream write blocked",
                 "Blocked write must set backpressure diagnostic"
             );
             saw_blocked = true;
@@ -492,7 +489,7 @@ fn stream_write_blocked_and_reset_error_arms() {
     assert!(saw_blocked, "unpumped large writes must eventually Block");
 
     let stream2 = client.open_stream(cid, 0, true);
-    assert!(stream2 >= 0);
+    assert!(stream2 > 0);
     let stream2 = stream2 as u32;
     for _ in 0..40 {
         let _ = relay_client_to_server(&mut client, &mut server);
@@ -505,7 +502,7 @@ fn stream_write_blocked_and_reset_error_arms() {
     assert!(client
         .take_last_error()
         .unwrap_or_default()
-        .contains("E_STREAM_RESET"));
+        .starts_with("E_STREAM_RESET: "));
 }
 
 /// §6 teardown must not reach for a stream half that does not exist. A
@@ -540,20 +537,28 @@ fn closing_a_session_with_unidirectional_streams_does_not_trap() {
 
     // Send-only half locally, and let the peer's uni stream arrive so the
     // recv-only case is covered on the client too.
-    assert!(client.open_stream(cid, 0, false) >= 0);
-    assert!(server.open_stream(cid, 0, false) >= 0);
+    assert!(client.open_stream(cid, 0, false) > 0);
+    let scid = *server.id_to_handle.keys().next().unwrap();
+    assert!(server.open_stream(scid, 0, false) > 0);
+    let mut peers = [0; 2];
     for _ in 0..200 {
         let a = relay_client_to_server(&mut client, &mut server);
         let b = relay_server_to_client(&mut server, &mut client);
-        while client.poll_event().is_some() {}
-        while server.poll_event().is_some() {}
+        for (i, endpoint) in [&mut client, &mut server].into_iter().enumerate() {
+            while let Some(event) = endpoint.poll_event() {
+                if let WtEvent::StreamOpened { bidi: false, .. } = event {
+                    peers[i] += 1;
+                }
+            }
+        }
         if !a && !b {
             break;
         }
     }
 
+    assert_eq!(peers, [1, 1]);
     assert!(client.close_wt_session(cid, 0, 7, b"bye"));
-    assert!(server.close_wt_session(cid, 0, 7, b"bye"));
+    assert!(server.close_wt_session(scid, 0, 7, b"bye"));
 }
 
 /// A secondary CONNECT stream past its 200 carries only session capsules: DATA
@@ -577,7 +582,10 @@ fn extra_connect_stream_feeds_only_data_frames_to_the_capsule_parser() {
     sess.extra_rx
         .entry(extra)
         .or_default()
-        .extend_from_slice(&h3::frame_wrap(h3::frame::HEADERS, b"ignored"));
+        .extend_from_slice(&h3::frame_wrap(
+            h3::frame::HEADERS,
+            &crate::capsule::encode_close(17, b"must be ignored"),
+        ));
     server.parse_extra_connect_capsules(h, extra);
     assert!(
         server.events.is_empty(),
@@ -639,10 +647,14 @@ fn stream_resume_on_an_unpaused_stream_is_a_no_op() {
     assert!(server.events.is_empty());
 
     server.stream_pause(4242);
+    assert!(
+        !server.paused.contains(&4242),
+        "unknown handle cannot be paused"
+    );
     server.stream_resume(4242);
     assert!(
         !server.paused.contains(&4242),
-        "resume must clear the pause"
+        "unknown resume must remain a no-op"
     );
 }
 
@@ -706,8 +718,11 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
         victim > 0,
         "open must succeed or fail, never lose the header"
     );
+    let (connection, wire_id) = server.stream_index[&(victim as u32)];
     assert!(
-        has_pending_out(&server),
+        server.sessions[&connection]
+            .pending_out
+            .contains_key(&wire_id),
         "the stream-type header must be queued, not dropped"
     );
     let victim = victim as u32;
@@ -715,7 +730,8 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
     assert_eq!(server.stream_write(victim, b"IMPORTANT"), 0);
 
     let mut accepted = false;
-    let mut opened = 0usize;
+    let mut opened = std::collections::HashSet::new();
+    let mut receiver = None;
     let mut per_stream: HashMap<u32, Vec<u8>> = HashMap::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut quiet = 0;
@@ -732,7 +748,10 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
         while let Some(ev) = client.poll_event() {
             match ev {
                 WtEvent::StreamOpened { stream, .. } => {
-                    opened += 1;
+                    assert!(opened.insert(stream));
+                    if client.stream_index[&stream].1 == wire_id {
+                        receiver = Some(stream);
+                    }
                     client.stream_resume(stream);
                 }
                 WtEvent::StreamData { stream, data, .. } => {
@@ -755,7 +774,15 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
         accepted,
         "payload write must be accepted once the window opens"
     );
-    assert_eq!(opened, bulk.len() + 1, "peer must see every opened stream");
+    assert_eq!(
+        opened.len(),
+        bulk.len() + 1,
+        "peer must see every opened stream"
+    );
+    assert_eq!(
+        per_stream[&receiver.expect("peer handle for late stream")],
+        b"IMPORTANT"
+    );
     assert_eq!(
         per_stream
             .values()
@@ -780,9 +807,16 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
             .sum::<usize>()
     };
     let before = pending_count(&server);
-    let victim = server.open_stream(sconn, sid, false) as u32;
+    let victim = u32::try_from(server.open_stream(sconn, sid, false)).expect("late stream");
+    let (connection, wire_id) = server.stream_index[&victim];
+    assert!(server.sessions[&connection]
+        .pending_out
+        .contains_key(&wire_id));
     assert_eq!(pending_count(&server), before + 1);
     server.stream_reset(victim, 5);
+    assert!(!server.sessions[&connection]
+        .pending_out
+        .contains_key(&wire_id));
     assert_eq!(pending_count(&server), before);
 }
 
@@ -834,4 +868,63 @@ fn a_peer_stream_delivers_nothing_until_the_host_resumes_it() {
     server.stream_resume(handle);
     relay(&mut server, &mut client, &mut events);
     assert_eq!(data_of(&events), b"held");
+}
+
+#[test]
+fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
+    use crate::endpoint::stream_dispatch_wt::InStreamRoute;
+    use quinn_proto::{Dir, Side};
+
+    let h = ConnectionHandle(0);
+    let id = StreamId::new(Side::Server, Dir::Uni, 0);
+    let known = HashSet::from([64]);
+    for finished in [false, true] {
+        let mut client =
+            WtEndpoint::new(false, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+        client.handle_to_id.insert(h, 9);
+        client.id_to_handle.insert(9, h);
+        let mut session = Session::default();
+        session.in_streams.insert(
+            id,
+            InStream {
+                kind: Some(h3::stream_type::WT_UNI),
+                is_bidi: false,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                // 0x40 starts a two-byte varint. The second byte is still missing.
+                buf: vec![0x40],
+            },
+        );
+        client.sessions.insert(h, session);
+        let next = client.next_stream;
+        // Failed decode leaves sid_read false. Taking the !finished return
+        // or falling through to the adjacent !sid_read return is equivalent.
+        let route = client.route_wt_in_stream(h, id, &known, false, finished, Instant::now());
+        assert!(matches!(route, InStreamRoute::None));
+        let stream = &client.sessions[&h].in_streams[&id];
+        assert_eq!(stream.buf, [0x40]);
+        assert!(!stream.sid_read);
+        assert_eq!(stream.wt_session_id, None);
+        assert_eq!(stream.handle, None);
+        assert_eq!(client.next_stream, next);
+        assert!(client.stream_reservations.is_empty());
+        if !finished {
+            // Complete the same ID and prove that the configured owner can open.
+            client
+                .sessions
+                .get_mut(&h)
+                .unwrap()
+                .in_streams
+                .get_mut(&id)
+                .unwrap()
+                .buf
+                .push(0x40);
+            let route = client.route_wt_in_stream(h, id, &known, false, false, Instant::now());
+            assert!(matches!(route, InStreamRoute::WtData {
+                handle, opened: Some((9, 64, opened, false)), payload
+            } if handle == next && opened == next && payload.is_empty()));
+        }
+    }
 }

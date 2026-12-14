@@ -154,9 +154,23 @@ async function heldStreamsRelease(ending: Ending, kind: Kind, use: Use) {
 			expect(await readError(first as Duplex)).toBe("E_SESSION_CLOSED");
 		for (const stream of kind === "bidi" ? rest : held) {
 			expect(stream.destroyed).toBe(false);
-			const err = (await write(stream)) as { code?: string } | null;
+			const err = (
+				kind === "bidi" && stream === rest[1]
+					? await within(
+							new Promise<unknown>((resolve) => {
+								stream.end((error?: Error | null) => resolve(error ?? null));
+							}),
+							"finish",
+						)
+					: await write(stream)
+			) as { code?: string } | null;
 			expect(err?.code).toBe("E_SESSION_CLOSED");
 		}
+		// A held wrapper can remain live until the first failed operation.
+		// Destroy may run after the write callback, so allow it to settle.
+		expect(
+			await settles(() => held.filter((s) => s.destroyed).length, CAP - 1),
+		).toBe(CAP - 1);
 		if (ending === "server-close") return;
 
 		// A fresh session gets the whole global cap again.
@@ -167,7 +181,7 @@ async function heldStreamsRelease(ending: Ending, kind: Kind, use: Use) {
 			reopened.push(await open(fresh.session, kind));
 		expect(server.metricsSnapshot().streamsActive).toBe(CAP);
 		for (const stream of reopened) stream.destroy();
-		expect(held).toHaveLength(CAP - 1);
+		expect(held.every((stream) => stream.destroyed)).toBe(true);
 	} finally {
 		for (const client of clients) client.close();
 		await within(server.close(), "server close").catch(() => {});

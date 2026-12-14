@@ -7,10 +7,6 @@ import { connect, createServer, E_LIMIT_EXCEEDED } from "../../../src/index.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 import { nextPort } from "../../helpers/network.js";
 
-/** Close code the native server sends when it refuses a session at
- * maxSessions (LIMIT_EXCEEDED_CLOSE_CODE in crates/native/src/lib.rs). */
-const LIMIT_EXCEEDED_CLOSE_CODE = 3992;
-
 async function connectWithRetry(
 	url: string,
 	opts: Parameters<typeof connect>[1],
@@ -45,7 +41,7 @@ describe("limit boundaries (P0.4)", () => {
 			// server to reject the overflow: many handshakes are simultaneously past
 			// incoming_session.await before any complete, so in-flight exceeds the cap.
 			// Single-shot connects (no retry) with a short timeout so rejected attempts
-			// — which the server silently drops — fail fast instead of retrying.
+			// — which receive CONNECTION_REFUSED — fail fast instead of retrying.
 			const attempts = 24;
 			const results = await Promise.all(
 				Array.from({ length: attempts }, () =>
@@ -68,6 +64,9 @@ describe("limit boundaries (P0.4)", () => {
 
 			// Rejections must occur, and the server must account for them.
 			expect(failed.length).toBeGreaterThan(0);
+			for (const result of failed) {
+				expect(result.err).toMatchObject({ code: E_LIMIT_EXCEEDED });
+			}
 			const m = server.metricsSnapshot();
 			expect(m.limitExceededCount).toBeGreaterThanOrEqual(1);
 
@@ -166,31 +165,12 @@ describe("limit boundaries (P0.4)", () => {
 			}
 			expect(accepted.length).toBe(limit);
 
-			// The server refuses the limit+1 session by accepting the CONNECT and
-			// immediately closing the connection with LIMIT_EXCEEDED (3992). The
-			// client usually sees that close before `connect` settles and rejects
-			// with E_LIMIT_EXCEEDED, but on a loaded runner the 200 response can win
-			// the race and `connect` resolves first. Either way the session must be
-			// refused: a resolved one has to close with the limit code at once and
-			// never count against the server's session total.
-			const overflow = await connect(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			}).then(
-				(session) => ({ session }),
-				(error: unknown) => ({ error }),
-			);
-			if ("error" in overflow) {
-				expect(overflow.error).toMatchObject({ code: E_LIMIT_EXCEEDED });
-			} else {
-				const info = await Promise.race([
-					overflow.session.closed,
-					Bun.sleep(5000).then(() => "still open after 5s" as const),
-				]);
-				expect(info).toMatchObject({
-					code: LIMIT_EXCEEDED_CLOSE_CODE,
-					reason: "E_LIMIT_EXCEEDED",
-				});
-			}
+			// The server refuses CONNECT before replying with a success status.
+			await expect(
+				connect(`https://127.0.0.1:${port}`, {
+					tls: { insecureSkipVerify: true },
+				}),
+			).rejects.toMatchObject({ code: E_LIMIT_EXCEEDED });
 
 			// The cap held: only the admitted sessions are live, and both of them
 			// are still open.
@@ -329,14 +309,19 @@ describe("limit boundaries (P0.4)", () => {
 
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
-			limits: { backpressureTimeoutMs: 1500 },
+			limits: { maxStreamsPerSessionBidi: 1, backpressureTimeoutMs: 1500 },
 		});
 		try {
 			const first = await client.createBidirectionalStream();
 			const secondPromise = client.createBidirectionalStream({
 				waitUntilAvailable: true,
 			});
-			await Bun.sleep(100);
+			expect(
+				await Promise.race([
+					secondPromise.then(() => "opened"),
+					Bun.sleep(100).then(() => "pending"),
+				]),
+			).toBe("pending");
 			first.destroy();
 			const second = await Promise.race([
 				secondPromise,
@@ -355,11 +340,20 @@ describe("limit boundaries (P0.4)", () => {
 	it("server session datagram limits are isolated per server instance", async () => {
 		const portA = nextPort(25520, 3000);
 		const portB = nextPort(25820, 3000);
+		let resolveA!: (
+			session: import("../../../src/index.js").ServerSession,
+		) => void;
+		const readyA = new Promise<import("../../../src/index.js").ServerSession>(
+			(resolve) => {
+				resolveA = resolve;
+			},
+		);
 		const serverA = createServer({
 			port: portA,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxDatagramSize: 8 },
 			onSession: async (s) => {
+				resolveA(s);
 				await forEachWithTimeout(
 					s.incomingDatagrams(),
 					5000,
@@ -390,10 +384,23 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		});
 
+		let clientA: Awaited<ReturnType<typeof connect>> | undefined;
 		const clientB = await connectWithRetry(`https://127.0.0.1:${portB}`, {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
+			clientA = await connectWithRetry(`https://127.0.0.1:${portA}`, {
+				tls: { insecureSkipVerify: true },
+			});
+			const sessionA = await Promise.race([
+				readyA,
+				Bun.sleep(2000).then(() => {
+					throw new Error("timeout waiting for server A session");
+				}),
+			]);
+			await expect(
+				sessionA.sendDatagram(new Uint8Array(64)),
+			).rejects.toMatchObject({ code: "E_QUEUE_FULL" });
 			await Promise.race([
 				serverBReady,
 				Bun.sleep(2000).then(() => {
@@ -404,6 +411,7 @@ describe("limit boundaries (P0.4)", () => {
 				serverBSession.sendDatagram(new Uint8Array(64)),
 			).resolves.toBe(undefined);
 		} finally {
+			clientA?.close();
 			clientB.close();
 			await serverB.close();
 			await serverA.close();

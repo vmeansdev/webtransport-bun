@@ -144,12 +144,10 @@ describe("client option validation is one contract on both APIs", () => {
 	for (const enable0Rtt of [true, "on"]) {
 		it(`new WebTransport() ignores enable0Rtt ${JSON.stringify(enable0Rtt)}, alone and with allowPooling`, () => {
 			for (const opts of [{ enable0Rtt }, { enable0Rtt, allowPooling: true }]) {
-				expect(facadeError(opts as WebTransportClientOptions)).toBeInstanceOf(
-					Error,
-				);
-				expect(
-					(facadeError(opts as WebTransportClientOptions) as Error).message,
-				).toBe("new WebTransport did not throw");
+				expect(() => {
+					const wt = new WebTransport(URL, opts as WebTransportClientOptions);
+					wt.close();
+				}).not.toThrow();
 			}
 		});
 	}

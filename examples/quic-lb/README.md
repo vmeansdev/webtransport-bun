@@ -1,12 +1,13 @@
 # QUIC-LB CID steering — reference `SK_REUSEPORT` program
 
-**This is an example, not a shipped component.** Nothing in this directory is
-built by the repository, tested, loaded, or published. It is not part of the
-npm package and no CI job touches it. It exists so an operator building
-CID-aware steering has a correct starting point instead of a blank file.
+This operator example is excluded from the npm package. Verify the filter
+against each deployment kernel and server configuration.
 
-What has been run:
-
+- On 2026-12-13 the [loopback harness](../../tools/interop/linux/g6-dispatch.c)
+  exercised the compiled filter on Linux 7.2.12-orbstack-00394-gbecdd6130068
+  arm64 with 4 and 24 sockets. Each configuration received 605 packets,
+  including 603 steered packets and two fallbacks. The test checks the
+  receiving socket and the kernel counters.
 - **Compiled** clean with `clang -target bpf -O2 -g -c steer_by_cid.bpf.c` on
   the campaign's bare-metal box (Linux 7.0.0-30-generic), 2026-08-21, at the
   post-review revision (short-header fixed-bit test removed, Initial/0-RTT
@@ -111,17 +112,11 @@ against **draft-ietf-quic-load-balancers-21**:
 Every early return is `SK_PASS` **without** selecting a socket, which leaves the
 kernel to apply its own 4-tuple hash. That covers:
 
-- **the opening flight, and only that** — the client's *first* Initial carries a
-  destination CID the *client* invented (RFC 9000 §7.2); the server has issued
-  nothing yet, so no CID-based scheme can route it, and the random CID fails
-  the length, rotation, or map check and lands here. **The window closes as
-  soon as the client sees the server's Initial or Retry**: from that point
-  §7.2 requires it to use the server's Source Connection ID as the destination
-  "for subsequent packets, including any 0-RTT packets", so retransmitted
-  Initials, the Initial that acknowledges the server's flight, and post-Initial
-  0-RTT all carry our server ID and are steered normally. The unsteerable
-  window is therefore one client flight, not the whole handshake — short, and
-  not zero: a rebind inside it still breaks the connection.
+- **unplaceable opening IDs** — eligible v1 long headers with a DCID
+  length other than the configured 11 bytes use FNV-1a on the first
+  eight bytes. Retransmissions with the same prefix select the same slot.
+  Short or unreadable prefixes and unavailable slots fall back. An
+  11-byte ID follows the server map even in the opening flight.
 
   One residual risk comes with routing Initials rather than excluding them: a
   client-chosen random CID that is exactly `CID_LEN` octets, whose top three
@@ -141,8 +136,7 @@ Passing rather than dropping is deliberate. Most of what reaches the fallback is
 legitimate traffic that simply cannot be routed by connection ID *yet*, and a
 program that drops what it does not understand black-holes new connections and
 any stray probe on the port. The cost of passing is that those packets get
-4-tuple steering, which is not rebind-stable — for the first flight that is
-unavoidable, and for a foreign CID it is harmless.
+4-tuple steering, so address changes may affect those packets.
 
 ## Restarts, rehashing, and the actually hard part
 

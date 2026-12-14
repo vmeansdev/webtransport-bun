@@ -6,12 +6,13 @@ import {
 	type RegisteredClaim,
 	validateClaimProof,
 } from "../../../../scripts/release-claims.ts";
+import { faultMatrix } from "../../../../scripts/release-evidence/claims/command-proofs.ts";
 import {
 	contentProblems,
 	opaqueRunReason,
 } from "../../../../scripts/release-evidence-content.ts";
 import { scrubFile } from "../../../../scripts/release-evidence-lib.ts";
-import { pruneReportMetadata } from "../../../../tools/interop/evidence-privacy.ts";
+import { sanitizeReport } from "../../../../tools/interop/evidence-report.ts";
 import { RELEASE_FAULT_PROFILES } from "../../../../tools/interop/udp-fault-proxy.ts";
 
 import {
@@ -19,6 +20,7 @@ import {
 	commandRecord,
 	fuzzSmoke,
 	iwaEvidence,
+	iwaEvidencePair,
 	nativeGates,
 	PROJECT_ROOT,
 	playwrightReport,
@@ -52,7 +54,7 @@ function faultMatrixEvidence(commit: string) {
 		startedAt: "2026-10-30T10:00:00.000Z",
 		finishedAt: "2026-10-30T10:01:00.000Z",
 		scenarios: RELEASE_FAULT_PROFILES.map((profile) => ({
-			profile,
+			profile: structuredClone(profile),
 			stats: {
 				seen: 120,
 				forwarded: 110,
@@ -89,6 +91,28 @@ describe("fault-matrix proof", () => {
 			members: members(evidence, report),
 			root: PROJECT_ROOT,
 		}).join("\n");
+
+	const direct = (matrix: unknown) => {
+		if (claim.proof.kind !== "fault-matrix")
+			throw new Error("expected matrix proof");
+		return faultMatrix(
+			{
+				commit,
+				producerKind: "github-actions",
+				members: members(matrix),
+				root: PROJECT_ROOT,
+			},
+			claim.proof,
+		);
+	};
+	const scenarioAt = (
+		matrix: ReturnType<typeof faultMatrixEvidence>,
+		index: number,
+	) => {
+		const scenario = matrix.scenarios[index];
+		if (!scenario) throw new Error(`missing fixture scenario ${index}`);
+		return scenario;
+	};
 
 	it("registers exactly the profiles the matrix runs", () => {
 		expect(claim.proof.kind).toBe("fault-matrix");
@@ -128,22 +152,111 @@ describe("fault-matrix proof", () => {
 	});
 
 	it("refuses a profile whose fault was not injected or payload not echoed", () => {
-		const noLoss = faultMatrixEvidence(commit);
-		(noLoss.scenarios[0] as { stats: { dropped: number } }).stats.dropped = 0;
-		expect(check(noLoss)).toContain("seeded-loss: no loss injected");
-		const noHole = faultMatrixEvidence(commit);
-		(
-			noHole.scenarios[6] as { stats: { blackHoled: number } }
-		).stats.blackHoled = 0;
-		expect(check(noHole)).toContain(
-			"black-hole-recovery: no black hole injected",
-		);
+		for (const [index, counter, fault] of [
+			[0, "dropped", "loss"],
+			[1, "duplicated", "duplication"],
+			[2, "reordered", "reordering"],
+			[3, "delayed", "delay"],
+			[4, "delayed", "delay"],
+			[5, "burstDropped", "burst loss"],
+			[6, "blackHoled", "black hole"],
+		] as const) {
+			const matrix = faultMatrixEvidence(commit);
+			const scenario = scenarioAt(matrix, index);
+			scenario.stats[counter] = 0;
+			expect(check(matrix)).toContain(
+				`${scenario.profile.name}: no ${fault} injected`,
+			);
+		}
+		const stopped = faultMatrixEvidence(commit);
+		scenarioAt(stopped, 0).stats.forwarded = 0;
+		expect(check(stopped)).toContain("seeded-loss: nothing was forwarded");
 		const wrongPayload = faultMatrixEvidence(commit);
 		(wrongPayload.scenarios[3] as { payload: string }).payload = "other";
 		expect(check(wrongPayload)).toContain(
 			"fixed-delay: payload did not round-trip",
 		);
 	});
+
+	it("accepts reordered profile keys including nested fields", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const burst = scenarioAt(matrix, 5);
+		const { name, seed, burstLoss } = burst.profile;
+		if (!burstLoss) throw new Error("missing burst fixture");
+		burst.profile = {
+			burstLoss: {
+				packetCount: burstLoss.packetCount,
+				startPacket: burstLoss.startPacket,
+			},
+			seed,
+			name,
+		};
+		expect(direct(matrix)).toEqual([]);
+		expect(check(matrix)).toBe("");
+	});
+
+	for (const [label, index, change] of [
+		["disabled loss", 0, { lossRate: 0 }],
+		["changed seed", 0, { seed: 1 }],
+		["changed positive rate", 1, { duplicateRate: 0.1 }],
+		["extra delay", 0, { delayMs: 1 }],
+		["reordering window", 2, { reorderExtraMs: 19 }],
+		["jitter window", 4, { jitterMs: 7 }],
+		["burst length", 5, { burstLoss: { startPacket: 12, packetCount: 1 } }],
+		["black-hole start", 6, { blackHole: { startMs: 749, durationMs: 500 } }],
+	] as const) {
+		it(`rejects ${label} even with a matching scenario name and positive counters`, () => {
+			const matrix = faultMatrixEvidence(commit);
+			const scenario = scenarioAt(matrix, index);
+			Object.assign(scenario.profile, change);
+			expect(contentProblems(members(matrix), claim.proof.files)).toEqual([]);
+			expect(direct(matrix).join("\n")).toContain(
+				"fault profile does not match",
+			);
+			expect(check(matrix)).toContain("fault profile does not match");
+		});
+	}
+
+	for (const [label, replacement] of [
+		["missing", undefined],
+		["malformed", null],
+		["scalar", "seeded-loss"],
+		["missing injection parameters", { name: "seeded-loss", seed: 0x1a2b3c4d }],
+	] as const) {
+		it(`rejects ${label} profile`, () => {
+			const matrix = faultMatrixEvidence(commit);
+			Object.assign(scenarioAt(matrix, 0), { profile: replacement });
+			expect(direct(matrix).join("\n")).toContain(
+				"fault profile does not match",
+			);
+			expect(check(matrix)).not.toBe("");
+		});
+	}
+
+	it("requires real loss even when the reported profile disables it", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const loss = scenarioAt(matrix, 0);
+		loss.profile = { ...loss.profile, lossRate: 0 };
+		loss.stats.dropped = 0;
+		expect(contentProblems(members(matrix), claim.proof.files)).toEqual([]);
+		expect(direct(matrix)).toContain("seeded-loss: no loss injected");
+		expect(check(matrix)).toContain("seeded-loss: no loss injected");
+	});
+
+	for (const count of [0, -1, 0.5, "1"]) {
+		it(`rejects invalid injected and forwarded counts ${JSON.stringify(count)}`, () => {
+			for (const field of ["dropped", "forwarded"]) {
+				const matrix = faultMatrixEvidence(commit);
+				Object.assign(scenarioAt(matrix, 0).stats, { [field]: count });
+				expect(direct(matrix)).toContain(
+					field === "dropped"
+						? "seeded-loss: no loss injected"
+						: "seeded-loss: nothing was forwarded",
+				);
+				expect(check(matrix)).not.toBe("");
+			}
+		});
+	}
 
 	it("refuses a failing report and unknown fields", () => {
 		const report = {
@@ -154,7 +267,66 @@ describe("fault-matrix proof", () => {
 			check(faultMatrixEvidence(commit), "github-actions", report),
 		).toContain("report:");
 		const extra = { ...faultMatrixEvidence(commit), env: { HOME: "/x" } };
-		expect(check(extra)).not.toBe("");
+		expect(check(extra)).toContain("unknown field");
+	});
+});
+
+describe("native command proof", () => {
+	const commit = "0123456789abcdef0123456789abcdef01234567";
+	const gates = nativeGates(commit);
+	const claim = committedClaim("native-local-gates");
+	const expected = gates["commands/bun-test.json"].command;
+	const check = (command: string[]) => {
+		const members = Object.entries({
+			...gates,
+			"commands/bun-test.json": { ...gates["commands/bun-test.json"], command },
+		}).map(([name, value]) => ({
+			name,
+			data: new TextEncoder().encode(JSON.stringify(value)),
+		}));
+		return validateClaimProof(claim, {
+			commit,
+			producerKind: "github-actions",
+			members,
+			root: PROJECT_ROOT,
+		});
+	};
+
+	it("requires the actual argv and refuses narrower suites and other executables", () => {
+		expect(check(expected)).toEqual([]);
+		for (const command of [
+			[expected.join(" ")],
+			["echo", ...expected],
+			["bun", "test", "packages"],
+			expected.slice(0, -2),
+			[...expected.slice(0, -1), "**/test/**"],
+			[...expected, "--ignore", "**/native/**"],
+		])
+			expect(check(command).join("\n")).toContain("no command record runs");
+	});
+
+	it("publishes the precise exclusion glob and still rejects host paths inside arguments", () => {
+		const scrubArgv = (command: string[]) =>
+			scrubFile(
+				"commands/bun-test.json",
+				new TextEncoder().encode(
+					JSON.stringify({ ...gates["commands/bun-test.json"], command }),
+				),
+				{ repoRoots: [], redactHostPaths: false, forbiddenLiterals: [] },
+			);
+		const result = scrubArgv(expected);
+		expect(result.ok).toBe(true);
+		if (!result.ok) throw new Error(result.problems.join("\n"));
+		expect(JSON.parse(new TextDecoder().decode(result.data)).command).toEqual(
+			expected,
+		);
+		for (const extra of [
+			"/tmp/checkout",
+			"**/test/wasm/**/home/runner",
+			"prefix=**/test/wasm/**/srv/runner",
+		]) {
+			expect(scrubArgv([...expected, extra]).ok).toBe(false);
+		}
 	});
 });
 
@@ -366,45 +538,61 @@ describe("evidence content allowlist", () => {
 			expect(opaqueRunReason(line), line).toBeUndefined();
 	});
 
-	it("refuses CI git metadata in a Playwright report until the sanitizer prunes it", () => {
+	it("projects native, WASM and fault reporter configuration before release scanning", () => {
 		const report = playwrightReport();
-		const withGit = {
-			...report,
-			config: {
-				...report.config,
-				metadata: {
-					actualWorkers: 1,
-					ci: {
-						commitHash: commit,
-						buildHref: "https://github.com/x/y/actions/runs/1",
-					},
-					gitCommit: {
-						author: {
-							name: "Someone",
-							email: "someone@example.invalid",
-							time: 1,
-						},
-					},
+		const metadata = {
+			actualWorkers: 1,
+			ci: {
+				commitHash: commit,
+				buildHref: "https://github.com/x/y/actions/runs/1",
+			},
+			gitCommit: {
+				author: {
+					name: "Someone",
+					email: "someone@example.invalid",
+					time: 1,
 				},
 			},
 		};
-		expect(
-			contentProblems(
-				[member("r/interop.json", withGit)],
-				filesFor("chromium-native-interop"),
-			).join("\n"),
-		).toContain("unknown field");
-		expect(
-			contentProblems(
-				[
-					member(
-						"r/interop.json",
-						pruneReportMetadata(structuredClone(withGit)),
-					),
+		const raw = {
+			...report,
+			config: {
+				...report.config,
+				metadata,
+				argv: [
+					"/opt/runner/playwright",
+					"test",
+					"--grep",
+					"private case selection",
 				],
-				filesFor("chromium-native-interop"),
-			),
-		).toEqual([]);
+				failOnFlakyTests: false,
+				filteredProjects: [
+					{
+						metadata,
+						use: { launchOptions: { args: ["--profile=personal"] } },
+					},
+				],
+				projects: report.config.projects.map((project) => ({
+					...project,
+					metadata,
+					extraConfig: "private project option",
+				})),
+			},
+		};
+		const clean = sanitizeReport(raw);
+		expect(clean).toEqual(report);
+		for (const [claim, name] of [
+			["chromium-native-interop", "interop-evidence.json"],
+			["chromium-wasm-interop", "interop-evidence-wasm.json"],
+			["fault-matrix", "fault-matrix-report.json"],
+		] as const) {
+			expect(
+				contentProblems([member(name, raw)], filesFor(claim)).join("\n"),
+			).toContain("unknown field");
+			expect(contentProblems([member(name, clean)], filesFor(claim))).toEqual(
+				[],
+			);
+		}
 	});
 
 	it("accepts Playwright's serialized webServer.wait and nothing inside it", () => {
@@ -509,7 +697,25 @@ describe("evidence content allowlist", () => {
 		).toContain("opaque run");
 	});
 
-	it("accepts real output of every proof kind", () => {
+	it("accepts representative tool output under each claim’s content schema", () => {
+		const smoke = fuzzSmoke();
+		// Previously published reports can contain the complete tool log.
+		const h3 = smoke.commandResults.find((result) =>
+			result.command.includes("h3_frames"),
+		);
+		if (!h3) throw new Error("H3 fixture command is missing");
+		h3.stderr = [
+			"   Compiling ring v0.17.8",
+			"    Finished `release` profile [optimized + debuginfo] target(s) in 1m 02s",
+			"     Running `target/x86_64-unknown-linux-gnu/release/h3_frames -max_total_time=30 -timeout=10`",
+			"INFO: Running with entropic power schedule (0xFF, 100).",
+			"INFO: Seed: 3141592653",
+			"INFO: Loaded 1 modules   (12345 inline 8-bit counters): 12345 [0x55d5c8a0b2c0, 0x55d5c8a0e2f1),",
+			"#2\tINITED cov: 1234 ft: 2345 corp: 12/1024b exec/s: 0 rss: 31Mb",
+			"#65536\tpulse  cov: 1301 ft: 2511 corp: 40/3Kb lim: 4096 exec/s: 21845 rss: 64Mb",
+			h3.stderr,
+		].join("\n");
+		h3.stderrBytes = Buffer.byteLength(h3.stderr);
 		const cases: [string, { name: string; data: Uint8Array }[]][] = [
 			[
 				"native-local-gates",
@@ -521,51 +727,7 @@ describe("evidence content allowlist", () => {
 				"chromium-native-interop",
 				[member("interop-evidence/interop-evidence.json", playwrightReport())],
 			],
-			[
-				"fuzz-gates",
-				[
-					member("fuzz/release-smoke.json", {
-						...fuzzSmoke(),
-						commandResults: [
-							{
-								command: [
-									"rustup",
-									"run",
-									"1.95.0",
-									"cargo",
-									"fuzz",
-									"run",
-									"h3_frame",
-									"--fuzz-dir",
-									".",
-								],
-								exitCode: 0,
-								stdout: "",
-								stderr: [
-									"   Compiling ring v0.17.8",
-									"    Finished `release` profile [optimized + debuginfo] target(s) in 1m 02s",
-									"     Running `target/x86_64-unknown-linux-gnu/release/h3_frame -max_total_time=60 -timeout=10`",
-									"INFO: Running with entropic power schedule (0xFF, 100).",
-									"INFO: Seed: 3141592653",
-									"INFO: Loaded 1 modules   (12345 inline 8-bit counters): 12345 [0x55d5c8a0b2c0, 0x55d5c8a0e2f1),",
-									"#2\tINITED cov: 1234 ft: 2345 corp: 12/1024b exec/s: 0 rss: 31Mb",
-									"#65536\tpulse  cov: 1301 ft: 2511 corp: 40/3Kb lim: 4096 exec/s: 21845 rss: 64Mb",
-									"Done 1310720 runs in 61 second(s)",
-								].join("\n"),
-								stdoutBytes: 0,
-								stderrBytes: 600,
-								durationMs: 61234.5,
-								timeoutMs: 90000,
-								timedOut: false,
-								timeoutSignal: null,
-								drainTimeoutMs: 5000,
-								drainDurationMs: 1.2,
-								drainTimedOut: false,
-							},
-						],
-					}),
-				],
-			],
+			["fuzz-gates", [member("fuzz/release-smoke.json", smoke)]],
 			[
 				"coverage-gates",
 				[
@@ -704,7 +866,9 @@ describe("evidence content allowlist", () => {
 			],
 			[
 				"iwa-direct-sockets",
-				[member("iwa/evidence.json", iwaEvidence(commit))],
+				Object.entries(iwaEvidencePair(commit)).map(([name, record]) =>
+					member(`iwa/${name}`, record),
+				),
 			],
 			[
 				"auto-review-zero-p0-p4",

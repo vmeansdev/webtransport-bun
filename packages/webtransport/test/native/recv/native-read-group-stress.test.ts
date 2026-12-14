@@ -1,74 +1,73 @@
 import { describe, expect, it } from "bun:test";
 import { childResult, runChild } from "../../helpers/child.js";
 import { guardSrc } from "../../helpers/native-readable-setup.js";
-import { nextPort } from "../../helpers/network.js";
 
 // Real transfers over the W3C surface on both ends: server-accepted bidi and
 // uni readables (direct or group-fed), and the client's created-bidi readable
 // (direct, fix B), with a BYOB read on the client.
-const transferBody = `${guardSrc}
+const transferBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 8;
 	const TOTAL = 132_000;
 	const CHUNK = 1000;
 	const pattern = (s, i) => (s * 31 + i) % 251;
 
-	async function drain(readable) {
-		const r = readable.getReader();
-		let n = 0, sum = 0, chunks = 0;
-		for (;;) {
-			const { done, value } = await guard(r.read(), 10_000, "drain read");
-			if (done) break;
-			chunks++;
-			n += value.byteLength;
-			for (let i = 0; i < value.length; i++) sum = (sum + value[i] * ((n - value.length + i) % 7 + 1)) % 65521;
-		}
-		return { n, sum, chunks };
-	}
+	async function drain(readable, expected, byob = false) {
+        const r = byob ? readable.getReader({mode:"byob"}) : readable.getReader();
+        let n = 0;
+        for (;;) {
+            const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull", byob ? new Uint8Array(777) : undefined), 10_000, "drain read");
+            if (done) break;
+            for (const byte of value) {
+                if (byte !== expected(n, byte)) throw new Error("incorrect stream byte at offset " + n);
+                n++;
+            }
+        }
+        return n;
+    }
 
-	const serverSeen = [];
-	let resolveServer;
+    let resolveServer;
 	const serverDone = new Promise((r) => { resolveServer = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const bidi = session.incomingBidirectionalStreams.getReader();
 			const uni = session.incomingUnidirectionalStreams.getReader();
+			// Incoming streams can finish their protocol upgrades out of order.
+			// Each writer starts with a distinct byte. Claim that identity once.
+			const identities = new Map(Array.from({ length: STREAMS }, (_, id) => [pattern(id, 0), id]));
 			const work = [];
 			for (let s = 0; s < STREAMS; s++) {
-				const { value: stream } = await guard(bidi.read(), 10_000, "server accept bidi " + s);
+				const { value: stream } = await guard(childWait.readWithTimeout(bidi, 30000, "child pull"), 10_000, "server accept bidi " + s);
 				work.push((async () => {
-					const got = await drain(stream.readable);
+					let id;
+					const got = await drain(stream.readable, (i, byte) => {
+						if (i === 0) {
+							id = identities.get(byte);
+							if (id === undefined) throw new Error("duplicate or unknown stream identity " + byte);
+							identities.delete(byte);
+						}
+						return pattern(id, i);
+					});
 					const w = stream.writable.getWriter();
 					for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-						await guard(w.write(new Uint8Array(CHUNK).fill(pattern(5, sent / CHUNK))), 10_000, "server echo write");
+						await guard(w.write(new Uint8Array(CHUNK).fill(pattern(id, sent / CHUNK))), 10_000, "server echo write");
 					}
 					await guard(w.close(), 10_000, "server echo close");
 					return got;
 				})());
 			}
-			const { value: recv } = await guard(uni.read(), 10_000, "server accept uni");
-			const uniGot = await drain(recv);
+			const { value: recv } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept uni");
+			const uniGot = await drain(recv, i => pattern(99, i));
 			resolveServer({ bidi: await guard(Promise.all(work), 30_000, "server bidi drains"), uni: uniGot });
 		},
 	});
 
-	function expected(seed) {
-		let n = 0, sum = 0;
-		for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-			const v = new Uint8Array(CHUNK);
-			for (let i = 0; i < CHUNK; i++) v[i] = pattern(seed, sent + i);
-			n += v.length;
-			for (let i = 0; i < v.length; i++) sum = (sum + v[i] * ((n - v.length + i) % 7 + 1)) % 65521;
-		}
-		return { n, sum };
-	}
-
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -84,23 +83,10 @@ const transferBody = `${guardSrc}
 			}
 			await guard(w.close(), 10_000, "client close " + s);
 		})();
-		if (s === 0) {
-			// BYOB on the client's direct readable.
-			const r = readable.getReader({ mode: "byob" });
-			echoes.push((async () => {
-				let n = 0;
-				for (;;) {
-					const { done, value } = await guard(r.read(new Uint8Array(777)), 10_000, "client byob read");
-					if (done) break;
-					n += value.byteLength;
-				}
-				return { n };
-			})());
-		} else {
-			echoes.push(drain(readable).then((x) => ({ n: x.n })));
-		}
-	}
-	const uw = (await guard(wt.createUnidirectionalStream(), 10_000, "client open uni")).getWriter();
+		// The first client stream uses BYOB with unaligned read boundaries.
+        echoes.push(drain(readable, i => pattern(s, Math.floor(i / CHUNK)), s === 0));
+    }
+    const uw = (await guard(wt.createUnidirectionalStream(), 10_000, "client open uni")).getWriter();
 	for (let sent = 0; sent < TOTAL; sent += CHUNK) {
 		const v = new Uint8Array(CHUNK);
 		for (let i = 0; i < CHUNK; i++) v[i] = pattern(99, sent + i);
@@ -113,9 +99,9 @@ const transferBody = `${guardSrc}
 		cfg: __TESTING__.readGroupConfigForTests(),
 		group: __TESTING__.readGroupDiagnosticsSnapshotForTests(),
 		state: __TESTING__.readGroupStateSnapshotForTests(),
-		bidiOk: got.bidi.map((g, s) => g.n === expected(s).n && g.sum === expected(s).sum),
-		uniOk: got.uni.n === expected(99).n && got.uni.sum === expected(99).sum,
-		echo: echo.map((e) => e.n),
+		bidiOk: got.bidi.map(n => n === TOTAL),
+		uniOk: got.uni === TOTAL,
+		echo,
 		handles: __TESTING__.nativeStreamHandlesSnapshotForTests(),
 	});
 	wt.close();
@@ -158,7 +144,6 @@ describe("real transfers (fixes A and B)", () => {
 			const res = childResult(
 				await runChild(transferBody, {
 					...arm.env,
-					WT_TEST_PORT: String(nextPort(28600, 200)),
 				}),
 			) as {
 				cfg: { enabled: boolean; active: boolean };
@@ -198,35 +183,35 @@ describe("real transfers (fixes A and B)", () => {
 // half-close — STOP_SENDING for the peer's half, the writable keeps working.
 // The Node adapter fix B replaced intended this (`destroyOnReadableCancel =
 // false`) but its async iterator's `return()` destroyed the duplex anyway.
-const halfCloseBody = `${guardSrc}
+const halfCloseBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	let resolveGot;
 	const got = new Promise((r) => { resolveGot = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const r = session.incomingBidirectionalStreams.getReader();
-			const { value: stream } = await guard(r.read(), 10_000, "server accept");
+			const { value: stream } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server accept");
 			const w = stream.writable.getWriter();
 			await guard(w.write(new Uint8Array([1])), 10_000, "server write");
 			const rd = stream.readable.getReader();
 			let n = 0, error = null;
 			try {
-				for (;;) { const x = await guard(rd.read(), 10_000, "server read"); if (x.done) break; n += x.value.byteLength; }
+				for (;;) { const x = await guard(childWait.readWithTimeout(rd, 30000, "child pull"), 10_000, "server read"); if (x.done) break; n += x.value.byteLength; }
 			} catch (e) { error = String(e); }
 			resolveGot({ n, error });
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, { tls: { insecureSkipVerify: true } });
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, { tls: { insecureSkipVerify: true } });
 	await guard(wt.ready, 10_000, "client ready");
 	const { readable, writable } = await guard(wt.createBidirectionalStream(), 10_000, "client open");
 	const w = writable.getWriter();
 	await guard(w.write(new Uint8Array(10)), 10_000, "client write 10");
 	const rr = readable.getReader();
-	await guard(rr.read(), 10_000, "client read");
+	await guard(childWait.readWithTimeout(rr, 30000, "child pull"), 10_000, "client read");
 	await guard(rr.cancel("done reading"), 10_000, "client cancel");
 	await Bun.sleep(100);
 	let writeError = null;
@@ -243,11 +228,7 @@ const halfCloseBody = `${guardSrc}
 
 describe("client bidi readable cancel (fix B, B4)", () => {
 	it("stops only the receive half: the writable still delivers and FINs", async () => {
-		const res = childResult(
-			await runChild(halfCloseBody, {
-				WT_TEST_PORT: String(nextPort(28800, 100)),
-			}),
-		) as {
+		const res = childResult(await runChild(halfCloseBody, {})) as {
 			writeError: string | null;
 			server: { n: number; error: string | null };
 		};
@@ -264,12 +245,12 @@ describe("client bidi readable cancel (fix B, B4)", () => {
 // in the transport, under the same budgets. C-B1: streams that
 // were attached and never read are released from the pump when the session
 // closes, and every native feeder ends.
-const stalledBody = `${guardSrc}
+const stalledBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
 	if (process.env.WT_MAX_ENTRIES) __TESTING__.setReadGroupMaxEntriesForTests(Number(process.env.WT_MAX_ENTRIES));
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 16;
 	const UNREAD = 4;
 	const PER_STREAM = 256 * 1024;
@@ -286,7 +267,7 @@ const stalledBody = `${guardSrc}
 	const ready = new Promise((r) => { resolveReady = r; });
 	__TESTING__.resetReadGroupDiagnosticsForTests();
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		limits,
@@ -294,18 +275,18 @@ const stalledBody = `${guardSrc}
 			session = s;
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < STREAMS + UNREAD; i++) {
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				// The last UNREAD streams are accepted and never read.
 				if (i >= STREAMS) continue;
 				const r = readable.getReader();
-				const { value } = await guard(r.read(), 10_000, "server first read " + i);
+				const { value } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server first read " + i);
 				consumed.push(value.byteLength);
 				// ...and then this consumer stalls.
 			}
 			resolveReady();
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -319,6 +300,20 @@ const stalledBody = `${guardSrc}
 		writers.push(w);
 	}
 	await guard(ready, 20_000, "server read each stream once");
+	// With every reader stalled, each further enqueue is a held chunk.
+	// Observe controllers separately so spare capacity on one stream cannot
+	// hide a second chunk on another. This child runs only this workload.
+	const heldByController = new Map();
+	const prototype = ReadableByteStreamController.prototype;
+	const enqueue = prototype.enqueue;
+	prototype.enqueue = function (chunk) {
+		const bytes = chunk.byteLength;
+		const result = enqueue.call(this, chunk);
+		const held = heldByController.get(this) ?? [];
+		held.push(bytes);
+		heldByController.set(this, held);
+		return result;
+	};
 	writers.forEach((w, i) => {
 		// These park on flow control once the windows fill: never awaited,
 		// and their failure at close is expected.
@@ -331,7 +326,9 @@ const stalledBody = `${guardSrc}
 	// Give the transport every chance to push more than the caps.
 	await Bun.sleep(750);
 	const diag = __TESTING__.readGroupDiagnosticsSnapshotForTests();
+	prototype.enqueue = enqueue;
 	const stalled = {
+		chunks: Array.from(heldByController.values()),
 		state: __TESTING__.readGroupStateSnapshotForTests(),
 		groupBytes: diag.bytes,
 		consumedBytes: consumed.reduce((a, b) => a + b, 0),
@@ -363,10 +360,10 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 				WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
 				WT_MAX_ENTRIES: "1",
-				WT_TEST_PORT: String(nextPort(28900, 100)),
 			}),
 		) as {
 			stalled: {
+				chunks: number[][];
 				state: { attached: number; feeding: number; heldBytes: number };
 				groupBytes: number;
 				consumedBytes: number;
@@ -386,6 +383,13 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 		expect(stalled.groupBytes).toBe(
 			stalled.consumedBytes + stalled.state.heldBytes,
 		);
+		expect(stalled.chunks.flat().reduce((a, b) => a + b, 0)).toBe(
+			stalled.state.heldBytes,
+		);
+		for (const held of stalled.chunks) {
+			expect(held).toHaveLength(1);
+			expect(held[0]).toBeLessThanOrEqual(4096);
+		}
 		expect(stalled.state.heldBytes).toBeGreaterThan(0);
 		expect(stalled.state.heldBytes).toBeLessThanOrEqual(16 * 4096);
 		// Those queued chunks are still charged to the session and global
@@ -419,12 +423,12 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 // idle. The pump stops with every cancel (it was the last stream); whatever
 // read won the race with the abort must not stay in the native group's queue
 // or hold receive budget. Run with chunk batching off and on.
-const raceBody = `${guardSrc}
+const raceBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
 	if (process.env.WT_MAX_ENTRIES) __TESTING__.setReadGroupMaxEntriesForTests(Number(process.env.WT_MAX_ENTRIES));
-	const port = Number(process.env.WT_TEST_PORT);
 	const ROUNDS = 60;
 	const leftovers = [];
 	// The client opens round i's stream only when the server is ready for it,
@@ -433,7 +437,7 @@ const raceBody = `${guardSrc}
 	let resolveDone;
 	const done = new Promise((r) => { resolveDone = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
@@ -441,11 +445,11 @@ const raceBody = `${guardSrc}
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < ROUNDS; i++) {
 				starts[i].resolve();
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				const r = readable.getReader();
-				await guard(r.read(), 10_000, "server first read " + i);
+				await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server first read " + i);
 				// A read is in flight natively while data keeps arriving...
-				const pending = r.read();
+				const pending = childWait.readWithTimeout(r, 30000, "child pull");
 				await Bun.sleep(i % 3);
 				// ...and the stream is cancelled under it.
 				await guard(r.cancel("race"), 10_000, "server cancel " + i);
@@ -462,7 +466,7 @@ const raceBody = `${guardSrc}
 			}
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -508,7 +512,6 @@ describe("read group teardown race (r2 A-B1)", () => {
 					WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 					WEBTRANSPORT_STREAM_BATCH_BYTES: arm.batch,
 					WT_MAX_ENTRIES: arm.maxEntries,
-					WT_TEST_PORT: String(nextPort(29000, 100)),
 				}),
 			) as {
 				serverError: string | null;
@@ -537,47 +540,55 @@ describe("read group teardown race (r2 A-B1)", () => {
 // blocked synchronously, so every feeder completes and queues while the
 // pump's next() cannot resolve. When the thread is released, one crossing
 // carries every stream's entry.
-const oneCrossingBody = `${guardSrc}
+const oneCrossingBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 6;
 	const accepted = Promise.withResolvers();
 	const readers = [];
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < STREAMS; i++) {
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				readers.push(readable.getReader());
 			}
 			accepted.resolve();
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
+	// Reverse the header IDs so the test cannot rely on accept position.
+	const ids = Array.from({ length: STREAMS }, (_, i) => STREAMS - 1 - i);
 	const writers = [];
 	for (let i = 0; i < STREAMS; i++) {
 		const w = (await guard(wt.createUnidirectionalStream(), 10_000, "client open " + i)).getWriter();
 		// A one-byte header so the server can accept the stream.
-		await guard(w.write(new Uint8Array([i])), 10_000, "client header " + i);
+		await guard(w.write(new Uint8Array([ids[i]])), 10_000, "client header " + i);
 		writers.push(w);
 	}
 	await guard(accepted.promise, 10_000, "server accepted all");
 	// Drain each header so every feeder is started and parked.
-	for (const [i, r] of readers.entries()) await guard(r.read(), 10_000, "header read " + i);
+	// Match payloads to their own reader's header, never to accept order.
+	const headers = [];
+	for (const [i, r] of readers.entries()) {
+		const header = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "header read " + i);
+		if (header.done || header.value.byteLength !== 1) throw new Error("invalid header on reader " + i);
+		headers.push(header.value[0]);
+	}
 	// Every stream now has a read waiting on an empty queue.
-	const pending = readers.map((r, i) => guard(r.read(), 10_000, "payload read " + i));
+	const pending = readers.map((r, i) => guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "payload read " + i));
 	await Bun.sleep(20);
 	__TESTING__.resetReadGroupDiagnosticsForTests();
 	// Issue every payload write at once and let the microtasks hand them to
 	// the addon — no macrotask (and so no pump resolution) runs in between.
-	const writes = writers.map((w, i) => guard(w.write(new Uint8Array(1000).fill(i)), 10_000, "client payload " + i));
+	const writes = writers.map((w, i) => guard(w.write(new Uint8Array(1000).fill(ids[i])), 10_000, "client payload " + i));
 	for (let k = 0; k < 50; k++) await null;
 	// Block the JS thread: the native side sends and receives, every feeder
 	// reads and queues, and the pump's next() resolution waits for the thread.
@@ -594,6 +605,8 @@ const oneCrossingBody = `${guardSrc}
 	const values = await guard(Promise.all(pending), 10_000, "payload reads");
 	report({
 		lengths: values.map((v) => v.value?.byteLength ?? -1),
+		headers,
+		intact: values.every((v, i) => !v.done && v.value.every(byte => byte === headers[i])),
 		group: __TESTING__.readGroupDiagnosticsSnapshotForTests(),
 	});
 	wt.close();
@@ -607,13 +620,17 @@ describe("one crossing for many streams (r4 N-1)", () => {
 			await runChild(oneCrossingBody, {
 				WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
-				WT_TEST_PORT: String(nextPort(29100, 100)),
 			}),
 		) as {
 			lengths: number[];
+			headers: number[];
+			intact: boolean;
 			group: { crossings: number; maxEntriesPerCrossing: number };
 		};
 		expect(res.lengths).toEqual(new Array(6).fill(1000));
+		expect([...res.headers].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+		expect(res.intact).toBe(true);
+		expect(res.group.crossings).toBe(1);
 		expect(res.group.maxEntriesPerCrossing).toBe(6);
 	}, 60_000);
 });
@@ -622,20 +639,21 @@ describe("one crossing for many streams (r4 N-1)", () => {
 // too: that chunk waits in the readable's queue still charged to the session
 // and global receive budgets, and a cancel, or the session ending, releases
 // the charge.
-const directHoldBody = `${guardSrc}
+const directHoldBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
+
 	const sessions = [];
 	const accepted = [];
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
 			sessions.push(s);
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (;;) {
-				const next = await guard(uni.read(), 10_000, "server accept").catch(() => ({ done: true }));
+				const next = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept").catch(() => ({ done: true }));
 				if (next.done) return;
 				accepted.push(next.value);
 			}
@@ -643,30 +661,33 @@ const directHoldBody = `${guardSrc}
 	});
 	const settle = async (label, cond) => {
 		for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(10);
-		return cond();
+		if (!cond()) throw new Error("accounting deadline: " + label);
 	};
 	const queued = () => server.metricsSnapshot().queuedBytesGlobal;
 	const out = {};
 	for (const end of ["cancel", "session close"]) {
-		const wt = new WebTransport("https://127.0.0.1:" + port, { tls: { insecureSkipVerify: true } });
+		const wt = new WebTransport("https://127.0.0.1:" + server.address.port, { tls: { insecureSkipVerify: true } });
 		await guard(wt.ready, 10_000, "client ready");
 		const w = (await guard(wt.createUnidirectionalStream(), 10_000, "client open")).getWriter();
 		await guard(w.write(new Uint8Array(100).fill(1)), 10_000, "first write");
 		await settle("accepted", () => accepted.length > 0);
 		const r = accepted.shift().getReader();
-		const first = await guard(r.read(), 10_000, "first read");
-		// The read ahead parks for the next chunk; this one lands in the queue.
-		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
-		await settle("charged", () => queued() > 0);
-		const held = queued();
+		const first = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "first read");
+		// Delivery can precede the next native pull releasing the first
+		// charge. Establish an empty baseline before the second write.
 		const session = sessions.at(-1);
-		const sessionHeld = session.metricsSnapshot?.().queuedBytes ?? -1;
+		const sessionBytes = () => session.metricsSnapshot().queuedBytes;
+		await settle("first release", () => queued() === 0 && sessionBytes() === 0);
+		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
+		await settle("charged", () => queued() > 0 && sessionBytes() > 0);
+		const held = queued();
+		const sessionHeld = sessionBytes();
 		if (end === "cancel") await guard(r.cancel("stop"), 10_000, "cancel");
 		else {
 			session.close();
 			await guard(session.closed.catch(() => undefined), 10_000, "session closed");
 		}
-		await settle("released", () => queued() === 0);
+		await settle("released", () => queued() === 0 && sessionBytes() === 0);
 		out[end] = { first: first.value.byteLength, held, sessionHeld, after: queued() };
 		wt.close();
 	}
@@ -681,7 +702,6 @@ describe("direct readable read-ahead accounting", () => {
 			await runChild(directHoldBody, {
 				WEBTRANSPORT_STREAM_READ_GROUP: "0",
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
-				WT_TEST_PORT: String(nextPort(29100, 100)),
 			}),
 		);
 		const charged = { first: 100, held: 300, sessionHeld: 300, after: 0 };

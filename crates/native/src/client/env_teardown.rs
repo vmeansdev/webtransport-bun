@@ -26,9 +26,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// on the first connect.
 pub(super) fn watch_env(env: &mut napi::Env) -> napi::Result<usize> {
     let key = env.raw() as usize;
-    if lock(&HOOKED).insert(key) {
-        if let Err(err) = env.add_env_cleanup_hook(key, release_env) {
-            lock(&HOOKED).remove(&key);
+    register_once(&HOOKED, key, |key| {
+        env.add_env_cleanup_hook(key, release_env)
+    })
+}
+
+// Reserve the key before registration and make a failed registration retryable.
+// Never hold the registry lock across the host callback.
+pub(super) fn register_once<T, E>(
+    hooked: &Mutex<HashSet<usize>>,
+    key: usize,
+    install: impl FnOnce(usize) -> Result<T, E>,
+) -> Result<usize, E> {
+    if lock(hooked).insert(key) {
+        if let Err(err) = install(key) {
+            lock(hooked).remove(&key);
             return Err(err);
         }
     }

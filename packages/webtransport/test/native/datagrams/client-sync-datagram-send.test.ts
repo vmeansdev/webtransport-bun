@@ -17,6 +17,7 @@
 import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
+import { sendNativeDatagram } from "../../../src/native/session/session-common.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 
@@ -37,13 +38,13 @@ describe("client promise-free datagram send", () => {
 		);
 	});
 
-	it("carries real client datagrams without the parking path", async () => {
+	it("delivers a majority of loopback datagrams", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
-		if (!cert) return;
 
 		const COUNT = 64;
-		let received = 0;
+		const received = new Set<number>();
+		let invalid = 0;
 		let resolveDone: () => void;
 		const done = new Promise<void>((r) => {
 			resolveDone = r;
@@ -57,9 +58,12 @@ describe("client promise-free datagram send", () => {
 					session.incomingDatagrams(),
 					60_000,
 					"client-sync-datagram server receive",
-					async () => {
-						received += 1;
-						if (received === COUNT) resolveDone();
+					async (payload) => {
+						const id = payload[0];
+						if (payload.length !== 1 || id === undefined || id >= COUNT)
+							invalid++;
+						else received.add(id);
+						if (received.size === COUNT) resolveDone();
 					},
 				);
 			},
@@ -74,15 +78,39 @@ describe("client promise-free datagram send", () => {
 				await client.sendDatagram(new Uint8Array([i & 0xff]));
 			}
 			await Promise.race([done, new Promise((r) => setTimeout(r, 5000))]);
-			// Datagrams are unreliable in principle; on loopback with no
-			// congestion the sync path must still deliver essentially all of
-			// them, which is what proves it really sends rather than silently
-			// dropping.
-			expect(received).toBeGreaterThan(COUNT / 2);
+			// Delivery permits loss. The separate handle test verifies routing.
+			expect(invalid).toBe(0);
+			expect(received.size).toBeGreaterThan(COUNT / 2);
 			await client.close();
 		} finally {
 			await server.close();
 			cert.cleanup();
 		}
 	}, 30_000);
+});
+
+it("takes the sync path on success and parks once on would-block", async () => {
+	for (const status of [undefined, "E_WOULD_BLOCK"]) {
+		const calls: string[] = [];
+		await sendNativeDatagram(
+			{
+				trySendDatagram(bytes: Buffer) {
+					calls.push(`try ${bytes.toString("hex")}`);
+					return status;
+				},
+				async sendDatagram(bytes: Buffer) {
+					calls.push(`park ${bytes.toString("hex")}`);
+				},
+			} as never,
+			false,
+			Uint8Array.of(42),
+		);
+		expect(calls).toEqual(
+			process.env.WEBTRANSPORT_DATAGRAM_SEND_SYNC === "0"
+				? ["park 2a"]
+				: status
+					? ["try 2a", "park 2a"]
+					: ["try 2a"],
+		);
+	}
 });

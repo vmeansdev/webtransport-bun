@@ -7,7 +7,7 @@ commit-bound passing evidence.
 
 ## Runtime targets
 
-- **Bun**: >= 1.3.14 (primary target in CI; evidence pending)
+- **Bun**: the package minimum is 1.3.14. CI exercises the full package suite at that minimum on Linux and uses 1.4.5 in the three-OS matrix. Candidate evidence is pending.
 - **Node**: `>= 18` (`engines.node` in the package). The CI package-consumer
   job runs on Node 18.20.4, 20.19.0 and 22.23.1 (evidence pending)
 - **Deno**: npm + Node-API addon support target. The same job runs on Deno
@@ -86,9 +86,9 @@ against each other.
   rev `c1888a89` of `vmeansdev/wtransport`) built from the vendored copy in
   `vendor/wtransport-fork/`. Pre-1.0, single-maintainer — see `SUPPORT.md` and
   `docs/FORK_MAINTENANCE.md`.
-- **quinn-proto (both engines):** 0.11.19 plus one commit that counts
-  received datagrams evicted from a full receive buffer, built from
-  `vendor/quinn-proto-fork/` — see `docs/FORK_MAINTENANCE.md`.
+- **quinn-proto (both engines):** 0.11.19 with receive and send datagram-drop counters,
+  close-packet delivery, connection-credit sharing and duplicate-reset handling.
+  [Patch ledger](../vendor/quinn-proto-fork/VENDORED.md)
 
 ## WASM backend (`@webtransport-bun/webtransport/wasm`)
 
@@ -111,8 +111,9 @@ skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` and
 `webtransport-like.test.ts` (the `packages/webtransport/test/wasm/`
 directory in `bun run test:wasm`, with a count guard of at least 22);
 `wasm-native-interop.test.ts` also runs on its own through
-`bun run test:wasm:interop`. The coverage workflow also runs the full
-`bun test packages/`, which builds the wasm package first. See
+`bun run test:wasm:interop`. The same Linux job exercises the full suite with Bun 1.3.14.
+The coverage workflow builds both WASM artifacts before running the package
+suite with Bun 1.4.5 and collecting LCOV. See
 `docs/release-status.json` → `support.scopeLimits`.
 
 | Scenario | Environment | Status |

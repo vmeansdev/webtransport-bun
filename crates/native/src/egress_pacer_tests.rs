@@ -62,6 +62,10 @@ fn a_slightly_late_cursor_keeps_the_cadence() {
 
 #[test]
 fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
+    if std::env::var(CHILD).as_deref() != Ok("reset") {
+        run_pacer_child("reset");
+        return;
+    }
     let cfg = cfg(75_000, 32);
     let mut core = PacerCore::new(&cfg);
     let start = Instant::now();
@@ -77,9 +81,8 @@ fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
         "a long stall must not owe the schedule a catch-up burst"
     );
     assert_eq!(core.resets, 1);
-    // The process-wide counter the stats report moved too. Only a lower
-    // bound is sound: parallel tests may add their own resets.
-    assert!(RESETS.load(Ordering::Relaxed) > before);
+    // No other schedule can contribute to the child process counter.
+    assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
 }
 
 /// The paced envelope is a set: every target carries its own decision, and a
@@ -95,18 +98,6 @@ fn admission_answers_per_index_and_agrees_with_the_count() {
         "every offered target gets a decision, refused ones included"
     );
 
-    // Refusal in the middle of a list is representable: the gather in
-    // `submit` reads this vector, not a range, so index 4 travelling while
-    // index 3 does not needs no new machinery.
-    let handmade = [true, true, true, false, true];
-    let admitted: Vec<usize> = handmade
-        .iter()
-        .enumerate()
-        .filter(|(_, admit)| **admit)
-        .map(|(index, _)| index)
-        .collect();
-    assert_eq!(admitted, vec![0, 1, 2, 4]);
-
     for (pending, wanted, bound) in [(0u64, 10usize, 4u64), (15, 10, 18_750), (99_999, 10, 8)] {
         let per_index = admit_per_index(pending, wanted, bound);
         assert_eq!(
@@ -115,6 +106,38 @@ fn admission_answers_per_index_and_agrees_with_the_count() {
             "one bound, two readings of it, which must never disagree"
         );
     }
+}
+
+#[test]
+fn the_jobs_target_ids_match_the_admitted_indices() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    // Simulate a worker holding its current clump so we can inspect the next
+    // job before it is sent. Restore the process-wide queue before asserting.
+    let owner = u64::MAX - 104;
+    let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
+    pacer().queue.lock().unwrap().thread_running = true;
+    let outcome = submit(&cfg(12, 1), owner, &targets, &[1, 2]);
+    let (job, pending, bytes) = {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.thread_running = false;
+        let pending = std::mem::take(&mut queue.pending_targets);
+        let bytes = std::mem::take(&mut queue.pending_bytes);
+        (queue.jobs.pop_front(), pending, bytes)
+    };
+    let job = job.expect("a job must be queued for the three admitted targets");
+    assert_eq!(job.owner_server_id, owner);
+    assert_eq!(job.targets, ["a", "cc", "ddd"]);
+    assert_eq!(job.payload.as_slice(), &[1, 2]);
+    assert_eq!(pending, 3);
+    assert_eq!(bytes, 2 + 6 + 3 * 24);
+    assert_eq!(job.bytes, bytes);
+    assert_eq!(outcome.sent, 3);
+    assert_eq!(outcome.failed, [3, 4]);
+    assert_eq!(
+        outcome.codes,
+        [crate::datagram_mirror::MirrorFailure::WouldBlock as u8; 2]
+    );
+    assert_eq!(queue_totals(), (0, 0, 0));
 }
 
 /// The ring is the only thing standing between "a caller never polls" and
@@ -153,6 +176,11 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
         batch
     };
 
+    assert_eq!(MIRROR_REPORTS_CAP, 4096);
+    assert!(
+        take(owner, 0).is_empty(),
+        "max zero leaves live reports intact"
+    );
     let first = take(owner, 2);
     assert_eq!(
         first,
@@ -170,15 +198,26 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     );
     let rest = take(owner, 16);
     assert_eq!(rest.len(), 1, "max is respected, the remainder stays");
-    assert_eq!(rest[0].0, "c");
+    assert_eq!(
+        rest[0],
+        (
+            "c".into(),
+            crate::datagram_mirror::MirrorFailure::QueueFull as u8
+        )
+    );
     assert!(
         take(owner, 16).is_empty(),
         "a drained ring is empty, and an empty drain is not an error"
     );
-    assert_eq!(take(owner, 0).len(), 0, "max 0 takes nothing");
 
     // The other owner's entry survived every drain above.
-    assert_eq!(take(other, 16).len(), 1);
+    assert_eq!(
+        take(other, 16),
+        vec![(
+            "not-mine".into(),
+            crate::datagram_mirror::MirrorFailure::SessionClosed as u8
+        )]
+    );
 
     // Overflow: one past capacity drops exactly one, oldest, and says so.
     let dropped_before = reports_dropped();
@@ -333,8 +372,8 @@ fn the_admission_bound_is_at_least_one_clump() {
 }
 
 /// Serializes the tests that drive the process-wide queue through
-/// [`submit`]; both keep the spawn seam failing, so no real pacer thread
-/// is ever started from the unit tests.
+/// [`submit`]. They either fail the spawn or simulate a running thread,
+/// so no real pacer worker is started by these unit tests.
 static SUBMIT_TESTS: Mutex<()> = Mutex::new(());
 
 fn queue_totals() -> (usize, u64, u64) {
@@ -367,15 +406,21 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
     assert_eq!(outcome.failed, vec![0u32, 1, 2, 3, 4]);
     // WouldBlock is the refusal code the facade surfaces as E_QUEUE_FULL.
-    assert!(outcome
-        .codes
-        .iter()
-        .all(|c| *c == crate::datagram_mirror::MirrorFailure::WouldBlock as u8));
+    assert_eq!(
+        outcome.codes,
+        [crate::datagram_mirror::MirrorFailure::WouldBlock as u8; 5]
+    );
     assert_eq!(queue_totals(), (0, 0, 0));
     assert!(THREAD_START_FAILURES.load(Ordering::Relaxed) > failures_before);
     let reported = drain_reports(owner, 16);
     assert_eq!(reported.len(), 1);
-    assert_eq!(reported[0].0, "orphan");
+    assert_eq!(
+        reported[0],
+        (
+            "orphan".into(),
+            crate::datagram_mirror::MirrorFailure::WouldBlock as u8
+        )
+    );
 }
 
 #[test]
@@ -387,7 +432,9 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     let outcome = submit(&cfg(30_000, 32), u64::MAX - 102, &targets, &[0; 8]);
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
-    assert_eq!(outcome.sent + outcome.failed.len(), cap + 3);
+    assert_eq!(outcome.sent, 0);
+    assert_eq!(outcome.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
+    assert_eq!(outcome.codes.len(), cap + 3);
     let tail: Vec<u8> = outcome.codes[outcome.codes.len() - 3..].to_vec();
     assert!(tail
         .iter()
@@ -450,7 +497,8 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
     let would_block = crate::datagram_mirror::MirrorFailure::WouldBlock as u8;
     let too_many = crate::datagram_mirror::MirrorFailure::TooManyTargets as u8;
     assert_eq!(over_cap.sent, 0);
-    assert_eq!(over_cap.failed.len(), cap + 3);
+    assert_eq!(over_cap.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
+    assert_eq!(over_cap.codes.len(), cap + 3);
     assert!(over_cap.codes[..cap].iter().all(|c| *c == would_block));
     assert!(over_cap.codes[cap..].iter().all(|c| *c == too_many));
     assert_eq!(small.sent, 0);
@@ -494,7 +542,8 @@ fn the_option_is_bounded() {
 fn the_byte_cap_charges_the_payload_once_and_each_target() {
     let ids: Vec<String> = (0..10).map(|i| format!("id-{i}")).collect();
     // Room for the payload and exactly three 4-byte ids.
-    let cap = 100 + 3 * (4 + TARGET_OVERHEAD_BYTES);
+    assert_eq!(QUEUED_BYTES_MAX, 64 * 1024 * 1024);
+    let cap = 100 + 3 * (4 + 24);
     assert_eq!(admit_by_bytes(0, 100, &ids, cap), (3, cap));
     // A payload that alone overflows admits nothing.
     assert_eq!(admit_by_bytes(0, 200, &ids, 100), (0, 0));
@@ -518,18 +567,116 @@ fn the_option_reconciles_against_the_one_process_configuration() {
         .contains("resolved the egress pacer as off"));
 }
 
+const CHILD: &str = "WT_TEST_PACER_CONFIG_CHILD";
+
 #[test]
-fn the_knob_defaults_to_off() {
-    // `config()` memoizes per process, so this asserts the rule the way it
-    // is actually reachable: no `WEBTRANSPORT_PACER_PPS` in the test
-    // environment means no pacer and no stats schema.
-    assert!(std::env::var("WEBTRANSPORT_PACER_PPS").is_err());
-    assert!(config().is_none());
-    assert_eq!(stats_json(None), "{}");
-    assert_eq!(stats_json(Some(1)), "{}");
-    // No token is handed out either: a caller that marks a window on a
-    // knob-off server must not be given something that looks like one.
-    assert_eq!(snapshot(), 0);
+fn the_process_configuration_and_priority_have_explicit_defaults() {
+    if let Ok(mode) = std::env::var(CHILD) {
+        let json = priority_json();
+        assert_eq!(json.get("achieved"), Some(&serde_json::Value::Null));
+        assert_eq!(json["knobMalformed"], false);
+        if mode == "default" {
+            assert!(config().is_none());
+            assert_eq!(stats_json(None), "{}");
+            assert_eq!(stats_json(Some(1)), "{}");
+            assert_eq!(snapshot(), 0);
+            assert_eq!(json.get("requestedNice"), Some(&serde_json::Value::Null));
+            assert_eq!(
+                json.get("requestedSchedRrPriority"),
+                Some(&serde_json::Value::Null)
+            );
+        } else {
+            assert_eq!(
+                config().copied(),
+                Some(PacerConfig {
+                    pps: 30_000,
+                    clump: 32,
+                    queue_ms: 250,
+                })
+            );
+            assert_eq!(json["requestedNice"], -5);
+            assert_eq!(json["requestedSchedRrPriority"], 31);
+        }
+        return;
+    }
+    // Both configuration sources are memoized. Isolate their first read
+    // without modifying the environment of any concurrent test.
+    for mode in ["default", "explicit"] {
+        run_pacer_child(mode);
+    }
+}
+
+fn run_pacer_child(mode: &str) {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(CHILD, mode);
+    for key in ["PPS", "CLUMP", "QUEUE_MS", "NICE", "SCHED"] {
+        command.env_remove(format!("WEBTRANSPORT_PACER_{key}"));
+    }
+    if mode == "explicit" {
+        command
+            .env("WEBTRANSPORT_PACER_PPS", "30000")
+            .env("WEBTRANSPORT_PACER_NICE", "-5")
+            .env("WEBTRANSPORT_PACER_SCHED", "rr:31");
+    }
+    let mut child = command.spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "pacer configuration {mode}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("pacer configuration {mode} child timed out");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn mark_eviction_follows_age_across_token_wrap() {
+    // A private process owns the global token counter for this test.
+    if std::env::var(CHILD).as_deref() != Ok("wrap") {
+        run_pacer_child("wrap");
+        return;
+    }
+    assert_eq!(MARKS_MAX, 64);
+    metrics::NEXT_MARK.store(u32::MAX - 63, Ordering::Relaxed);
+    let sample = |submits| Counters {
+        submits,
+        clumps: submits * 2,
+        ..Default::default()
+    };
+    for n in 0..64 {
+        assert_eq!(take_mark(sample(n)), u32::MAX - 63 + n as u32);
+    }
+    let wrapped = take_mark(sample(64));
+    assert_eq!(wrapped, 1, "token zero is reserved");
+    assert_eq!(read_mark(0), None);
+    assert_eq!(read_mark(u32::MAX - 63), None);
+    assert_eq!(read_mark(wrapped), Some(sample(64)));
+    for newer in 1..=63 {
+        let next = take_mark(sample(64 + newer));
+        assert_eq!(next, 1 + newer as u32);
+        assert_eq!(
+            read_mark(wrapped),
+            Some(sample(64)),
+            "lost after {newer} newer marks"
+        );
+        assert_eq!(read_mark(next), Some(sample(64 + newer)));
+    }
+    assert_eq!(read_mark(u32::MAX), None);
+    assert_eq!(
+        read_mark(wrapped),
+        Some(sample(64)),
+        "reads do not consume marks"
+    );
+    assert_eq!(take_mark(sample(128)), 65);
+    assert_eq!(read_mark(wrapped), None, "evicted by the 64th newer mark");
+    assert_eq!(read_mark(2), Some(sample(65)));
 }
 
 /// Both mark rules in one test: the global mark map is shared process-wide,
@@ -600,23 +747,6 @@ fn the_priority_knobs_parse_clamped_and_disclose_a_typo_instead_of_defaulting() 
 }
 
 #[test]
-fn priority_is_disclosed_as_unrequested_and_unachieved_until_a_thread_runs() {
-    // Neither knob is set in the test environment, and no pacer thread can
-    // start with the pacer off — so this is the byte-identical default the
-    // lever must not disturb.
-    assert!(std::env::var("WEBTRANSPORT_PACER_NICE").is_err());
-    assert!(std::env::var("WEBTRANSPORT_PACER_SCHED").is_err());
-    let json = priority_json();
-    assert!(json["requestedNice"].is_null());
-    assert!(json["requestedSchedRrPriority"].is_null());
-    assert_eq!(json["knobMalformed"], serde_json::Value::Bool(false));
-    assert!(
-        json["achieved"].is_null(),
-        "achieved is read back from the kernel, so it stays null until there is a thread to read"
-    );
-}
-
-#[test]
 fn the_paced_drain_sends_every_target_once_in_order_one_clump_per_departure() {
     let cfg = cfg(200_000, 8);
     let mut core = PacerCore::new(&cfg);
@@ -676,6 +806,51 @@ fn the_paced_drain_sends_every_target_once_in_order_one_clump_per_departure() {
             "clump {k} departed {elapsed:?} after the start, ahead of its slot at {earliest:?}"
         );
     }
+}
+
+fn negligible_schedule_cost(cost: Duration, interval: Duration) -> bool {
+    cost < interval / 10
+}
+
+fn spacing_on_target(mean_ns: u64, interval: Duration) -> bool {
+    mean_ns >= interval.as_nanos() as u64 * 3 / 4
+}
+
+#[test]
+fn smoke_schedule_has_exact_slots_and_bounded_catchup() {
+    // Use fixed expectations independent of the production interval and horizon.
+    let tick = Duration::from_nanos(426_666);
+    let mut core = PacerCore::new(&cfg(75_000, 32));
+    let start = Instant::now();
+    for index in 0..2_000 {
+        let due = start + tick * index;
+        let jitter = Duration::from_nanos(u64::from(index % 7) * 41_000);
+        assert_eq!(core.next_txtime(due + jitter), due, "clump {index}");
+    }
+
+    // At exactly two ticks late the cursor owes two overdue slots plus
+    // the current one. The fourth clump must wait for the following tick.
+    let wake = start + tick * 2_002;
+    for index in 2_000..=2_003 {
+        assert_eq!(core.next_txtime(wake), start + tick * index);
+    }
+    assert_eq!(core.resets, 0);
+    let late = start + tick * 2_006 + Duration::from_nanos(1);
+    assert_eq!(core.next_txtime(late), late);
+    assert_eq!(core.next_txtime(late), late + tick);
+    assert_eq!(core.resets, 1);
+}
+
+#[test]
+fn smoke_schedule_thresholds_use_the_integer_nanosecond_boundaries() {
+    let tick = Duration::from_nanos(426_666);
+    assert!(negligible_schedule_cost(Duration::from_nanos(42_665), tick));
+    assert!(!negligible_schedule_cost(
+        Duration::from_nanos(42_666),
+        tick
+    ));
+    assert!(spacing_on_target(319_999, tick));
+    assert!(!spacing_on_target(319_998, tick));
 }
 
 /// Microbench: schedule overhead and achieved smoothness, no socket.
@@ -750,7 +925,7 @@ fn microbench_schedule_overhead_and_smoothness() {
 
     // The schedule itself must be free relative to the cadence it drives.
     assert!(
-        cost_per_clump < interval / 10,
+        negligible_schedule_cost(cost_per_clump, interval),
         "next_txtime cost {cost_per_clump:?} is not negligible against a {interval:?} cadence"
     );
     // Mean spacing is the property that matters: the cursor, not the sleep,
@@ -758,11 +933,93 @@ fn microbench_schedule_overhead_and_smoothness() {
     // One-sided — a descheduled run is *slower* than the target and that is
     // the pacer behaving, but it must never come out faster.
     assert!(
-        mean >= interval.as_nanos() as u64 * 3 / 4,
+        spacing_on_target(mean, interval),
         "mean spacing {mean} ns ran ahead of the {interval:?} target"
     );
     assert!(
         worst_run <= burst_bound,
         "{worst_run} tight departures in a row is a catch-up burst, bound is {burst_bound}"
     );
+}
+
+#[test]
+fn diagnostic_priority_warns_only_for_malformed_configuration() {
+    if let Ok(mode) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") {
+        assert_eq!(priority_json()["knobMalformed"], mode == "1");
+        assert_eq!(priority_json()["knobMalformed"], mode == "1");
+        return;
+    }
+    for enabled in [false, true] {
+        let stderr = crate::lib_tests::diagnostic_child(enabled);
+        assert_eq!(
+            stderr
+                .matches("WEBTRANSPORT_PACER_NICE must be an integer")
+                .count(),
+            usize::from(enabled)
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
+    // Limit scheduling changes and the achieved snapshot to this child.
+    if std::env::var(CHILD).as_deref() != Ok("readback") {
+        run_pacer_child("readback");
+        return;
+    }
+    let achieved = apply_priority(&PriorityRequest {
+        // Zero is outside SCHED_RR's range, even with CAP_SYS_NICE.
+        rr_priority: Some(0),
+        nice: Some(-20),
+        malformed: false,
+    });
+    *priority_achieved().lock().unwrap() = Some(achieved);
+    let value = &priority_json()["achieved"];
+    assert!(value["schedErrno"].as_i64().is_some_and(|e| e > 0));
+    // SAFETY: Both getters address this thread and param is valid writable storage.
+    let mut param = libc::sched_param { sched_priority: 0 };
+    let nice = unsafe {
+        assert_eq!(libc::sched_getparam(0, &mut param), 0);
+        *libc::__errno_location() = 0;
+        let level = libc::getpriority(libc::PRIO_PROCESS as _, 0);
+        assert_eq!(*libc::__errno_location(), 0);
+        level
+    };
+    assert_eq!(value["rtPriority"], param.sched_priority);
+    assert_eq!(value["nice"], nice);
+    if nice != -20 {
+        assert!(value["niceErrno"].as_i64().is_some_and(|e| e > 0));
+    }
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    static PARAM_RESULT: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
+    if let Some((status, priority)) = PARAM_RESULT.take() {
+        param.sched_priority = priority;
+        return status;
+    }
+    // SAFETY: the caller supplies valid writable storage for the kernel result.
+    unsafe { libc::sched_getparam(pid, param) }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn priority_uses_the_returned_parameter_only_when_the_query_succeeds() {
+    if std::env::var(CHILD).as_deref() != Ok("param") {
+        run_pacer_child("param");
+        return;
+    }
+    // A failed syscall may leave unusable data in the output slot.
+    for (status, written, expected) in [(0, 37, 37), (-1, 81, 0)] {
+        PARAM_RESULT.set(Some((status, written)));
+        let achieved = apply_priority(&PriorityRequest::default());
+        *priority_achieved().lock().unwrap() = Some(achieved);
+        assert_eq!(priority_json()["achieved"]["rtPriority"], expected);
+    }
 }

@@ -23,10 +23,16 @@ export function buildInteropWebServerEnv(
 	return env;
 }
 
-export function resolveBunExecutable(): string {
-	if (basename(process.execPath).toLowerCase() === "bun")
-		return process.execPath;
-	const lookup = process.platform === "win32" ? "where.exe" : "which";
+export function resolveBunExecutable(
+	execPath = process.execPath,
+	platform = process.platform,
+): string {
+	const name = (
+		platform === "win32" ? win32.basename(execPath) : basename(execPath)
+	).toLowerCase();
+	if (name === "bun" || (platform === "win32" && name === "bun.exe"))
+		return execPath;
+	const lookup = platform === "win32" ? "where.exe" : "which";
 	try {
 		const resolved = execFileSync(lookup, ["bun"], {
 			encoding: "utf8",
@@ -60,4 +66,4 @@ export function documentedServerEnvironmentKeys(): readonly string[] {
 	return SERVER_ENV_KEYS;
 }
 import { execFileSync } from "node:child_process";
-import { basename } from "node:path";
+import { basename, win32 } from "node:path";

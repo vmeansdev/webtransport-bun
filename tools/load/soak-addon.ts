@@ -109,7 +109,7 @@ export function resolveRssCeilMb(
 	return Math.min(value, proportional);
 }
 
-const RSS_CEIL_MB = resolveRssCeilMb(process.env.SOAK_RSS_CEIL_MB, SESSIONS);
+export const RSS_CEIL_MB = resolveRssCeilMb(process.env.SOAK_RSS_CEIL_MB, SESSIONS);
 const MAX_AGGREGATE_GAP_MS = parseInt(
 	process.env.SOAK_MAX_SEGMENT_GAP_MS ?? `${5 * 60 * 1000}`,
 	10,
@@ -1144,7 +1144,9 @@ function gitTreeDirty(): boolean {
 
 /** Both delivery knobs come from the library's own resolved snapshot; the
  * harness never re-parses `WEBTRANSPORT_DATAGRAM_BATCH` itself. */
-function resolveH7Delivery(mainLoad: LoadClientSummary): H7DeliveryRecord {
+export function resolveH7Delivery(
+	mainLoad: Pick<LoadClientSummary, "datagramsSent" | "datagramsReceived">,
+): H7DeliveryRecord {
 	const testing = __TESTING__ as unknown as {
 		datagramBatchConfigForTests: () => {
 			batchSize: number;
@@ -1297,29 +1299,88 @@ function validateSegment(segment: SegmentMetadata): void {
 		);
 	}
 	validateDeliveryRecord(segment);
-	const observedOperationCounts = normalizeSegmentOperationCounts(
-		segment.observedOperationCounts,
-	);
-	for (const operationClass of segment.requiredOperationClasses) {
-		if (!REQUIRED_SEGMENT_OPERATION_CLASSES.includes(operationClass)) {
+	const classes = segment.requiredOperationClasses;
+	if (!Array.isArray(classes))
+		throw new Error("missing required operation classes");
+	for (const name of REQUIRED_SEGMENT_OPERATION_CLASSES) {
+		if (!classes.includes(name)) {
 			throw new Error(
-				`segment ${segment.segmentIndex} declared unknown operation class ${operationClass}`,
+				`segment ${segment.segmentIndex} did not require the ${name} operation class`,
 			);
 		}
-		if ((observedOperationCounts[operationClass] ?? 0) <= 0) {
+		const count = segment.observedOperationCounts?.[name];
+		if (!Number.isSafeInteger(count) || count <= 0) {
 			throw new Error(
-				`segment ${segment.segmentIndex} missing required operation class ${operationClass}`,
+				`segment ${segment.segmentIndex} missing required operation class ${name}`,
 			);
 		}
 	}
+	if (classes.length !== REQUIRED_SEGMENT_OPERATION_CLASSES.length) {
+		throw new Error(
+			`segment ${segment.segmentIndex} declared duplicate or unknown operation classes`,
+		);
+	}
+	for (const phase of ["baselineMetrics", "finalMetrics"] as const) {
+		for (const key of [
+			"fd",
+			"sockets",
+			"sessionsActive",
+			"streamsActive",
+			"sessionTasksActive",
+			"streamTasksActive",
+			"queuedBytesGlobal",
+			"rssMb",
+			"heapUsedMb",
+		] as const) {
+			const value = segment[phase]?.[key];
+			const numeric =
+				key === "rssMb" || key === "heapUsedMb"
+					? Number.isFinite(value)
+					: Number.isSafeInteger(value);
+			if (!numeric || value < 0) {
+				throw new Error(
+					`segment ${segment.segmentIndex} invalid ${phase}.${key}`,
+				);
+			}
+		}
+	}
 	for (const sample of segment.samples) {
-		if (
-			!Number.isFinite(sample.heapUsedMb) ||
-			!Number.isFinite(sample.sockets)
-		) {
-			throw new Error(
-				`segment ${segment.segmentIndex} sample missing heap/socket metrics`,
-			);
+		for (const key of [
+			"fd",
+			"sockets",
+			"sessions",
+			"streams",
+			"sessionTasks",
+			"streamTasks",
+			"queued",
+			"objectCount",
+		] as const) {
+			const value = sample[key];
+			if (key === "objectCount" && value === undefined) continue;
+			if (value === undefined || !Number.isSafeInteger(value) || value < 0)
+				throw new Error(
+					`segment ${segment.segmentIndex} invalid sample.${key}`,
+				);
+		}
+		for (const key of [
+			"rss",
+			"heapUsedMb",
+			"rawRssMb",
+			"rssAnonMb",
+			"vmSwapMb",
+			"committedMb",
+			"heapCapacityMb",
+			"privateDirtyMb",
+			"lazyFreeMb",
+			"anonymousMb",
+		] as const) {
+			const value = sample[key];
+			if (key !== "rss" && key !== "heapUsedMb" && value === undefined)
+				continue;
+			if (value === undefined || !Number.isFinite(value) || value < 0)
+				throw new Error(
+					`segment ${segment.segmentIndex} invalid sample.${key}`,
+				);
 		}
 	}
 	if (
@@ -1531,56 +1592,95 @@ export async function readProcessTextBounded(
 	label: string,
 	proc: Bun.Subprocess,
 	timeoutMs: number = LOAD_IO_TIMEOUT_MS,
+	allowNoMatches = false,
 ): Promise<string> {
 	const exitGraceMs = Math.min(CHILD_EXIT_GRACE_MS, Math.max(25, timeoutMs));
-	// Bun.Subprocess types stdout as number | ReadableStream | undefined; only a
-	// piped stream is capturable.
-	const { promise, cancel } = captureOutput(
+	const out = captureOutput(
 		proc.stdout instanceof ReadableStream ? proc.stdout : undefined,
 	);
+	const err = captureOutput(
+		proc.stderr instanceof ReadableStream ? proc.stderr : undefined,
+	);
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		return await Promise.race([
-			promise,
-			sleep(timeoutMs).then(() => {
-				throw new Error(`${label} timed out after ${timeoutMs}ms`);
+		const [stdout, stderr, status] = await Promise.race([
+			Promise.all([out.promise, err.promise, proc.exited]),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)),
+					timeoutMs,
+				);
 			}),
 		]);
+		if (allowNoMatches && status === 1 && !stdout && !stderr) return "";
+		if (
+			status !== 0 ||
+			stderr ||
+			/(^|\n)\[output (read failed|truncated)/.test(stdout)
+		) {
+			throw new Error(
+				`${label} failed (exit ${status}): ${stderr || stdout.slice(0, 256)}`,
+			);
+		}
+		return stdout;
 	} catch (error) {
-		signalChild(proc, "SIGTERM");
-		let exitCode = await waitForChildExit(proc, exitGraceMs);
-		if (exitCode === undefined) {
-			signalChild(proc, "SIGKILL");
-			exitCode = await waitForChildExit(proc, exitGraceMs);
+		if (proc.exitCode === null) {
+			signalChild(proc, "SIGTERM");
+			if ((await waitForChildExit(proc, exitGraceMs)) === undefined) {
+				signalChild(proc, "SIGKILL");
+				await waitForChildExit(proc, exitGraceMs);
+			}
 		}
 		throw error;
 	} finally {
-		await cancel();
-		await Promise.race([proc.exited, sleep(CHILD_OUTPUT_DRAIN_MS)]).catch(
-			() => undefined,
-		);
+		clearTimeout(timer);
+		await Promise.race([
+			Promise.all([out.cancel(), err.cancel()]),
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, CHILD_OUTPUT_DRAIN_MS);
+			}),
+		]);
+		clearTimeout(timer);
 	}
 }
 
-async function getFdCount(pid: number): Promise<number> {
-	try {
-		if (existsSync(`/proc/${pid}/fd`)) {
-			const proc = Bun.spawn(["ls", `/proc/${pid}/fd`], {
-				stdout: "pipe",
-				stderr: "ignore",
-			});
-			const out = await readProcessTextBounded(`fd-count:${pid}:procfs`, proc);
-			return out.trim().split("\n").filter(Boolean).length;
-		}
-		const proc = Bun.spawn(["lsof", "-p", String(pid)], {
-			stdout: "pipe",
-			stderr: "ignore",
-		});
-		const out = await readProcessTextBounded(`fd-count:${pid}:lsof`, proc);
-		return Math.max(out.trim().split("\n").length - 1, 0);
-	} catch (err) {
-		console.warn("soak-addon: failed to count file descriptors:", err);
-		return 0;
+/** lsof exits 1 with empty output when a socket filter matches nothing. */
+export async function countLsof(
+	proc: Bun.Subprocess,
+	sockets: boolean,
+	timeoutMs = LOAD_IO_TIMEOUT_MS,
+): Promise<number> {
+	const output = await readProcessTextBounded(
+		sockets ? "socket-count:lsof" : "fd-count:lsof",
+		proc,
+		timeoutMs,
+		sockets,
+	);
+	if (sockets && !output) {
+		if (proc.exitCode === 1) return 0;
+		throw new Error("socket-count:lsof missing output");
 	}
+	const [header, ...rows] = output.trim().split("\n");
+	if (
+		!/^COMMAND\s+PID\s+/.test(header ?? "") ||
+		!rows.length ||
+		rows.some((row) => !row.trim())
+	) {
+		throw new Error("invalid lsof output");
+	}
+	return rows.length;
+}
+
+async function getFdCount(pid: number): Promise<number> {
+	if (process.platform === "linux")
+		return readdirSync(`/proc/${pid}/fd`).length;
+	return countLsof(
+		Bun.spawn(["lsof", "-nP", "-p", String(pid)], {
+			stdout: "pipe",
+			stderr: "pipe",
+		}),
+		false,
+	);
 }
 
 /**
@@ -1704,32 +1804,32 @@ function getJscHeapStats(): JscHeapStats | null {
 	}
 }
 
-async function getSocketCount(pid: number): Promise<number> {
-	try {
-		const procFdDir = `/proc/${pid}/fd`;
-		if (existsSync(procFdDir)) {
-			return readdirSync(procFdDir).reduce((count, entry) => {
-				try {
-					const target = readlinkSync(join(procFdDir, entry));
-					return target.startsWith("socket:") ? count + 1 : count;
-				} catch {
-					return count;
-				}
-			}, 0);
+export function countProcSockets(
+	procFdDir: string,
+	readLink: (path: string) => string = readlinkSync,
+): number {
+	return readdirSync(procFdDir).reduce((count, entry) => {
+		try {
+			return readLink(join(procFdDir, entry)).startsWith("socket:")
+				? count + 1
+				: count;
+		} catch (error) {
+			// A descriptor can disappear between the directory scan and readlink.
+			if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return count;
+			throw error;
 		}
-		const proc = Bun.spawn(
-			["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-iUDP"],
-			{
-				stdout: "pipe",
-				stderr: "ignore",
-			},
-		);
-		const out = await readProcessTextBounded(`socket-count:${pid}:lsof`, proc);
-		return Math.max(out.trim().split("\n").filter(Boolean).length - 1, 0);
-	} catch (err) {
-		console.warn("soak-addon: failed to count sockets:", err);
-		return 0;
-	}
+	}, 0);
+}
+
+async function getSocketCount(pid: number): Promise<number> {
+	if (process.platform === "linux") return countProcSockets(`/proc/${pid}/fd`);
+	return countLsof(
+		Bun.spawn(["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-iUDP"], {
+			stdout: "pipe",
+			stderr: "pipe",
+		}),
+		true,
+	);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -3340,6 +3440,12 @@ export function verifyH7Hosted(
 		throw new Error(
 			`segment sample series carries no elapsed time — all ${segment.samples.length} samples share one timestamp`,
 		);
+	}
+	let previous = -Infinity;
+	for (const { ts_ms } of segment.samples) {
+		if (ts_ms <= previous)
+			throw new Error("hosted sample timestamps must be strictly increasing");
+		previous = ts_ms;
 	}
 	const minimumSeriesSpanMs = wallSpanMs * H7_MIN_SAMPLE_DENSITY;
 	if (seriesSpanMs < minimumSeriesSpanMs) {

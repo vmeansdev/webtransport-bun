@@ -25,6 +25,7 @@ type Variant =
 type Outcome = { reads: string[]; streamsActive: number };
 
 const BODY = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 const cfg = JSON.parse(process.env.WT_CASE as string);
 // The timer is cleared once p settles: a pending one would hold the child
@@ -50,14 +51,14 @@ const server = createServer({
 		session = s;
 		const src = bidi ? s.incomingBidirectionalStreams : s.incomingUnidirectionalStreams;
 		const r = src.getReader();
-		const { value } = await r.read();
+		const { value } = await childWait.readWithTimeout(r, 30000, "child pull");
 		gotStream(bidi ? value.readable : value);
 	},
 });
 const reads: string[] = [];
 const step = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
 	try {
-		const { done, value } = await within(reader.read(), 5000, "server read");
+		const { done, value } = await within(childWait.readWithTimeout(reader, 30000, "child pull"), 5000, "server read");
 		reads.push(done ? "done" : "data(" + value!.byteLength + ")");
 		return done;
 	} catch (e: any) {

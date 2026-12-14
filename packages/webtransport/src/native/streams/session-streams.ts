@@ -5,6 +5,7 @@ import {
 	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 } from "./stream-common.js";
+import { WeakRefSet } from "./weak-ref-set.js";
 
 /**
  * The Node streams a session handed out and that are still live, so the
@@ -14,8 +15,9 @@ import {
  * leaves the set once it closes; one handed out after the end is ended at once.
  */
 export class SessionStreams {
-	#live = new Set<WeakRef<SessionEndable>>();
-	#handles = new Set<WeakRef<NativeDisposable>>();
+	readonly #live = new WeakRefSet<SessionEndable>();
+	// A native handle can outlive its wrapper and still needs disposal at end.
+	readonly #handles = new WeakRefSet<NativeDisposable>();
 	#ended = false;
 	#released: Promise<unknown> | undefined;
 
@@ -32,13 +34,11 @@ export class SessionStreams {
 	): T {
 		if (this.#ended) {
 			stream[WT_SESSION_END]();
-			if (nativeHandle) disposeAfter(this.#released, [nativeHandle]);
+			if (nativeHandle) disposeHandlesAfter(this.#released, [nativeHandle]);
 			return stream;
 		}
-		const ref = new WeakRef<SessionEndable>(stream);
-		this.#live.add(ref);
-		const handleRef = nativeHandle && new WeakRef(nativeHandle);
-		if (handleRef) this.#handles.add(handleRef);
+		const ref = this.#live.add(stream);
+		const handleRef = nativeHandle && this.#handles.add(nativeHandle);
 		const activity = activityOf(stream);
 		stream.once("close", () => {
 			this.#live.delete(ref);
@@ -77,7 +77,7 @@ export class SessionStreams {
 		}
 		const handles = [...this.#handles];
 		this.#handles.clear();
-		disposeAfter(
+		disposeHandlesAfter(
 			released && drains.length > 0
 				? Promise.allSettled([released, ...drains])
 				: released,
@@ -95,7 +95,8 @@ export type StreamRegistry = {
 /** A native stream handle as {@link SessionStreams} disposes it. */
 export type NativeDisposable = { dispose?(): unknown };
 
-function disposeAfter(
+/** @internal Retain live handles for disposal when the connection has closed. */
+export function disposeHandlesAfter(
 	released: Promise<unknown> | undefined,
 	handles: (NativeDisposable | WeakRef<NativeDisposable>)[],
 ): void {

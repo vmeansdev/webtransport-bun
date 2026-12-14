@@ -1,0 +1,86 @@
+"""Round 12 Rust conditions. Require exactly one source match per target."""
+
+# ID -> (file, unique context, boolean expression within that context).
+TARGETS = {
+    1506: ("crates/native/src/spawn_tracked.rs", None, "            f();"),
+    12: ('crates/native/src/client/config.rs', None, 'ca_pem.is_some() || !pinned_hashes.is_empty()'),
+    65: ('crates/native/src/client/tls.rs', None, '!pinned_hashes.is_empty()'),
+    142: ('crates/native/src/client_stream/send_admission_server.rs', None, 'session.stream_send_line.offer_front(ticket, &session, self) == Offer::Woken'),
+    150: ('crates/native/src/client_stream/send_admission_server.rs', None, 'inner.server_entry != Some(ticket)'),
+    166: ('crates/native/src/client_stream/uni_recv_init.rs', None, '!self.released.swap(true, Ordering::AcqRel)'),
+    286: ('crates/native/src/read_group/shared.rs', None, 'rejected.is_none()'),
+    295: ('crates/native/src/read_group/shared.rs', None, 'credit.available.load(Ordering::Acquire) > 0'),
+    356: ('crates/native/src/server_accept/datagram_loop.rs', None, 'tx\n            .send(SessionEvent::Closed {\n                id: id.to_string(),\n                code,\n                reason,\n            })\n            .await\n            .is_err()'),
+    357: ('crates/native/src/server_accept/datagram_loop.rs', None, '!datagram_reflector::any_installed()'),
+    360: ('crates/native/src/server_accept/datagram_loop.rs', None, 'server_metrics::ServerMetrics::session_queue_cannot_fit(\n                    &sm_dgram.queued_bytes,\n                    lim_dgram.max_queued_bytes_per_session,\n                    lim_dgram.max_datagram_size as u64,\n                )'),
+    367: ('crates/native/src/server_accept/session_driver.rs', 'if is_0rtt {', 'is_0rtt'),
+    368: ('crates/native/src/server_accept/session_driver.rs', 'if allow_early_session {', 'allow_early_session'),
+    369: ('crates/native/src/server_accept/session_driver.rs', None, 'tx\n            .send(SessionEvent::Accepted(SessionAccepted {\n                id: id.to_string(),\n                peer_ip: peer_ip.clone(),\n                peer_port,\n            }))\n            .await\n            .is_err()'),
+    520: ('crates/native/src/udp_send_batch/flusher.rs', None, 'backpressure.check().is_err()'),
+    678: ('crates/wasm/src/endpoint/stream_dispatch_wt.rs', None, '!finished'),
+    792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),
+    794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
+}
+
+# (test name, required failure fragments). One explicit equivalent case.
+RUST = {
+    1506: ("spawn_tracked::tests::drop_guard_releases_exactly_one_slot_unless_the_callback_was_taken", ["armed guard must release once"]),
+    142: ("client_stream::send_admission_server_tests::a_session_joining_behind_an_ineligible_front_removes_it",
+          ["b is the front now"]),
+    150: ("client_stream::send_admission_server::offer_front_wakes_only_the_current_ticket",
+          ["current ticket must wake the eligible front"]),
+    286: ("read_group::tests::accepted_feeder_entry_wakes_a_waiting_consumer",
+          ["accepted entry must wake the parked next"]),
+    295: ("read_group::tests::feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel",
+          ["initial positive credit must admit exactly one read"]),
+    520: ("udp_send_batch::tests::flusher_honors_sticky_failure_before_dequeue_and_nonzero_batch_wait",
+          ["terminal output must never flush"]),
+    678: ("endpoint::tests::stream_io::incomplete_wt_session_id_never_routes_or_allocates_even_at_fin", []),
+    792: ("governor::tests::host_token_allocation_wraps_without_overwriting_live_reservations",
+          ["collision-free token", "host reservation token space exhausted"]),
+    794: ("governor::tests::queued_byte_release_preserves_partial_balance_and_removes_only_the_finished_owner",
+          ["left: {2: 19}", "1: 8"]),
+}
+
+TLS = "native/tls/tls.test.ts"
+UNTRUSTED = ["WebTransportError: E_TLS: TLS handshake failed", "invalid peer certificate: UnknownIssuer"]
+RESUMPTION = ("native/client/native-0rtt.test.ts",
+              "resumed dispatch while handshake replies are held (allowEarlySession=false)",
+              ["expect(early).toBe(allowEarlySession)", "Expected: false", "Received: true"])
+DELIVERY = ("native/internals/native-fallback-contracts.test.ts",
+            "dedicated receive runtime delivers stream responses and session events without spurious failures")
+
+ADDON = {
+    12: (TLS, "connect with serverName and caPem passes strict SNI/cert verification", UNTRUSTED),
+    65: (TLS, "connect with serverCertificateHashes (pinned) succeeds against the matching cert", UNTRUSTED),
+    166: (*DELIVERY, ["error: uni receive handle survived shutdown"]),
+    356: (*DELIVERY, ["webtransport-native: session closed event dropped for id="]),
+    357: ("native/datagrams/native-datagram-reflector.test.ts",
+          "answers a matched datagram in native and never delivers it to JS",
+          ["matched datagram must take the native reflector path"]),
+    360: ("native/session/backpressure.test.ts",
+          "server sendDatagram waits for queued datagram capacity to be released",
+          ["full session must park before a second receive"]),
+    367: RESUMPTION,
+    368: RESUMPTION,
+    369: (*DELIVERY, ["webtransport-native: session accepted event dropped for id="]),
+}
+
+# Each ID has exactly one source anchor and one independently named oracle.
+import bidi_cases
+import owner_cases
+import platform_cases
+import ring_cases
+import ts_cases
+import source_cases
+
+for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases, source_cases):
+    if TARGETS.keys() & cases.TARGETS.keys():
+        raise ValueError(f"duplicate target in {cases.__name__}")
+    TARGETS.update(cases.TARGETS)
+    if cases is ts_cases:
+        ADDON.update(cases.ADDON)
+    else:
+        RUST.update(cases.RUST)
+
+CONTAINED = owner_cases.TARGETS.keys() | ring_cases.TARGETS.keys()

@@ -736,6 +736,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "socket2",
+ "syn",
  "tokio",
  "url",
  "wtransport",
@@ -1007,6 +1008,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "quinn-udp",
+ "serde_json",
  "tokio",
  "wtransport",
 ]

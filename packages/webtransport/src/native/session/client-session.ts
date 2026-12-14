@@ -254,10 +254,14 @@ export class NativeClientSession implements ClientSession {
 					? h.acceptBidiStream()
 					: h.acceptUniStream());
 				if (!nativeStream) break;
-				yield this.#streams.track(
+				const stream = this.#streams.track(
 					wrapNative(Stream, nativeStream),
 					nativeStream,
 				);
+				// Tracking a late handle schedules its disposal after connection
+				// close. The incoming iterator still ends without delivering it.
+				if (this.#closed) return;
+				yield stream;
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
 				throw toWebTransportError(err, this.#strictW3CErrors);

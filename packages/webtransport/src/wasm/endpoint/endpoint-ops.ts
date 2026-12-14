@@ -80,11 +80,9 @@ export class EndpointOps {
 	// cross-endpoint injection). Guard each with `closed` — a parked writer whose
 	// promise is released during close() can otherwise loop back into
 	// streamWrite() as a microtask after the eid is freed.
-	connect(authority: string): number {
+	allocateConnection(authority: string): number {
 		if (this.pumper.closed) return 0;
-		const conn = this.wasm.wt_connect(this.eid, authority);
-		this.pumper.pump();
-		return conn;
+		return this.wasm.wt_connect(this.eid, authority);
 	}
 
 	sendDatagram(conn: number, sessionId: bigint, data: Uint8Array): boolean {
@@ -129,10 +127,9 @@ export class EndpointOps {
 		return s;
 	}
 
-	openSession(conn: number): bigint | null {
+	allocateSession(conn: number): bigint | null {
 		if (this.pumper.closed) return null;
 		const sid = this.wasm.wt_open_session(this.eid, conn);
-		this.pumper.pump();
 		if (sid < 0) return null;
 		return BigInt(sid);
 	}

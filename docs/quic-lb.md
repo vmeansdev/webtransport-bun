@@ -67,14 +67,12 @@ moves, and the kernel delivers them to the same process.
 
 ### What one box still owes you
 
-- **The opening flight is never CID-routable.** The client's *first* Initial
-  carries a destination connection ID the *client* chose at random; the server
-  has issued nothing yet. Every CID-based scheme falls back to 4-tuple hashing
-  for that window, and a rebind inside it still breaks the connection. The
-  window is one client flight, not the whole handshake: RFC 9000 §7.2 makes the
-  client adopt the server's Source Connection ID as its destination as soon as
-  it sees the server's Initial or Retry, "including any 0-RTT packets", so later
-  Initials are routable and the eBPF example routes them. Short, not zero.
+- **Opening placement depends on the DCID.** For eligible v1 long headers
+  the example hashes the first eight bytes of a client-chosen ID when its
+  length differs from the configured 11 bytes. That selection survives a
+  rebind with the same prefix and socket group. An 11-byte ID takes the
+  server-map path. A missing mapping, insufficient prefix or failed
+  selection leaves placement to the kernel's 4-tuple hash.
 - **Sockarray maintenance is the hard part.** A socket leaves
   `BPF_MAP_TYPE_REUSEPORT_SOCKARRAY` when its process dies, and only the process
   owning a socket can insert one. A restarted instance must re-register at the

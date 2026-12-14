@@ -13,7 +13,7 @@
 //! Nothing here reimplements a send: the pacer thread calls the same
 //! `try_send_datagram_on_state` the inline loop does.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};

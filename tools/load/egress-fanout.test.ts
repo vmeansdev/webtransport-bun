@@ -3,7 +3,6 @@ import {
 	cadenceBandFor,
 	datagramsPerTick,
 	forwardShortfall,
-	INGEST_REALITY_FLOOR_NS,
 	type IngestRealityInput,
 	ingestRealityVerdict,
 	isFanoutMode,
@@ -100,16 +99,14 @@ describe("falsifier 1 — ingest reality", () => {
 		expect(verdict.reasons).toContain("lag-microsecond");
 	});
 
-	test("the floor is exclusive at exactly the registered value", () => {
+	test("the registered lag floor is inclusive", () => {
 		expect(
-			ingestRealityVerdict(
-				healthyIngest({ ingestToForwardP50Ns: INGEST_REALITY_FLOOR_NS - 1 }),
-			).real,
+			ingestRealityVerdict(healthyIngest({ ingestToForwardP50Ns: 99_999 }))
+				.real,
 		).toBe(false);
 		expect(
-			ingestRealityVerdict(
-				healthyIngest({ ingestToForwardP50Ns: INGEST_REALITY_FLOOR_NS }),
-			).real,
+			ingestRealityVerdict(healthyIngest({ ingestToForwardP50Ns: 100_000 }))
+				.real,
 		).toBe(true);
 	});
 
@@ -250,7 +247,7 @@ describe("generator STOPs sit on the publisher side", () => {
 		).toBe(true);
 	});
 
-	test("a publisher that skipped a tenth of its grid is a shortfall", () => {
+	test("a publisher that skipped more than a tenth of its grid is a shortfall", () => {
 		expect(
 			publisherShortfall({
 				sent: 14_850,
@@ -275,4 +272,49 @@ describe("capacity STOPs sit on the forward side", () => {
 	test("a step with no arrivals cannot be a forward shortfall", () => {
 		expect(forwardShortfall(0, 0, 50)).toBe(false);
 	});
+});
+
+test("frame cadence and stamp provenance admit their exact boundaries", () => {
+	for (const frameGapFraction of [0.5 / 11, 2 / 11]) {
+		expect(
+			ingestRealityVerdict(
+				healthyIngest({
+					frameGapFraction,
+					publisherStamped: 99,
+					ingested: 100,
+				}),
+			).real,
+		).toBe(true);
+	}
+	expect(
+		ingestRealityVerdict(
+			healthyIngest({ publisherStamped: 9899, ingested: 10000 }),
+		).reasons,
+	).toEqual(["stamp-provenance"]);
+});
+
+test("sink latency must stay strictly below one frame", () => {
+	expect(sinkPrecheckVerdict(healthySink({ oneWayP99Ns: 33_299_999 }))).toBe(
+		"pass",
+	);
+	expect(sinkPrecheckVerdict(healthySink({ oneWayP99Ns: 33_300_000 }))).toBe(
+		"sink-saturation",
+	);
+});
+
+test("publisher and forward floors are inclusive but skipping ten percent fails", () => {
+	const sample = {
+		sent: 90,
+		effectiveRatePerSec: 10,
+		driveWindowSec: 10,
+		ticksSkipped: 9,
+		sendEvents: 91,
+	};
+	expect(publisherShortfall(sample)).toBe(false);
+	expect(publisherShortfall({ ...sample, sent: 89 })).toBe(true);
+	expect(
+		publisherShortfall({ ...sample, ticksSkipped: 10, sendEvents: 90 }),
+	).toBe(true);
+	expect(forwardShortfall(90, 10, 10)).toBe(false);
+	expect(forwardShortfall(89, 10, 10)).toBe(true);
 });

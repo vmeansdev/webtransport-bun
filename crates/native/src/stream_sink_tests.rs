@@ -176,6 +176,7 @@ fn fuzz_wraparound_fifo_integrity() {
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, cap);
     let mut rng = Rng(0x5744_2026);
+    let mut expected = std::collections::VecDeque::new();
     let mut next_seq: u64 = 0;
     let mut expect_seq: u64 = 0;
     let mut offset: u64 = 0;
@@ -188,27 +189,35 @@ fn fuzz_wraparound_fifo_integrity() {
                 .unwrap()
             {
                 PushOutcome::Written => {
+                    expected.push_back(RefRecord {
+                        kind: RecordType::Data as u8,
+                        timestamp_ns: next_seq,
+                        stream_offset: offset,
+                        payload,
+                        aux: 0,
+                    });
                     next_seq += 1;
                     offset += plen as u64;
                 }
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().expect("full ring must have records");
                     assert_eq!(record.timestamp_ns, expect_seq);
-                    assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+                    assert_eq!(record, expected.pop_front().unwrap());
                     expect_seq += 1;
                 }
                 PushOutcome::Dropped => unreachable!("block mode never drops"),
             }
         } else if let Some(record) = consumer.next() {
             assert_eq!(record.timestamp_ns, expect_seq, "FIFO order violated");
-            assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+            assert_eq!(record, expected.pop_front().unwrap());
             expect_seq += 1;
         }
     }
     while let Some(record) = consumer.next() {
-        assert_eq!(record.timestamp_ns, expect_seq);
+        assert_eq!(record, expected.pop_front().unwrap());
         expect_seq += 1;
     }
+    assert!(expected.is_empty());
     assert_eq!(expect_seq, next_seq);
     assert!(ring.high_water_bytes() > 0);
     assert!(ring.consumer_heartbeat() > 0);
@@ -236,6 +245,7 @@ fn cursor_wraparound_across_u32_boundary() {
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().unwrap();
                     assert_eq!(record.timestamp_ns, expect);
+                    assert_eq!(record.payload, patterned(expect, 100));
                     expect += 1;
                 }
                 PushOutcome::Dropped => unreachable!(),
@@ -244,11 +254,16 @@ fn cursor_wraparound_across_u32_boundary() {
     }
     while let Some(record) = consumer.next() {
         assert_eq!(record.timestamp_ns, expect);
+        assert_eq!(record.payload, patterned(expect, 100));
         expect += 1;
     }
     assert_eq!(expect, 2_000);
     // Both cursors crossed the 2^32 boundary during the run.
     assert!(ring.tail() < start);
+    assert_eq!(
+        consumer.atomic_u32(OFF_HEAD).load(Ordering::Acquire),
+        ring.tail()
+    );
 }
 
 #[test]
@@ -402,6 +417,15 @@ fn deframer_cuts_frames_at_every_split_point() {
                 .unwrap();
         }
         assert_eq!(seen, frames, "split at {split}");
+        let mut owned = Deframer::new(config.clone()).unwrap();
+        let mut output = Vec::new();
+        for part in [&wire[..split], &wire[split..]] {
+            owned
+                .push_bytes(&bytes::Bytes::copy_from_slice(part), &mut output)
+                .unwrap();
+        }
+        assert_eq!(output, frames, "owned split at {split}");
+        assert_eq!(owned.pending_bytes(), 0);
         assert_eq!(deframer.pending_bytes(), 0);
     }
 }
@@ -566,6 +590,7 @@ fn zero_payload_frames_advance_without_looping() {
 }
 
 struct TaskHarness {
+    stopped: tokio::sync::oneshot::Receiver<u32>,
     tx: tokio::sync::mpsc::Sender<std::result::Result<bytes::Bytes, SinkWireError>>,
     counters: std::sync::Arc<SinkCounters>,
     stop: std::sync::Arc<SinkStop>,
@@ -599,8 +624,9 @@ fn spawn_task_harness(
         idle_timeout,
         base_offset: 0,
     };
+    let (observed, stopped) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, Some(observed)),
         ring,
         config,
         std::sync::Arc::clone(&counters),
@@ -609,6 +635,7 @@ fn spawn_task_harness(
         (),
     ));
     TaskHarness {
+        stopped,
         tx,
         counters,
         stop,
@@ -639,6 +666,10 @@ async fn task_raw_mode_records_chunks_and_eof() {
     }
     drop(harness.tx); // channel close = EOF
     harness.task.await.unwrap();
+    assert!(
+        harness.stopped.await.is_err(),
+        "EOF must not stop a finished peer"
+    );
     assert!(harness.exited.fired());
     assert_eq!(harness.counters.records.load(Ordering::Relaxed), 3);
     assert_eq!(harness.counters.bytes_in.load(Ordering::Relaxed), 150);
@@ -740,6 +771,7 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
         std::time::Duration::from_millis(80),
         None,
     );
+    let started = std::time::Instant::now();
     // More bytes than the ring holds, and nobody drains.
     for seq in 0..16u64 {
         if harness
@@ -751,7 +783,21 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
             break;
         }
     }
-    harness.task.await.unwrap();
+    let mut task = harness.task;
+    match tokio::time::timeout(std::time::Duration::from_secs(3), &mut task).await {
+        Ok(done) => done.unwrap(),
+        Err(_) => {
+            // Join before releasing the borrowed ring storage.
+            task.abort();
+            let _ = task.await;
+            panic!("full ring never reported a stall");
+        }
+    }
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(80),
+        "fullness alone must not trigger an early stall"
+    );
+    assert_eq!(harness.stopped.await.unwrap(), 0);
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_STALLED
@@ -788,6 +834,7 @@ async fn task_stop_commits_closed_terminal() {
         .unwrap();
     harness.stop.fire();
     harness.task.await.unwrap();
+    assert_eq!(harness.stopped.await.unwrap(), 0);
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_CLOSED
@@ -852,7 +899,7 @@ async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
     let calls = std::sync::Arc::new(AtomicU32::new(0));
     let exited = std::sync::Arc::new(SinkStop::new());
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, None),
         ring,
         SinkTaskConfig {
             clock: SinkClock::Monotonic,
@@ -890,7 +937,7 @@ async fn task_exit_callback_runs_once_after_eof() {
     let calls = std::sync::Arc::new(AtomicU32::new(0));
     let exited = std::sync::Arc::new(SinkStop::new());
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, None),
         ring,
         SinkTaskConfig {
             clock: SinkClock::Monotonic,
@@ -1062,4 +1109,414 @@ fn golden_vector_layout_v1() {
     assert_eq!(consumer.read_u32(112, 28), 77);
     let expected = "4b535457010000000004000005000000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000100000000000000000000000000000000000000900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028000000010000000807060504030201000000000000000005000000000000000708090a0b000000480000000200000018171615141312110500000000000000280000000000000008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f200000000500000028272625242322212d00000000000000000000004d00000000000000000000000000000000000000";
     assert_eq!(hex, expected, "layout v1 golden vector drifted");
+}
+
+#[test]
+fn sink_slots_refuse_overflow_and_return_every_permit() {
+    // A separate test process owns the process-wide counter exclusively.
+    const CHILD: &str = "WT_TEST_SLOT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("sink slot test child timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        return;
+    }
+    let mut held: Vec<_> = (0..1024)
+        .map(|_| try_acquire_sink_slot().expect("within cap"))
+        .collect();
+    assert!(try_acquire_sink_slot().is_none());
+    drop(held.pop());
+    held.push(try_acquire_sink_slot().expect("returned permit"));
+    assert!(try_acquire_sink_slot().is_none());
+    drop(held);
+    assert_eq!(SINKS_ACTIVE.load(std::sync::atomic::Ordering::Acquire), 0);
+}
+
+#[test]
+fn exact_tail_cost_distinguishes_normal_padding_and_wrap() {
+    // At byte 928 there are 96 bytes left. Probe both inclusive boundaries
+    // and one aligned size on each side of the wrap threshold.
+    for (length, cost, stored) in [(32, 64, 64), (40, 96, 96), (64, 96, 96), (72, 200, 104)] {
+        let mut buffer = TestBuffer::new(1024);
+        let base = buffer.base();
+        // SAFETY: the aligned backing buffer outlives the ring and synchronous reader.
+        let mut ring =
+            unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
+        let mut consumer = RefConsumer::new(base, 1024);
+        let err = ring.push(RecordType::Data, 0, 0, &[7; 225]).unwrap_err();
+        assert!(err.starts_with("E_SINK_OVERSIZED:"));
+        assert_eq!(ring.fill(), 0);
+        for size in [224, 224, 224, 128] {
+            let payload = vec![3; size];
+            assert_eq!(
+                ring.push(RecordType::Data, 1, 0, &payload).unwrap(),
+                PushOutcome::Written
+            );
+            assert_eq!(consumer.next().unwrap().payload, payload);
+        }
+        let data = vec![6; length];
+        assert_eq!(
+            ring.push(RecordType::Data, 2, 0, &data).unwrap(),
+            PushOutcome::Written
+        );
+        assert_eq!(ring.fill(), cost);
+        if cost == 200 {
+            assert_eq!(consumer.read_u32(928, 0), 96);
+            assert_eq!(consumer.read_u32(928, 4) & 255, RecordType::Wrap as u32);
+        }
+        assert_eq!(
+            consumer.read_u32(if cost == 200 { 0 } else { 928 }, 0),
+            stored
+        );
+        assert_eq!(consumer.next().unwrap().payload, data);
+        assert_eq!(ring.fill(), 0);
+        assert_eq!(ring.high_water_bytes(), 256);
+    }
+}
+
+#[test]
+fn terminal_reserves_space_before_disclosing_pending_gap() {
+    for shift in [false, true] {
+        let mut buffer = TestBuffer::new(1024);
+        let base = buffer.base();
+        // SAFETY: the backing buffer is aligned and retained until the reader is done.
+        let mut ring = unsafe {
+            SinkRing::init(
+                base,
+                buffer.len(),
+                1024,
+                FLAG_DROP_NEWEST,
+                OverflowMode::DropNewest,
+            )
+            .unwrap()
+        };
+        let mut consumer = RefConsumer::new(base, 1024);
+        if shift {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, 0, &[4; 24]).unwrap(),
+                PushOutcome::Written
+            );
+            consumer.next().unwrap();
+        }
+        for size in [224, 224, 224, 96] {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, 0, &vec![5; size]).unwrap(),
+                PushOutcome::Written
+            );
+        }
+        assert_eq!(ring.fill(), 896);
+        for offset in [768, 776] {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, offset, &[6; 8]).unwrap(),
+                PushOutcome::Dropped
+            );
+        }
+        assert_eq!(ring.dropped_records(), 2);
+        assert_eq!(ring.dropped_bytes(), 16);
+        // Unshifted: gap + terminal cost 96. Shifted: 32 + WRAP 40 + 64
+        // would cost 136, beyond the 128-byte reserve.
+        assert!(ring.push_terminal(RecordType::Error, 1, 784, &[8; 32], 0));
+        assert!(!ring.push_terminal(RecordType::Eof, 2, 784, &[], 0));
+        for _ in 0..4 {
+            assert_eq!(consumer.next().unwrap().kind, RecordType::Data as u8);
+        }
+        if !shift {
+            let gap = consumer.next().unwrap();
+            assert_eq!(gap.kind, RecordType::DropGap as u8);
+            assert_eq!(gap.stream_offset, 768);
+            assert_eq!(gap.aux, 2);
+        }
+        let terminal = consumer.next().unwrap();
+        assert_eq!(terminal.kind, RecordType::Error as u8);
+        assert_eq!(terminal.payload, [8; 32]);
+        assert!(consumer.next().is_none());
+    }
+}
+
+#[test]
+fn pending_gap_and_next_data_are_admitted_together() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the aligned region outlives both ring and synchronous reader.
+    let mut ring = unsafe {
+        SinkRing::init(
+            base,
+            buffer.len(),
+            1024,
+            FLAG_DROP_NEWEST,
+            OverflowMode::DropNewest,
+        )
+        .unwrap()
+    };
+    let mut consumer = RefConsumer::new(base, 1024);
+    let mut offset = 0;
+    for size in [32, 224, 224, 224, 32] {
+        assert_eq!(
+            ring.push(RecordType::Data, 0, offset, &vec![7; size])
+                .unwrap(),
+            PushOutcome::Written
+        );
+        offset += size as u64;
+    }
+    assert_eq!(
+        ring.push(RecordType::Data, 1, offset, &[8; 8]).unwrap(),
+        PushOutcome::Dropped
+    );
+    consumer.next().unwrap();
+    // Exactly 64 bytes of ordinary space. A 40-byte record fits alone but
+    // the mandatory 32-byte gap makes it too large.
+    assert_eq!(
+        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]).unwrap(),
+        PushOutcome::Dropped
+    );
+    assert_eq!(ring.fill(), 832);
+    consumer.next().unwrap();
+    assert_eq!(
+        ring.push(RecordType::Data, 3, offset + 16, &[10; 8])
+            .unwrap(),
+        PushOutcome::Written
+    );
+    for _ in 0..3 {
+        consumer.next().unwrap();
+    }
+    let gap = consumer.next().unwrap();
+    assert_eq!(gap.kind, RecordType::DropGap as u8);
+    assert_eq!(gap.aux, 2);
+    assert_eq!(gap.stream_offset, offset);
+    assert_eq!(consumer.next().unwrap().payload, [10; 8]);
+}
+
+#[test]
+fn layout_validation_rejects_bad_geometry_before_touching_memory() {
+    let mut buffer = TestBuffer::new(1024);
+    buffer.0.fill(0xa5a5_a5a5_a5a5_a5a5);
+    let before = buffer.0.clone();
+    let base = buffer.base();
+    let len = buffer.len();
+    // Only the validator sees these inputs. Never call unsafe init with them.
+    for ptr in [std::ptr::null_mut(), base.wrapping_add(1)] {
+        assert!(
+            SinkRing::validate_layout(ptr.addr(), len, 1024).is_err(),
+            "null and unaligned addresses must fail validation"
+        );
+        assert_eq!(buffer.0, before, "invalid geometry changed backing bytes");
+    }
+    for capacity in [512, 1536, 1 << 31] {
+        assert!(
+            SinkRing::validate_layout(base.addr(), usize::MAX, capacity).is_err(),
+            "the ring requires a bounded power-of-two capacity"
+        );
+        assert_eq!(buffer.0, before, "invalid geometry changed backing bytes");
+    }
+    assert!(
+        SinkRing::validate_layout(base.addr(), len - 1, 1024).is_err(),
+        "one missing byte must reject the declared layout"
+    );
+    assert_eq!(buffer.0, before, "short layout changed backing bytes");
+    assert!(SinkRing::validate_layout(base.addr(), len, 1024).is_ok());
+}
+
+#[test]
+fn admission_and_placement_agree_with_the_last_header_boundary() {
+    let mut buffer = TestBuffer::new(1024);
+    // SAFETY: this aligned buffer outlives the ring. No records are written.
+    let ring = unsafe {
+        SinkRing::init(buffer.base(), buffer.len(), 1024, 0, OverflowMode::Block).unwrap()
+    };
+    // 96 bytes left. Leaving exactly one header is legal. Leaving only
+    // 24 bytes requires padding. An overrun instead needs a new header.
+    for (record, cost, stored) in [
+        (64, 64, Some(64)),
+        (72, 96, Some(96)),
+        (96, 96, Some(96)),
+        (104, 200, None),
+    ] {
+        assert_eq!(
+            ring.cost_at(928, record),
+            cost,
+            "wrong admission cost for record {record}"
+        );
+        assert_eq!(
+            SinkRing::stored_length(96, record),
+            stored,
+            "wrong placement for record {record}"
+        );
+    }
+}
+
+#[test]
+fn maximum_record_publishes_payload_and_peak_occupancy() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the aligned region outlives the only producer and synchronous reader.
+    let mut ring =
+        unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
+    let consumer = RefConsumer::new(base, 1024);
+    let outcome = ring.push(RecordType::Data, 0, 0, &[0xab; 224]);
+    assert_eq!(
+        outcome.expect("224 bytes must fit the payload cap"),
+        PushOutcome::Written,
+        "an empty ring must admit a maximum-sized record"
+    );
+    assert_eq!(ring.fill(), 256, "data alone must not emit a phantom gap");
+    assert_eq!(
+        consumer.read_u32(0, 32),
+        0xabab_abab,
+        "the first payload word must be copied"
+    );
+    assert_eq!(ring.high_water_bytes(), 256, "the peak includes the header");
+}
+
+#[test]
+fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the backing region is aligned and retained until the reader is done.
+    let mut ring = unsafe {
+        SinkRing::init(
+            base,
+            buffer.len(),
+            1024,
+            FLAG_DROP_NEWEST,
+            OverflowMode::DropNewest,
+        )
+        .unwrap()
+    };
+    let consumer = RefConsumer::new(base, 1024);
+    let mut offset = 0;
+    for size in [224, 224, 224, 96] {
+        assert_eq!(
+            ring.push(RecordType::Data, 0, offset, &vec![7; size])
+                .unwrap(),
+            PushOutcome::Written,
+            "without losses all 896 ordinary bytes must be usable"
+        );
+        offset += size as u64;
+    }
+    for start in [768, 776] {
+        assert_eq!(
+            ring.push(RecordType::Data, 1, start, &[8; 8]).unwrap(),
+            PushOutcome::Dropped
+        );
+    }
+    assert_eq!(
+        ring.pending_gap_start_offset, 768,
+        "retain the first lost offset"
+    );
+    assert!(
+        ring.push_terminal(RecordType::Eof, 2, 784, &[], 0),
+        "the first terminal must win"
+    );
+    assert_eq!(ring.fill(), 960, "space remains for both gap and EOF");
+    assert_eq!(consumer.read_u32(896, 4) & 255, RecordType::DropGap as u32);
+    assert_eq!(consumer.read_u32(896, 28), 2);
+    assert_eq!(consumer.read_u32(928, 4) & 255, RecordType::Eof as u32);
+}
+
+// Bytes alone cannot reveal reads or transient writes. Restrict the address
+// to the alignment predicate and require validation before any init work.
+#[test]
+fn layout_validation_is_numeric_and_precedes_all_memory_access() {
+    use syn::{parse_quote, Expr, ImplItem, Item, Stmt};
+    fn body(source: &str, name: &str) -> syn::Block {
+        let file = syn::parse_file(source).unwrap();
+        let mut methods = file
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Impl(i) if *i.self_ty == parse_quote!(SinkRing) => Some(i.items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|item| match item {
+                ImplItem::Fn(f) if f.sig.ident == name => Some(f.block),
+                _ => None,
+            });
+        let result = methods.next().expect("missing ring method");
+        assert!(methods.next().is_none(), "ambiguous ring method");
+        result
+    }
+    let init = body(include_str!("stream_sink/ring.rs"), "init");
+    assert_eq!(
+        init.stmts.first(),
+        Some(&parse_quote!(Self::validate_layout(base.addr(), len, data_capacity)?;)),
+        "init must validate before accessing memory"
+    );
+    let source = include_str!("stream_sink/geometry.rs");
+    let file = syn::parse_file(source).unwrap();
+    assert!(file.attrs.contains(&parse_quote!(#![forbid(unsafe_code)])));
+    let layout = body(source, "validate_layout");
+    let predicates: [Expr; 3] = [
+        parse_quote!(address == 0 || !address.is_multiple_of(8)),
+        parse_quote!(
+            !data_capacity.is_power_of_two()
+                || !(MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity)
+        ),
+        parse_quote!(len < DATA_OFFSET + data_capacity as usize),
+    ];
+    assert_eq!(
+        layout.stmts.len(),
+        4,
+        "geometry must contain only numeric checks and success"
+    );
+    for (stmt, predicate) in layout.stmts[..3].iter().zip(predicates) {
+        let Stmt::Expr(Expr::If(check), None) = stmt else {
+            panic!("expected geometry check")
+        };
+        assert_eq!(*check.cond, predicate, "unexpected geometry operation");
+        assert!(check.else_branch.is_none());
+        // Diagnostics may interpolate the numeric inputs. No other work,
+        // arbitrary macro arguments or calls may be hidden in these failure paths.
+        let [Stmt::Expr(Expr::Return(ret), Some(_))] = &check.then_branch.stmts[..] else {
+            panic!("geometry failure must return immediately")
+        };
+        let Some(Expr::Call(err)) = ret.expr.as_deref() else {
+            panic!("expected Err")
+        };
+        assert_eq!(*err.func, parse_quote!(Err));
+        assert_eq!(err.args.len(), 1);
+        match &err.args[0] {
+            Expr::Macro(m) if m.mac.path.is_ident("format") => {
+                let args = m
+                    .mac
+                    .parse_body_with(
+                        syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+                    )
+                    .unwrap();
+                assert!(
+                    matches!(args.first(), Some(Expr::Lit(l)) if matches!(l.lit, syn::Lit::Str(_)))
+                );
+                assert!(
+                    args.len() == 1
+                        || (args.len() == 2
+                            && args[1] == parse_quote!(DATA_OFFSET + data_capacity as usize))
+                );
+            }
+            Expr::MethodCall(m)
+                if m.method == "to_string"
+                    && m.args.is_empty()
+                    && matches!(&*m.receiver, Expr::Lit(l) if matches!(l.lit, syn::Lit::Str(_))) => {
+            }
+            _ => panic!("unexpected geometry diagnostic"),
+        }
+    }
+    assert_eq!(
+        layout.stmts.last(),
+        Some(&Stmt::Expr(parse_quote!(Ok(())), None))
+    );
 }

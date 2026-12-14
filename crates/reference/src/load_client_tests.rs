@@ -1,6 +1,7 @@
 use super::{
     count_refused_after_accept, load_summary_json, parse_arrival_profile, parse_client_mode,
-    parse_or_default, ArrivalProfile, ClientMode, Counters, DatagramSchedule, LatencyProbe,
+    parse_or_default, session_load_pending, ArrivalProfile, ClientMode, Counters, DatagramSchedule,
+    LatencyProbe,
 };
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -45,14 +46,15 @@ fn drive_window_reports_the_longest_session_and_the_mean() {
     probe.record_drive(60_000_000_000);
     probe.record_drive(30_000_000_000);
     let json = probe.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":60.000000"), "{json}");
-    assert!(json.contains("\"driveWindowMeanSec\":45.000000"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":2"), "{json}");
+    assert!(json.contains("\"driveWindowSec\":60.000000,"), "{json}");
+    assert!(json.contains("\"driveWindowMeanSec\":45.000000,"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":2}"), "{json}");
 
     let idle = LatencyProbe::default();
     let json = idle.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":0.000000"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":0"), "{json}");
+    assert!(json.contains("\"driveWindowSec\":0.000000,"), "{json}");
+    assert!(json.contains("\"driveWindowMeanSec\":0.000000,"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":0}"), "{json}");
 }
 
 #[test]
@@ -65,6 +67,19 @@ fn schedule_catches_up_past_missed_deadlines_instead_of_running_away() {
     assert_eq!(sched.index, 11);
     // A second catch-up at the same instant is a no-op.
     assert_eq!(sched.catch_up(anchor + Duration::from_millis(10)), 0);
+}
+
+#[test]
+fn first_datagram_due_at_the_duration_boundary_survives_a_simultaneous_stream_tick() {
+    let second = Duration::from_secs(1);
+    let anchor = Instant::now();
+    let sched = schedule(second.as_nanos() as u64, anchor);
+    let first_due = sched.deadline().duration_since(anchor);
+    // The stream branch won the select and finished just after both timers fired.
+    let elapsed = second + Duration::from_millis(1);
+    assert!(session_load_pending(elapsed, second, Some(first_due)));
+    assert!(!session_load_pending(elapsed, second, None));
+    assert!(!session_load_pending(elapsed, second, Some(second * 2)));
 }
 
 #[test]
@@ -100,7 +115,7 @@ fn load_summary_json_reports_observed_reconnects() {
     let counters = Counters::default();
     counters.reconnects_ok.store(3, Ordering::Relaxed);
     let summary = load_summary_json(ClientMode::Reconnect, &counters);
-    assert!(summary.contains("\"observedReconnects\":3"));
+    assert!(summary.contains("\"observedReconnects\":3,"));
 }
 
 #[test]

@@ -64,18 +64,24 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .await
         .expect("policy");
     let snap = handle.tls_snapshot().expect("tls snap");
-    assert!(snap.sni_server_names.contains(&"x.example".to_string()));
+    assert_eq!(snap.sni_server_names, ["x.example", "y.example"]);
     assert_eq!(snap.unknown_sni_policy, "default");
-    assert_eq!(
-        handle.server_udp_send_buffer_bytes(),
-        crate::server_udp_send_buffer_bytes()
-            .expect("resolved knob")
-            .unwrap_or(0) as u32
-    );
+    // Compare the getter with the configured knob, independently of the
+    // implementation's cached resolver. Invalid values use the default path.
+    let requested = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES")
+        .ok()
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|v| (65_536..=67_108_864).contains(v))
+        .unwrap_or(0);
+    assert_eq!(handle.server_udp_send_buffer_bytes(), requested);
     handle
         .remove_sni_cert("x.example".into())
         .await
         .expect("remove");
+    let after_remove = handle.tls_snapshot().expect("snapshot after removal");
+    assert_eq!(after_remove.sni_server_names, ["y.example"]);
+    assert_eq!(after_remove.unknown_sni_policy, "default");
     let _ = handle.metrics_snapshot().expect("metrics");
     handle.close().await.expect("close");
 }
@@ -119,5 +125,8 @@ fn server_opts_congestion_control_rejects_unknown_value() {
 
     let err = parse_congestion_control(&json!({ "congestionControl": "warp-speed" }))
         .expect_err("unknown mode must be rejected");
-    assert!(err.contains("E_INTERNAL"), "error must carry code: {err}");
+    assert!(
+        err.starts_with("E_INTERNAL: congestionControl"),
+        "wrong internal validation error: {err}"
+    );
 }

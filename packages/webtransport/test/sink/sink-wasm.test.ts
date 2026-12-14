@@ -15,12 +15,12 @@ import {
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
 } from "../../src/sink/sink-layout.js";
-import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
 import { FrameCutter, RingWriter } from "../../src/sink/sink-ring-writer.js";
 import {
 	openWasmReadSink,
 	type WasmSinkStream,
 } from "../../src/sink/wasm-sink.js";
+import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
 import { nextWithTimeout } from "../helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
@@ -151,29 +151,30 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		const reader = new SinkReader(descriptor, sab);
 		let offset = 0n;
 		let expectSeq = 0;
-		// Push/consume alternately far past capacity to exercise wrap-around.
+		let nextOffset = 0n;
+		function checkRecord(record: SinkRecord | null) {
+			expect(expectSeq).toBeLessThan(500);
+			const expected = patterned(expectSeq, 100 + (expectSeq % 7) * 41);
+			expect(record?.type).toBe("data");
+			expect(record?.timestampNs).toBe(BigInt(expectSeq));
+			expect(record?.streamOffset).toBe(nextOffset);
+			expect(Buffer.from(record!.payload)).toEqual(Buffer.from(expected));
+			nextOffset += BigInt(expected.length);
+			expectSeq++;
+		}
+		// Check records drained to make room as well as the final tail.
 		for (let seq = 0; seq < 500; seq++) {
 			const payload = patterned(seq, 100 + (seq % 7) * 41);
 			let outcome = writer.push(REC_DATA, BigInt(seq), offset, payload);
 			while (outcome === "wouldblock") {
-				const record = reader.next(10);
-				expect(record?.timestampNs).toBe(BigInt(expectSeq));
-				expectSeq += 1;
+				checkRecord(reader.next(10));
 				outcome = writer.push(REC_DATA, BigInt(seq), offset, payload);
 			}
+			expect(outcome).toBe("written");
 			offset += BigInt(payload.length);
 		}
-		let record = reader.next(10);
-		while (record) {
-			expect(record.timestampNs).toBe(BigInt(expectSeq));
-			expect(
-				Buffer.from(record.payload).equals(
-					Buffer.from(patterned(expectSeq, record.payload.length)),
-				),
-			).toBe(true);
-			expectSeq += 1;
-			record = reader.next(10);
-		}
+		for (let record = reader.next(10); record; record = reader.next(10))
+			checkRecord(record);
 		expect(expectSeq).toBe(500);
 	});
 
@@ -220,12 +221,17 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		const payloads = [patterned(1, 40), patterned(2, 2000)];
 		for (const p of payloads) stream.deliver(p);
 		// Drain completes with the stream still open: the producer resumes it.
-		await Bun.sleep(10);
+		const deadline = Date.now() + 1000;
+		while (!stream.resumed && Date.now() < deadline) await Bun.sleep(2);
 		expect(stream.resumed).toBeGreaterThan(0);
 		stream.deliver(new Uint8Array(0), true);
 		const reader = readerFor(handle);
 		const records = await drainUntilEnded(reader);
-		expect(records.at(-1)?.type).toBe("eof");
+		expect(records.map((record) => record.type)).toEqual([
+			"data",
+			"data",
+			"eof",
+		]);
 		const data = records.filter((r) => r.type === "data");
 		expect(data.length).toBe(2);
 		expect(Buffer.from(data[0]!.payload)).toEqual(Buffer.from(payloads[0]!));
@@ -235,7 +241,7 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		expect(stats.state).toBe("eof");
 		expect(stats.bytesIn).toBe(2040);
 		// The producer paused per delivered chunk.
-		expect(stream.paused).toBeGreaterThan(0);
+		expect(stream.paused).toBe(3);
 	});
 
 	it("maps onReset to a reset terminal with the app code", async () => {
@@ -299,5 +305,83 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		expect(messages.length).toBe(1);
 		expect(Buffer.from(messages[0]!.payload)).toEqual(Buffer.from(frame));
 		expect(records.at(-1)?.type).toBe("eof");
+	});
+});
+
+describe("wasm sink terminal ownership", () => {
+	for (const overflow of ["block", "drop-newest"] as const) {
+		it(`stops a silent consumer and retains the terminal record in ${overflow} mode`, async () => {
+			const stream = new MockWasmStream();
+			const handle = openWasmReadSink(stream, {
+				ringBytes: 65536,
+				overflow,
+				backpressureTimeoutMs: 30,
+				idleTimeoutMs: 30,
+			});
+			const releases: string[] = [];
+			const reserve = (name: string) => ({
+				release() {
+					releases.push(name);
+				},
+			});
+			try {
+				if (overflow === "drop-newest") {
+					stream.dataCb!(Uint8Array.of(1), false, reserve("prime"));
+					const deadline = Date.now() + 1000;
+					while (!releases.length && Date.now() < deadline) await Bun.sleep(2);
+					expect(releases).toEqual(["prime"]);
+					await Bun.sleep(45);
+				}
+				stream.dataCb!(new Uint8Array(131072), false, reserve("full"));
+				stream.dataCb!(Uint8Array.of(2), true, reserve("queued"));
+				const deadline = Date.now() + 2000;
+				while (handle.stats().state === "active" && Date.now() < deadline)
+					await Bun.sleep(5);
+				expect(handle.stats().state).toBe("stalled");
+				expect(stream.stopped).toBe(0);
+				stream.dataCb!(Uint8Array.of(3), true, reserve("late"));
+				expect(releases.sort()).toEqual(
+					overflow === "block"
+						? ["full", "late", "queued"]
+						: ["full", "late", "prime", "queued"],
+				);
+				const records = await drainUntilEnded(readerFor(handle));
+				expect(records.at(-1)).toMatchObject({
+					type: "error",
+					code: "E_SINK_STALLED",
+				});
+				expect(records.filter((r) => r.type === "error")).toHaveLength(1);
+			} finally {
+				await handle.close();
+			}
+		});
+	}
+	it("preserves the framing error when stopping an already closed wire throws", async () => {
+		const stream = new MockWasmStream();
+		stream.stop = (code) => {
+			stream.stopped = code;
+			throw Error("already closed");
+		};
+		const handle = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			framing: {
+				headerBytes: 4,
+				lengthOffset: 0,
+				lengthWidth: 2,
+				lengthIncludesHeader: false,
+				maxFrameBytes: 64,
+			},
+		});
+		try {
+			stream.deliver(Uint8Array.of(255, 255, 0, 0), true);
+			const records = await drainUntilEnded(readerFor(handle));
+			expect(records).toEqual([
+				expect.objectContaining({ type: "error", code: "E_SINK_FRAME_FAULT" }),
+			]);
+			expect(stream.stopped).toBe(0);
+			expect(handle.stats().state).toBe("error");
+		} finally {
+			await handle.close();
+		}
 	});
 });

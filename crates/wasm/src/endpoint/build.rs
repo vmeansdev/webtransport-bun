@@ -167,7 +167,7 @@ impl WtEndpoint {
         };
         let cfg = cfg.clone();
         let now = Instant::now();
-        let (handshake, session_reservation) = match self.admit_new_connection() {
+        let (id, handshake, session_reservation) = match self.admit_new_connection() {
             Ok(pair) => pair,
             Err(err) => {
                 self.set_last_error(err);
@@ -185,13 +185,7 @@ impl WtEndpoint {
                 return -1;
             }
         };
-        let id = match self.register(handle) {
-            Ok(id) => id,
-            Err(err) => {
-                self.set_last_error(err);
-                return -1;
-            }
-        };
+        self.register(handle, id);
         self.conns.insert(handle, conn);
         let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity).unwrap_or(0);
         let mut session = Session {
@@ -209,14 +203,11 @@ impl WtEndpoint {
         i64::from(id)
     }
 
-    pub(super) fn register(&mut self, handle: ConnectionHandle) -> Result<u32, String> {
-        let id = self.next_id;
-        self.next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or_else(|| "E_LIMIT_EXCEEDED: connection id space exhausted".to_string())?;
+    /// Admission checks ID space before quinn allocates a connection. Commit
+    /// that ID only after connect/accept succeeds.
+    pub(super) fn register(&mut self, handle: ConnectionHandle, id: u32) {
+        self.next_id = id + 1;
         self.handle_to_id.insert(handle, id);
         self.id_to_handle.insert(id, handle);
-        Ok(id)
     }
 }

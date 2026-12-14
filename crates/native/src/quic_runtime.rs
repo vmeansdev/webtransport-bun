@@ -161,10 +161,10 @@ impl Runtime for SplitRuntime {
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
-        Ok(match flusher_socket {
+        match flusher_socket {
             Some(raw) => crate::udp_send_batch::wrap(inner, raw),
-            None => inner,
-        })
+            None => Ok(inner),
+        }
     }
 
     fn now(&self) -> Instant {
@@ -221,19 +221,20 @@ mod tests {
     #[test]
     fn dropping_the_runtime_stops_the_reader_thread() {
         let split = SplitRuntime::new(9).expect("reader runtime");
-        let handle = split.reader.clone();
-        drop(split);
-        // After shutdown the handle can no longer spawn: spawning on a
-        // shut-down runtime panics inside tokio, so probe with `try_current`
-        // semantics instead: the block below must not hang.
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                handle.spawn(async {});
-            }));
-            let _ = tx.send(());
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
+        split.reader.spawn(async move {
+            // Thread-local destructors run only on thread exit.
+            struct Exit(std::sync::mpsc::Sender<()>);
+            impl Drop for Exit { fn drop(&mut self){let _=self.0.send(());} }
+            thread_local!{static EXIT: std::cell::OnceCell<Exit> = const {std::cell::OnceCell::new()};}
+            EXIT.with(|cell| assert!(cell.set(Exit(exit_tx)).is_ok()));
+            ready_tx.send(()).unwrap();
         });
-        rx.recv_timeout(std::time::Duration::from_secs(5))
-            .expect("shutdown must not hang the probe thread");
+        let timeout = std::time::Duration::from_secs(5);
+        ready_rx.recv_timeout(timeout).expect("reader started");
+        assert!(exit_rx.try_recv().is_err());
+        drop(split);
+        exit_rx.recv_timeout(timeout).expect("reader thread exited");
     }
 }

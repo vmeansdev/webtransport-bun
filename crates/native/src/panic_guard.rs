@@ -101,3 +101,51 @@ where
 {
     spawn_quic_task_scoped(PanicScope::LogOnly, fut);
 }
+
+#[test]
+fn panic_guard_reports_sync_and_task_failures_with_opt_in_detail() {
+    if let Ok(mode) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") {
+        let verbose = mode == "1";
+        set_panic_log_verbose(verbose);
+        // Observe only our containment reports, not the default Rust panic hook.
+        std::panic::set_hook(Box::new(|_| {}));
+        let err = catch_panic::<(), _>(|| panic!("sync-probe")).unwrap_err();
+        assert_eq!(
+            err.reason,
+            if verbose {
+                "E_INTERNAL: sync-probe"
+            } else {
+                "E_INTERNAL: panic (redacted)"
+            }
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            spawn_quic_task_scoped(PanicScope::LogOnly, async { panic!("task-probe") });
+            // Paused time advances only once the runnable child and watcher are idle.
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        });
+        return;
+    }
+    for verbose in [false, true] {
+        let stderr = crate::lib_tests::diagnostic_child(verbose);
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|s| s.starts_with("webtransport-native: "))
+            .collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        assert_eq!(
+            lines[0],
+            if verbose {
+                "webtransport-native: panic contained: sync-probe"
+            } else {
+                "webtransport-native: panic contained"
+            }
+        );
+        assert!(lines[1].starts_with("webtransport-native: QUIC task panicked (contained)"));
+        assert_eq!(lines[1].contains("task-probe"), verbose);
+    }
+}

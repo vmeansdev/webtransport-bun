@@ -2,9 +2,11 @@
 
 Expected behavior for protocol edge-case tests:
 
-## Peer resets mid-write
-- Outgoing stream: writer receives stream reset; Promise/write rejects with E_STREAM_RESET
-- Incoming stream: reader gets end/error; stopSending sent if applicable
+## Peer stops or resets a stream
+
+- A peer that stops reading sends STOP_SENDING. Once the writer observes it, writes fail with `E_STOP_SENDING`.
+- A peer that aborts its send direction sends RESET_STREAM. The reader receives `E_STREAM_RESET`. The reverse direction can remain open.
+- A session ending without a prior stream error has its own outcome, `E_SESSION_CLOSED`.
 
 ## Half-close (FIN)
 - One direction closed while other remains active: connection stays open until both sides close or idle timeout

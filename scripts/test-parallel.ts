@@ -7,29 +7,36 @@
  * The suite is mostly waiting on I/O, so a pool cuts the wall time to about
  * the sum of the file times divided by the workers, and never below the
  * slowest file. The default is two workers per core: the tests wait far more
- * than they compute. A file that fails is run again alone, after the pool is
- * done, before it is reported, so a failure caused by a neighbour (a shared
- * fixed port, CPU starvation) is told apart from a real one.
+ * than they compute. A diagnostic rerun helps identify contention.
+ * Any first failure fails the gate, including when the rerun succeeds.
+ * Print that first output before starting the isolated attempts.
  *
  * With --coverage-dir each process writes its own LCOV report and the
- * reports are merged into <dir>/lcov.info: line hits are summed per line,
+ * reports from successful attempts are merged into <dir>/lcov.info. Line hits are summed per line,
  * which is exact. Bun's LCOV carries only function counts (FNF/FNH), not
  * which functions ran, so the merged FNH of a file is the highest any one
  * process reached: a lower bound of the real union, never above it.
  *
  * So for a coverage run, name with --together the directories whose tests
  * carry the function coverage that is floored: their files run in one
- * process (one job of the pool, started first) and its counts are whole.
+ * process (first job within the pool) and its counts are whole.
  *
- * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N]
+ * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N] [--timeout-ms N]
  *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
  *        [-- bun test arguments]
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { Glob } from "bun";
 import { mergeLcov } from "./lcov-merge.js";
+import { runAttempt } from "./test-attempt.js";
 
 const argv = process.argv.slice(2);
 const split = argv.indexOf("--");
@@ -42,17 +49,23 @@ const flag = (name: string): string | undefined => {
 const values = (name: string) => args.filter((_, i) => args[i - 1] === name);
 const together = values("--together");
 const ignored = values("--ignore").map((pattern) => new Glob(pattern));
-const flagValues = new Set([
-	...["--workers", "--coverage-dir"].map(flag).filter((v) => v !== undefined),
-	...together,
-	...values("--ignore"),
-]);
 const workers = Number(
 	flag("--workers") ?? Math.max(2, availableParallelism() * 2),
 );
+const timeoutMs = args.includes("--timeout-ms")
+	? Number(flag("--timeout-ms"))
+	: 180_000;
+if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 180_000) {
+	console.error(
+		"test-parallel: --timeout-ms must be an integer from 1 to 180000",
+	);
+	process.exit(2);
+}
+const pool = new AbortController();
 const coverageDir = flag("--coverage-dir");
 const dir =
-	args.find((a) => !a.startsWith("--") && !flagValues.has(a)) ?? "packages";
+	args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ??
+	"packages";
 if (!Number.isInteger(workers) || workers < 1) {
 	console.error("test-parallel: --workers needs a positive integer");
 	process.exit(2);
@@ -63,85 +76,184 @@ if (!Number.isInteger(workers) || workers < 1) {
 const files = [...new Glob("**/*.test.ts").scanSync({ cwd: dir })]
 	.map((f) => join(dir, f).replaceAll("\\", "/"))
 	.filter((f) => !f.includes("node_modules/"))
-	.filter((f) => !ignored.some((glob) => glob.match(f)))
+	.filter((f) => !ignored.some((glob) => Glob.prototype.match.call(glob, f)))
 	.sort();
 if (files.length === 0) {
 	console.error(`test-parallel: no test files under ${dir}`);
 	process.exit(2);
 }
 
-type Run = { code: number; output: string; seconds: number };
+// Bun 1.3.14 and 1.4.5 emit one JUnit suite per nonempty file. A
+// nested test command can print its own summary, even before an early exit.
+const reportsRoot = mkdtempSync(join(tmpdir(), "bun-pool-"));
+process.once("exit", () =>
+	rmSync(reportsRoot, { recursive: true, force: true }),
+);
+// Windows Bun may report a junction target relative to a short-name cwd.
+// Compare actual files so a valid alias works without accepting a basename.
+function fileIdentity(path: string) {
+	try {
+		const canonical = realpathSync.native(resolve(path));
+		return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+	} catch {
+		return undefined;
+	}
+}
+function counts(xml: string, paths: string[]) {
+	const pending = new Set(paths.map(fileIdentity));
+	if (pending.has(undefined) || pending.size !== paths.length) return;
+	let tests = 0,
+		skipped = 0,
+		failed = 0;
+	if (!xml.trimEnd().endsWith("</testsuites>")) return;
+	for (const [tag] of xml.matchAll(/^ {2}<testsuite [^>]+>/gm)) {
+		const file = / file="([^"]+)"/.exec(tag)?.[1];
+		const n = Number(/ tests="(\d+)"/.exec(tag)?.[1]);
+		const skip = Number(/ skipped="(\d+)"/.exec(tag)?.[1]);
+		const fail = Number(/ failures="(\d+)"/.exec(tag)?.[1]);
+		if (
+			!file ||
+			!pending.delete(
+				fileIdentity(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
+			) ||
+			!(n > 0 && skip + fail <= n)
+		)
+			return;
+		tests += n;
+		skipped += skip;
+		failed += fail;
+	}
+	const todo = [...xml.matchAll(/<skipped message="TODO"/g)].length;
+	if (pending.size || todo > skipped) return;
+	return {
+		tests: tests - skipped - failed,
+		skipped: skipped - todo,
+		todo,
+		failed,
+	};
+}
 
 if (coverageDir) {
+	rmSync(join(coverageDir, "lcov.info"), { force: true });
 	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
 	mkdirSync(join(coverageDir, "parts"), { recursive: true });
 }
 let part = 0;
 
-async function run(paths: string[]): Promise<Run> {
+async function run(paths: string[]) {
+	const report = join(reportsRoot, String(part++));
 	const started = performance.now();
-	const coverage = coverageDir
-		? [
-				"--coverage",
-				"--coverage-reporter=lcov",
-				`--coverage-dir=${join(coverageDir, "parts", String(part++))}`,
-			]
+	const attemptDir = coverageDir
+		? join(coverageDir, "parts", String(part))
+		: undefined;
+	const coverage = attemptDir
+		? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${attemptDir}`]
 		: [];
 	const exact = paths.map((p) => (p.startsWith("/") ? p : `./${p}`));
-	const proc = Bun.spawn(
-		[process.execPath, "test", ...coverage, ...passthrough, ...exact],
-		{
-			stdout: "pipe",
-			stderr: "pipe",
-			env: process.env,
-		},
+	let { code, output } = await runAttempt(
+		[
+			process.execPath,
+			"test",
+			"--reporter=junit",
+			`--reporter-outfile=${report}`,
+			...coverage,
+			...passthrough,
+			...exact,
+		],
+		paths.join(", "),
+		timeoutMs,
+		pool,
 	);
-	const [out, err, code] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
+	const summary = counts(
+		await Bun.file(report)
+			.text()
+			.catch(() => ""),
+		paths,
+	);
+	if (code === 0 && (!summary || summary.failed)) {
+		code = 1;
+		output += `\nMissing or invalid per-file Bun test results: ${paths.join(", ")}`;
+	}
+	if (attemptDir && code !== 0) {
+		rmSync(attemptDir, { recursive: true, force: true });
+	}
+
 	return {
 		code,
-		output: out + err,
+		output,
+		summary,
 		seconds: (performance.now() - started) / 1000,
 	};
 }
 
 const inGroup = (file: string) =>
+	together.includes(".") ||
 	together.some((d) => file.startsWith(d.endsWith("/") ? d : `${d}/`));
 const group = files.filter(inGroup);
+// Keep the smoke test's wall-clock process cleanup checks away from
+// competing child processes. Explicit coverage groups stay intact.
+const standalone = files.filter((file) => !inGroup(file));
+const smoke =
+	"packages/webtransport/test/repo-gates/internal-package-artifact.test.ts";
+const beforePool = standalone.includes(smoke) ? [smoke] : undefined;
 const queue: string[][] = [
 	...(group.length > 0 ? [group] : []),
-	...files.filter((f) => !inGroup(f)).map((f) => [f]),
+	...standalone.filter((f) => f !== smoke).map((f) => [f]),
 ];
 const started = performance.now();
 const failed: string[][] = [];
 const slowest: { file: string; seconds: number }[] = [];
-let tests = 0;
+let tests = 0,
+	skipped = 0,
+	todo = 0,
+	failures = 0;
+async function runAndRecord(job: string[]) {
+	const result = await run(job);
+	const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
+	slowest.push({ file, seconds: result.seconds });
+	if (result.summary) {
+		tests += result.summary.tests;
+		skipped += result.summary.skipped;
+		todo += result.summary.todo;
+		failures += result.summary.failed;
+	}
+	if (result.code !== 0) {
+		console.log(
+			`FAILED ${job === beforePool ? "before" : "in"} pool: ${file}\n${result.output}`,
+		);
+		failed.push(job);
+	}
+}
+if (beforePool) await runAndRecord(beforePool);
 await Promise.all(
 	Array.from({ length: Math.min(workers, queue.length) }, async () => {
-		for (let job = queue.shift(); job; job = queue.shift()) {
-			const result = await run(job);
-			const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
-			slowest.push({ file, seconds: result.seconds });
-			tests += Number(result.output.match(/Ran (\d+) tests?/)?.[1] ?? 0);
-			if (result.code !== 0) failed.push(job);
+		for (
+			let job = queue.shift();
+			job && !pool.signal.aborted;
+			job = queue.shift()
+		) {
+			await runAndRecord(job);
 		}
 	}),
 );
 const poolSeconds = (performance.now() - started) / 1000;
 
-let exitCode = 0;
+if (!failed.length && !tests) console.error("test-parallel: no tests executed");
+const exitCode = failed.length || !tests ? 1 : 0;
 for (const job of failed) {
+	if (pool.signal.aborted) break;
 	const name = job.length === 1 ? job[0] : together.join(" + ");
 	const again = await run(job);
+
 	if (again.code === 0) {
-		console.log(`passed alone, failed in the pool: ${name}`);
+		console.log(
+			job === beforePool
+				? `passed on retry, failed before the pool: ${name}`
+				: `passed alone, failed in the pool: ${name}`,
+		);
 		continue;
 	}
-	exitCode = 1;
-	console.log(`FAILED: ${name}\n${again.output}`);
+	console.log(`FAILED again: ${name}\n${again.output}`);
 }
 if (coverageDir) {
 	const reports = [
@@ -149,7 +261,12 @@ if (coverageDir) {
 	].map((f) => join(coverageDir, f));
 	writeFileSync(
 		join(coverageDir, "lcov.info"),
-		mergeLcov(await Promise.all(reports.map((f) => Bun.file(f).text()))),
+		mergeLcov(
+			await Promise.all(reports.map((f) => Bun.file(f).text())),
+			// Windows can preserve a junction or DOS short name in the child's cwd.
+			realpathSync.native(resolve(import.meta.dir, "..")),
+			realpathSync.native(process.cwd()),
+		),
 	);
 	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
 	console.log(`coverage: merged ${reports.length} reports`);
@@ -158,6 +275,6 @@ slowest.sort((a, b) => b.seconds - a.seconds);
 for (const { file, seconds } of slowest.slice(0, 5))
 	console.log(`slow: ${seconds.toFixed(0)}s ${file}`);
 console.log(
-	`test-parallel: ${tests} tests in ${files.length} files, ${workers} workers, ${poolSeconds.toFixed(0)}s, ${exitCode === 0 ? "passed" : "failed"}`,
+	`test-parallel: ${tests} passed, ${skipped} skipped, ${todo} todo, ${failures} failed cases, ${failed.length} failed jobs in ${files.length} files, ${workers} workers, ${poolSeconds.toFixed(0)}s, ${exitCode === 0 ? "passed" : "failed"}`,
 );
 process.exit(exitCode);

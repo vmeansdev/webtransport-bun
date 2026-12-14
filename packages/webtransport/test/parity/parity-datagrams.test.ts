@@ -37,6 +37,11 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity datagrams (P2)", () => {
 		const wt = await harness.open();
 		const writer = wt.datagrams.writable.getWriter();
 		await writer.write(new Uint8Array([1, 2, 3]));
+		const reader = wt.datagrams.readable.getReader();
+		const echo = await readWithTimeout(reader, 5000, "writer echo");
+		expect(echo.done).toBe(false);
+		expect(echo.value).toEqual(Uint8Array.of(1, 2, 3));
+		reader.releaseLock();
 		writer.releaseLock();
 		wt.close();
 	});
@@ -103,13 +108,22 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity datagrams (P2)", () => {
 				reader,
 				5000,
 				"parity datagram burst read",
-			).catch(() => null);
+			).catch((err: unknown) => {
+				if (
+					err instanceof Error &&
+					err.message === "timeout after 5000ms: parity datagram burst read"
+				)
+					return null;
+				throw err;
+			});
 			// Unreliable transport: a datagram that never lands is loss, not a
 			// contract breach. Judge whatever did arrive.
-			if (next === null || next.done) break;
+			if (next === null) break;
+			expect(next.done).toBe(false);
 			expect(next.value).toBeInstanceOf(Uint8Array);
 			const item = new Uint8Array(next.value as Uint8Array);
 			expect(item.length).toBe(1);
+			expect(item[0] as number).toBeLessThan(BURST);
 			ids.push(item[0] as number);
 		}
 		reader.releaseLock();

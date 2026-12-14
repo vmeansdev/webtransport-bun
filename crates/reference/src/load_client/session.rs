@@ -80,8 +80,13 @@ pub(super) async fn run_session(
         Vec::new()
     };
 
-    schedule.catch_up(Instant::now());
-    while start.elapsed() < duration {
+    schedule.catch_up(start);
+    let mut first_datagram_due = Some(schedule.deadline().saturating_duration_since(start));
+    loop {
+        let elapsed = start.elapsed();
+        if !session_load_pending(elapsed, duration, first_datagram_due) {
+            break;
+        }
         let deadline = schedule.deadline();
         tokio::select! {
             reason = conn.closed() => {
@@ -92,6 +97,7 @@ pub(super) async fn run_session(
                 break;
             }
             _ = tokio::time::sleep_until(deadline.into()) => {
+                first_datagram_due = None;
                 let intended_ns = schedule.intended_ns();
                 if let Some(probe) = latency.as_ref() {
                     probe.send_events.fetch_add(1, Ordering::Relaxed);
@@ -142,7 +148,7 @@ pub(super) async fn run_session(
                     }
                 }
             }
-            received = conn.receive_datagram() => {
+            received = conn.receive_datagram(), if elapsed < duration => {
                 match received {
                     Ok(datagram) => {
                         counters.datagrams_received.fetch_add(1, Ordering::Relaxed);
@@ -190,7 +196,7 @@ pub(super) async fn run_session(
                     }
                 }
             }
-            _ = st_ticker.tick() => {
+            _ = st_ticker.tick(), if elapsed < duration => {
                 let result = if stream_sequence.is_multiple_of(2) {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     match conn.open_uni().await {

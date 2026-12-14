@@ -123,6 +123,13 @@ pub fn encode_section_acknowledgement(stream_id: u64) -> Vec<u8> {
     out
 }
 
+/// Notify the peer that no further field sections will be decoded on this stream.
+pub fn encode_stream_cancellation(stream_id: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    qpack_int(0x40, 6, stream_id, &mut out);
+    out
+}
+
 /// Encode an Insert Count Increment decoder instruction (RFC 9204 §4.4.3).
 pub fn encode_insert_count_increment(delta: u64) -> Vec<u8> {
     let mut out = Vec::new();
@@ -130,50 +137,36 @@ pub fn encode_insert_count_increment(delta: u64) -> Vec<u8> {
     out
 }
 
-/// Parse peer decoder-stream instructions (acks / cancellations / ICI).
-/// Returns bytes consumed, ICI delta sum, and section-ack stream ids.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DecoderInstruction {
+    SectionAcknowledgement(u64),
+    StreamCancellation(u64),
+    InsertCountIncrement(u64),
+}
+
+/// Apply complete instructions in wire order. An acknowledgment can change the
+/// base for the next increment. A partial trailing instruction stays buffered.
 pub fn feed_decoder_stream(
     data: &[u8],
-) -> Result<
-    (
-        usize,
-        u64,      /* ici delta */
-        Vec<u64>, /* section ack sids */
-    ),
-    QpackError,
-> {
-    let mut offset = 0usize;
-    let mut ici_total = 0u64;
-    let mut section_acks = Vec::new();
-    while offset < data.len() {
-        let buf = &data[offset..];
-        let first = buf[0];
-        let consumed = if first & 0x80 != 0 {
-            // Section Acknowledgement: 1 stream_id(7+)
-            let Some((sid, n)) = qpack_int_parse(buf, 7)? else {
-                break;
-            };
-            section_acks.push(sid);
-            n
-        } else if first & 0x40 != 0 {
-            // Stream Cancellation: 01 stream_id(6+)
-            let Some((_sid, n)) = qpack_int_parse(buf, 6)? else {
-                break;
-            };
-            n
-        } else {
-            // Insert Count Increment: 00 delta(6+). RFC 9204 §4.4.3: a zero
-            // increment is a decoder stream error.
-            let Some((delta, n)) = qpack_int_parse(buf, 6)? else {
-                break;
-            };
-            if delta == 0 {
-                return Err(QpackError::Invalid);
-            }
-            ici_total = ici_total.checked_add(delta).ok_or(QpackError::Invalid)?;
-            n
+    mut apply: impl FnMut(DecoderInstruction) -> Result<(), QpackError>,
+) -> Result<usize, QpackError> {
+    let mut offset = 0;
+    while let Some(&first) = data.get(offset) {
+        let prefix = if first & 0x80 != 0 { 7 } else { 6 };
+        let Some((value, consumed)) = qpack_int_parse(&data[offset..], prefix)? else {
+            break;
         };
+        let instruction = if first & 0x80 != 0 {
+            DecoderInstruction::SectionAcknowledgement(value)
+        } else if first & 0x40 != 0 {
+            DecoderInstruction::StreamCancellation(value)
+        } else if value != 0 {
+            DecoderInstruction::InsertCountIncrement(value)
+        } else {
+            return Err(QpackError::Invalid);
+        };
+        apply(instruction)?;
         offset += consumed;
     }
-    Ok((offset, ici_total, section_acks))
+    Ok(offset)
 }

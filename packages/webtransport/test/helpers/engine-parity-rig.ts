@@ -59,7 +59,7 @@ export type Rig = {
 	 * `log`, `debug` and `limits` passed through; `untrusted` connects
 	 * without trusting the server's certificate.
 	 */
-	openRoot(options?: RootClientOptions): Promise<StreamOpener>;
+	openRoot(options?: RootClientOptions): Promise<RootSession>;
 	close(): Promise<void>;
 };
 
@@ -81,10 +81,6 @@ export type ParityCase = {
 	run(engine: Engine): Promise<unknown>;
 	/** Optionally pin the shared answer too, not only equality. */
 	expected?: unknown;
-	/** The engines are known to differ here; names the phase that fixes it.
-	 * With `expected` set, `wasmMatchesExpected` still pins the wasm side. */
-	knownDivergence?: string;
-	wasmMatchesExpected?: boolean;
 };
 
 export const WAIT_MS = 5000;
@@ -151,10 +147,10 @@ export async function startRig(
 	const clients: { close(): void }[] = [];
 
 	if (engine === "native") {
-		const port = nextPort(6000, 1000);
+		// Parallel processes cannot reserve a shared UDP port in a JS-local set.
 		const server = await createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			...opts,
 			backend: "native",
 			tls: nativeTls,
@@ -217,7 +213,7 @@ export async function startRig(
 					"native connect",
 				);
 				clients.push(session);
-				return session as unknown as StreamOpener;
+				return session as unknown as RootSession;
 			},
 			async close() {
 				for (const c of clients) c.close();
@@ -336,7 +332,7 @@ export async function startRig(
 					...(untrusted ? { certHashBase64: btoa("x".repeat(32)) } : {}),
 				} as WasmConnectOptions,
 			);
-			return client as unknown as StreamOpener;
+			return client as unknown as RootSession;
 		},
 		async close() {
 			for (const c of clients) c.close();
@@ -657,6 +653,10 @@ export async function withBudgetRig<T>(
 		await rig.close();
 	}
 }
+
+type RootSession = StreamOpener & {
+	readonly closed: Promise<{ code?: number; reason?: string }>;
+};
 
 export type StreamOpener = {
 	createBidirectionalStream(options?: {

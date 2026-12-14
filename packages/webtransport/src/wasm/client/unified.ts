@@ -1,16 +1,19 @@
-import type { TicketStoreHost, WasmModule } from "../endpoint/endpoint.js";
 import {
+	assertFunctionOption,
 	assertKnownKeys,
-	assertOptionsContainer,
+	assertRequiredContainer,
 	optionKeys,
 } from "../../shared/options/options.js";
 import type { WebTransportLike } from "../../shared/shared.js";
-import type { UdpTransport } from "../transport/wasm-relay.js";
+import type { TicketStoreHost, WasmModule } from "../endpoint/endpoint.js";
 import { WasmWebTransport } from "../facade/wasm-webtransport.js";
 import { wasmToWebTransportLike } from "../facade/webtransport-like-wasm.js";
+import type { WasmTransportManager } from "../manager/manager.js";
+import { invalidOption } from "../options-defaults.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { captureFields, captureWasmConnectOptions } from "./capture-options.js";
 import { connectWasm, type WasmConnectOptions } from "./connect.js";
 import { WASM_CONNECT_OPTION_KEYS } from "./connect-options.js";
-import type { WasmTransportManager } from "../manager/manager.js";
 
 /**
  * True when the wasm backend should be used (Direct Sockets available).
@@ -68,7 +71,7 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
-	assertOptionsContainer(opts);
+	opts = captureWasmConnectOptions(opts, WASM_CONNECT_OPTION_KEYS);
 	// connectWasm checks every option before it dials and applies the
 	// connect-time ones; the facade takes only what applies to a wrapper.
 	const wrapOptions = {
@@ -98,7 +101,7 @@ export async function connectWasmUnified(
 		} catch {}
 		if (opts.allowPooling !== true) {
 			try {
-				void manager.close().catch(() => {});
+				await manager.close();
 			} catch {}
 		}
 		throw error;
@@ -161,8 +164,23 @@ export async function createUnifiedClient(
 	| WebTransportLike
 	| { transport: WebTransportLike; manager: WasmTransportManager }
 > {
-	if (args.kind === "wasm") {
-		assertKnownKeys(args, WASM_CLIENT_ARGS_KEYS);
+	assertRequiredContainer(args);
+	const kind = args.kind;
+	if (kind !== "wasm" && kind !== "native") {
+		throw invalidOption(
+			kind === null
+				? "kind must not be null"
+				: 'kind must be "native" or "wasm"',
+		);
+	}
+	if (kind === "wasm") {
+		args = captureFields(args, WASM_CLIENT_ARGS_KEYS, kind);
+		assertKnownKeys(
+			args,
+			WASM_CLIENT_ARGS_KEYS,
+			undefined,
+			args.strictW3CErrors === true,
+		);
 		const {
 			kind: _kind,
 			wasm,
@@ -175,5 +193,7 @@ export async function createUnifiedClient(
 		return connectWasmUnified(wasm, udp, authority, addr, peerAddr, options);
 	}
 	assertKnownKeys(args, NATIVE_CLIENT_ARGS_KEYS);
-	return args.create();
+	const create = args.create;
+	assertFunctionOption(create, "create", true);
+	return create.call(args);
 }

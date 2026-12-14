@@ -286,6 +286,7 @@ describe("native client log events", () => {
 
 describe("a logging client process exits on its own", () => {
 	const CHILD = (insecure: boolean) => `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { connect } = await import(PUBLIC_MODULE);
 const events = [];
 const log = (e) => events.push(e.msg);
@@ -301,7 +302,7 @@ try {
 	);
 	await session.sendDatagram(new Uint8Array([1, 2, 3]));
 	const it = session.incomingDatagrams()[Symbol.asyncIterator]();
-	const echoed = await within(it.next(), 5000, "echo");
+	const echoed = await within(childWait.nextWithTimeout(it, 30000, "child pull"), 5000, "echo");
 	session.close();
 	await within(session.closed, 5000, "closed");
 	outcome = { echoed: Array.from(echoed.value ?? []) };
@@ -334,4 +335,34 @@ report({ ...outcome, events: events.filter((m) => !m.includes("insecureSkipVerif
 			events: ["connect failed: E_TLS"],
 		});
 	}, 30_000);
+});
+
+it("routes the insecure warning once to the configured callback", async () => {
+	const events: LogEvent[] = [];
+	const client = await connect(url(server), {
+		...INSECURE,
+		log: (event) => events.push(event),
+	});
+	try {
+		expect(
+			events.filter((event) => event.msg.includes("tls.insecureSkipVerify")),
+		).toEqual([
+			{
+				level: "warn",
+				msg: "tls.insecureSkipVerify is enabled — dev only, never use in production",
+			},
+		]);
+	} finally {
+		client.close();
+	}
+});
+
+it("refuses a negative QPACK table size before dialing", async () => {
+	await expect(
+		connect(url(server), { qpackMaxTableCapacity: -1 }),
+	).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+});
+
+it("a caller omitting options reaches TLS verification", async () => {
+	await expect(connect(url(server))).rejects.toMatchObject({ code: "E_TLS" });
 });

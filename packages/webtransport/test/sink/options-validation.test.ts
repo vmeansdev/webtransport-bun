@@ -13,6 +13,7 @@ import {
 	WebTransport,
 } from "../../src/index.js";
 import {
+	normalizeRingBytes,
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	validateStreamSinkOptions,
@@ -60,12 +61,12 @@ const BAD_SINK_OPTIONS: [string, unknown][] = [
 ];
 
 const neverNative = new Proxy({} as SinkCapableNativeHandle, {
-	get: () => () => {
+	get: () => {
 		throw new Error("the native handle must not be reached");
 	},
 });
 const neverWasm = new Proxy({} as WasmSinkStream, {
-	get: () => () => {
+	get: () => {
 		throw new Error("the wasm stream must not be reached");
 	},
 });
@@ -85,7 +86,15 @@ describe("openReadSink options", () => {
 		});
 	}
 
-	it("accepts every documented value", () => {
+	it("normalizes positive requests to a bounded power of two", () => {
+		expect(normalizeRingBytes(undefined)).toBe(4 * 1024 * 1024);
+		expect(normalizeRingBytes(1)).toBe(65_536);
+		expect(normalizeRingBytes(65_536)).toBe(65_536);
+		expect(normalizeRingBytes(65_536.5)).toBe(131_072);
+		expect(normalizeRingBytes(2 ** 30 + 1)).toBe(2 ** 30);
+	});
+
+	it("accepts documented sink settings", () => {
 		for (const opts of [
 			undefined,
 			{},
@@ -95,6 +104,15 @@ describe("openReadSink options", () => {
 			{ clock: "wall" },
 			{ backpressureTimeoutMs: 1, idleTimeoutMs: 2 ** 31 - 1 },
 			{ ringBytes: 65_536.5 },
+			...([1, 2, 4, 8] as const).map((lengthWidth) => ({
+				framing: {
+					...FRAMING,
+					headerBytes: 8,
+					lengthWidth,
+					endianness: "le",
+					lengthIncludesHeader: true,
+				},
+			})),
 			{
 				framing: {
 					...FRAMING,
@@ -120,7 +138,7 @@ describe("limits and rateLimits values outside their documented range", () => {
 		["maxDatagramSize", [0, -1, 1200.5], 1],
 		["maxQueuedBytesGlobal", [-1, 1.5], 0],
 		["maxQueuedBytesPerSession", [-1, 1.5], 0],
-		["maxQueuedBytesPerStream", [-1, 1.5], 0],
+		["maxQueuedBytesPerStream", [-1, 0, 1.5], 1],
 		["backpressureTimeoutMs", [0, 99, -5, 100.5], 100],
 		["handshakeTimeoutMs", [0, 50, 99, 150.5], 100],
 		["idleTimeoutMs", [0, 500, 999, 1000.5], 1000],
@@ -376,4 +394,32 @@ describe("arrays and other non-plain objects are never option containers", () =>
 		const opts = Object.assign(Object.create(null), { overflow: "block" });
 		expect(() => validateStreamSinkOptions(opts)).not.toThrow();
 	});
+});
+
+it("descriptor clock follows the native wall bit independently of other flags", async () => {
+	for (const [flags, clock] of [
+		[1, "monotonic"],
+		[5, "wall"],
+	] as const) {
+		const handle = openReadSinkOnNativeHandle(
+			{
+				openReadSink: () => ({
+					flags,
+					dataCapacity: 65536,
+					wallAnchorUs: 0,
+					monotonicAnchorUs: 0,
+				}),
+				sinkCloseBegin: () => true,
+				sinkWaitExit: async () => true,
+				sinkReleaseBuffer: () => true,
+				sinkStats: () => null,
+			},
+			{ ringBytes: 65536, clock },
+		);
+		try {
+			expect(handle.descriptor.clock).toBe(clock);
+		} finally {
+			await handle.close();
+		}
+	}
 });

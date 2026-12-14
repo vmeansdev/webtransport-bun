@@ -33,10 +33,9 @@ function opensslCertHashBase64(path: string): string {
 }
 
 test("SPKI hash matches openssl SPKI hash", () => {
-	if (!existsSync(certPath)) {
-		test.skip(true, "Run prepare:interop to generate certs");
-		return;
-	}
+	expect(existsSync(certPath), "Run prepare:interop to generate certs").toBe(
+		true,
+	);
 	const jsHash = getSpkiHashBase64();
 	expect(jsHash).toBeTruthy();
 	const opensslHash = opensslSpkiHashBase64(certPath);
@@ -44,10 +43,9 @@ test("SPKI hash matches openssl SPKI hash", () => {
 });
 
 test("certificate hash matches openssl DER certificate hash", () => {
-	if (!existsSync(certPath)) {
-		test.skip(true, "Run prepare:interop to generate certs");
-		return;
-	}
+	expect(existsSync(certPath), "Run prepare:interop to generate certs").toBe(
+		true,
+	);
 	const jsHash = getCertHashBase64();
 	expect(jsHash).toBeTruthy();
 	const opensslHash = opensslCertHashBase64(certPath);

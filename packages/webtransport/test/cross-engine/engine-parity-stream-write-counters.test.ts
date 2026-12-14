@@ -189,13 +189,20 @@ const portableCase: ParityCase = {
 			async (rig) => {
 				const client = await rig.open();
 				const session = await rig.session();
-				await openWritten(client, 1);
+				const peer = await openWritten(client, 1);
 				const accepted = await acceptNext(
 					session.incomingBidirectionalStreams.getReader() as never,
 				);
 				const writer = accepted.writable.getWriter();
-				const result = code(await write(writer, 32 * BIG));
-				return { write: result, session: counts(session.metricsSnapshot()) };
+				try {
+					const result = code(await write(writer, 32 * BIG));
+					return { write: result, session: counts(session.metricsSnapshot()) };
+				} finally {
+					// Collecting an abandoned native receive half sends STOP_SENDING.
+					// Keep the slow peer alive through the write deadline.
+					peer.reader.releaseLock();
+					peer.writer.releaseLock();
+				}
 			},
 		),
 };

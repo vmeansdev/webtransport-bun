@@ -25,7 +25,11 @@ export interface ManagerLifecycleHost {
 
 /** Ticket persistence, transport ownership and teardown of one endpoint. */
 export class ManagerLifecycle {
-	closeStarted = false;
+	private closePromise: Promise<void> | null = null;
+
+	get closeStarted(): boolean {
+		return this.closePromise !== null;
+	}
 	private ownedTransport: UdpTransport | null = null;
 	private lastAuthority: string | null = null;
 	private readonly closeListeners = new Set<() => void>();
@@ -67,7 +71,27 @@ export class ManagerLifecycle {
 	}
 
 	close(): Promise<void> {
-		this.closeStarted = true;
+		if (this.closePromise) return this.closePromise;
+		// Store the promise before ticketStore.put, logging or close callbacks
+		// can reenter. Endpoint teardown still runs in this turn.
+		let finish!: (result: Promise<void>) => void;
+		this.closePromise = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		this.closePromise.catch(() => {});
+		finish(this.finishClose());
+		return this.closePromise;
+	}
+
+	private reportCloseError(error: unknown): void {
+		try {
+			this.host._reportResourceError(error);
+		} catch {
+			// A reporting hook cannot replace the original close error.
+		}
+	}
+
+	private async finishClose(): Promise<void> {
 		const authority = this.lastAuthority;
 		const persisted = persistManagerTicketsOnClose({
 			ticketStore: this.host.ticketStore,
@@ -75,16 +99,16 @@ export class ManagerLifecycle {
 			lastAuthority: authority,
 			dumpTickets: (auth) => this.dumpTickets(auth),
 			emitLog: (t, f) => this.host.emitLog(t, f),
-			reportResourceError: (err) => this.host._reportResourceError(err),
+			reportResourceError: (err) => this.reportCloseError(err),
 		});
 		this.host.emitLog("endpoint_close", { authority });
 		const reservations = this.host.reservations;
-		closeManagerResources({
+		const released = closeManagerResources({
 			endpoint: this.host.endpoint,
 			sessions: this.host.sessionBook.sessions,
 			streams: this.host.streamRegistry.streams,
 			streamSessionIds: this.host.streamRegistry.owners,
-			failedPendingOpens: this.host.sessionBook.failedPendingOpens,
+			liveClientConns: this.host.sessionBook.liveClientConns,
 			hostReservations: reservations.hostReservations,
 			rejectDatagramWaiters: () => this.host._rejectDatagramWaiters(),
 			closeListeners: this.closeListeners,
@@ -99,6 +123,14 @@ export class ManagerLifecycle {
 			},
 			reportError: (err) => this.host._reportResourceError(err),
 		});
-		return persisted;
+		const [transport, tickets] = await Promise.allSettled([
+			released,
+			persisted,
+		]);
+		if (transport.status === "rejected") {
+			this.reportCloseError(transport.reason);
+			throw transport.reason;
+		}
+		if (tickets.status === "rejected") throw tickets.reason;
 	}
 }

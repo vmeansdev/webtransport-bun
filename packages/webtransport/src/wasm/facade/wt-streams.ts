@@ -1,4 +1,3 @@
-import type { WasmPayloadReservation, WasmStream } from "../api.js";
 import {
 	type ByteController,
 	closeByteStream,
@@ -9,27 +8,24 @@ import {
 	E_STREAM_RESET,
 	teardownStreamErrorCode,
 } from "../../shared/errors.js";
+import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import {
 	type StreamSinkHandle,
 	type StreamSinkOptions,
 	validateStreamSinkOptions,
 } from "../../sink/sink.js";
-import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	type CapturedWasmChunk,
 	openWasmReadSink,
 	validateWasmSinkFraming,
 } from "../../sink/wasm-sink.js";
+import type { WasmPayloadReservation, WasmStream } from "../api.js";
+import { onAbandon } from "./incoming-transfer.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
 
-/**
- * Wrap a `WasmStream` as a WHATWG `ReadableStream` (enqueue on data, close on
- * fin, error on reset). When the consumer falls behind (desiredSize <= 0) the
- * wasm stream is paused so QUIC flow control throttles the sender; `pull`
- * resumes it.
- */
+/** Pause the WASM receive side on backpressure and resume on byte-stream pull. */
 export function streamReadable(
 	stream: WasmStream,
 	strictW3CErrors: boolean,
@@ -46,6 +42,10 @@ export function streamReadable(
 	let delivering = false;
 	let again = false;
 	let finPending = false;
+	// Closing the byte controller can consume an empty FIN before a pull.
+	// A later sink still owns that EOF, unless the session ended first.
+	let closedBeforePull = false;
+	let terminalError: ReturnType<typeof createW3CMappedError> | undefined;
 	let didPull = false;
 	let sinkTaken = false;
 	const pending: Array<{
@@ -55,10 +55,7 @@ export function streamReadable(
 	}> = [];
 	const queued: WasmPayloadReservation[] = [];
 	let controller!: ByteController;
-	// Settles the pending pull once a chunk, the end or an error answers the
-	// read it was made for; until then a read is outstanding and the stream
-	// is not idle. A pending pull also makes Bun pull again for a read that
-	// arrives meanwhile, as on native (native-readable.ts).
+	// Resolve the outstanding pull once data, EOF or failure answers it.
 	let answer: (() => void) | null = null;
 	const answerPull = () => {
 		const resolve = answer;
@@ -80,22 +77,26 @@ export function streamReadable(
 	// Ends the readable when its session ends, even after the transport
 	// finished the stream: bytes and a FIN not yet delivered are discarded
 	// (docs/SPEC.md, "Streams at session end").
-	const endWithSession = () => {
+	const failReadable = (error: ReturnType<typeof createW3CMappedError>) => {
+		if (terminalError || cancelled) return;
+		terminalError = error;
 		releasePending();
 		settle();
 		answerPull();
 		try {
-			controller.error(
-				createW3CMappedError(
-					E_SESSION_CLOSED,
-					`${E_SESSION_CLOSED}: the stream's session has ended`,
-					strictW3CErrors,
-				),
-			);
+			controller.error(error);
 		} catch {
-			// Already closed or errored: a settled stream stays settled.
+			// The web controller may already have closed on an unread FIN.
 		}
 	};
+	const endWithSession = () =>
+		failReadable(
+			createW3CMappedError(
+				E_SESSION_CLOSED,
+				`${E_SESSION_CLOSED}: the stream's session has ended`,
+				strictW3CErrors,
+			),
+		);
 	const settle = () => {
 		live?.delete(endWithSession);
 	};
@@ -133,6 +134,7 @@ export function streamReadable(
 		if (pending.length > 0) return;
 		if (finPending) {
 			finPending = false;
+			closedBeforePull = !didPull;
 			wanted = false;
 			try {
 				close();
@@ -161,41 +163,42 @@ export function streamReadable(
 		}
 	};
 
-	// A readable byte stream, as W3C specifies receive streams, so a BYOB
-	// reader works. `highWaterMark: 0` keeps backpressure as it was: the
-	// stream is pulled only while a reader waits. `enqueue` transfers each
-	// chunk's buffer, which is the chunk's own copy out of the engine.
-	// Bun's `UnderlyingSource` type does not model `type: "bytes"` (see
-	// native-readable.ts), hence the cast.
+	const abandon = () => {
+		if (cancelled) return;
+		cancelled = true;
+		settle();
+		releasePending();
+		answerPull();
+	};
+	// The byte stream transfers each chunk's engine copy on enqueue.
+	// Bun's source type omits byte readers, hence the cast.
 	const readable = new ReadableStream<Uint8Array>(
 		{
 			type: "bytes",
 			start(sourceController: ByteController) {
 				controller = sourceController;
-				stream.onData(
-					(data, fin, reservation) => {
-						if (cancelled) {
-							reservation?.release();
-							return;
-						}
-						if (data.length > 0) {
-							pending.push({ data, fin, reservation });
-							stream.pause();
-						} else {
-							reservation?.release();
-							if (fin) finPending = true;
-						}
-						deliver();
-					},
-					{ retainReservation: true, wrapped: true },
-				);
-				live?.add(endWithSession);
-				stream.onReset((code) => {
-					releasePending();
-					settle();
-					answerPull();
-					try {
-						controller.error(
+				onAbandon(stream, abandon);
+				try {
+					stream.onData(
+						(data, fin, reservation) => {
+							if (cancelled || terminalError) {
+								reservation?.release();
+								return;
+							}
+							if (data.length > 0) {
+								pending.push({ data, fin, reservation });
+								stream.pause();
+							} else {
+								reservation?.release();
+								if (fin) finPending = true;
+							}
+							deliver();
+						},
+						{ retainReservation: true, wrapped: true },
+					);
+					if (!closedBeforePull) live?.add(endWithSession);
+					stream.onReset((code) => {
+						failReadable(
 							createW3CMappedError(
 								E_STREAM_RESET,
 								`${E_STREAM_RESET}: stream reset by peer (code ${code})`,
@@ -203,11 +206,12 @@ export function streamReadable(
 								{ streamErrorCode: code },
 							),
 						);
-					} catch {
-						// Already closed/errored — a settled stream stays settled.
-					}
-				});
-				stream.onSessionEnded(endWithSession);
+					});
+					stream.onSessionEnded(endWithSession);
+				} catch (error) {
+					abandon();
+					throw error;
+				}
 			},
 			pull() {
 				if (sinkTaken) {
@@ -230,10 +234,7 @@ export function streamReadable(
 				return answered;
 			},
 			cancel(reason: unknown) {
-				cancelled = true;
-				releasePending();
-				settle();
-				answerPull();
+				abandon();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
 				const { code, error } = teardownStreamErrorCode(reason);
@@ -260,10 +261,16 @@ export function streamReadable(
 		if (didPull || cancelled || sinkTaken) {
 			throw new Error("E_SINK_READ_ACTIVE");
 		}
+		// An empty FIN unregisters the web controller. Consult the session
+		// directly so idle completed streams need no strong live-set entry.
+		if (!terminalError && stream._sessionEndedBeforeTakeover) endWithSession();
+		if (terminalError) throw terminalError;
 		sinkTaken = true;
+		settle();
 		cancelled = true; // this adapter is out of the delivery path for good
 		const handover: CapturedWasmChunk[] = pending.splice(0);
-		if (finPending) handover.push({ data: new Uint8Array(0), fin: true });
+		if (finPending || closedBeforePull)
+			handover.push({ data: new Uint8Array(0), fin: true });
 		finPending = false;
 		return stream._activity.attachSink(
 			openWasmReadSink(stream, opts, handover),

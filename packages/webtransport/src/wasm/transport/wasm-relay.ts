@@ -20,8 +20,8 @@ export interface UdpTransport {
 	onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
 	/** Wake an endpoint when a transport-local send queue makes progress. */
 	onWritable?(cb: () => void): void;
-	/** Release the underlying socket, if any. Idempotent. */
-	close?(): void;
+	/** Release the socket. A graceful close drains accepted packets first. */
+	close?(options?: { drain?: boolean }): void | Promise<void>;
 }
 
 /**
@@ -61,7 +61,7 @@ export class InMemoryRelay {
 			send: (data, dest) => {
 				const cb = this.endpoints.get(addrKey(dest));
 				if (cb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => cb(copy, { ...addr }));
 				}
 			},
@@ -87,7 +87,7 @@ export class InMemoryRelay {
 		this.a = {
 			send: (data) => {
 				if (bCb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => bCb?.(copy, { ...aSource }));
 				}
 			},
@@ -98,7 +98,7 @@ export class InMemoryRelay {
 		this.b = {
 			send: (data) => {
 				if (aCb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => aCb?.(copy, { ...bSource }));
 				}
 			},

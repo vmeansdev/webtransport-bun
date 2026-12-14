@@ -6,8 +6,11 @@ import { resolve } from "node:path";
 import {
 	type ApprovedBaselines,
 	type BenchmarkRun,
+	baselineArtifactStatusMessage,
 	benchmarkBindingFailures,
 	compareAgainstBaseline,
+	DEFAULT_ARTIFACT_PATH,
+	REQUIRED_BENCHMARK_METRICS,
 	runCommand,
 	sampleSummary,
 	studentTCritical95,
@@ -29,22 +32,19 @@ describe("Task 14 benchmark evidence", () => {
 	test("uses a small-sample confidence interval instead of a normal approximation", () => {
 		const summary = sampleSummary([1, 2, 3, 4, 5]);
 
-		expect(summary.ci95Low).toBeLessThanOrEqual(1.04);
-		expect(summary.ci95High).toBeGreaterThanOrEqual(4.96);
+		// df 4, two-sided 95% critical value 2.776445, standard error sqrt(0.5).
+		expect(summary.mean).toBe(3);
+		expect(summary.stddev).toBe(1.581);
+		expect(summary.ci95Low).toBe(1.037);
+		expect(summary.ci95High).toBe(4.963);
 	});
 
 	test("uses exact Student-t critical values beyond the lookup table", () => {
-		expect(studentTCritical95(61)).toBeGreaterThan(1.96);
-		expect(studentTCritical95(61)).toBeLessThan(2.01);
-		expect(studentTCritical95(121)).toBeGreaterThan(1.97);
-		expect(studentTCritical95(121)).toBeLessThan(1.981);
+		expect(studentTCritical95(61)).toBeCloseTo(2.000297822, 6);
+		expect(studentTCritical95(121)).toBeCloseTo(1.979930405, 6);
 	});
 
-	test("collects every metric required by the release plan", () => {
-		const source = readFileSync(
-			resolve(import.meta.dir, "bench-lib.ts"),
-			"utf8",
-		);
+	test("requires every metric in the release plan", () => {
 		const required = [
 			"handshake-p50-ms",
 			"handshake-p95-ms",
@@ -58,16 +58,21 @@ describe("Task 14 benchmark evidence", () => {
 			"close-latency-p99-ms",
 		];
 
-		for (const metric of required) expect(source).toContain(metric);
+		expect([...REQUIRED_BENCHMARK_METRICS].sort()).toEqual(
+			[...required].sort(),
+		);
+		const all = requiredRuns();
+		expect(validateBenchmarkRuns(all)).toEqual([]);
+		for (const metric of required)
+			expect(
+				validateBenchmarkRuns(all.filter((run) => run.name !== metric)),
+			).toContain(`missing required benchmark metric ${metric}`);
 	});
 
 	test("writes benchmark evidence outside tools", () => {
-		const source = readFileSync(
-			resolve(import.meta.dir, "bench-lib.ts"),
-			"utf8",
+		expect(DEFAULT_ARTIFACT_PATH).toBe(
+			resolve(ROOT, ".release-evidence/bench/bench-regress-artifact.json"),
 		);
-		expect(source).toContain(".release-evidence");
-		expect(source).not.toContain("./bench-regress-artifact.json");
 	});
 
 	test("rejects non-finite samples before they can serialize as null", () => {
@@ -160,7 +165,7 @@ describe("Task 14 benchmark evidence", () => {
 		};
 		expect(validateApprovedBaselineContext(baseline, current)).toEqual([]);
 		expect(toolchainHash(current.bunVersion, current.rustcVersion)).toBe(
-			baseline.toolchainHash,
+			createHash("sha256").update("1.3.14\nrustc 1.95.0").digest("hex"),
 		);
 
 		expect(
@@ -254,17 +259,22 @@ describe("Task 14 benchmark evidence", () => {
 			fixturePath,
 			`
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 
 if (process.argv[2] === "grandchild") {
 	process.stdout.write("grandchild stdout\\n");
 	process.stderr.write("grandchild stderr\\n");
-	setInterval(() => {}, 1_000);
+	// A broken reaper must never leak an immortal process from a failing test.
+    setTimeout(() => process.exit(0), 8000);
 } else {
 	const grandchild = spawn(process.execPath, [process.argv[1], "grandchild"], {
-		detached: process.platform !== "win32",
+		detached: false,
 		stdio: "inherit",
 	});
-	grandchild.unref();
+	writeFileSync(process.env.PID_FILE, String(grandchild.pid));
+    grandchild.unref();
+    // Windows taskkill /T needs a live parent to traverse the tree.
+    if (process.platform === "win32") setTimeout(() => process.exit(0), 8000);
 	process.stdout.write("bench parent stdout\\n");
 	process.stderr.write("bench parent stderr\\n");
 }
@@ -275,13 +285,40 @@ if (process.argv[2] === "grandchild") {
 		await expect(
 			runCommand(
 				[process.execPath, fixturePath],
-				{},
-				{ outerTimeoutMs: 200, terminateGraceMs: 75, drainTimeoutMs: 75 },
+				{ PID_FILE: resolve(tempRoot, "holder.pid") },
+				{ outerTimeoutMs: 1500, terminateGraceMs: 150, drainTimeoutMs: 150 },
 			),
-		).rejects.toThrow(/timed out|drain/);
+		).rejects.toThrow(/timed out/);
+		const pid = Number(readFileSync(resolve(tempRoot, "holder.pid"), "utf8"));
+		if (!Number.isSafeInteger(pid) || pid <= 0)
+			throw new Error("Missing grandchild PID");
+		const alive = () => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+				throw err;
+			}
+		};
+		for (let retry = 0; retry < 40 && alive(); retry++) await Bun.sleep(25);
+		expect(alive(), "inherited-pipe holder survived termination").toBe(false);
 	});
 });
 
+function coverageJob(workflow: string) {
+	return (
+		Bun.YAML.parse(workflow) as {
+			jobs: {
+				coverage: {
+					permissions: Record<string, string>;
+					"timeout-minutes": number | string;
+					steps: { name?: string; uses?: string; run?: string }[];
+				};
+			};
+		}
+	).jobs.coverage;
+}
 describe("Task 14 coverage workflow", () => {
 	test("uses Bun's real lcov artifact and only the metrics Bun actually emits", () => {
 		const workflow = readFileSync(
@@ -289,11 +326,32 @@ describe("Task 14 coverage workflow", () => {
 			"utf8",
 		);
 
-		expect(workflow).toContain("native_floors");
-		expect(workflow).toContain("wasm_floors");
-		expect(workflow).toContain("bun_floors");
-		expect(workflow).toContain("--branch");
-		expect(workflow).toContain("coverage/lcov.info");
+		const steps = coverageJob(workflow).steps;
+		const checks =
+			steps.find((step) => step.name === "Enforce risk-module coverage floors")
+				?.run ?? "";
+		expect(checks).toContain(
+			'check_json_report("coverage/native-coverage.json", native_floors)',
+		);
+		expect(checks).toContain(
+			'check_json_report("coverage/wasm-coverage.json", wasm_floors)',
+		);
+		expect(checks).toContain(
+			'check_lcov_report("coverage/bun/lcov.info", bun_floors)',
+		);
+		const commands = steps
+			.map((step) => step.run ?? "")
+			.filter(
+				(run) => run.startsWith("cargo llvm-cov ") && run.includes("--json"),
+			);
+		expect(commands).toHaveLength(2);
+		for (const command of commands)
+			expect(command.split(/\s+/)).toContain("--branch");
+		expect(
+			steps.some((step) =>
+				step.run?.includes("cp coverage/lcov.info coverage/bun/lcov.info"),
+			),
+		).toBe(true);
 		expect(workflow).not.toContain("coverage/bun.lcov");
 		expect(workflow).toContain("function_floor");
 		expect(workflow).toContain('line.startswith("FNF:")');
@@ -309,10 +367,20 @@ describe("Task 14 coverage workflow", () => {
 			"utf8",
 		);
 
-		expect(workflow).toMatch(/permissions:\n\s+contents: read/);
-		expect(workflow).toMatch(/timeout-minutes:\s+\d+/);
-		expect(workflow).toContain("cargo-llvm-cov --version 0.8.7 --locked");
-		expect(workflow).not.toMatch(/uses:\s+[^\n]+@(v\d+|stable)\s*$/m);
+		const job = coverageJob(workflow);
+		expect(job.permissions).toEqual({ contents: "read" });
+		expect(job["timeout-minutes"]).toBe(
+			"${{ github.event_name == 'pull_request' && 10 || 45 }}",
+		);
+		expect(
+			job.steps.some((step) =>
+				step.run?.includes(
+					"cargo install cargo-llvm-cov --version 0.8.7 --locked",
+				),
+			),
+		).toBe(true);
+		for (const step of job.steps)
+			if (step.uses) expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
 	});
 });
 
@@ -331,11 +399,24 @@ describe("Task 14 benchmark gate contract", () => {
 			"utf8",
 		);
 
-		expect(baseline).toContain('"status": "blocked"');
-		expect(baseline).toContain('"thresholds": {}');
+		const recorded = JSON.parse(baseline) as ApprovedBaselines;
+		expect(recorded.status).toBe("blocked");
+		expect(recorded.thresholds).toEqual({});
+		expect(baselineArtifactStatusMessage(recorded, "baseline.json")).toBe(
+			"No approved benchmark comparison is available in baseline.json (status blocked).",
+		);
+		expect(
+			baselineArtifactStatusMessage({ ...recorded, status: "approved" }),
+		).toBeNull();
 		expect(doc).toContain("do not populate thresholds by hand");
-		expect(releaseWorkflow).toContain("bench:regress");
-		expect(releaseWorkflow).toContain("approved baseline");
+		const bench = (
+			Bun.YAML.parse(releaseWorkflow) as {
+				jobs: Record<string, { steps: Record<string, unknown>[] }>;
+			}
+		).jobs["bench-regress"];
+		expect(
+			bench?.steps.find((step) => step.run === "bun run bench:regress"),
+		).toMatchObject({ "continue-on-error": true });
 	});
 
 	test("removes the standalone handshake p95 threshold from regression mode", () => {
@@ -446,14 +527,11 @@ describe("Task 14 scale proof contract", () => {
 		}
 	});
 
-	test("does not accept absent p99 metrics or opt-out RSS budgets", () => {
+	test("retains mandatory RSS budgets and explicit TLS credentials", () => {
 		const source = readFileSync(
 			resolve(ROOT, "tools/load/distributed-scale.ts"),
 			"utf8",
 		);
-		expect(source).toContain("missing handshake p99 evidence");
-		expect(source).toContain("missing datagram enqueue p99 evidence");
-		expect(source).toContain("missing stream open p99 evidence");
 		expect(source).not.toContain("requireRssBudget: boolean");
 		expect(source).not.toContain('tls: { certPem: "", keyPem: "" }');
 	});

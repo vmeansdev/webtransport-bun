@@ -105,7 +105,7 @@ function realTlsServer(udp: UdpTransport) {
 }
 
 describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
-	test("emits session_established/session_closed for both peers", async () => {
+	test("emits session_closed for both peers", async () => {
 		const serverEvents: LogEvent[] = [];
 		const clientEvents: LogEvent[] = [];
 		const { serverManager, serverSession, clientManager, clientSession } =
@@ -116,7 +116,7 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 		try {
 			// Both sides already established before the logger was attached;
 			// closing one side re-exercises the lifecycle path deterministically.
-			clientSession.close({ code: 0, reason: "test done" });
+			clientSession.close({ code: 73, reason: "test done" });
 			await waitFor(
 				() => clientEvents.some((e) => e.type === "session_closed"),
 				(done) => done,
@@ -134,7 +134,13 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 			const clientClosed = clientEvents.find(
 				(e) => e.type === "session_closed",
 			);
-			expect(clientClosed).toMatchObject({ code: 0 });
+			expect(clientClosed).toMatchObject({
+				conn: clientSession.conn,
+				code: 73,
+			});
+			expect(
+				serverEvents.find((e) => e.type === "session_closed"),
+			).toMatchObject({ conn: serverSession.conn, code: 73 });
 		} finally {
 			serverSession.close();
 			serverManager.close();
@@ -178,7 +184,7 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 					throw new Error("client session timeout");
 				}),
 			]);
-			await Promise.race([
+			const accepted = await Promise.race([
 				serverSessionPromise,
 				Bun.sleep(3_000).then(() => {
 					throw new Error("server session timeout");
@@ -188,8 +194,9 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 				(e) => e.type === "session_established",
 			);
 			expect(established).toBeDefined();
-			expect(typeof established?.conn).toBe("number");
-			expect(established?.sessionId).toBeDefined();
+			const session = accepted as typeof clientSession;
+			expect(established?.conn).toBe(session.conn);
+			expect(established?.sessionId).toBe(session.sessionId.toString());
 		} finally {
 			serverManager.close();
 			clientManager.close();
@@ -204,9 +211,14 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 
 		try {
 			const oversized = new Uint8Array(clientSession.maxDatagramSize + 1);
-			await expect(clientSession.sendDatagram(oversized)).rejects.toThrow();
+			await expect(clientSession.sendDatagram(oversized)).rejects.toMatchObject(
+				{ code: "E_QUEUE_FULL" },
+			);
 			const event = events.find((e) => e.type === "limit_exceeded");
-			expect(event).toMatchObject({ context: "sendDatagram" });
+			expect(event).toMatchObject({
+				context: "sendDatagram",
+				detail: "maxDatagramSize exceeded",
+			});
 		} finally {
 			serverSession.close();
 			serverManager.close();
@@ -231,6 +243,16 @@ describe.skipIf(!wasmAvailable)("wasm ops logging (Phase 7)", () => {
 			expect(event?.defaultCertHashBase64).toBe(cert.hashBase64);
 			expect(event?.certPem).toBeUndefined();
 			expect(event?.keyPem).toBeUndefined();
+			serverManager.emitLog("redaction_probe", {
+				certPem: cert.certPem,
+				keyPem: cert.keyPem,
+				mixedPeM: "redact",
+				defaultCertHashBase64: cert.hashBase64,
+			});
+			expect(events.find((e) => e.type === "redaction_probe")).toEqual({
+				type: "redaction_probe",
+				defaultCertHashBase64: cert.hashBase64,
+			});
 
 			const snapshot = serverManager.tlsSnapshot();
 			expect(snapshot.defaultCertPresent).toBe(true);

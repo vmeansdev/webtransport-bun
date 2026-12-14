@@ -45,11 +45,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { childResult, runChild } from "../../helpers/child.js";
-import { nextPort } from "../../helpers/network.js";
 
 const body = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 	const { connect, createServer, WT_RESET } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = Number(process.env.WT_TEST_STREAMS);
 	const CHUNKS = 4000;
 	const CHUNK = 512;
@@ -61,11 +60,11 @@ const body = `
 	};
 
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
-			for await (const duplex of session.incomingBidirectionalStreams) {
+			await childWait.forEachWithTimeout(session.incomingBidirectionalStreams,30000,"child iteration",duplex=>{
 				accepted++;
 				// Drain concurrently: the swallow needs the batch loop to be
 				// running when the reset is processed, so the reader must not
@@ -75,19 +74,19 @@ const body = `
 					let bytes = 0;
 					try {
 						for (;;) {
-							const next = await reader.read();
+							const next = await childWait.readWithTimeout(reader, 30000, "child pull");
 							if (next.done) { note({ end: "eof", bytes }); return; }
 							bytes += next.value.byteLength;
 						}
 					} catch (err) {
-						note({ end: "error", bytes, code: String((err && err.message) || err) });
+						note({ end: "error", bytes, code: err?.code });
 					}
 				})();
-			}
+			});
 		},
 	});
 
-	const client = await connect("https://127.0.0.1:" + port, {
+	const client = await connect("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 
@@ -127,7 +126,6 @@ describe("receive batching and a peer reset", () => {
 			await runChild(
 				body,
 				{
-					WT_TEST_PORT: String(nextPort(28700, 300)),
 					WT_TEST_STREAMS: "200",
 					WEBTRANSPORT_STREAM_BATCH_BYTES: "1048576",
 				},
@@ -150,6 +148,6 @@ describe("receive batching and a peer reset", () => {
 		expect(clean).toEqual([]);
 		// And the reported terminal is the peer's reset, not some other error.
 		const codes = new Set(res.outcomes.map((o) => o.code));
-		for (const code of codes) expect(code).toContain("E_STREAM_RESET");
+		expect([...codes]).toEqual(["E_STREAM_RESET"]);
 	}, 180_000);
 });

@@ -88,7 +88,7 @@ export class BunUdpTransport implements UdpTransport {
 
 	private deliver(data: Uint8Array, source: UdpAddr): void {
 		// Copy: Bun may reuse the backing buffer after the callback returns.
-		this.cb?.(data.slice(), source);
+		this.cb?.(new Uint8Array(data), source);
 	}
 
 	send(data: Uint8Array, dest: UdpAddr): void {

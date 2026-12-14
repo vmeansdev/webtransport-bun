@@ -1,0 +1,8 @@
+{
+	"name": "@webtransport-bun/iwa-tools",
+	"private": true,
+	"dependencies": {
+		"wbn": "0.0.9",
+		"wbn-sign": "0.3.1"
+	}
+}

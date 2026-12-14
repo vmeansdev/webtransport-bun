@@ -48,6 +48,34 @@ afterEach(() => {
 });
 
 describe("WasmCertRotator scheduling", () => {
+	test("stop cancels the outstanding timer and remains idempotent", () => {
+		jest.useFakeTimers();
+		const before = jest.getTimerCount();
+		const r = make(fakeWasm(), 7, () => {});
+		expect(jest.getTimerCount()).toBe(before + 1);
+		r.stop();
+		expect(jest.getTimerCount()).toBe(before);
+		r.stop();
+		expect(jest.getTimerCount()).toBe(before);
+	});
+	test("fractional validity clamps to one day", () => {
+		jest.useFakeTimers();
+		const wasm = fakeWasm();
+		make(wasm, 0.5, () => {});
+		expect(wasm.calls).toEqual([1]);
+	});
+	test("stopping inside onRotate leaves no replacement timer", () => {
+		jest.useFakeTimers();
+		const baseline = jest.getTimerCount();
+		let rotations = 0;
+		const rotator = make(fakeWasm(), 14, () => {
+			rotations++;
+			rotator.stop();
+		});
+		jest.advanceTimersByTime(12 * DAY_MS);
+		expect(rotations).toBe(1);
+		expect(jest.getTimerCount()).toBe(baseline);
+	});
 	for (const days of [7, 14, 20, 27, 30]) {
 		test(`validityDays ${days} schedules exactly one rotation before the effective expiry`, () => {
 			jest.useFakeTimers();
@@ -56,16 +84,17 @@ describe("WasmCertRotator scheduling", () => {
 			make(wasm, days, () => {
 				rotations++;
 			});
-			const effectiveExpiry = Math.min(14, days) * DAY_MS;
+			const effectiveDays = Math.min(14, days);
+			const effectiveExpiry = effectiveDays * DAY_MS;
 
-			// Nothing fires in the first hour (no tight loop).
-			jest.advanceTimersByTime(60 * 60 * 1000);
+			const rotationAt = days === 7 ? 5.25 * DAY_MS : 12 * DAY_MS;
+			jest.advanceTimersByTime(rotationAt - 1);
 			expect(rotations).toBe(0);
-
-			// Walk to just before the effective expiry; exactly one rotation.
-			jest.advanceTimersByTime(effectiveExpiry - 60 * 60 * 1000 - 1);
+			jest.advanceTimersByTime(1);
 			expect(rotations).toBe(1);
-			expect(wasm.calls.length).toBe(2);
+			jest.advanceTimersByTime(effectiveExpiry - rotationAt - 1);
+			expect(rotations).toBe(1);
+			expect(wasm.calls).toEqual([effectiveDays, effectiveDays]);
 		});
 	}
 
@@ -84,7 +113,7 @@ describe("WasmCertRotator scheduling", () => {
 		}
 		expect(delays.length).toBe(1);
 		expect(delays[0]).toBeLessThanOrEqual(MAX_TIMER_MS);
-		expect(delays[0]).toBeGreaterThan(0);
+		expect(delays[0]).toBe(12 * DAY_MS);
 	});
 
 	test("rejects non-finite or non-positive validityDays", () => {
@@ -112,9 +141,11 @@ describe("WasmCertRotator failures and stop", () => {
 		);
 		jest.advanceTimersByTime(12 * DAY_MS);
 		expect(attempts).toBe(1);
+		expect(String(errors[0])).toContain("boom");
 		expect(errors.length).toBe(1);
-		// Retry comes soon (bounded retry delay), not after another 12 days.
-		jest.advanceTimersByTime(10 * 60 * 1000);
+		jest.advanceTimersByTime(59_999);
+		expect(attempts).toBe(1);
+		jest.advanceTimersByTime(1);
 		expect(attempts).toBe(2);
 		expect(errors.length).toBe(1);
 	});
@@ -137,8 +168,14 @@ describe("WasmCertRotator failures and stop", () => {
 		};
 		jest.advanceTimersByTime(12 * DAY_MS);
 		expect(errors.length).toBe(1);
+		expect(errors[0]).toMatchObject({
+			code: "E_INTERNAL",
+			cause: { message: "gen failed" },
+		});
 		fail = false;
-		jest.advanceTimersByTime(10 * 60 * 1000);
+		jest.advanceTimersByTime(59_999);
+		expect(wasm.calls).toEqual([14]);
+		jest.advanceTimersByTime(1);
 		expect(errors.length).toBe(1);
 		expect(wasm.calls.length).toBe(2);
 	});
@@ -158,7 +195,8 @@ describe("WasmCertRotator failures and stop", () => {
 		} finally {
 			console.error = orig;
 		}
-		expect(logged.length).toBeGreaterThan(0);
+		expect(logged).toHaveLength(1);
+		expect(String(logged[0]?.at(-1))).toContain("boom");
 	});
 
 	test("stop() cancels the pending rotation and prevents rescheduling", () => {

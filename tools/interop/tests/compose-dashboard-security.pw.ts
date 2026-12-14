@@ -42,17 +42,28 @@ test("renders peer-controlled dashboard data as inert text", async ({
 		}),
 	);
 
-	await page.setContent(
-		dashboard.replace("<head>", '<head><base href="http://dashboard.test/">'),
+	await page.route("http://dashboard.test/", (route) =>
+		route.fulfill({ contentType: "text/html", body: dashboard }),
 	);
-	await expect(page.locator("#sessions code").first()).toContainText("<img");
-	await expect(page.locator("#events code").nth(0)).toContainText("<script>");
-	await expect
-		.poll(async () =>
-			page.evaluate(
-				() =>
-					(window as unknown as { xssExecuted?: boolean }).xssExecuted === true,
-			),
-		)
-		.toBe(false);
+	await page.goto("http://dashboard.test/");
+	const [session] = payload.sessions;
+	const [event] = payload.recentEvents;
+	await expect(page.locator("#sessions code")).toHaveText([
+		session!.id,
+		session!.peer,
+	]);
+	await expect(page.locator("#events code")).toHaveText([
+		event!.at,
+		event!.type,
+		JSON.stringify(event!.detail),
+	]);
+	// Absence of live nodes checks delayed handlers too. A flag that starts
+	// false can otherwise satisfy a negative poll before the handler fires.
+	const safety = await page.evaluate(() => ({
+		forbidden: document.querySelectorAll(
+			":is(#sessions, #events) :is(img, svg, script, b, [onload], [onerror])",
+		).length,
+		executed: (window as unknown as { xssExecuted: boolean }).xssExecuted,
+	}));
+	expect(safety).toEqual({ forbidden: 0, executed: false });
 });

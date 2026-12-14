@@ -3,10 +3,8 @@ import {
 	ARMS,
 	type ArmRun,
 	REPS,
-	SATURATION_CEILING,
 	summarizeProbe,
 } from "./datagram-batch-e2e-probe.ts";
-import { MIN_MEDIAN_SPEEDUP } from "./datagram-delivery-floor.ts";
 
 /** One run with only the fields the verdict logic reads made interesting. */
 function run(
@@ -51,8 +49,8 @@ describe("the probe's shape", () => {
 
 describe("verdict: proceed / stop, both sides of the reference ratio", () => {
 	test("proceeds at exactly the reference ratio", () => {
-		const summary = summarizeProbe(runs(50_000, 50_000 * MIN_MEDIAN_SPEEDUP));
-		expect(summary.ratio).toBe(MIN_MEDIAN_SPEEDUP);
+		const summary = summarizeProbe(runs(50_000, 100_000));
+		expect(summary.ratio).toBe(2);
 		expect(summary.verdict).toBe("proceed");
 	});
 
@@ -122,15 +120,13 @@ describe("the stop rationale states the mechanism, not the precondition", () => 
 
 describe("verdict: inconclusive protects against measuring the sender", () => {
 	test("a legacy arm at exactly the saturation ceiling is inconclusive", () => {
-		const summary = summarizeProbe(runs(50_000, 200_000, SATURATION_CEILING));
+		const summary = summarizeProbe(runs(50_000, 200_000, 0.9));
 		expect(summary.verdict).toBe("inconclusive");
 		expect(summary.rationale).toContain("offered load");
 	});
 
 	test("just below the ceiling the measurement stands", () => {
-		const summary = summarizeProbe(
-			runs(50_000, 200_000, SATURATION_CEILING - 0.001),
-		);
+		const summary = summarizeProbe(runs(50_000, 200_000, 0.899));
 		expect(summary.verdict).toBe("proceed");
 	});
 
@@ -181,5 +177,55 @@ describe("aggregation reports the worst case, not just the middle", () => {
 		expect(legacy?.medianReceivedPerSec).toBe(50_000);
 		expect(legacy?.minReceivedPerSec).toBe(40_000);
 		expect(legacy?.maxSaturationRatio).toBe(0.8);
+	});
+});
+
+describe("probe sample validity", () => {
+	function invalid(sample: ArmRun[]) {
+		expect(summarizeProbe(sample)).toMatchObject({
+			verdict: "inconclusive",
+			ratio: null,
+		});
+	}
+	test("every arm and round is required exactly once in any order", () => {
+		const sample = runs(50000, 100000);
+		expect(summarizeProbe(sample.toReversed())).toMatchObject({
+			ratio: 2,
+			verdict: "proceed",
+		});
+		const rest = sample.slice(1);
+		for (const [arm, round] of [
+			[0, 2],
+			[64, 1],
+			[0, 0],
+			[0, 4],
+			[0, 1.5],
+			[1, 1],
+		] as const)
+			invalid([run(arm, round, 50000), ...rest]);
+		invalid(sample.map((r) => ({ ...r, arm: 0 })));
+		invalid([...sample, run(0, 1, 50000)]);
+		invalid(rest);
+	});
+	test("both arms require positive finite input metrics", () => {
+		for (const field of [
+			"receivedPerSec",
+			"offeredPerSec",
+			"saturationRatio",
+		] as const) {
+			for (const value of [0, -1, Number.NaN, Infinity, -Infinity]) {
+				for (const arm of ARMS) {
+					invalid(
+						runs(50000, 100000).map((r) =>
+							r.arm === arm && r.round === 2 ? { ...r, [field]: value } : r,
+						),
+					);
+				}
+			}
+		}
+	});
+	test("division overflow or underflow cannot produce a verdict", () => {
+		invalid(runs(1e-200, 1e200));
+		invalid(runs(1e200, 1e-200));
 	});
 });

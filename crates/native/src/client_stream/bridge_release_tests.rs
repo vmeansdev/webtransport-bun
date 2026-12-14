@@ -46,7 +46,8 @@ impl Rig {
             .expect("open")
             .await
             .expect("uni");
-        let (tx, state) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+        let (tx, state) =
+            spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),
@@ -56,8 +57,9 @@ impl Rig {
     }
 
     /// Bytes the send half holds. The session has this one stream, so its
-    /// send counter is the stream's; the global one must always agree.
-    fn queued(&self) -> u64 {
+    /// send counter and the global counter agree after a release. The two
+    /// atomic decrements in release_send are separately observable.
+    fn queued(&self) -> (u64, u64) {
         let session = self
             .budget
             .session_metrics
@@ -68,20 +70,19 @@ impl Rig {
             .server_metrics
             .queued_bytes_global_send
             .load(Ordering::SeqCst);
-        assert_eq!(session, global, "session and global send counters agree");
-        session
+        (session, global)
     }
 
     async fn wait_queued(&self, what: &str, check: impl Fn(u64) -> bool) -> u64 {
         let deadline = tokio::time::Instant::now() + BOUND;
         loop {
-            let queued = self.queued();
-            if check(queued) {
+            let (queued, global) = self.queued();
+            if queued == global && check(queued) {
                 return queued;
             }
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "timed out: {what} (queued {queued})"
+                "timed out: {what} (session {queued}, global {global})"
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -137,7 +138,7 @@ async fn assert_drained_once(rig: &Rig) {
     rig.wait_queued("every send byte is given back", |q| q == 0)
         .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(rig.queued(), 0, "no byte was released twice");
+    assert_eq!(rig.queued(), (0, 0), "no byte was released twice");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -177,9 +178,10 @@ async fn a_second_write_is_admitted_once_the_first_16_kib_is_accepted() {
     settled(parked)
         .await
         .expect("admitted while the peer has read nothing");
+    let (session, global) = rig.queued();
     assert!(
-        rig.queued() > STEP,
-        "the first chunk still holds what the transport has not taken"
+        session > STEP && global > STEP,
+        "both counters still include the unaccepted portion of the first chunk"
     );
 
     let mut peer = rig.accept_peer().await;

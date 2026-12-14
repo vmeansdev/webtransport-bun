@@ -14,7 +14,6 @@ import { readWithTimeout } from "../../helpers/harness.js";
 describe("client stream errors carry their stable code", () => {
 	it("a peer reset reaches the client reader as WebTransportError E_STREAM_RESET", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
@@ -43,7 +42,11 @@ describe("client stream errors carry their stable code", () => {
 			stream.write(new Uint8Array([1]));
 			const err = await Promise.race([failed, Bun.sleep(5000)]);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect((err as WebTransportError).code).toBe(E_STREAM_RESET);
+			expect(err).toMatchObject({
+				code: E_STREAM_RESET,
+				source: "stream",
+				streamErrorCode: 7,
+			});
 			client.close();
 		} finally {
 			await server.close();

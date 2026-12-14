@@ -26,7 +26,6 @@ const REFUSED_CONNECT_RETRY_MS = 1500;
 
 describe("TLS contract (P0.3)", () => {
 	it("server.updateCert rotates identity and keeps server available", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		const nextCert = generateLocalhostCert();
 		if (!nextCert) {
@@ -103,7 +102,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 25000);
 
 	it("server.updateCert failure leaves current identity and live sessions intact", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		let resolveReady!: () => void;
 		const ready = new Promise<void>((r) => {
@@ -145,7 +143,10 @@ describe("TLS contract (P0.3)", () => {
 					keyPem:
 						"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----",
 				}),
-			).rejects.toThrow(/E_TLS: certificate rotation failed/);
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringContaining("E_TLS: certificate rotation failed"),
+			});
 
 			await client.sendDatagram(new Uint8Array([7, 8, 9]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -173,13 +174,15 @@ describe("TLS contract (P0.3)", () => {
 			"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----";
 		const badKey =
 			"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----";
-		expect(() =>
-			createServer({
-				port: nextPort(24460, 2000),
-				tls: { certPem: badCert, keyPem: badKey },
-				onSession: () => {},
-			}),
-		).toThrow(/E_TLS/);
+		await expect(
+			Promise.resolve().then(() =>
+				createServer({
+					port: nextPort(24460, 2000),
+					tls: { certPem: badCert, keyPem: badKey },
+					onSession: () => {},
+				}),
+			),
+		).rejects.toMatchObject({ code: "E_TLS" });
 
 		const port = nextPort(24460, 2000);
 		const server = createServer({
@@ -198,7 +201,6 @@ describe("TLS contract (P0.3)", () => {
 			await server.close();
 		}
 
-		if (!generatedCert) return;
 		const withDefault = createServer({
 			port: nextPort(24460, 2000),
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
@@ -223,7 +225,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("a rotation refused for a reason other than TLS material is E_INVALID_ARGUMENT", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			port: nextPort(24460, 2000),
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
@@ -386,14 +387,13 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 		} finally {
 			await server.close();
 		}
 	}, 25000);
 
 	it("rejects invalid wildcard server names in tls.sni", () => {
-		if (!generatedCert) return;
 		expect(() =>
 			createServer({
 				port: nextPort(24460, 2000),
@@ -414,7 +414,6 @@ describe("TLS contract (P0.3)", () => {
 	});
 
 	it("rejects duplicate SNI names after normalization with both original inputs in the error", () => {
-		if (!generatedCert) return;
 		expect(() =>
 			createServer({
 				port: nextPort(24460, 2000),
@@ -473,7 +472,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 			const metrics = server.metricsSnapshot();
 			expect(metrics.unknownSniRejectedCount).toBeGreaterThanOrEqual(1);
 		} finally {
@@ -572,7 +571,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 
 			const updated = await connectWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
@@ -610,7 +609,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 
 			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { caPem: apiTwo.certPem, serverName: "api.two.test" },
@@ -681,7 +680,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("replaceSniCerts rejects duplicate normalized names with both original inputs in the error", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		const server = createServer({
 			port,
@@ -716,7 +714,6 @@ describe("TLS contract (P0.3)", () => {
 	// The same cases run against the WASM server in wasm-create-server.test.ts;
 	// both engines follow crates/conformance/sni-server-names.json.
 	it("SNI names are stored normalized and every entry point refuses a twin after normalization", async () => {
-		if (!generatedCert) return;
 		const pems = {
 			certPem: generatedCert.certPem,
 			keyPem: generatedCert.keyPem,
@@ -771,12 +768,20 @@ describe("TLS contract (P0.3)", () => {
 			await server.updateTls({ sniRemove: ["*.WILD.example"] });
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
 
-			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
+			const missingName = server.removeSniCert(" Missing.EXAMPLE. ");
+			await expect(missingName).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+			});
+			await expect(missingName).rejects.toThrow(
 				/unknown serverName entry: missing\.example$/,
 			);
-			await expect(
-				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
-			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+			const missingIdn = server.updateTls({ sniRemove: ["BÜCHER.missing"] });
+			await expect(missingIdn).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+			});
+			await expect(missingIdn).rejects.toThrow(
+				/unknown serverName entry: xn--bcher-kva\.missing$/,
+			);
 			await expect(server.removeSniCert("bad name")).rejects.toThrow(
 				/E_INVALID_ARGUMENT: .*invalid serverName: bad name/,
 			);
@@ -865,7 +870,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 		} finally {
 			await server.close();
 			initialDefault.cleanup();

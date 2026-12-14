@@ -165,6 +165,7 @@ describe("the receive-side crossing", () => {
 // One real transfer over a real stream, in-process client and server, so the
 // batched arm is compared against the control on identical bytes.
 const transferBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 	const { connect, createServer } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
@@ -179,7 +180,7 @@ const transferBody = `
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const reader = session.incomingBidirectionalStreams.getReader();
-			const { value: duplex } = await reader.read();
+			const { value: duplex } = await childWait.readWithTimeout(reader, 30000, "child pull");
 			reader.releaseLock();
 			// Let the burst pile up first: coalescing is opportunistic by
 			// design, so a reader that keeps pace with a slow sender would make
@@ -187,21 +188,25 @@ const transferBody = `
 			await Bun.sleep(200);
 			const body = duplex.readable.getReader();
 			let received = 0;
-			let sum = 0;
+			let mismatches = 0;
 			let sizes = [];
 			for (;;) {
-				const next = await body.read();
+				const next = await childWait.readWithTimeout(body, 30000, "child pull");
 				if (next.done) break;
 				sizes.push(next.value.byteLength);
-				received += next.value.byteLength;
-				for (let i = 0; i < next.value.length; i++) sum = (sum + next.value[i]) % 65521;
+				for (const byte of next.value) {
+                    if (byte !== received % 251) mismatches++;
+                    received++;
+                }
 			}
-			resolveDone({ received, sum, chunks: sizes.length, maxChunk: Math.max(...sizes) });
+			resolveDone({ received, mismatches, chunks: sizes.length, maxChunk: Math.max(...sizes) });
 			// Echo back so the client's own receive path — the bridged lane,
 			// through the Node adapter — is exercised too.
 			const writer = duplex.writable.getWriter();
 			for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-				await writer.write(new Uint8Array(CHUNK).fill(7));
+				const reply = new Uint8Array(CHUNK);
+                for (let i = 0; i < CHUNK; i++) reply[i] = (sent + i + 7) % 253;
+                await writer.write(reply);
 			}
 			await writer.close();
 		},
@@ -212,33 +217,33 @@ const transferBody = `
 		tls: { insecureSkipVerify: true },
 	});
 	const stream = await client.createBidirectionalStream();
-	let expectedSum = 0;
 	for (let sent = 0; sent < TOTAL; sent += CHUNK) {
 		const buf = Buffer.alloc(CHUNK);
 		for (let i = 0; i < CHUNK; i++) {
 			buf[i] = (sent + i) % 251;
-			expectedSum = (expectedSum + buf[i]) % 65521;
 		}
 		stream.write(buf);
 	}
 	stream.end();
 	const result = await done;
 	let echoed = 0;
-	let echoSum = 0;
+	let echoMismatches = 0;
 	const echoSizes = [];
 	await Bun.sleep(200);
-	for await (const chunk of stream) {
+	await childWait.forEachWithTimeout(stream,30000,"child iteration",chunk=>{
 		echoSizes.push(chunk.byteLength);
-		echoed += chunk.byteLength;
-		for (let i = 0; i < chunk.length; i++) echoSum = (echoSum + chunk[i]) % 65521;
-	}
+		for (const byte of chunk) {
+            if (byte !== (echoed + 7) % 253) echoMismatches++;
+            echoed++;
+        }
+	});
 	report({
 		cfg: __TESTING__.streamBatchConfigForTests(),
-		expected: { received: TOTAL, sum: expectedSum },
+		expected: { received: TOTAL },
 		actual: result,
 		echo: {
 			received: echoed,
-			sum: echoSum,
+			mismatches: echoMismatches,
 			chunks: echoSizes.length,
 			maxChunk: Math.max(...echoSizes),
 		},
@@ -270,9 +275,9 @@ describe("a real transfer", () => {
 
 		// Same bytes, same order, both arms.
 		expect(control.actual.received).toBe(control.expected.received);
-		expect(control.actual.sum).toBe(control.expected.sum);
+		expect(control.actual.mismatches).toBe(0);
 		expect(batched.actual.received).toBe(batched.expected.received);
-		expect(batched.actual.sum).toBe(batched.expected.sum);
+		expect(batched.actual.mismatches).toBe(0);
 
 		// The control arm cannot exceed one quinn assembler chunk per crossing.
 		expect(control.cfg.batchBytes).toBe(0);
@@ -290,7 +295,8 @@ describe("a real transfer", () => {
 		// and batching coalesces there too.
 		expect(control.echo.received).toBe(512 * 1024);
 		expect(batched.echo.received).toBe(512 * 1024);
-		expect(control.echo.sum).toBe(batched.echo.sum);
+		expect(control.echo.mismatches).toBe(0);
+		expect(batched.echo.mismatches).toBe(0);
 		expect(batched.echo.maxChunk).toBeGreaterThan(control.echo.maxChunk);
 		expect(batched.echo.chunks).toBeLessThan(control.echo.chunks);
 	}, 120_000);

@@ -61,6 +61,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 		}
 		const pending = new Promise<IDBDatabaseLike>((resolve, reject) => {
 			const req = factory.open(this.dbName, 1);
+			let abandoned = false;
 			req.onupgradeneeded = () => {
 				const db = req.result;
 				if (!db.objectStoreNames.contains(this.storeName)) {
@@ -69,6 +70,12 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			};
 			req.onsuccess = () => {
 				const db = req.result;
+				// A blocked request keeps running after the caller has been
+				// rejected. Its eventual connection belongs to no caller.
+				if (abandoned) {
+					db.close();
+					return;
+				}
 				// Another tab upgrading or deleting the database waits on this
 				// connection; close it and reopen lazily on the next call.
 				db.onversionchange = () => {
@@ -79,7 +86,10 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			};
 			req.onerror = () =>
 				reject(req.error ?? new Error("indexedDB open failed"));
-			req.onblocked = () => reject(new Error("indexedDB open blocked"));
+			req.onblocked = () => {
+				abandoned = true;
+				reject(new Error("indexedDB open blocked"));
+			};
 		});
 		this.dbPromise = pending;
 		// A failed open must not poison the host for the process lifetime.
@@ -119,14 +129,16 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			const req = store.get(key);
 			return () => {
 				const value = req.result;
-				return value instanceof Uint8Array ? value.slice() : null;
+				return value instanceof Uint8Array ? new Uint8Array(value) : null;
 			};
 		});
 	}
 
 	async put(key: string, ticket: Uint8Array): Promise<void> {
+		// Opening the database can yield before IndexedDB clones the value.
+		const snapshot = new Uint8Array(ticket);
 		return this.run("readwrite", "indexedDB ticket write failed", (store) => {
-			store.put(ticket.slice(), key);
+			store.put(snapshot, key);
 			return () => undefined;
 		});
 	}
@@ -149,7 +161,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 					store.delete(key);
 					return;
 				}
-				taken = value.slice();
+				taken = new Uint8Array(value);
 				store.delete(key);
 			};
 			return () => taken;

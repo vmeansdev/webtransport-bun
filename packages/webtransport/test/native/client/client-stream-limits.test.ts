@@ -11,6 +11,7 @@ import type { Readable, Writable } from "node:stream";
 import {
 	createServer,
 	E_LIMIT_EXCEEDED,
+	E_STOP_SENDING,
 	type ServerSession,
 	WebTransportError,
 } from "../../../src/index.js";
@@ -81,25 +82,14 @@ describe("client per-session stream caps", () => {
 
 	it("refuses a peer stream over the cap instead of surfacing it", async () => {
 		const port = nextPort(26820, 1000);
-		let secondRefused: Promise<boolean> | undefined;
-		const server = idleServer(port, (session) => {
-			void (async () => {
-				const first = (await session.createUnidirectionalStream()) as Writable;
-				first.write(new Uint8Array([1]));
-				const second = (await session.createUnidirectionalStream()) as Writable;
-				secondRefused = new Promise<boolean>((resolve) => {
-					second.once("error", () => resolve(true));
-					const deadline = Date.now() + 5000;
-					const tick = () => {
-						if (second.destroyed) return resolve(true);
-						if (Date.now() > deadline) return resolve(false);
-						second.write(new Uint8Array([2]));
-						setTimeout(tick, 50);
-					};
-					tick();
-				});
-			})().catch(() => {});
+		let accepted!: (session: ServerSession) => void;
+		const peer = new Promise<ServerSession>((resolve) => {
+			accepted = resolve;
 		});
+		const server = idleServer(port, accepted);
+		let writer: Writable | undefined;
+		let second: Writable | undefined;
+		let tick: ReturnType<typeof setInterval> | undefined;
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: TLS,
 			limits: { maxStreamsPerSessionUni: 1 },
@@ -108,32 +98,56 @@ describe("client per-session stream caps", () => {
 			const incoming = client
 				.incomingUnidirectionalStreams()
 				[Symbol.asyncIterator]();
+			const session = await within(peer, 5000, "server session");
+			writer = await within(
+				session.createUnidirectionalStream(),
+				5000,
+				"first open",
+			);
+			writer.write(new Uint8Array([1]));
 			const first = await nextWithTimeout(incoming, 5000, "first peer stream");
 			expect(first.done).toBe(false);
 			const firstStream = first.value as Readable;
-			firstStream.on("data", () => {});
+			const byte = new Promise<number>((resolve, reject) => {
+				firstStream.once("error", reject);
+				firstStream.once("data", (chunk) => resolve(chunk[0]));
+			});
+			expect(await within(byte, 5000, "first byte")).toBe(1);
 
-			// The slot stays held by the open first stream, so the second must
-			// be refused, never delivered.
-			const next = nextWithTimeout(
+			// Keep the admitted writer alive until the peer refuses the next one.
+			second = await within(
+				session.createUnidirectionalStream(),
+				5000,
+				"second open",
+			);
+			const refused = new Promise<Error>((resolve) => {
+				second!.once("error", resolve);
+			});
+			const delivered = nextWithTimeout(
 				incoming,
 				8000,
-				"second peer stream refused",
+				"second peer stream",
+			).then(() => {
+				throw new Error("second peer stream delivered or iterator ended");
+			});
+			const send = () => {
+				if (second && !second.destroyed) second.write(new Uint8Array([2]));
+			};
+			tick = setInterval(send, 50);
+			send();
+			const error = await within(
+				Promise.race([refused, delivered]),
+				5000,
+				"peer refusal",
 			);
-			next.catch(() => {});
-			const delivered = await Promise.race([
-				next.then(() => true),
-				Bun.sleep(1500).then(() => false),
-			]);
-			expect(delivered).toBe(false);
-
-			const deadline = Date.now() + 5000;
-			while (secondRefused === undefined && Date.now() < deadline) {
-				await Bun.sleep(20);
-			}
-			expect(await within(secondRefused!, 6000, "peer refusal")).toBe(true);
+			expect(error).toBeInstanceOf(WebTransportError);
+			expect((error as WebTransportError).code).toBe(E_STOP_SENDING);
+			expect(writer.destroyed).toBe(false);
 			firstStream.destroy();
 		} finally {
+			clearInterval(tick);
+			second?.destroy();
+			writer?.destroy();
 			client.close();
 			await server.close();
 		}

@@ -51,7 +51,7 @@ const RESERVED_CONFIG_ROTATION = 0b111;
  */
 export type QuicLbOptions = {
 	/**
-	 * This instance's server ID, 1 to 18 octets. The balancer reads these bytes
+	 * This instance's server ID, 1 to 15 octets. The balancer reads these bytes
 	 * out of the connection ID to pick a backend, so they must match the ID this
 	 * instance is configured with on the balancer side, byte for byte.
 	 */
@@ -105,7 +105,7 @@ export function decodeQuicLbServerId(
 ): Uint8Array | null {
 	if (!Number.isInteger(serverIdLen) || serverIdLen < 1) return null;
 	if (cid.length < 1 + serverIdLen) return null;
-	return cid.slice(1, 1 + serverIdLen);
+	return new Uint8Array(cid.subarray(1, 1 + serverIdLen));
 }
 
 /**

@@ -115,53 +115,54 @@ impl WtEndpoint {
     }
 
     pub(super) fn parse_control(&mut self, h: ConnectionHandle) {
-        let mut oversized = false;
-        let local_max_sessions = self.wt_max_sessions;
-        if let Some(s) = self.sessions.get_mut(&h) {
-            loop {
-                let buf = &s.control_rx;
-                let Some((ftype, n1)) = crate::varint::decode(buf) else {
-                    break;
-                };
-                let Some((flen, n2)) = crate::varint::decode(&buf[n1..]) else {
-                    break;
-                };
-                // Bound the buffered frame: a peer advertising a huge length and
-                // dribbling bytes would otherwise grow control_rx without limit.
-                if flen > MAX_H3_FRAME_SIZE {
-                    oversized = true;
-                    break;
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        if self.locally_closed.contains(&h) {
+            s.control_rx.clear();
+            return;
+        }
+        let (code, reason): (u32, &[u8]) = loop {
+            let buf = &s.control_rx;
+            let Some((ftype, n1)) = crate::varint::decode(buf) else {
+                return;
+            };
+            let Some((flen, n2)) = crate::varint::decode(&buf[n1..]) else {
+                return;
+            };
+            if flen > MAX_H3_FRAME_SIZE {
+                break (H3_EXCESSIVE_LOAD, b"H3 control frame too large");
+            }
+            let header = n1 + n2;
+            // The frame bound makes this cast safe even on wasm32.
+            let total = header + flen as usize;
+            if buf.len() < total {
+                return;
+            }
+            if ftype == h3::frame::SETTINGS {
+                // RFC 9114 §7.2.4 counts frames, not successful decodes.
+                if s.settings_received {
+                    break (H3_FRAME_UNEXPECTED, b"second SETTINGS frame");
                 }
-                let header = n1 + n2;
-                // Safe cast: flen <= MAX_H3_FRAME_SIZE (< usize::MAX on wasm32).
-                let total = header + flen as usize;
-                if buf.len() < total {
-                    break;
-                }
-                // Only the first SETTINGS frame applies (RFC 9114 §7.2.4: a
-                // second one is a connection error; we ignore it instead).
-                if ftype == h3::frame::SETTINGS && s.peer_settings.is_none() {
-                    if let Some(ps) = h3::parse_settings(&buf[header..total]) {
-                        s.qpack_encoder.apply_peer_settings(
-                            ps.qpack_max_table_capacity,
-                            ps.qpack_blocked_streams,
-                        );
-                        // Sessions can be established before the peer's
-                        // SETTINGS arrive.
-                        if let Some(initial) = true_multi_session_limits(local_max_sessions, &ps) {
-                            for flow in s.flow.values_mut() {
-                                flow.adopt_initial(initial);
-                            }
-                        }
-                        s.peer_settings = Some(ps);
+                s.settings_received = true;
+                // The complete outer frame leaves no more bytes for a partial
+                // setting identifier or value. Reject before applying any pair.
+                let Some(ps) = h3::parse_settings(&buf[header..total]) else {
+                    break (H3_FRAME_ERROR, b"malformed SETTINGS frame");
+                };
+                s.qpack_encoder
+                    .apply_peer_settings(ps.qpack_max_table_capacity, ps.qpack_blocked_streams);
+                if let Some(initial) = true_multi_session_limits(self.wt_max_sessions, &ps) {
+                    for flow in s.flow.values_mut() {
+                        flow.adopt_initial(initial);
                     }
                 }
-                s.control_rx.drain(..total);
+                s.peer_settings = Some(ps);
             }
-        }
-        if oversized {
-            self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 control frame too large");
-        }
+            s.control_rx.drain(..total);
+        };
+        s.control_rx.clear();
+        self.close_conn_protocol_error(h, code, reason);
     }
 
     /// Feed peer QPACK encoder-stream instructions into the dynamic table.
@@ -220,22 +221,12 @@ impl WtEndpoint {
                     b"QPACK decoder stream too large".as_slice(),
                 ))
             } else {
-                match h3::feed_decoder_stream(&s.qpack_decoder_rx) {
-                    Ok((n, ici_delta, section_acks)) => {
+                match h3::feed_decoder_stream(&s.qpack_decoder_rx, |ins| {
+                    s.qpack_encoder.apply_decoder_instruction(ins)
+                }) {
+                    Ok(n) => {
                         s.qpack_decoder_rx.drain(..n);
-                        if ici_delta > 0 && s.qpack_encoder.note_peer_ici(ici_delta).is_err() {
-                            Some((
-                                QPACK_DECODER_STREAM_ERROR,
-                                b"QPACK insert count increment exceeds inserts".as_slice(),
-                            ))
-                        } else {
-                            for sid in section_acks {
-                                if let Some(ric) = s.pending_section_ric.remove(&sid) {
-                                    s.qpack_encoder.note_section_ack(ric);
-                                }
-                            }
-                            None
-                        }
+                        None
                     }
                     Err(_) => Some((
                         QPACK_DECODER_STREAM_ERROR,

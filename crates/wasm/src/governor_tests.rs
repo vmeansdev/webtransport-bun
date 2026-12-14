@@ -5,7 +5,6 @@ use web_time::Instant;
 
 use super::{
     Governor, PeerKey, PeerRateLimiter, RateLimitDimension, StreamKind, WasmLimits, WasmRateLimits,
-    AGGREGATE_RATE_MULTIPLIER,
 };
 
 #[test]
@@ -407,21 +406,33 @@ fn bidi_uni_and_global_stream_limits_are_counted_independently() {
     let bidi = governor
         .reserve_stream(7, 0, StreamKind::Bidi)
         .expect("first bidi within limit");
-    assert!(
-        governor.reserve_stream(7, 0, StreamKind::Bidi).is_err(),
-        "second bidi on same session must trip maxStreamsPerSessionBidi"
+    assert_eq!(
+        governor
+            .reserve_stream(7, 0, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
     );
-
+    drop(bidi);
     let uni = governor
         .reserve_stream(7, 0, StreamKind::Uni)
         .expect("first uni within limit");
-    assert!(
-        governor.reserve_stream(7, 0, StreamKind::Uni).is_err(),
-        "second uni on same session must trip maxStreamsPerSessionUni"
+    assert_eq!(
+        governor
+            .reserve_stream(7, 0, StreamKind::Uni)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached")
     );
-    assert!(
-        governor.reserve_stream(8, 0, StreamKind::Bidi).is_err(),
-        "third concurrent stream must trip maxStreamsGlobal"
+    let bidi = governor
+        .reserve_stream(7, 0, StreamKind::Bidi)
+        .expect("bidi beside uni");
+    assert_eq!(
+        governor
+            .reserve_stream(8, 0, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
     );
 
     drop(uni);
@@ -488,7 +499,7 @@ fn queued_byte_limits_enforce_stream_then_session_then_global_boundaries() {
 }
 
 #[test]
-fn accounted_zero_byte_event_reservations_charge_one_logical_byte_and_recover() {
+fn two_minimum_event_charges_exhaust_two_bytes_and_recover() {
     let governor = Governor::new(WasmLimits {
         max_queued_bytes_global: 2,
         max_queued_bytes_per_session: 2,
@@ -499,15 +510,15 @@ fn accounted_zero_byte_event_reservations_charge_one_logical_byte_and_recover() 
 
     let first = governor
         .reserve_event_bytes(1, 0, None, 1)
-        .expect("first zero-byte datagram");
+        .expect("first logical byte for datagram");
     let second = governor
         .reserve_event_bytes(1, 0, Some(7), 1)
-        .expect("second zero-byte stream item");
+        .expect("second logical byte for stream");
     assert_eq!(
         governor
             .reserve_event_bytes(1, 0, Some(8), 1)
             .err()
-            .expect("limit+1 zero-byte reservation"),
+            .expect("third logical byte"),
         "E_QUEUE_FULL: maxQueuedBytesGlobal reached"
     );
 
@@ -980,6 +991,48 @@ fn exhausted_host_token_namespace_fails_stably_and_releases_failed_transfer() {
 }
 
 #[test]
+fn host_timer_limits_accept_equality_and_reject_overflow() {
+    let max = i32::MAX as u64;
+    let limits = WasmLimits {
+        backpressure_timeout_ms: max,
+        handshake_timeout_ms: max,
+        idle_timeout_ms: max,
+        ..WasmLimits::default()
+    };
+    assert_eq!(limits.validate(), Ok(()));
+    for (field, invalid) in [
+        (
+            "backpressureTimeoutMs",
+            WasmLimits {
+                backpressure_timeout_ms: max + 1,
+                ..limits.clone()
+            },
+        ),
+        (
+            "handshakeTimeoutMs",
+            WasmLimits {
+                handshake_timeout_ms: max + 1,
+                ..limits.clone()
+            },
+        ),
+        (
+            "idleTimeoutMs",
+            WasmLimits {
+                idle_timeout_ms: max + 1,
+                ..limits
+            },
+        ),
+    ] {
+        assert_eq!(
+            invalid.validate(),
+            Err(format!(
+                "E_INTERNAL: {field} exceeds the supported host timer range"
+            ))
+        );
+    }
+}
+
+#[test]
 fn limits_validation_rejects_zeros_and_inconsistent_relationships() {
     assert!(WasmLimits {
         max_sessions: 0,
@@ -1175,7 +1228,7 @@ fn rate_limit_pure_ipv6_peer_isolation_and_bucket_capacity() {
             .as_deref(),
         Some("E_RATE_LIMITED: peer rate limit bucket capacity reached")
     );
-    assert!(limiter.snapshot().rate_limited_datagram_ingress_count > 0);
+    assert_eq!(limiter.snapshot().rate_limited_datagram_ingress_count, 1);
 }
 
 fn distinct_source(i: u32) -> SocketAddr {
@@ -1249,7 +1302,11 @@ fn full_bucket_table_sweeps_all_idle_buckets_in_one_pass() {
         .is_ok());
     assert_eq!(limiter.snapshot().bucket_count, 1);
     assert_eq!(limiter.snapshot().prefix_bucket_count, 1);
-    assert!(limiter.eviction_visits > 0, "the counter must see the pass");
+    assert_eq!(
+        limiter.eviction_visits,
+        2 * cap as usize,
+        "one pass per table"
+    );
 }
 
 #[test]
@@ -1351,13 +1408,10 @@ fn rate_limit_aggregates_a_flood_spread_across_one_prefix() {
                 .is_ok()
         })
         .count();
-    assert_eq!(
-        allowed,
-        (limits.handshakes_burst * AGGREGATE_RATE_MULTIPLIER) as usize
-    );
+    assert_eq!(allowed, 16);
 
     let snapshot = limiter.snapshot();
-    assert!(snapshot.rate_limited_by_prefix_count > 0);
+    assert_eq!(snapshot.rate_limited_by_prefix_count, 184);
     assert_eq!(snapshot.rate_limited_handshake_count, 200 - allowed as u64);
     // One aggregate bucket covered every one of those addresses.
     assert_eq!(snapshot.prefix_bucket_count, 1);
@@ -1406,7 +1460,8 @@ fn rate_limit_aggregate_refills_and_does_not_charge_rejected_requests() {
 
     // The rejected request must not have spent the fresh per-IP token: once
     // the aggregate refills, that address gets its full per-IP burst.
-    let later = now + Duration::from_secs(10);
+    // One prefix token at 125ms, but a spent address token would require 1s.
+    let later = now + Duration::from_millis(125);
     assert!(limiter
         .check(later, blocked, RateLimitDimension::Handshake)
         .is_ok());
@@ -1415,7 +1470,7 @@ fn rate_limit_aggregate_refills_and_does_not_charge_rejected_requests() {
     // ingress for the same block untouched.
     let peer = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 443));
     assert!(limiter
-        .check(now, peer, RateLimitDimension::DatagramIngress)
+        .check(later, peer, RateLimitDimension::DatagramIngress)
         .is_ok());
 }
 
@@ -1447,6 +1502,11 @@ fn rate_limit_reattach_replaces_owner_and_connection_checks_all_dimensions() {
     limiter
         .attach_connection(1, peer_b, now)
         .expect("reattach same conn id to B");
+    let a = PeerKey::from_socket_addr(peer_a);
+    let b = PeerKey::from_socket_addr(peer_b);
+    assert_eq!(limiter.buckets[&a].owner_count, 0);
+    assert_eq!(limiter.buckets[&b].owner_count, 1);
+    assert_eq!(limiter.connection_owners.get(&1), Some(&b));
     assert!(limiter
         .check_connection(now, 1, RateLimitDimension::Handshake)
         .is_ok());
@@ -1543,6 +1603,9 @@ fn token_bucket_refill_ignores_sub_quantum_elapsed_interval() {
     // 1 nanosecond at 1 token/sec produces refill_fp == 0 and leaves state unchanged.
     bucket.refill(t0 + Duration::from_nanos(1), cfg);
     assert_eq!(bucket.tokens_fp, before);
+    assert_eq!(bucket.last_refill, t0);
+    bucket.refill(t0 + Duration::from_micros(1), cfg);
+    assert_eq!(bucket.tokens_fp, before + 1);
 }
 
 fn session_cap_limiter(burst: u32) -> PeerRateLimiter {
@@ -1578,6 +1641,10 @@ fn open_sessions_per_ip_are_capped_at_handshakes_burst() {
     assert_eq!(limiter.snapshot().rate_limited_handshake_count, 1);
 
     limiter.release_session(1, 4);
+    assert_eq!(
+        limiter.session_slots[&1],
+        std::collections::HashSet::from([0])
+    );
     assert_eq!(limiter.acquire_session(2, 0), Ok(()));
     assert_eq!(
         limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),
@@ -1599,6 +1666,7 @@ fn session_slot_is_released_once_and_reacquire_is_idempotent() {
     limiter.release_session(1, 0);
     limiter.release_session(1, 0);
     limiter.release_session(1, 8);
+    assert!(!limiter.session_slots.contains_key(&1));
     // Connection 2's slot survives the repeated releases on connection 1.
     assert_eq!(
         limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),
@@ -1674,4 +1742,17 @@ fn transport_buffer_drops_are_a_share_of_the_dropped_total() {
     let snapshot = governor.snapshot(0, None);
     assert_eq!(snapshot.datagrams_dropped_transport_buffer_count, 364);
     assert_eq!(snapshot.datagrams_dropped_count, 365);
+}
+
+#[test]
+fn queued_byte_release_preserves_partial_balance_and_removes_only_the_finished_owner() {
+    use super::GovernorInner;
+    use std::collections::HashMap;
+    let mut balances = HashMap::from([(1, 13usize), (2, 19)]);
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 5);
+    assert_eq!(balances, HashMap::from([(1, 8), (2, 19)]));
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 8);
+    assert_eq!(balances, HashMap::from([(2, 19)]));
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 8);
+    assert_eq!(balances, HashMap::from([(2, 19)]));
 }

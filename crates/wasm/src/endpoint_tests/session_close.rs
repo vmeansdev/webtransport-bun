@@ -316,15 +316,17 @@ fn poll_event_encoded_surfaces_closed_when_conn_already_gone() {
         session_id: 0,
         data: vec![2],
     });
-    assert!(endpoint.poll_event_encoded().is_some());
+    // Datagram tag, connection 42, primary session, one byte, payload, first token.
+    assert_eq!(endpoint.poll_event_encoded(), Some(vec![3, 42, 0, 1, 1, 1]));
     // Second transfer fails; connection 42 was never registered, so the
     // fail-closed path must still emit Closed without close_conn.
     let encoded = endpoint.poll_event_encoded().expect("closed event");
-    assert_eq!(encoded[0], crate::event::tag::CLOSED);
-    assert_eq!(
-        endpoint.take_last_error().as_deref(),
-        Some("E_LIMIT_EXCEEDED: host reservation token space exhausted")
-    );
+    let detail = "E_LIMIT_EXCEEDED: host reservation token space exhausted";
+    // Closed tag, connection 42, two-byte H3_INTERNAL_ERROR (0x102), detail.
+    let mut expected = vec![4, 42, 0x41, 0x02, detail.len() as u8];
+    expected.extend_from_slice(detail.as_bytes());
+    assert_eq!(encoded, expected);
+    assert_eq!(endpoint.take_last_error().as_deref(), Some(detail));
 }
 
 #[test]
@@ -479,51 +481,22 @@ fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
 
 #[test]
 fn open_and_close_wt_session_live_multi_session() {
-    let (mut server, mut client, cid) = endpoints();
-    server.set_wt_max_sessions(2);
-    client.set_wt_max_sessions(2);
-    let mut server_est = 0usize;
-    let mut client_est = 0usize;
-    let mut secondary: Option<i64> = None;
-    let mut secondary_closed = false;
-
+    let (mut server, mut client, cid) = establish_pair(2);
+    let secondary = u64::try_from(client.open_wt_session(cid)).expect("open secondary");
+    assert_ne!(secondary, 0);
+    let mut server_established = false;
+    let mut client_established = false;
     for _ in 0..800 {
         let a = relay_client_to_server(&mut client, &mut server);
         let b = relay_server_to_client(&mut server, &mut client);
-        while let Some(ev) = server.poll_event() {
-            if matches!(ev, WtEvent::SessionEstablished { .. }) {
-                server_est += 1;
-            }
+        while let Some(event) = server.poll_event() {
+            server_established |= matches!(event, WtEvent::SessionEstablished { session_id, .. } if session_id == secondary);
         }
-        while let Some(ev) = client.poll_event() {
-            match ev {
-                WtEvent::SessionEstablished { .. } => client_est += 1,
-                WtEvent::SessionClosed { session_id, .. }
-                    if secondary == Some(session_id as i64) =>
-                {
-                    secondary_closed = true;
-                }
-                _ => {}
-            }
+        while let Some(event) = client.poll_event() {
+            client_established |= matches!(event, WtEvent::SessionEstablished { conn, session_id } if conn == cid && session_id == secondary);
         }
-        if client_est >= 1 && secondary.is_none() {
-            let sid = client.open_wt_session(cid);
-            assert!(
-                sid >= 0,
-                "open_wt_session must succeed: {:?}",
-                client.take_last_error()
-            );
-            secondary = Some(sid);
-        }
-        if client_est >= 2 {
-            if let Some(sid) = secondary {
-                let stream = client.open_stream(cid, sid as u64, true);
-                if stream >= 0 {
-                    let _ = client.stream_write(stream as u32, b"x");
-                }
-                assert!(client.close_wt_session(cid, sid as u64, 17, b"extra-done"));
-                break;
-            }
+        if client_established && server_established {
+            break;
         }
         if !a && !b {
             let now = Instant::now();
@@ -532,29 +505,53 @@ fn open_and_close_wt_session_live_multi_session() {
         }
     }
     assert!(
-        client_est >= 2 && server_est >= 2,
-        "expected dual CONNECT (client={client_est} server={server_est})"
+        client_established && server_established,
+        "secondary CONNECT"
     );
-    // Drain close notification.
+    let stream = u32::try_from(client.open_stream(cid, secondary, true)).expect("open stream");
+    assert_eq!(client.stream_write(stream, b"x"), 1);
+    assert!(client.close_wt_session(cid, secondary, 17, b"extra-done"));
+    let mut local = 0;
+    let mut peer = 0;
     for _ in 0..200 {
-        let _ = relay_client_to_server(&mut client, &mut server);
-        let _ = relay_server_to_client(&mut server, &mut client);
-        while let Some(ev) = client.poll_event() {
-            if let WtEvent::SessionClosed { session_id, .. } = ev {
-                if secondary == Some(session_id as i64) {
-                    secondary_closed = true;
-                }
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(event) = client.poll_event() {
+            if let WtEvent::SessionClosed {
+                conn,
+                session_id,
+                code,
+                ..
+            } = event
+            {
+                assert_eq!((conn, session_id, code), (cid, secondary, 17));
+                local += 1;
             }
         }
-        if secondary_closed {
+        while let Some(event) = server.poll_event() {
+            if let WtEvent::SessionClosed {
+                session_id,
+                code,
+                reason,
+                ..
+            } = event
+            {
+                assert_eq!(
+                    (session_id, code, reason.as_str()),
+                    (secondary, 17, "extra-done")
+                );
+                peer += 1;
+            }
+        }
+        if !a && !b && local > 0 && peer > 0 {
             break;
         }
     }
-    assert!(secondary_closed || secondary.is_some());
-    // The primary session closes over its own CONNECT stream; the QUIC
-    // connection carrying it stays up.
+    assert_eq!((local, peer), (1, 1));
     assert!(client.close_wt_session(cid, 0, 0, b"primary"));
-    assert!(client.sessions.values().all(|s| s.connect_closed));
+    let handle = client.id_to_handle[&cid];
+    assert!(client.sessions[&handle].connect_closed);
+    assert!(client.conns.contains_key(&handle));
 }
 
 /// Closing the primary session writes a WT_CLOSE_SESSION capsule on the CONNECT

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import {
 	candidateAddonPaths,
@@ -26,6 +27,14 @@ function layout(files: string[]) {
 
 const darwin = { platform: "darwin", arch: "arm64", libc: null } as const;
 
+// Independent release matrix from docs/COMPATIBILITY.md.
+const shipped = [
+	"darwin-arm64",
+	"darwin-x64",
+	"linux-x64-gnu",
+	"win32-x64-msvc",
+] as const;
+
 describe("resolveNativeTarget", () => {
 	it("names the four shipped prebuilds", () => {
 		const resolved = [
@@ -34,7 +43,8 @@ describe("resolveNativeTarget", () => {
 			resolveNativeTarget("linux", "x64", "glibc"),
 			resolveNativeTarget("win32", "x64", null),
 		].map((r) => (r.supported ? r.target : r.reason));
-		expect(resolved).toEqual([...SUPPORTED_NATIVE_TARGETS]);
+		expect(resolved).toEqual([...shipped]);
+		expect([...SUPPORTED_NATIVE_TARGETS].sort()).toEqual([...shipped].sort());
 	});
 
 	it("treats glibc detection failure (null) on linux-x64 as glibc", () => {
@@ -57,7 +67,7 @@ describe("resolveNativeTarget", () => {
 			const msg = unsupportedPlatformMessage(platform, arch, libc, r.reason);
 			expect(msg).toContain("Native addon not loaded");
 			expect(msg).toContain(`${platform}-${arch}`);
-			for (const t of SUPPORTED_NATIVE_TARGETS) expect(msg).toContain(t);
+			for (const t of shipped) expect(msg).toContain(t);
 			expect(msg).toContain("docs/COMPATIBILITY.md");
 		});
 	}
@@ -72,12 +82,21 @@ describe("detectLibc", () => {
 		const report = {
 			getReport: () => ({ header: { glibcVersionRuntime: "2.36" } }),
 		};
-		expect(detectLibc("linux", report, none, "x64")).toBe("glibc");
+		// An available musl loader must not override explicit glibc identification.
+		expect(detectLibc("linux", report, () => true, "x64")).toBe("glibc");
 	});
 	it("is musl when no glibc version is reported and the musl loader exists", () => {
 		const report = { getReport: () => ({ header: {} }) };
 		const exists = (p: string) => p === "/lib/ld-musl-x86_64.so.1";
 		expect(detectLibc("linux", report, exists, "x64")).toBe("musl");
+		expect(
+			detectLibc(
+				"linux",
+				report,
+				(p) => p === "/lib/ld-musl-aarch64.so.1",
+				"arm64",
+			),
+		).toBe("musl");
 	});
 	it("never throws and defaults to glibc", () => {
 		const report = {
@@ -185,10 +204,17 @@ describe("candidateAddonPaths", () => {
 
 describe("real loader", () => {
 	const root = resolve(import.meta.dir, "../../../../..");
-	const supported = (SUPPORTED_NATIVE_TARGETS as readonly string[]).includes(
-		`${process.platform}-${process.arch}`,
-	);
-
+	const supported = resolveNativeTarget(
+		process.platform,
+		process.arch,
+		detectLibc(
+			process.platform,
+			(process as unknown as { report?: Parameters<typeof detectLibc>[1] })
+				.report,
+			existsSync,
+			process.arch,
+		),
+	).supported;
 	async function runScript(code: string, env: Record<string, string> = {}) {
 		const proc = Bun.spawn(["bun", "-e", code], {
 			cwd: root,
@@ -212,11 +238,13 @@ describe("real loader", () => {
 			const r = await runScript(`
 			import { createServer } from "./packages/webtransport/src/index.ts";
 			const s = createServer({ host: "127.0.0.1", port: 0, tls: { certPem: "", keyPem: "" }, onSession: () => {} });
-			console.log("OK", typeof s.address);
-			await s.close?.();
+			const port = s.address.port;
+			await s.close();
+			console.log("BOUND", port);
 			process.exit(0);
 		`);
-			expect(r.out).toContain("OK");
+			expect(r.out.trim()).toMatch(/^BOUND [1-9][0-9]{0,4}$/);
+			expect(Number(r.out.trim().split(" ")[1])).toBeLessThanOrEqual(65535);
 			expect(r.exitCode).toBe(0);
 		},
 		40_000,
@@ -234,8 +262,53 @@ describe("real loader", () => {
 		`,
 			{ [NATIVE_ADDON_OVERRIDE_ENV]: "/nonexistent/webtransport-native.node" },
 		);
+		expect(r.exitCode).toBe(0);
 		expect(r.out).toContain("THREW Native addon not loaded");
 		expect(r.out).toContain("/nonexistent/webtransport-native.node");
 		expect(r.out).not.toContain("CREATED");
 	}, 40_000);
+});
+
+it("reports an unsupported CPU separately from a missing explicit addon", () => {
+	const file = new URL("../../../src/native/addon.ts", import.meta.url).href;
+	const missing = resolve(import.meta.dir, "absent-override.node");
+	for (const override of [undefined, missing]) {
+		const env = { ...process.env };
+		if (override) env[NATIVE_ADDON_OVERRIDE_ENV] = override;
+		else delete env[NATIVE_ADDON_OVERRIDE_ENV];
+		const result = Bun.spawnSync(
+			[
+				process.execPath,
+				"-e",
+				`
+ Object.defineProperty(process,"arch",{value:"fixture-cpu"});
+ const addon=await import(${JSON.stringify(file)});
+ try{addon.getNativeOrThrow();}catch(e){console.log(JSON.stringify({name:e.name,code:e.code,message:e.message}));}
+ `,
+			],
+			{ env, timeout: 5000 },
+		);
+		expect(result.exitCode).toBe(0);
+		const failure = JSON.parse(result.stdout.toString());
+		if (override) {
+			expect(failure.message).toContain("Candidate load errors");
+			expect(failure.message).toContain(missing);
+			expect(failure.message).not.toContain("unsupported platform");
+		} else {
+			expect(failure.name).toBe("WebTransportError");
+			expect(failure.code).toBe("E_INTERNAL");
+			expect(failure.message).toContain("unsupported platform");
+			const target = `${process.platform}-fixture-cpu`;
+			expect(failure.message).toStartWith(
+				`Native addon not loaded: unsupported platform ${target}`,
+			);
+			expect(failure.message).toContain(
+				`no prebuilt addon is shipped for ${target}`,
+			);
+			if (process.platform === "linux") {
+				expect(failure.message).toMatch(/linux-fixture-cpu \((glibc|musl)\):/);
+			}
+			expect(failure.message).toContain("/wasm");
+		}
+	}
 });

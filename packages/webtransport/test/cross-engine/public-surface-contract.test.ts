@@ -28,7 +28,7 @@ import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { nextWithTimeout, withTimeout } from "../helpers/harness.js";
-import { nextPort, openWTWithRetry } from "../helpers/network.js";
+import { openWTWithRetry } from "../helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
@@ -497,6 +497,8 @@ const DATAGRAM_BURST = 8;
  * and still fails a backend that drops most of a burst.
  */
 const MIN_DATAGRAMS_DELIVERED = 6;
+// Leave room for setup, the loss probe and a separate termination deadline.
+const PORTABLE_SESSION_TEST_MS = 20_000;
 
 /**
  * The COMMON half of the narrowed `/portable` incoming-datagram contract, run
@@ -525,18 +527,28 @@ async function assertIncomingDatagramFlow(
 
 	const ids: number[] = [];
 	while (ids.length < DATAGRAM_BURST) {
+		let elapsed = false;
 		const next = await nextWithTimeout(
 			iterator,
 			5000,
 			"portable incoming datagram",
-		).catch(() => null);
-		// A datagram that never arrives is loss, not a contract breach: stop
-		// waiting and judge what did arrive.
-		if (next === null || next.done) break;
+			() => {
+				elapsed = true;
+			},
+		).catch((error: unknown) => {
+			if (!elapsed) throw error;
+			return null;
+		});
+		// Only the probe's deadline indicates possible loss. The peer has
+		// not closed yet, so early EOF or an iterator rejection is a failure.
+		if (next === null) break;
+		expect(next.done).not.toBe(true);
 		// One item per yield — a batched backend must not surface its batch.
 		expect(next.value).toBeInstanceOf(Uint8Array);
 		expect((next.value as Uint8Array).length).toBe(1);
-		ids.push((next.value as Uint8Array)[0] as number);
+		const id = (next.value as Uint8Array)[0] as number;
+		expect(id).toBeLessThan(DATAGRAM_BURST);
+		ids.push(id);
 	}
 
 	expect(ids.length).toBeGreaterThanOrEqual(MIN_DATAGRAMS_DELIVERED);
@@ -621,23 +633,43 @@ describe("three-surface public API model", () => {
 		}
 	});
 
-	test("the root createServer is sync and the other two are async", async () => {
-		// The root API hands back a server object directly; both portable and
-		// wasm must be awaited. This is the one shape difference callers feel.
-		const port = nativePort();
+	test("the root createServer returns a bound server synchronously", async () => {
 		const server = rootSurface.createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		expect(server).not.toBeInstanceOf(Promise);
-		expect(server.address.port).toBe(port);
-		await server.close();
-
-		expect(portableSurface.createServer.constructor.name).toBe("AsyncFunction");
-		expect(wasmSurface.createServer.constructor.name).toBe("AsyncFunction");
+		try {
+			expect(server).not.toBeInstanceOf(Promise);
+			expect(server.address.port).toBeGreaterThan(0);
+		} finally {
+			await server.close();
+		}
 	});
+
+	test.skipIf(!wasmAvailable)(
+		"the wasm createServer returns a promise of a bound server",
+		async () => {
+			const relay = new InMemoryRelay();
+			const address = { address: "127.0.0.1", port: 4732 };
+			const opening = wasmSurface.createServer({
+				host: address.address,
+				port: address.port,
+				tls: { allowSelfSigned: true },
+				wasm,
+				bind: async () => relay.endpoint(address),
+				onSession: () => {},
+			});
+			const server = await opening;
+			try {
+				expect(opening).toBeInstanceOf(Promise);
+				expect(server.address.port).toBe(address.port);
+			} finally {
+				await server.close();
+			}
+		},
+	);
 });
 
 describe("experimental sink error codes", () => {
@@ -679,16 +711,16 @@ describe("experimental sink error codes", () => {
 
 describe("server metrics snapshot", () => {
 	test("every key the native snapshot emits after stripping is typed", async () => {
-		const port = nativePort();
 		const seen = Promise.withResolvers<rootSurface.ServerSession>();
 		const server = rootSurface.createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (session) => seen.resolve(session),
 		});
 		try {
 			// A live session, so per-connection and latency fields are emitted.
+			const { port } = server.address;
 			const client = await rootSurface.connect(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
 			});
@@ -725,7 +757,7 @@ describe("explicit QUIC windows (native-only)", () => {
 		expect(applied).toMatchObject(windows);
 		const server = rootSurface.createServer({
 			host: "127.0.0.1",
-			port: nativePort(),
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: windows,
 			onSession: () => {},
@@ -740,60 +772,64 @@ describe("explicit QUIC windows (native-only)", () => {
 	});
 });
 
-function nativePort(): number {
-	return nextPort(17200, 400);
-}
-
 describe("/portable runtime contract", () => {
-	test("the native adapter satisfies the common session contract", async () => {
-		const port = nativePort();
-		const seen = Promise.withResolvers<PortableServerSession>();
-		// /portable requires a PEM pair on native (no development fallback).
-		const cert = generateLocalhostCert();
-		if (!cert) throw new Error("failed to generate the portable certificate");
-		const server = await portableSurface.createServer({
-			backend: "native",
-			host: "127.0.0.1",
-			port,
-			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
-			onSession: (session) => seen.resolve(session),
-		});
-
-		try {
-			expect(server.backend).toBe("native");
-			expect(typeof server.address.host).toBe("string");
-			// Chain validation, not pinning: no hash to hand a client.
-			expect(server.certHashBase64).toBeUndefined();
-			assertServerContract(server);
-
-			const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
+	test(
+		"the native adapter satisfies the common session contract",
+		async () => {
+			const seen = Promise.withResolvers<PortableServerSession>();
+			// /portable requires a PEM pair on native (no development fallback).
+			const cert = generateLocalhostCert();
+			if (!cert) throw new Error("failed to generate the portable certificate");
+			const opening = portableSurface.createServer({
+				backend: "native",
+				host: "127.0.0.1",
+				port: 0,
+				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+				onSession: (session) => seen.resolve(session),
 			});
-			const session = await withTimeout(
-				seen.promise,
-				5000,
-				"portable native session",
-			);
-			assertSessionContract(session);
-			expect(wt.createSendGroup()).toBeInstanceOf(
-				rootSurface.WebTransportSendGroup,
-			);
-			const writer = wt.datagrams.writable.getWriter();
-			const datagrams = await assertIncomingDatagramFlow(session, (payload) =>
-				writer.write(payload),
-			);
-			writer.releaseLock();
-			expect(session.drain()).toBeUndefined();
-			expect(session.close({ code: 0, reason: "" })).toBeUndefined();
-			await assertIncomingDatagramsTerminate(datagrams);
-			wt.close();
-		} finally {
-			const closed = server.close();
-			expect(closed).toBeInstanceOf(Promise);
-			await expect(closed).resolves.toBeUndefined();
-			cert.cleanup();
-		}
-	});
+
+			const server = await opening;
+			try {
+				expect(opening).toBeInstanceOf(Promise);
+				expect(server.backend).toBe("native");
+				expect(typeof server.address.host).toBe("string");
+				// Chain validation, not pinning: no hash to hand a client.
+				expect(server.certHashBase64).toBeUndefined();
+				assertServerContract(server);
+
+				const wt = await openWTWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
+				const session = await withTimeout(
+					seen.promise,
+					5000,
+					"portable native session",
+				);
+				assertSessionContract(session);
+				expect(wt.createSendGroup()).toBeInstanceOf(
+					rootSurface.WebTransportSendGroup,
+				);
+				const writer = wt.datagrams.writable.getWriter();
+				const datagrams = await assertIncomingDatagramFlow(session, (payload) =>
+					writer.write(payload),
+				);
+				writer.releaseLock();
+				expect(session.drain()).toBeUndefined();
+				expect(session.close({ code: 0, reason: "" })).toBeUndefined();
+				await assertIncomingDatagramsTerminate(datagrams);
+				wt.close();
+			} finally {
+				const closed = server.close();
+				expect(closed).toBeInstanceOf(Promise);
+				await expect(closed).resolves.toBeUndefined();
+				cert.cleanup();
+			}
+		},
+		PORTABLE_SESSION_TEST_MS,
+	);
 
 	test.skipIf(!wasmAvailable)(
 		"the wasm adapter satisfies the same session contract",
@@ -803,7 +839,7 @@ describe("/portable runtime contract", () => {
 			const clientAddr = { address: "127.0.0.1", port: 5731 };
 			const seen = Promise.withResolvers<PortableServerSession>();
 
-			const server = await portableSurface.createServer({
+			const opening = portableSurface.createServer({
 				backend: "wasm",
 				host: serverAddr.address,
 				port: serverAddr.port,
@@ -813,7 +849,9 @@ describe("/portable runtime contract", () => {
 				onSession: (session) => seen.resolve(session),
 			});
 
+			const server = await opening;
 			try {
+				expect(opening).toBeInstanceOf(Promise);
 				expect(server.backend).toBe("wasm");
 				// Clients pin the hash instead of chain-validating.
 				expect(typeof server.certHashBase64).toBe("string");
@@ -827,7 +865,11 @@ describe("/portable runtime contract", () => {
 					`${serverAddr.address}:${serverAddr.port}`,
 					{ certHashBase64: server.certHashBase64 },
 				);
-				await clientSession.ready;
+				await withTimeout(
+					clientSession.ready,
+					5000,
+					"portable wasm client ready",
+				);
 
 				const session = await withTimeout(
 					seen.promise,
@@ -848,6 +890,7 @@ describe("/portable runtime contract", () => {
 				await expect(closed).resolves.toBeUndefined();
 			}
 		},
+		PORTABLE_SESSION_TEST_MS,
 	);
 
 	test("backend-only session capabilities are absent from the contract", () => {

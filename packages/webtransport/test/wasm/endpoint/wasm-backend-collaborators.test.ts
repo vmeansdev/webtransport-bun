@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { childResult, runChild } from "../../helpers/child.js";
 import { ManagerLogger } from "../../../src/wasm/manager/manager-logger.js";
 import {
 	closeManagerResources,
@@ -218,12 +219,12 @@ describe("wasm manager TLS helpers", () => {
 		expect(reported).toEqual([failure]);
 	});
 
-	test("endpoint teardown runs every step even when a step and the error reporter both throw", () => {
+	test("endpoint teardown runs every step even when a step and the error reporter both throw", async () => {
 		const steps: string[] = [];
 		const boom = () => {
 			throw new Error("boom");
 		};
-		closeManagerResources({
+		await closeManagerResources({
 			endpoint: fakeEndpoint({
 				holdReleases: () => steps.push("holdReleases"),
 				beginClose: () => {
@@ -233,9 +234,11 @@ describe("wasm manager TLS helpers", () => {
 				finishClose: () => steps.push("finishClose"),
 			}),
 			sessions: new Map([["s", { _markClosed: () => steps.push("session") }]]),
-			streams: new Map([[1, { _dropRetained: () => steps.push("stream") }]]),
+			streams: new Map([
+				[1, { _closeFromConnection: () => steps.push("stream") }],
+			]),
 			streamSessionIds: new Map([[1, "s"]]),
-			failedPendingOpens: new Map([["p", "E_SESSION_CLOSED"]]),
+			liveClientConns: new Set([1]),
 			hostReservations: new Set([
 				{
 					release: () => {
@@ -246,7 +249,13 @@ describe("wasm manager TLS helpers", () => {
 			]),
 			rejectDatagramWaiters: () => steps.push("datagrams"),
 			closeListeners: new Set([() => steps.push("listener")]),
-			takeOwnedTransport: () => ({ close: () => steps.push("transport") }),
+			takeOwnedTransport: () => ({
+				send() {},
+				onPacket() {},
+				close() {
+					steps.push("transport");
+				},
+			}),
 			captureSnapshot: () => steps.push("snapshot"),
 			reportError: () => {
 				steps.push("reported");
@@ -314,4 +323,74 @@ describe("wasm endpoint types", () => {
 		);
 		expect(isConstructorOptions({ onConnected: () => {} })).toBe(false);
 	});
+});
+
+test("one retry pass preserves FIFO and the remaining session-byte charge", async () => {
+	const { DatagramWaiters } = await import(
+		"../../../src/wasm/manager/manager-datagram-waiters.js"
+	);
+	const { normalizeWasmEndpointOptions } = await import(
+		"../../../src/wasm/api.js"
+	);
+	const queue = new DatagramWaiters({
+		options: normalizeWasmEndpointOptions({
+			limits: {
+				maxQueuedBytesPerSession: 3,
+				maxQueuedBytesPerStream: 3,
+				backpressureTimeoutMs: 1000,
+			},
+		}),
+		recordBackpressureWait: () => {},
+		recordBackpressureTimeout: () => {},
+	});
+	let capacity = 1;
+	const attempts: number[] = [];
+	const sender = {
+		_trySendDatagram: (bytes: Uint8Array) => {
+			attempts.push(bytes.length);
+			if (capacity < bytes.length) return false;
+			capacity -= bytes.length;
+			return true;
+		},
+	};
+	const first = queue.await(sender, Uint8Array.of(1));
+	const second = queue.await(sender, Uint8Array.of(2, 3));
+	const results = Promise.allSettled([first, second]);
+	try {
+		queue.wake();
+		queue.wake();
+		await Promise.resolve();
+		expect(attempts).toEqual([1, 2]);
+		expect(queue.has(sender)).toBe(true);
+		const excess = queue.await(sender, Uint8Array.of(4, 5));
+		await expect(excess).rejects.toMatchObject({ code: "E_QUEUE_FULL" });
+		capacity = 2;
+		queue.wake();
+		expect(await results).toEqual([
+			{ status: "fulfilled", value: undefined },
+			{ status: "fulfilled", value: undefined },
+		]);
+		expect(attempts).toEqual([1, 2, 2]);
+		expect(queue.has(sender)).toBe(false);
+	} finally {
+		queue.reject();
+	}
+});
+
+test("relay falls back to a timer macrotask when setImmediate is absent", async () => {
+	const relay = new URL("../../../src/wasm/transport/wasm-relay.ts", import.meta.url);
+	const child = await runChild(`
+		Reflect.deleteProperty(globalThis, "setImmediate");
+		const { InMemoryRelay } = await import(${JSON.stringify(relay.href)});
+		const { a, b } = new InMemoryRelay();
+		const received = [];
+		b.onPacket((bytes) => received.push(bytes[0]));
+		const packet = new Uint8Array([37]);
+		a.send(packet, {address: "127.0.0.1", port: 5544});
+		packet[0] = 90;
+		await Promise.resolve();
+		const early = received.length;
+		setTimeout(() => report({early, received}), 10);
+	`, {}, 3000);
+	expect(childResult(child)).toEqual({ early: 0, received: [37] });
 });

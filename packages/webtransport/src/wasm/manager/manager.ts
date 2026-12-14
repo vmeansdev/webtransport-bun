@@ -204,9 +204,8 @@ export class WasmTransportManager {
 	}
 
 	/**
-	 * Persist any 0-RTT ticket for the last authority. Runs first in
-	 * {@link close} because `dumpClientTicket` reads wasm state that
-	 * `finishClose` frees; only the host `put` is asynchronous.
+	 * Close this endpoint once. The shared promise waits for the owned UDP
+	 * socket to be released and any client ticket to reach its host store.
 	 *
 	 * The returned promise always carries a handler, so a caller that ignores
 	 * it cannot raise an unhandled rejection, and it still rejects for a caller

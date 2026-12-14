@@ -4,24 +4,31 @@
  * budget, far above a small ring's per-record cap (G1).
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { connectWasm, createWasmServer } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type {
 	StreamSinkHandle,
 	StreamSinkOptions,
 } from "../../../src/sink/sink.js";
-import { SinkReader, type SinkRecord } from "../../../src/sink-reader.js";
 import {
 	openWasmReadSink,
 	type WasmSinkStream,
 } from "../../../src/sink/wasm-sink.js";
+import { SinkReader, type SinkRecord } from "../../../src/sink-reader.js";
+import {
+	connectWasm,
+	createWasmServer,
+	WasmStream,
+} from "../../../src/wasm/api.js";
 import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { wireWasmIncomingStreams } from "../../../src/wasm/facade/wt-incoming.js";
+import { streamReadable } from "../../../src/wasm/facade/wt-streams.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import { nextWithTimeout, readWithTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
 } from "../../helpers/wasm-availability.js";
+import { fakeManager } from "../../helpers/wasm-limits-setup.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()
@@ -207,6 +214,7 @@ describe("wasm sink chunking (G1)", () => {
 				const { records, ended } = await collect(readerFor(handle), 0);
 				await pending;
 				expect(ended).toBe(true);
+				expect(records.at(-1)?.type).toBe("eof");
 				expect(concatData(records)).toEqual(payload);
 			});
 			expect(unhandled).toEqual([]);
@@ -257,12 +265,13 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 			framing: framing(16_352),
 		});
 		const frame = new Uint8Array(16_352);
+		for (let i = 4; i < frame.length; i++) frame[i] = i % 251;
 		new DataView(frame.buffer).setUint32(0, frame.length, true);
 		deliver(frame, true);
 		const { records, ended } = await collect(readerFor(handle), 0, 3000);
 		expect(ended).toBe(true);
 		expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
-		expect((records[0]?.payload as Uint8Array).length).toBe(16_352);
+		expect(records[0]?.payload).toEqual(frame);
 	});
 
 	test.skipIf(!wasmAvailable)(
@@ -270,6 +279,7 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 		async () => {
 			await withPair(async ({ sendUni, nextIncoming }) => {
 				const frame = new Uint8Array(1000);
+				for (let i = 4; i < frame.length; i++) frame[i] = i % 251;
 				new DataView(frame.buffer).setUint32(0, frame.length, true);
 				const pending = sendUni(frame);
 				const readable = await nextIncoming();
@@ -288,6 +298,7 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 				await pending;
 				expect(ended).toBe(true);
 				expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
+				expect(records[0]?.payload).toEqual(frame);
 			});
 		},
 		15_000,
@@ -317,3 +328,422 @@ describe("wasm sink internal faults (G1)", () => {
 		expect(unhandled).toEqual([]);
 	});
 });
+
+test("sink takeover includes a pending FIN delivered without data before the first pull", async () => {
+	const { manager } = fakeManager();
+	const stream = new WasmStream(manager, 1, 7, false, true);
+	const readable = streamReadable(stream, false);
+	stream._pushData(new Uint8Array(), true);
+	const handle = (readable as unknown as SinkReadable).openReadSink({
+		ringBytes: RING_64K,
+	});
+	try {
+		const result = await collect(readerFor(handle), 0, 1000);
+		expect(result.records.map((record) => record.type)).toEqual(["eof"]);
+		expect(result.ended).toBe(true);
+	} finally {
+		await handle.close();
+	}
+});
+
+for (const split of [false, true]) {
+	test(`sink receives buffered bytes then one EOF with split FIN=${split}`, async () => {
+		const { manager } = fakeManager();
+		const stream = new WasmStream(manager, 1, 7, false, true);
+		const live = new Set<() => void>();
+		const readable = streamReadable(
+			stream,
+			false,
+			live,
+		) as unknown as SinkReadable;
+		stream._pushData(Uint8Array.of(5, 9), !split);
+		if (split) stream._pushData(new Uint8Array(), true);
+		const handle = readable.openReadSink({ ringBytes: RING_64K });
+		try {
+			expect(live.size).toBe(0);
+			const result = await collect(readerFor(handle), 0, 1000);
+			expect(result.records.map((record) => record.type)).toEqual([
+				"data",
+				"eof",
+			]);
+			expect(concatData(result.records)).toEqual(Uint8Array.of(5, 9));
+			expect(result.ended).toBe(true);
+			expect(() => readable.openReadSink()).toThrow("E_SINK_READ_ACTIVE");
+		} finally {
+			await handle.close();
+		}
+	});
+}
+for (const termination of [
+	"reset",
+	"shutdown",
+	"fin-then-shutdown",
+	"buffered-fin-then-shutdown",
+]) {
+	test(`pre-pull sink rejects ${termination} without retaining buffered bytes`, () => {
+		const { manager } = fakeManager();
+		const stream = new WasmStream(manager, 1, 7, false, true);
+		const live = new Set<() => void>();
+		const readable = streamReadable(
+			stream,
+			false,
+			live,
+		) as unknown as SinkReadable;
+		let releases = 0;
+		const empty = termination === "fin-then-shutdown";
+		stream._pushData(
+			empty ? new Uint8Array() : Uint8Array.of(8),
+			termination.includes("fin"),
+			{
+				release() {
+					releases++;
+				},
+			} as NonNullable<Parameters<typeof stream._pushData>[2]>,
+		);
+		if (termination === "reset") stream._pushReset(71);
+		stream._closeFromConnection();
+		for (const end of [...live]) end();
+		let error: unknown;
+		try {
+			const handle = readable.openReadSink({ ringBytes: RING_64K });
+			void handle.close();
+		} catch (reason) {
+			error = reason;
+		}
+		expect(error).toMatchObject(
+			termination === "reset"
+				? { code: "E_STREAM_RESET", streamErrorCode: 71 }
+				: { code: "E_SESSION_CLOSED" },
+		);
+		expect(releases).toBe(1);
+		expect(live.size).toBe(0);
+	});
+}
+
+test("the web reader cannot take bytes back after sink takeover", async () => {
+	const stream = new WasmStream(fakeManager().manager, 1, 7, false, true);
+	const source = streamReadable(stream, false);
+	const handle = (source as unknown as SinkReadable).openReadSink({
+		ringBytes: RING_64K,
+	});
+	try {
+		const reader = source.getReader();
+		await expect(
+			readWithTimeout(reader, 1000, "reader after sink takeover"),
+		).rejects.toThrow("E_SINK_ACTIVE");
+	} finally {
+		await handle.close();
+	}
+});
+
+test("byte controller enqueue refusal returns the pending reservation and releases read activity", async () => {
+	const stream = new WasmStream(fakeManager().manager, 1, 7, false, true);
+	const source = streamReadable(stream, false);
+	let releases = 0;
+	stream._pushData(Uint8Array.of(7), false, {
+		bytes: 1,
+		get released() {
+			return releases !== 0;
+		},
+		release() {
+			return ++releases === 1;
+		},
+	});
+	const failure = new TypeError("enqueue rejected");
+	const enqueue = spyOn(
+		ReadableByteStreamController.prototype,
+		"enqueue",
+	).mockImplementationOnce(() => {
+		throw failure;
+	});
+	try {
+		await expect(
+			readWithTimeout(source.getReader(), 1000, "enqueue failure"),
+		).rejects.toBe(failure);
+	} finally {
+		enqueue.mockRestore();
+	}
+	expect(releases).toBe(1);
+	expect(stream._activity.idle(performance.now() + 1000, 1)).toBe(true);
+	stream._closeFromConnection();
+});
+
+for (const signal of ["reset", "session end", "fin"]) {
+	test(`a closed controller refusing ${signal} cannot keep the session hook alive`, () => {
+		const stream = new WasmStream(fakeManager().manager, 1, 7, false, true);
+		const live = new Set<() => void>();
+		streamReadable(stream, false, live);
+		expect(live.size).toBe(1);
+		let calls = 0;
+		const method = spyOn(
+			ReadableByteStreamController.prototype,
+			signal === "fin" ? "close" : "error",
+		).mockImplementationOnce(() => {
+			calls++;
+			throw new TypeError("already closed");
+		});
+		try {
+			if (signal === "fin") stream._pushData(new Uint8Array(), true);
+			else if (signal === "reset") stream._pushReset(7);
+			else stream._closeFromConnection();
+		} finally {
+			method.mockRestore();
+		}
+		expect(calls).toBe(1);
+		expect(live.size).toBe(0);
+	});
+}
+
+test("incoming conversion refusal stops the stream without resuming it", async () => {
+	const closed = Promise.withResolvers<{ reason: string }>();
+	let push!: (stream: WasmStream) => void;
+	const session = {
+		_idle: { handOut() {} },
+		_onIncomingStreamWrapped(cb: typeof push) {
+			push = cb;
+		},
+	};
+	const { incomingUnidirectionalStreams } = wireWasmIncomingStreams(
+		session as never,
+		closed.promise,
+		{ close() {}, fail() {} },
+		false,
+		() => {
+			throw new Error("unexpected session failure");
+		},
+		new Set(),
+		false,
+	);
+	const reader = incomingUnidirectionalStreams.getReader();
+	const read = readWithTimeout(reader, 1000, "end after refusal");
+	await Bun.sleep(0);
+	const stopped: number[] = [];
+	let resumed = 0;
+	push({
+		bidi: false,
+		onData() {
+			throw new Error("cannot install reader");
+		},
+		stop(code: number) {
+			stopped.push(code);
+		},
+		resume() {
+			resumed++;
+		},
+	} as never);
+	closed.resolve({ reason: "done" });
+	expect((await read).done).toBe(true);
+	expect(stopped).toEqual([0]);
+	expect(resumed).toBe(0);
+});
+
+test("one incoming controller refusing idle timeout cannot suppress the other direction", async () => {
+	const closed = Promise.withResolvers<{ reason: string }>();
+	const { incomingUnidirectionalStreams } = wireWasmIncomingStreams(
+		{ _onIncomingStreamWrapped() {} } as never,
+		closed.promise,
+		{ close() {}, fail() {} },
+		false,
+		() => {
+			throw new Error("unexpected secondary failure");
+		},
+		new Set(),
+		false,
+	);
+	let rejected = 0;
+	const error = spyOn(
+		ReadableStreamDefaultController.prototype,
+		"error",
+	).mockImplementationOnce(() => {
+		rejected++;
+		throw new TypeError("bidi already closed");
+	});
+	try {
+		closed.resolve({ reason: "E_SESSION_IDLE_TIMEOUT: probe" });
+		await Promise.resolve();
+	} finally {
+		error.mockRestore();
+	}
+	expect(rejected).toBe(1);
+	await expect(
+		readWithTimeout(
+			incomingUnidirectionalStreams.getReader(),
+			1000,
+			"uni idle error",
+		),
+	).rejects.toMatchObject({ code: "E_SESSION_IDLE_TIMEOUT" });
+});
+
+for (const bidi of [false, true])
+	for (const mode of [
+		"queued",
+		"later",
+		"cancel",
+		"convertedCancel",
+		"enqueue",
+		...(bidi ? ["writable"] : []),
+	] as const) {
+		test(`incoming ${bidi ? "bidi" : "uni"} recovers after conversion failure (${mode})`, async () => {
+			const closed = Promise.withResolvers<{ reason: string }>();
+			let push!: (stream: WasmStream) => void;
+			const live = new Set<() => void>();
+			const queues = wireWasmIncomingStreams(
+				{
+					_idle: { handOut() {} },
+					_onIncomingStreamWrapped(cb: typeof push) {
+						push = cb;
+					},
+				} as never,
+				closed.promise,
+				{ close() {}, fail() {} },
+				false,
+				() => {
+					throw Error("unexpected");
+				},
+				live,
+				false,
+			);
+			const target = bidi
+				? queues.incomingBidirectionalStreams
+				: queues.incomingUnidirectionalStreams;
+			const reader = target.getReader();
+			const events: string[] = [];
+			const releases: [number, number, number] = [0, 0, 0];
+			const unrelated = () => {
+				throw Error("unrelated");
+			};
+			live.add(unrelated);
+			let late!: () => void;
+			const good = {
+				bidi,
+				onData(cb: (data: Uint8Array, fin: boolean, r: unknown) => void) {
+					cb(Uint8Array.of(73), true, {
+						release() {
+							releases[2]++;
+						},
+					});
+				},
+				pause() {},
+				onReset() {
+					if (mode === "convertedCancel") void reader.cancel();
+				},
+				onSessionEnded() {},
+				onStopSending() {},
+				_activity: { engage() {}, disengage() {}, touch() {} },
+				resume() {
+					events.push("resume good");
+				},
+				stop(code: number) {
+					events.push(`stop good ${code}`);
+				},
+				reset(code: number) {
+					events.push(`reset good ${code}`);
+				},
+			};
+			const bad = {
+				...good,
+				onData(cb: (data: Uint8Array, fin: boolean, r: unknown) => void) {
+					const send = (index: 0 | 1) =>
+						cb(Uint8Array.of(42), false, {
+							release() {
+								releases[index]++;
+							},
+						});
+					late = () => send(1);
+					send(0);
+				},
+				onReset() {
+					if (mode === "cancel") void reader.cancel();
+					throw Error("subscription");
+				},
+				stop(code: number) {
+					events.push(`stop ${code}`);
+				},
+				reset(code: number) {
+					events.push(`reset ${code}`);
+				},
+				resume() {
+					events.push("resume bad");
+				},
+			};
+			if (mode === "queued") {
+				await (bidi
+					? queues.incomingUnidirectionalStreams
+					: queues.incomingBidirectionalStreams
+				).cancel();
+				push(bad as never);
+				push(good as never);
+			}
+			const pending = readWithTimeout<unknown>(
+				reader as ReadableStreamDefaultReader<unknown>,
+				1000,
+				"conversion recovery",
+			);
+			try {
+				await Bun.sleep(0);
+				if (mode !== "queued") {
+					push(bad as never);
+					if (mode === "enqueue") {
+						const enqueue = spyOn(
+							ReadableStreamDefaultController.prototype,
+							"enqueue",
+						).mockImplementationOnce(() => {
+							throw Error("refusal");
+						});
+						try {
+							push(good as never);
+							expect(enqueue).toHaveBeenCalledTimes(1);
+						} finally {
+							enqueue.mockRestore();
+						}
+						expect(releases[2]).toBe(1);
+						await reader.cancel();
+					} else if (mode === "writable") {
+						const original = globalThis.WritableStream;
+						try {
+							globalThis.WritableStream = class extends original {
+								constructor() {
+									super();
+									throw Error("writable construction");
+								}
+							} as typeof WritableStream;
+							push(good as never);
+						} finally {
+							globalThis.WritableStream = original;
+						}
+						await reader.cancel();
+					} else push(good as never);
+				}
+				late();
+				expect(releases.slice(0, 2)).toEqual([1, 1]);
+				const result = await pending;
+				const rejected = bidi ? ["stop 0", "reset 0"] : ["stop 0"];
+				if (mode !== "queued" && mode !== "later") {
+					expect(result.done).toBe(true);
+					expect(events).toEqual([
+						...rejected,
+						"stop good 0",
+						...(bidi ? ["reset good 0"] : []),
+					]);
+					expect(live).toEqual(new Set([unrelated]));
+					expect(releases[2]).toBe(mode === "cancel" ? 0 : 1);
+				} else {
+					expect(result.done).toBe(false);
+					expect(releases[2]).toBe(0);
+					expect(events).toEqual([...rejected, "resume good"]);
+					const value = result.value as
+						| ReadableStream<Uint8Array>
+						| { readable: ReadableStream<Uint8Array> };
+					const stream = "readable" in value ? value.readable : value;
+					expect(
+						(await readWithTimeout(stream.getReader(), 1000, "recovered bytes"))
+							.value,
+					).toEqual(Uint8Array.of(73));
+					expect(live).toEqual(new Set([unrelated]));
+					expect(releases[2]).toBe(1);
+				}
+			} finally {
+				closed.resolve({ reason: "done" });
+			}
+		});
+	}

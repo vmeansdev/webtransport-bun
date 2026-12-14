@@ -95,8 +95,7 @@ export class SendHalf {
 		} else if (this.writing > 0) {
 			this.heldFin = sendFin;
 		} else {
-			this.finSent = true;
-			sendFin();
+			this.submitFin(sendFin);
 		}
 		return this.finishing;
 	}
@@ -106,6 +105,12 @@ export class SendHalf {
 		if (!sendFin || this.writing > 0) return;
 		this.heldFin = null;
 		if (this.done) return;
+		this.submitFin(sendFin);
+	}
+
+	private submitFin(sendFin: () => void): void {
+		// Submission can throw after the engine accepted FIN. Settle the
+		// existing promise without retrying or claiming acknowledgement.
 		this.finSent = true;
 		try {
 			sendFin();

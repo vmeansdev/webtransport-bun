@@ -45,10 +45,17 @@ fn parse_certified_key_rejects_mismatched_cert_and_key() {
         .expect_err("expected cert/key mismatch");
     assert!(
         err.starts_with("failed to build certified key:"),
-        "unexpected error: {}",
-        err
+        "unexpected certified-key error"
     );
-    assert!(!err.contains("BEGIN"), "error leaked key material: {}", err);
+    for line in EC_OTHER_SEC1_KEY_PEM
+        .lines()
+        .filter(|line| !line.is_empty())
+    {
+        assert!(
+            !err.contains(line),
+            "error disclosed part of the private key"
+        );
+    }
 }
 
 #[test]
@@ -56,11 +63,7 @@ fn parse_certified_key_rejects_malformed_key_material() {
     let malformed = "-----BEGIN EC PRIVATE KEY-----\nbm90IGEga2V5\n-----END EC PRIVATE KEY-----\n";
     let err =
         parse_certified_key(EC_CERT_PEM, malformed).expect_err("expected malformed key error");
-    assert!(
-        !err.contains("bm90IGEga2V5"),
-        "error leaked key bytes: {}",
-        err
-    );
+    assert!(!err.contains("bm90IGEga2V5"), "error leaked key bytes");
     assert!(!err.is_empty());
 }
 
@@ -86,10 +89,7 @@ fn parse_private_key_rejects_missing_key_material() {
 fn default_dev_resolver_produces_cert() {
     let resolver = build_default_dev_resolver().expect("resolver");
     let tls_config = build_server_tls_config(resolver).expect("tls config");
-    assert_eq!(
-        tls_config.alpn_protocols,
-        vec![wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
-    );
+    assert_eq!(tls_config.alpn_protocols, vec![b"h3".to_vec()]);
 }
 
 #[test]
@@ -297,14 +297,33 @@ fn sni_rules_removals_match_the_shared_fixture() {
         let remove = row["remove"].as_str().expect("remove");
         let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
         let resolver = build_live_resolver_from_config(&config).expect("resolver");
+        let mut expected = resolver
+            .tls_snapshot()
+            .expect("before removal")
+            .sni_server_names;
         let got = resolver.remove_sni_cert(remove);
         match (row.get("removed"), row.get("refusal")) {
-            (Some(want), None) => assert_eq!(got, Ok(want.as_bool().unwrap()), "{remove:?}"),
+            (Some(want), None) => {
+                let removed = want.as_bool().unwrap();
+                assert_eq!(got, Ok(removed), "{remove:?}");
+                if removed {
+                    let canonical = normalize_server_name(remove).expect("valid removal name");
+                    expected.retain(|name| name != &canonical);
+                }
+            }
             (None, Some(want)) => {
                 assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{remove:?}")
             }
             _ => panic!("row needs exactly one of removed/refusal: {row}"),
         }
+        assert_eq!(
+            resolver
+                .tls_snapshot()
+                .expect("after removal")
+                .sni_server_names,
+            expected,
+            "remaining names after removing {remove:?}"
+        );
     }
 }
 

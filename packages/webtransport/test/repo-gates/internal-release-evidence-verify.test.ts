@@ -33,11 +33,12 @@ describe("release evidence lifecycle", () => {
 	it("always hashes downloaded assets, even when the API omits digests", () => {
 		const fixture = makeFixture();
 		readyCandidate(fixture);
-		const name = "evidence-iwa-direct-sockets-iwa-42-1.json";
+		const name = "evidence-iwa-direct-sockets-iwa-42-1.tar.gz";
 		const path = join(releaseDir(fixture), name);
-		const original = readFileSync(path, "utf8");
+		const downloaded = readFileSync(path);
 		// Same size, different bytes; the release API reports no digest.
-		writeFileSync(path, original.replace("iwa-datagram", "iwa-datagrxm"));
+		downloaded.writeUInt8(downloaded.readUInt8(0) ^ 1, 0);
+		writeFileSync(path, downloaded);
 		writeState(fixture, (state) => {
 			(state.releases[TAG] as FakeRelease).omitDigests = true;
 		});
@@ -49,6 +50,7 @@ describe("release evidence lifecycle", () => {
 		const upload = cli(fixture, "upload", "--execute");
 		expect(upload.status).toBe(1);
 		expect(upload.stderr).toContain("assets are immutable");
+		expect(readFileSync(path)).toEqual(downloaded);
 	});
 
 	it("never promotes from local assets or a stale candidate", () => {
@@ -139,6 +141,9 @@ describe("release evidence lifecycle", () => {
 			"--execute",
 		);
 		expect(other.status).toBe(1);
+		expect(other.stderr).toContain(
+			`tag v1.0.0-rc.9 points to ${"8".repeat(40)}`,
+		);
 		const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 		expect(calls).not.toContain("release create");
 		expect(calls).not.toContain("release upload");
@@ -179,7 +184,11 @@ describe("release evidence lifecycle", () => {
 				}
 			}
 		});
-		expect(cli(fixture, "verify").status).toBe(1);
+		const incomplete = cli(fixture, "verify");
+		expect(incomplete.status).toBe(1);
+		expect(incomplete.stderr).toContain(
+			"claim iwa-direct-sockets status=pending",
+		);
 		const integrity = cli(fixture, "verify", "--integrity-only");
 		expect(integrity.status, integrity.stderr).toBe(0);
 	});

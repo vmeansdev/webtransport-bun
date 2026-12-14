@@ -268,27 +268,35 @@ describe.skipIf(!wasmAvailable)("wasm W3C facade BufferSource writes", () => {
 	test("mutating the source after write resolves does not change what the peer receives", async () => {
 		const { clientStream, serverStream } = await bidiPair();
 		const src = new Uint16Array([0x0102, 0x0304]);
+		const beforeStreamMutation = expectedBytes(src);
 		const w = clientStream.writable.getWriter();
 		await withTimeout(w.write(src as never), WAIT_MS, "write");
 		src.fill(0xffff);
 		const reader = serverStream.readable.getReader();
-		expect(await readBytes(reader, 4, "server read")).toEqual([2, 1, 4, 3]);
+		expect(await readBytes(reader, 4, "server read")).toEqual(
+			beforeStreamMutation,
+		);
 		reader.releaseLock();
 		w.releaseLock();
 
 		const dsrc = new Uint16Array([0x0506]);
+		const beforeDatagramMutation = expectedBytes(dsrc);
 		const dw = client.datagrams.writable.getWriter();
 		await withTimeout(dw.write(dsrc as never), WAIT_MS, "dgram write");
 		dsrc.fill(0xffff);
 		dw.releaseLock();
-		expect([...(await nextDatagram())]).toEqual([6, 5]);
+		expect([...(await nextDatagram())]).toEqual(beforeDatagramMutation);
 	}, 30_000);
 
 	test("a 300 KiB Uint16Array needing partial writes arrives intact and in order", async () => {
 		const { clientStream, serverStream } = await bidiPair();
 		const src = new Uint16Array(150 * 1024);
 		for (let i = 0; i < src.length; i += 1) src[i] = (i * 7919) & 0xffff;
-		const want = new Uint8Array(src.buffer, src.byteOffset, src.byteLength);
+		const want = new Uint8Array(
+			src.buffer,
+			src.byteOffset,
+			src.byteLength,
+		).slice();
 		const w = clientStream.writable.getWriter();
 		const writing = withTimeout(w.write(src as never), 30_000, "large write");
 		const reader = serverStream.readable.getReader();

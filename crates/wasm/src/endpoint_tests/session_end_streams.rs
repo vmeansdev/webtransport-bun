@@ -75,10 +75,9 @@ fn assert_quiet_session_end(server: &mut WtEndpoint, client: &mut WtEndpoint) {
     assert!(sev
         .iter()
         .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
-    assert!(cev.iter().any(|ev| matches!(
-        ev,
-        WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
-    )));
+    assert!(cev
+        .iter()
+        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
     assert!(server.stream_index.is_empty(), "server kept the stream");
     assert!(client.stream_index.is_empty(), "client kept the stream");
 }
@@ -94,6 +93,8 @@ fn peer_stream_codes_are_classified() {
         classify_peer_stream_code(remap_application_error(0)),
         Some(0)
     );
+    assert_eq!(WT_SESSION_GONE, 0x170d_7b68);
+    assert_eq!(WT_BUFFERED_STREAM_REJECTED, 0x3994_bd84);
     assert_eq!(classify_peer_stream_code(u64::from(WT_SESSION_GONE)), None);
     // Any other code passes through clamped, as native's peer_app_code does.
     assert_eq!(
@@ -153,6 +154,12 @@ fn an_over_cap_peer_stream_is_refused_with_application_code_0() {
         )),
         "client: {cev:?}"
     );
+    assert!(
+        cev.iter().any(|ev| matches!(
+            ev, WtEvent::StreamReset { stream, code: 0, .. } if *stream == s as u32
+        )),
+        "client: {cev:?}"
+    );
     assert!(cev.iter().all(|ev| !matches!(
         ev,
         WtEvent::StreamReset { code, .. } | WtEvent::StreamStopped { code, .. } if *code != 0
@@ -184,9 +191,10 @@ fn a_session_gone_stop_fails_writes_with_session_closed_until_the_session_ends()
         let cev = drain(&mut client);
         assert!(stream_faults(&cev).is_empty(), "bidi={bidi}: {cev:?}");
         assert_eq!(client.stream_write(s, b"more"), -1, "bidi={bidi}");
+        let error = client.take_last_error().expect("orphaned stream error");
         assert_eq!(
-            client.take_last_error().as_deref(),
-            Some("E_SESSION_CLOSED: the stream's session has ended"),
+            error.split(':').next(),
+            Some("E_SESSION_CLOSED"),
             "bidi={bidi}"
         );
         assert!(client.stream_index.contains_key(&s), "bidi={bidi}");

@@ -37,10 +37,18 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 
 - **Closing a session closes only that session.** Any session, the primary
   CONNECT included, ends with a `WT_CLOSE_SESSION` capsule and leaves the QUIC
-  connection and its sibling sessions up (`SessionClosed`). Only a session
-  closed before its CONNECT completed takes its connection with it. There is
+  connection and its sibling sessions up (`SessionClosed`). Closing the primary connection before its CONNECT completes ends the
+  connection. Cancelling or timing out a pending secondary CONNECT resets
+  that CONNECT and releases its state while sibling sessions stay open. There is
   no public per-connection close: close each session, or the transport
   manager (`manager.close()`), which ends every connection on the endpoint.
+- **Await WASM server shutdown before rebinding.** Closing settles active
+  stream writes and FIN waiters, persists configured tickets and waits for
+  the owned UDP transport. A Direct Sockets server allows up to one second
+  for queued writes, including its closing packets, to drain. The transport
+  close has a five-second deadline. A stalled close rejects with
+  `E_BACKPRESSURE_TIMEOUT`; a socket-release failure reports `E_INTERNAL`.
+  Ticket persistence keeps its own `handshakeTimeoutMs` deadline.
 - **Queued-byte budgets are per session.** `maxQueuedBytesPerSession` is
   charged per WebTransport session, as on native, so a session that stops
   reading fills only its own budget: its streams wait and its server
@@ -68,9 +76,25 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`
   (Bun/Node), `IndexedDBTicketStoreHost` (IWA/browser).
+  The file host uses a private directory (0700) and tickets (0600) on POSIX.
+  Writes create a temporary file exclusively and rename it into place.
+  A name collision preserves both existing files. A write or rename failure
+  closes the descriptor and attempts to remove only the temporary file
+  created by that operation.
+
+  The IndexedDB host rejects a blocked open so a later call can retry.
+  The [IndexedDB open algorithm](https://www.w3.org/TR/IndexedDB-3/#open-a-database)
+  can still deliver a connection after the blocking handles close. The host
+  closes that abandoned connection immediately and retains the retry's cache.
+  A version change closes the active connection and invalidates its cache.
+  Failed transactions reject with their original error. A take deletes corrupt
+  rows and returns no ticket.
 - **`enableDynamicQpack`**: default off (SETTINGS capacity 0). Opt-in emits
   decoder-stream ICI/section-acks, applies peer ICI to encoder KRC, and may
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
+  The encoder tracks up to 128 outstanding dynamic header sections per
+  connection and uses literal headers when the tracking allowance is full.
+  Peer section acknowledgements and stream cancellations release that state.
 - **CONNECT admission (wasm)**: concurrent unlatched + active WT sessions are
   capped by `wtMaxSessions` / peer `SETTINGS_WT_MAX_SESSIONS`; over-cap
   CONNECTs get early RESET (no MiB HEADERS buffering). The handshake
@@ -424,14 +448,14 @@ When `queuedBytesGlobal` rises and stays high:
 2. Check `queuedBytesGlobal` in metrics—high queue can inflate RSS.
 3. Run `bun run test:soak-addon` with `SOAK_DURATION=300`; if RSS grows linearly, suspect leak.
 
-**Raw RSS vs charged memory on long-running servers.** The native backend
-uses a whole-program allocator (mimalloc) that keeps freed pages as
+**Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64, the addon shares the system allocator and
+`releaseNativeMemory()` requests that glibc return free pages with `malloc_trim(0)`.
+On other targets the addon uses mimalloc, which can retain freed pages as
 reclaimable `MADV_FREE` arenas rather than returning them to the OS
 immediately. On a many-hour run this makes **raw RSS climb even when the
 process's charged/working-set memory is flat** — harmless with headroom, but
 on a memory-constrained host the kernel OOM-killer counts raw RSS and can
-kill an otherwise-healthy server. Call `releaseNativeMemory()` (which runs
-`mi_collect` and returns those arenas to the OS) **periodically** — e.g. every
+kill an otherwise-healthy server. Call `releaseNativeMemory()` to request allocator relief **periodically** — e.g. every
 few minutes on a timer — for servers that run for hours on small instances.
 It is safe under live traffic (proven non-disruptive by the RSS soak) and is
 what the soak harness itself does via `SOAK_RELIEF_INTERVAL_MS`. Provision at
@@ -571,17 +595,21 @@ first; a client session writes the same line to its `connect()` `log` callback,
 once per session, when it has one. The count should stay at zero;
 anything above it is a stream leak in the application.
 
-Server streams in W3C form are the exception: the incoming streams of a root
-`ServerSession` and every stream of a `/portable` session on the native engine
-are held by their session, so a dropped one keeps its slot until the session
-closes and is never counted in `streamsAbandoned`.
+A native server retains incoming W3C streams it accepts on either the root
+`ServerSession` or `/portable` surface. Dropping one leaves its slot held
+until the stream or session ends. The collector can release streams a native
+`/portable` server opens itself. For an unfinished send half, the peer reads
+every byte from completed writes and then receives FIN. The native session
+and server count the abandoned stream. Holding just the readable or writable
+half keeps a bidirectional stream visible to the idle-stream check. If the
+application keeps only a read sink, the server releases its native stream
+handle when the connection closes.
 
-The wasm engine follows that rule for every stream, incoming or created, on
-servers and clients: the session holds each stream object, so garbage
-collection never runs for a dropped one and it keeps its slot until the
-stream ends on the wire (both halves, as above) or the session closes. There
-is nothing to count, so wasm sessions and servers have no
-`streamsAbandoned`; watch `streamsActive` against the caps instead.
+Wasm sessions on both servers and clients retain every stream they open or
+accept. A dropped stream keeps its slot until it ends on the wire or the
+session closes. A bidirectional stream ends once both halves finish.
+To monitor slot use on wasm, compare `streamsActive`
+with the configured caps. The `streamsAbandoned` counter is native-only.
 
 The recommended signal on both engines is the idle-stream check
 (`limits.streamIdleWarningMs`, default 30000 ms; docs/SPEC.md, "Idle
@@ -623,6 +651,13 @@ to cover one stream window). Set them and only the transport moves — the
 governors, backpressure and the datagram channel stay where you put them.
 Native backend only.
 
+QUIC windows are bounded to 1 through 2⁶² − 1 bytes. The stream receive
+window has a further minimum of one maximum datagram payload. The default
+connection windows cover at least that stream window, but explicit connection
+windows can be smaller. The base policy leaves transport datagram buffers
+unspecified. The H1B policy requests 256 KiB for receive and 64 KiB for send,
+each raised as needed to hold one maximum payload.
+
 **Budget them explicitly.** Per session, the advertised worst case is
 
 ```
@@ -631,8 +666,9 @@ receiveWindow + sendWindow + datagramChannelCapacity × maxDatagramSize
 
 where `datagramChannelCapacity` is the server's per-session datagram channel:
 a fixed 2048 entries (the client's is a fixed 256). It is not derived from your
-limits. The addon computes `ceil(maxQueuedBytesPerSession / maxDatagramSize)`
-for a diagnostic, but nothing applies that value. The datagram term is in
+limits. The diagnostic divides the session byte limit by the maximum payload,
+treating each as at least one, rounds up and clamps the result to 1–2048.
+It does not resize the channel. The datagram term is in
 practice `min(2048 × maxDatagramSize, maxQueuedBytesPerSession)`, because every
 queued datagram is also charged to the per-session byte budget.
 `maxQueuedBytesGlobal` does **not** bound the windows — it is a different
@@ -667,9 +703,10 @@ shared out:
 
 - **Both engines, below the write call:** when the peer's connection
   flow-control window is what holds writes back, QUIC hands each increase
-  of it to every waiting stream in turn, oldest first, each capped to an
-  equal share for that round (the vendored quinn-proto;
-  `vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
+  of it to waiting streams. Streams that got zero bytes in their last round
+  go first, FIFO within each group. The nominal share is the available
+  credit divided among takers, rounded up, with a 1,200-byte floor. Total
+  sends still respect the peer window (`vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
   only while data is in flight, so an acknowledgement is sure to wake it; a
   stream that spent its share and then went quiet writes on at once when it
   next writes (1-byte and 1-40 byte messages 60 ms apart after a blocked
@@ -829,9 +866,11 @@ committed only once the server that asked for it has been created, so a
 option outside them fails `createServer` with `E_INVALID_ARGUMENT`. A
 malformed or out-of-range `WEBTRANSPORT_PACER_*` value logs one warning and
 falls back to its default: the rate falls back to off, the clump to 32 and the
-window to 250. The schedule holds at most `pps × queueMs / 1000` targets and
-at most **64 MiB** of queued bytes: each job's payload once, plus every
-target id. This is the pacer's own cap, separate from the `maxQueuedBytes*`
+window to 250. The schedule holds at most
+`max(clump, floor(pps × queueMs / 1000))` targets. Even at one packet per
+second with a 1 ms window, the default clump permits 32 targets. The
+**64 MiB** byte limit charges each job's payload once, plus each target id's
+UTF-8 length and 24 bytes per target. This is the pacer's own cap, separate from the `maxQueuedBytes*`
 governors, which see a datagram only when the pacer hands it to a session.
 Targets past either bound are refused in the admission envelope
 (`E_QUEUE_FULL`). The whole surface is
@@ -958,6 +997,18 @@ One standard variable changes what the library enforces:
 |---|---|---|
 | `NODE_ENV=production` | unset | The root `createServer()` throws `E_TLS` for an empty `tls.certPem`/`tls.keyPem` instead of serving a generated self-signed development certificate; `tls.allowSelfSigned: true` overrides it. See `SECURITY.md`, "Safe defaults" |
 
+## Reading batch diagnostics
+
+In datagram batch mode, mean batch size divides materialized datagrams by
+attempted batch reads, including EOF and failed reads. A reader that stops
+mid-batch leaves the remaining materialized items counted as abandoned.
+Legacy reads have a separate count. Use a fresh process for each mode.
+
+For stream reads, mean bytes per crossing divides bytes by data crossings
+only. EOF and error results count as terminal crossings. The crossing rate
+includes both kinds. Reset the counters at the start of each measurement
+window. These diagnostics are internal.
+
 ## Unsupported tuning knobs
 
 The variables below exist for measurement campaigns. They are **not** part
@@ -974,7 +1025,7 @@ falls back to its default. The process is never aborted.
 |---|---|---|
 | `WEBTRANSPORT_NATIVE_SERVER_WORKERS` | `2` | integer `1..=8` (server Tokio workers) |
 | `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME` | `shared` | `shared` \| `dedicated` (endpoint driver on its own thread) |
-| `WEBTRANSPORT_NATIVE_ACK_CADENCE` | `default` | `default` \| `relaxed` (requests ACK_FREQUENCY from the client) |
+| `WEBTRANSPORT_NATIVE_ACK_CADENCE` | `default` | `default` \| `relaxed` (requests ACK_FREQUENCY from the client with an ack-eliciting threshold of 10 and a maximum ACK delay of 100 ms) |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` | `0` (off) | `0` or `2..=1024` (cross-connection `sendmmsg` batch) |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH_WAIT_US` | `0` | `0..=5000` |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE` | `wait` | `wait` \| `drop` |
@@ -986,7 +1037,7 @@ falls back to its default. The process is never aborted.
 | `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS` | off | `1` arms per-process incoming-datagram batch counters, readable only through `__TESTING__` (JavaScript side, read at module load) |
 | `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS` | off | `1` accumulates per-process stream-chunk crossing counters, readable only through `__TESTING__` (JavaScript side) |
 | `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers |
-| `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` skips the allocator purge after a drained server close (a leak falsifier for RSS campaigns) |
+| `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` disables explicit allocator relief in `releaseNativeMemory()`, including the purge-disabled RSS campaign and cycle controls |
 
 Two cases are refused at `createServer` rather than replaced by a default,
 because the request itself cannot be honoured. Both fail with a recoverable

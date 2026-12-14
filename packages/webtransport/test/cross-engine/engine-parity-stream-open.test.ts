@@ -37,20 +37,29 @@ async function overCapPeerStream(engine: Engine) {
 		async (rig) => {
 			const client = await rig.open();
 			const session = await rig.session();
-			await session.createBidirectionalStream();
-			await session.createBidirectionalStream();
+			const held = [
+				await session.createBidirectionalStream(),
+				await session.createBidirectionalStream(),
+			];
+			expect(session.metricsSnapshot().streamsActive).toBe(held.length);
 			const stream = await client.createBidirectionalStream();
 			const writer = stream.writable.getWriter();
-			return streamOutcome(async () => {
+			const refused = await streamOutcome(async () => {
 				for (let i = 0; i < 100; i++) {
 					await withTimeout(writer.write(Uint8Array.of(i)), WAIT_MS, "write");
 					await sleep(20);
 				}
 				return "never refused";
 			});
+			// Retain the slot owners until the client observes the refusal.
+			expect(held.every((s) => !s.writable.locked)).toBe(true);
+			expect(session.metricsSnapshot().streamsActive).toBe(held.length);
+			return refused;
 		},
 	);
 }
+
+type StreamOpenCase = ParityCase & { expected: unknown };
 
 const STREAM_CODE_REASONS: [string, (code: number) => unknown][] = [
 	["number", (code) => code],
@@ -317,8 +326,8 @@ async function openWithoutCredit(
  * WebTransport stream credit and refuse an over-cap stream after it opens),
  * so that cell is pinned per pair in `cross-engine.test.ts`.
  */
-function streamCreditCases(): ParityCase[] {
-	const out: ParityCase[] = [];
+function streamCreditCases(): StreamOpenCase[] {
+	const out: StreamOpenCase[] = [];
 	const cells: [CreditSide, "local" | "peer"][] = [
 		["client", "local"],
 		["server", "local"],
@@ -442,7 +451,14 @@ async function manyConcurrentPeerStreams(engine: Engine) {
 	});
 }
 
-const cases: ParityCase[] = [
+const reset = {
+	error: { code: "E_STREAM_RESET", source: "stream", streamErrorCode: 77 },
+};
+const stopped = {
+	error: { code: "E_STOP_SENDING", source: "stream", streamErrorCode: 78 },
+};
+
+const cases: StreamOpenCase[] = [
 	...streamCreditCases(),
 	{
 		name: "maxStreamsPerSessionBidi: 0 refuses every server-opened bidi stream",
@@ -470,6 +486,17 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "a server-created stream's abort and cancel put their code on the wire",
+		expected: {
+			"bidi abort(number)": reset,
+			"bidi cancel(number)": stopped,
+			"uni abort(number)": reset,
+			"bidi abort({ streamErrorCode })": reset,
+			"bidi cancel({ streamErrorCode })": stopped,
+			"uni abort({ streamErrorCode })": reset,
+			"bidi abort(WebTransportError)": reset,
+			"bidi cancel(WebTransportError)": stopped,
+			"uni abort(WebTransportError)": reset,
+		},
 		run: createdStreamCodes,
 	},
 	{
@@ -533,24 +560,11 @@ const cases: ParityCase[] = [
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

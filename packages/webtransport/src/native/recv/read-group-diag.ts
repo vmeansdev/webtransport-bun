@@ -52,6 +52,16 @@ export function setReadGroupMaxEntriesForTests(entries: number): void {
 /** Feeder keys are u32; 0 is never used. */
 export const MAX_KEY = 0xffff_ffff;
 
+/** A detached sink can still have a live feeder, and a feeder can end
+ * before its last queued entry reaches an attached sink. */
+export function readGroupKeyAvailable(
+	key: number,
+	sinks: ReadonlyMap<number, unknown>,
+	feeding: ReadonlySet<number>,
+): boolean {
+	return !sinks.has(key) && !feeding.has(key);
+}
+
 /**
  * The read group is on unless the knob is exactly `0` (surrounding
  * whitespace ignored): unset, empty, `1` or anything else keeps it on.

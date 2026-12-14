@@ -87,6 +87,7 @@ export {
 	fileTextAt,
 	listRunArtifacts,
 	producerPolicyFailures,
+	runSourceProblem,
 	runWorkflowPath,
 } from "./release-evidence/lib/run-lookup.ts";
 export type {

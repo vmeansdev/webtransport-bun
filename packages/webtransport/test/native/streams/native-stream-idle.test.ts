@@ -63,13 +63,22 @@ describe("native Node streams and streamsIdle", () => {
 		try {
 			const idle = () => session.metricsSnapshot().streamsIdle;
 			const flowing = await session.createBidirectionalStream();
-			const unread = await session.createBidirectionalStream();
 			await write(flowing, 1);
-			await write(unread, 2);
-			// Flowing: Node keeps a `_read` outstanding while the peer is quiet.
+			// A pending read alone cannot be idle, even after the threshold.
 			flowing.on("data", () => {});
 			await Bun.sleep(PAST_MS);
+			expect(idle()).toBe(0);
+
+			const unread = await session.createBidirectionalStream();
+			await write(unread, 2);
+			await Bun.sleep(PAST_MS);
 			expect(idle()).toBe(1);
+
+			// Engage that exact stream and keep both reads parked long enough
+			// to distinguish sustained demand from a one-time activity bump.
+			unread.on("data", () => {});
+			await Bun.sleep(PAST_MS);
+			expect(idle()).toBe(0);
 			flowing.destroy();
 			unread.destroy();
 		} finally {

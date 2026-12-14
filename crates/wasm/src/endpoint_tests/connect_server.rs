@@ -66,7 +66,7 @@ fn connect_request_latches_stream_and_establishes() {
     assert_eq!(s.connect_stream, Some(stream_id), "CONNECT stream latched");
     assert!(matches!(
         server.events.back(),
-        Some(WtEvent::SessionEstablished { conn: 1, .. })
+        Some(WtEvent::SessionEstablished { conn: 1, session_id, .. }) if *session_id == u64::from(stream_id)
     ));
 }
 
@@ -76,7 +76,7 @@ fn connect_request_latches_stream_and_establishes() {
 fn two_connect_sessions_succeed_when_max_is_two() {
     use quinn_proto::{Dir, Side};
     let (mut server, h, first) = server_with_request(h3::encode_connect_request("localhost", "/a"));
-    assert_eq!(server.wt_max_sessions(), WT_MAX_SESSIONS_DEFAULT);
+    assert_eq!(server.wt_max_sessions(), 2);
     server.set_wt_max_sessions(2);
 
     let second = StreamId::new(Side::Client, Dir::Bi, 4);
@@ -100,17 +100,22 @@ fn two_connect_sessions_succeed_when_max_is_two() {
     assert_eq!(s.active_wt_count(), 2);
     assert_eq!(s.connect_stream, Some(first));
     assert!(s.extra_sessions.contains(&second));
-    let established = server
+    let opened: Vec<_> = server
         .events
         .iter()
-        .filter(|e| matches!(e, WtEvent::SessionEstablished { conn: 1, .. }))
-        .count();
-    assert_eq!(established, 2);
+        .filter_map(|e| match e {
+            WtEvent::SessionEstablished {
+                conn, session_id, ..
+            } => Some((*conn, *session_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [(1, u64::from(first)), (1, u64::from(second))]);
     assert!(server.take_last_error().is_none());
 }
 
 /// A third CONNECT is rejected with stable `E_LIMIT_EXCEEDED` when max=2
-/// (no panic; peer gets HTTP 429).
+/// without displacing either admitted session.
 #[test]
 fn third_connect_rejected_when_max_sessions_is_two() {
     use quinn_proto::{Dir, Side};
@@ -158,31 +163,36 @@ fn third_connect_rejected_when_max_sessions_is_two() {
         server.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded")
     );
-    let established = server
+    let opened: Vec<_> = server
         .events
         .iter()
-        .filter(|e| matches!(e, WtEvent::SessionEstablished { .. }))
-        .count();
-    assert_eq!(established, 2);
+        .filter_map(|e| match e {
+            WtEvent::SessionEstablished {
+                conn, session_id, ..
+            } => Some((*conn, *session_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [(1, u64::from(first)), (1, u64::from(second))]);
 }
 
 /// Control preamble advertises the configured wt_max_sessions value.
 #[test]
 fn control_preamble_advertises_configured_wt_max_sessions() {
-    let preamble = h3::encode_control_preamble(WT_MAX_SESSIONS_DEFAULT);
+    let preamble = h3::encode_control_preamble(17);
     let (st, n0) = crate::varint::decode(&preamble).unwrap();
-    assert_eq!(st, h3::stream_type::CONTROL);
+    assert_eq!(st, 0x00);
     let rest = &preamble[n0..];
     let (ft, n1) = crate::varint::decode(rest).unwrap();
-    assert_eq!(ft, h3::frame::SETTINGS);
+    assert_eq!(ft, 0x04);
     let rest = &rest[n1..];
     let (len, n2) = crate::varint::decode(rest).unwrap();
     let payload = &rest[n2..n2 + len as usize];
     let settings = h3::parse_settings(payload).unwrap();
-    assert_eq!(settings.max_sessions, WT_MAX_SESSIONS_DEFAULT);
+    assert_eq!(settings.max_sessions, 17);
 
     let capped = clamp_wt_max_sessions(u64::MAX);
-    assert_eq!(capped, WT_MAX_SESSIONS_HARD_CAP);
+    assert_eq!(capped, 256);
     assert_eq!(clamp_wt_max_sessions(0), 1);
 }
 
@@ -194,7 +204,8 @@ fn parse_server_connect_rejects_oversized_and_drains_non_headers() {
         server.events.iter().any(|e| matches!(
             e,
             WtEvent::ConnectionClosed {
-                code: H3_EXCESSIVE_LOAD,
+                conn: 1,
+                code: 0x107,
                 ..
             }
         )),
@@ -253,7 +264,8 @@ fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
     assert!(server.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {
-            code: QPACK_DECOMPRESSION_FAILED,
+            conn: 1,
+            code: 0x200,
             ..
         }
     )));
@@ -269,9 +281,9 @@ fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
         .get_mut(&sid2)
         .unwrap()
         .buf = h3::encode_connect_request("localhost", "/");
-    let before = server2.events.len();
+    let before = format!("{:?}", server2.events);
     server2.parse_server_connect(h2, sid2);
-    assert_eq!(server2.events.len(), before);
+    assert_eq!(format!("{:?}", server2.events), before);
 }
 
 #[test]
@@ -297,7 +309,8 @@ fn parse_client_connect_oversized_and_status_edges() {
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {
-            code: H3_EXCESSIVE_LOAD,
+            conn: 1,
+            code: 0x107,
             ..
         }
     )));
@@ -354,9 +367,10 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
     server.sessions.insert(h, Session::default());
-    let _ = server
+    server
         .rate_limiter
-        .attach_connection(1, caddr, Instant::now());
+        .attach_connection(1, caddr, Instant::now())
+        .unwrap();
 
     // Incomplete HEADERS prefixes — never latch as WT sessions, only buffer.
     let mut incomplete = Vec::new();
@@ -388,26 +402,12 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
         .values()
         .filter(|st| st.connect_admitted)
         .count();
-    assert!(
-        admitted <= 2,
-        "unlatched CONNECT admission must stay within wt_max_sessions (got {admitted})"
-    );
-    let max_buf = sess
-        .in_streams
-        .values()
-        .map(|st| st.buf.len())
-        .max()
-        .unwrap_or(0);
-    assert!(
-        max_buf <= MAX_H3_FRAME_SIZE as usize,
-        "CONNECT storm must not grow unbounded buffers (max={max_buf})"
-    );
-    // Over-cap streams are retired (RESET path), so in_streams stays bounded.
-    assert!(
-        sess.in_streams.len() <= 2,
-        "rejected CONNECTs must leave in_streams (got {})",
-        sess.in_streams.len()
-    );
+    assert_eq!(admitted, 2);
+    assert_eq!(sess.in_streams.len(), 2);
+    for index in 0..2 {
+        let sid = StreamId::new(Side::Client, Dir::Bi, index);
+        assert_eq!(sess.in_streams[&sid].buf, incomplete);
+    }
 }
 
 #[test]
@@ -427,6 +427,10 @@ fn server_post_accept_connect_deadline_fires() {
         },
     );
     server.handle_timeout(t0 + std::time::Duration::from_millis(1));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out")
+    );
     // The failed connection is reaped by the same call.
     assert!(!server.sessions.contains_key(&h));
     assert!(server
@@ -498,4 +502,41 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
     );
 
     assert_eq!(count_unlatched_connect_streams(&session), 1);
+}
+
+#[test]
+fn exhausted_connection_ids_refuse_new_initials_before_quic_accept() {
+    let (mut server, mut client, cid) = endpoints();
+    server.next_id = u32::MAX - 1;
+    for _ in 0..400 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        if client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::SessionEstablished { .. }))
+        {
+            break;
+        }
+    }
+    assert!(server.id_to_handle.contains_key(&(u32::MAX - 1)));
+    assert_eq!(server.inner.open_connections(), 1);
+    let rejected = client.connect("localhost");
+    assert!(rejected > i64::from(cid));
+    assert!(relay_client_to_server(&mut client, &mut server));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_LIMIT_EXCEEDED: connection id space exhausted")
+    );
+    assert_eq!(server.inner.open_connections(), 1);
+    assert_eq!(server.conns.len(), 1);
+    assert!(server.handshake_reservations.is_empty());
+    assert_eq!(server.session_reservations.len(), 1);
+    assert!(relay_server_to_client(&mut server, &mut client));
+    assert!(
+        client.events.iter().any(|event| matches!(event,
+            WtEvent::ConnectionClosed { conn, .. } if i64::from(*conn) == rejected)),
+        "{:?}",
+        client.events
+    );
 }

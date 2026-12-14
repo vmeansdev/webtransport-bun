@@ -138,12 +138,11 @@ export async function openAdditionalWasmSession(params: {
 	endpoint: WasmEndpoint;
 	options: WasmNormalizedEndpointOptions;
 	sessions: Map<string, WasmSession>;
-	failedPendingOpens: Map<string, string>;
 	ensureSession: (conn: number, sessionId: bigint) => WasmSession;
 	logger: LogEmitter;
 	conn: number;
 }): Promise<WasmSession> {
-	const sid = params.endpoint.openSession(params.conn);
+	const sid = params.endpoint._allocateSession(params.conn);
 	if (sid === null) {
 		const err = wasmOperationError(
 			params.endpoint.takeLastError(),
@@ -154,21 +153,12 @@ export async function openAdditionalWasmSession(params: {
 		throw err;
 	}
 	const key = sessionKey(params.conn, sid);
-	const earlyFailure = params.failedPendingOpens.get(key);
-	if (earlyFailure !== undefined) {
-		params.failedPendingOpens.delete(key);
-		const err = wasmOperationError(
-			earlyFailure,
-			E_SESSION_CLOSED,
-			`openSession rejected on conn ${params.conn}`,
-		);
-		logIfLimitOrRateLimited(params.logger, "open_session", err);
-		throw err;
-	}
 	const session = params.ensureSession(params.conn, sid);
 	const timeoutMs = params.options.limits.handshakeTimeoutMs;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
+		// The first pump can establish or refuse the CONNECT synchronously.
+		params.endpoint.pump();
 		await Promise.race([
 			session.ready,
 			new Promise<never>((_, reject) => {
@@ -184,7 +174,15 @@ export async function openAdditionalWasmSession(params: {
 		]);
 		return session;
 	} catch (err) {
-		params.sessions.delete(key);
+		// An engine refusal already retired this session. On a host timeout,
+		// retire it before cancelling: closeSession() can pump late events.
+		if (params.sessions.delete(key)) {
+			session._markClosed({}, err instanceof Error ? err.message : String(err));
+			params.endpoint.closeSession(params.conn, sid, 0, "");
+		}
+		if (err instanceof WebTransportError) {
+			logIfLimitOrRateLimited(params.logger, "open_session", err);
+		}
 		throw err;
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);

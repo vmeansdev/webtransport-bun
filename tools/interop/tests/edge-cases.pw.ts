@@ -59,6 +59,7 @@ function hasStableIdleTimeoutCloseInfo(outcome: IdleTimeoutOutcome): boolean {
 }
 
 async function waitForCloseEvent(
+	startedAt: number,
 	code: number,
 	reason: string,
 	timeoutMs: number,
@@ -79,14 +80,19 @@ async function waitForCloseEvent(
 			"close events json",
 			deadline,
 		)) as {
-			closeEvents?: Array<{ code?: number; reason?: string }>;
+			closeEvents?: Array<{
+				timestampMs: number;
+				code: number;
+				reason: string;
+			}>;
 		};
 		if (
 			Array.isArray(body.closeEvents) &&
 			body.closeEvents.some(
 				(evt) =>
-					Number(evt?.code ?? 0) === code &&
-					String(evt?.reason ?? "") === reason,
+					evt.timestampMs >= startedAt &&
+					evt.code === code &&
+					evt.reason === reason,
 			)
 		) {
 			return true;
@@ -112,6 +118,7 @@ test.describe("Chromium interop edge cases", () => {
 		const closeCode = 4999;
 		const closeReason = "Done streaming.";
 
+		const startedAt = Date.now();
 		const browserResult: BrowserBidiCloseResult = await page.evaluate(
 			async ({
 				h,
@@ -163,16 +170,19 @@ test.describe("Chromium interop edge cases", () => {
 				await writer.close();
 
 				const reader = stream.readable.getReader();
-				const first = await readWithTimeout(
-					reader,
-					5000,
-					"edge-case pre-close bidi echo read",
-				);
-				reader.releaseLock();
-				if (first.done || !first.value) {
-					return { ok: false, where: "stream_read", info: null };
+				const got: number[] = [];
+				for (;;) {
+					const { done, value } = await readWithTimeout<Uint8Array>(
+						reader,
+						5000,
+						"edge-case pre-close bidi echo read",
+					);
+					if (done) break;
+					if (got.length + value.length > 4)
+						throw new Error("unexpected trailing bidi payload");
+					got.push(...value);
 				}
-				const got = Array.from(first.value);
+				reader.releaseLock();
 				if (
 					got.length !== 4 ||
 					got[0] !== 1 ||
@@ -210,7 +220,12 @@ test.describe("Chromium interop edge cases", () => {
 			closeReason,
 		);
 
-		const seenOnServer = await waitForCloseEvent(closeCode, closeReason, 6000);
+		const seenOnServer = await waitForCloseEvent(
+			startedAt,
+			closeCode,
+			closeReason,
+			6000,
+		);
 		expect(seenOnServer).toBe(true);
 	});
 
@@ -223,6 +238,7 @@ test.describe("Chromium interop edge cases", () => {
 		const closeCode = 1234;
 		const closeReason = "Bye bye";
 
+		const startedAt = Date.now();
 		const browserClosed: BrowserCloseInfo = await page.evaluate(
 			async ({
 				h,
@@ -273,7 +289,12 @@ test.describe("Chromium interop edge cases", () => {
 		expect(browserClosed.closeCode).toBe(closeCode);
 		expect(browserClosed.reason).toBe(closeReason);
 
-		const seenOnServer = await waitForCloseEvent(closeCode, closeReason, 6000);
+		const seenOnServer = await waitForCloseEvent(
+			startedAt,
+			closeCode,
+			closeReason,
+			6000,
+		);
 		expect(seenOnServer).toBe(true);
 	});
 
@@ -365,7 +386,7 @@ test.describe("Chromium interop edge cases", () => {
 					};
 				} catch (e) {
 					return {
-						closed: true,
+						closed: false,
 						closeCode: null,
 						reason: null,
 						error: (e as Error).message,
@@ -437,7 +458,7 @@ test.describe("Chromium interop edge cases", () => {
 				await writer.close();
 
 				let received = 0;
-				let checksum = 0;
+				let firstMismatch: number | null = null;
 				while (true) {
 					const { done, value } = await readWithTimeout(
 						reader,
@@ -446,15 +467,15 @@ test.describe("Chromium interop edge cases", () => {
 					);
 					if (done) break;
 					const buf = new Uint8Array(value);
-					received += buf.length;
-					for (const b of buf) checksum = (checksum + b) % 65536;
+					for (const b of buf) {
+						if (b !== received % 251 && firstMismatch === null)
+							firstMismatch = received;
+						received++;
+					}
 				}
 				await wt.close();
 
-				let expectedChecksum = 0;
-				for (const b of payload)
-					expectedChecksum = (expectedChecksum + b) % 65536;
-				return { received, checksum, expectedChecksum };
+				return { received, firstMismatch };
 			},
 			{
 				h: hashBase64,
@@ -463,14 +484,16 @@ test.describe("Chromium interop edge cases", () => {
 		);
 
 		expect(result.received).toBe(256 * 1024);
-		expect(result.checksum).toBe(result.expectedChecksum);
+		expect(result.firstMismatch).toBeNull();
 	});
 
 	test("idle timeout closes inactive session", async ({ page }) => {
+		const startedAt = Date.now();
 		await page.goto(resolveInteropHealthUrl());
 		const hashBase64 = getCertHashBase64();
 		const interopOrigin = resolveInteropOrigin();
 
+		const beforeConnect = performance.now();
 		const result = await page.evaluate(
 			async ({ h, url }) => {
 				const withTimeout = (
@@ -515,7 +538,7 @@ test.describe("Chromium interop edge cases", () => {
 							};
 				} catch (e) {
 					return {
-						closed: true,
+						closed: false,
 						closeCode: null,
 						reason: null,
 						errorName:
@@ -554,26 +577,33 @@ test.describe("Chromium interop edge cases", () => {
 				errorMessage: null,
 			}),
 		).toBe(false);
+		const stable = {
+			closed: true,
+			closeCode: 3990,
+			reason: "E_SESSION_IDLE_TIMEOUT",
+			errorName: null,
+			errorMessage: null,
+		};
+		expect(hasStableIdleTimeoutCloseInfo({ ...stable, closed: false })).toBe(
+			false,
+		);
+		expect(
+			hasStableIdleTimeoutCloseInfo({ ...stable, errorName: "NetworkError" }),
+		).toBe(false);
 		expect(
 			hasStableIdleTimeoutCloseInfo({
-				closed: false,
-				closeCode: null,
-				reason: null,
-				errorName: "NetworkError",
+				...stable,
 				errorMessage: "timeout after 9000ms: idle timeout close",
 			}),
 		).toBe(false);
-		// Chromium may resolve wt.closed with stable idle close info, or reject
-		// with WebTransportError("Connection lost.") — same tolerance as the
-		// server-triggered close case. Server close-events must still record 3990.
-		expect(result.closed).toBe(true);
-		if (result.closeCode != null) {
-			expect(hasStableIdleTimeoutCloseInfo(result)).toBe(true);
-		} else {
-			expect(result.errorMessage ?? "").toContain("Connection lost");
-		}
+		// The fixture actively sends a close capsule before QUIC idle expiry.
+		expect(performance.now() - beforeConnect).toBeGreaterThanOrEqual(5000);
+		expect(hasStableIdleTimeoutCloseInfo(result), JSON.stringify(result)).toBe(
+			true,
+		);
 		expect(
 			await waitForCloseEvent(
+				startedAt,
 				IDLE_TIMEOUT_CLOSE_INFO.closeCode,
 				IDLE_TIMEOUT_CLOSE_INFO.reason,
 				6_000,

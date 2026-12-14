@@ -12,8 +12,8 @@ backend (`@webtransport-bun/webtransport/wasm`) over the Direct Sockets
 > 151's replacement `local-network` and `loopback-network` policies. The
 > scheduled/dispatch `iwa.yml` job proves the same signed bundle with both the
 > pinned Playwright Chromium and the current Chrome Beta channel.
-> `tools/interop/run-iwa.mjs` packages and installs this exact app; a normal
-> page load is not accepted as release evidence.
+> `tools/interop/run-iwa.mjs` installs the signed bundle and runs this app's
+> Direct Sockets proof.
 
 ## What it shows
 
@@ -48,22 +48,22 @@ backend (`@webtransport-bun/webtransport/wasm`) over the Direct Sockets
    Chromium's `wbn` + `wbn-sign` npm tooling:
 
    ```bash
-   # Run from this example's directory (step 2 left you in packages/webtransport).
-   cd ../../examples/webtransport-wasm-iwa
+   # Return to the repository root after building the JavaScript bundle.
+   cd ../..
 
    # Generate the Ed25519 signing key OUTSIDE the app directory. It defines
    # the app's identity/origin and must never be included in the web bundle.
-   mkdir -p ../../.release-evidence/iwa
+   mkdir -p .release-evidence/iwa
    openssl genpkey -algorithm Ed25519 -out /tmp/wt-iwa-signing.key.pem
 
    # Bundle this directory, then sign the identical bytes for Chromium's
    # automated developer-mode install and the auditable release artifact.
-   npm i --no-save --ignore-scripts wbn@0.0.9 wbn-sign@0.3.1
-   npx wbn@0.0.9 --dir . --output ../../.release-evidence/iwa/webtransport-wasm-iwa.wbn --formatVersion b2
+   bun install --cwd tools/iwa --frozen-lockfile --ignore-scripts
+   tools/iwa/node_modules/.bin/wbn --dir examples/webtransport-wasm-iwa --output .release-evidence/iwa/webtransport-wasm-iwa.wbn --formatVersion b2
    node -e '
-     const { NodeCryptoSigningStrategy, IntegrityBlockSigner, WebBundleId } = require("wbn-sign");
+     const { NodeCryptoSigningStrategy, IntegrityBlockSigner, WebBundleId } = require("./tools/iwa/node_modules/wbn-sign");
      const crypto = require("node:crypto"), fs = require("node:fs");
-     const out = "../../.release-evidence/iwa/";
+     const out = ".release-evidence/iwa/";
      const key = crypto.createPrivateKey(fs.readFileSync("/tmp/wt-iwa-signing.key.pem"));
      fs.writeFileSync(out + "origin.txt", new WebBundleId(key).serializeWithIsolatedWebAppOrigin());
      new IntegrityBlockSigner(fs.readFileSync(out + "webtransport-wasm-iwa.wbn"),
@@ -85,11 +85,12 @@ backend (`@webtransport-bun/webtransport/wasm`) over the Direct Sockets
 
 `tools/interop/run-iwa.mjs` installs the signed bundle into a fresh Chromium
 profile with the developer-mode file switch, runs the release proof and writes
-evidence. Without overrides it looks for the bundles and `origin.txt` in this
-example directory, so point it at the files step 3 wrote (from the repo root,
-after `cd tools/interop && bun install && bun run install:browsers`):
+evidence. From the repository root, install the pinned browser and pass the
+files from step 3 along with the commit used to build them.
 
 ```bash
+(cd tools/interop && bun install --frozen-lockfile && bun run install:browsers)
+WT_CANDIDATE_SHA="$(git rev-parse HEAD)" \
 WT_IWA_BUNDLE_PATH=.release-evidence/iwa/webtransport-wasm-iwa.swbn \
 WT_IWA_UNSIGNED_BUNDLE_PATH=.release-evidence/iwa/webtransport-wasm-iwa.wbn \
 WT_IWA_ORIGIN_PATH=.release-evidence/iwa/origin.txt \

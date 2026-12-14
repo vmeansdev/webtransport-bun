@@ -17,6 +17,7 @@ import {
 	decodePem,
 } from "../../shared/options/server-tls-args.js";
 import type { ErrorCode } from "../../shared/types.js";
+import { closeUdpTransport } from "../transport/udp-close.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { WasmTransportManager } from "../manager/manager.js";
 import {
@@ -172,10 +173,10 @@ export async function serveOverUdp(
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.
-	const localPort = udp.localPort ?? opts.localPort;
-	let adopted = false;
+	let manager: WasmTransportManager | undefined;
 	let eid: number | null = null;
 	try {
+		const localPort = udp.localPort ?? opts.localPort;
 		if (opts.localPort === 0 && localPort === 0) {
 			throw invalidOption(
 				"bind() requested ephemeral port 0 but the transport did not report a bound localPort",
@@ -206,10 +207,10 @@ export async function serveOverUdp(
 		if (parsed.error || parsed.eid == null || parsed.hashBase64 == null) {
 			throw clientConstructionError(parsed.error);
 		}
-		// From here the wasm side owns an endpoint. Until `adopted`, nothing
+		// From here the wasm side owns an endpoint. Until the manager adopts it, nothing
 		// else will ever free it, so the catch below has to.
 		eid = parsed.eid;
-		const manager = WasmTransportManager.adopt(
+		manager = WasmTransportManager.adopt(
 			wasm,
 			udp,
 			parsed.eid,
@@ -218,11 +219,12 @@ export async function serveOverUdp(
 		);
 		// manager.close() now releases the bound UDP socket too.
 		manager.ownTransport(udp);
-		adopted = true;
 		if (opts.log) manager.setLog(opts.log, opts.debug === true);
 		return { manager, certHashBase64: parsed.hashBase64, localPort };
 	} catch (err) {
-		if (!adopted) {
+		if (manager) {
+			await manager.close().catch(() => {});
+		} else {
 			// Once adopted, manager.close() owns both of these.
 			if (eid != null) {
 				try {
@@ -231,11 +233,7 @@ export async function serveOverUdp(
 					/* ignore close failures during cleanup */
 				}
 			}
-			try {
-				udp.close?.();
-			} catch {
-				/* ignore close failures during cleanup */
-			}
+			await closeUdpTransport(udp).catch(() => {});
 		}
 		throw err;
 	}

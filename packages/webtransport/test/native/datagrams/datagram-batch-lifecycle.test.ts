@@ -113,6 +113,7 @@ function childResult(run: ChildRun): any {
  * failure, never something the test waits out silently.
  */
 const HARNESS_PRELUDE = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const DGRAM_SIZE = 100;
 const mkDatagram = (i: number) => new Uint8Array(DGRAM_SIZE).fill(i & 0xff);
 const snapOr = (s: any) => {
@@ -156,7 +157,7 @@ async function livePair(port: number) {
 /** Pull with a hard per-pull bound; a parked pull that overruns is a failure. */
 async function boundedNext(iter: any, budgetMs: number, label: string) {
 	const r = await Promise.race([
-		iter.next(),
+		childWait.nextWithTimeout(iter, 30000, "child pull"),
 		Bun.sleep(budgetMs).then(() => "timeout" as const),
 	]);
 	if (r === "timeout") throw new Error("pull exceeded " + budgetMs + "ms: " + label);
@@ -268,11 +269,10 @@ describe("abandoning a batch mid-array", () => {
 		});
 
 		let yielded = 0;
-		for await (const _d of target.incomingDatagrams()) {
-			yielded++;
-			break; // abandon the rest of the in-hand array
-		}
-		const diag = __TESTING__.datagramBatchDiagnosticsSnapshotForTests();
+		const partial=target.incomingDatagrams()[Symbol.asyncIterator]();
+        if(!(await childWait.nextWithTimeout(partial,5000,"partial pull")).done)yielded++;
+        await childWait.withTimeout(partial.return(),5000,"abandon batch");
+        const diag = __TESTING__.datagramBatchDiagnosticsSnapshotForTests();
 
 		target.close();
 		if (lane === "server") client.close();

@@ -17,6 +17,7 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../../../src/index.js";
+import { blockAll } from "../../helpers/blocked-writers.js";
 import {
 	forEachWithTimeout,
 	readWithTimeout,
@@ -88,7 +89,7 @@ describe("hardening regressions", () => {
 										);
 										if (done) break;
 									}
-								} else {
+								} else if (tag === STALL_TAG) {
 									// Stall stream: identify it, then never read again so the
 									// client's writes to it park on flow control.
 									seen.stall = true;
@@ -106,7 +107,6 @@ describe("hardening regressions", () => {
 			limits: { maxQueuedBytesPerStream: 32 * 1024 },
 		});
 
-		let floodStop = false;
 		try {
 			const streamA = await wt.createBidirectionalStream();
 			const streamB = await wt.createBidirectionalStream();
@@ -124,23 +124,20 @@ describe("hardening regressions", () => {
 				"stall/drain stream classification",
 			);
 
-			// Flood stream A. The server never reads it, so this loop parks on
-			// wA.ready and occupies the send path's head.
-			const flood = (async () => {
-				const chunk = new Uint8Array(64 * 1024);
-				try {
-					while (!floodStop) {
-						await wA.ready;
-						await wA.write(chunk);
-					}
-				} catch {
-					// Writer errors on close; expected.
-				}
-			})();
-			flood.catch(() => {});
-
-			// Let the flood reach its stall point.
-			await Bun.sleep(150);
+			// Require an actual blocked write, not just elapsed wall time.
+			const [blocked] = await blockAll([
+				{ name: "stream A", write: (data) => wA.write(data) },
+			]);
+			if (!blocked) throw new Error("missing stalled write");
+			let settled = false;
+			void blocked.then(
+				() => {
+					settled = true;
+				},
+				() => {
+					settled = true;
+				},
+			);
 
 			// While A is stalled, a small write on B and a datagram must both
 			// complete promptly. Pre-fix, the shared SendScheduler serialized
@@ -154,8 +151,8 @@ describe("hardening regressions", () => {
 				2500,
 				"stream B write / datagram stuck behind stalled stream A",
 			);
+			expect(settled).toBe(false);
 		} finally {
-			floodStop = true;
 			wt.close();
 			await server.close();
 		}
@@ -203,7 +200,11 @@ describe("hardening regressions", () => {
 						break;
 				}
 
-				wt.close();
+				const ready = wt.ready.then(
+					() => ({ ok: true }),
+					(err: unknown) => ({ err }),
+				);
+				wt.close({ closeCode: 73, reason: "race" });
 
 				// closed must settle (pre-fix it hung when close raced connect success).
 				// W3C close() while still connecting rejects `ready` and `closed`
@@ -216,13 +217,23 @@ describe("hardening regressions", () => {
 					5000,
 					`closed did not settle after close() during connect (iter ${i})`,
 				);
+				const readyResult = await withTimeout(
+					ready,
+					5000,
+					"ready after racing close",
+				);
 				if ("err" in outcome) {
+					expect(readyResult).toMatchObject({
+						err: { code: E_SESSION_CLOSED, source: "session" },
+					});
+					expect(outcome.err).toMatchObject({ source: "session" });
 					expect(outcome.err).toBeInstanceOf(WebTransportError);
 					expect((outcome.err as WebTransportError).code).toBe(
 						E_SESSION_CLOSED,
 					);
 				} else {
-					expect(outcome.info).toBeDefined();
+					expect(readyResult).toEqual({ ok: true });
+					expect(outcome.info).toMatchObject({ closeCode: 73, reason: "race" });
 				}
 			}
 
@@ -356,7 +367,7 @@ describe("hardening regressions", () => {
 		// 300 x 64KiB = ~18.75 MiB, far larger than any default receive window, so
 		// an eager (pre-fix) client draining the wire would let the server push all
 		// CHUNKS, while a backpressured client bounds it to a small prefix.
-		const state = { sent: 0 };
+		const state = { sent: 0, error: null as unknown };
 		const server = createServer({
 			port,
 			tls: EMPTY_TLS,
@@ -379,14 +390,16 @@ describe("hardening regressions", () => {
 						await writeChunk();
 						state.sent = i + 1;
 					}
-				})().catch(() => {});
+				})().catch((error: unknown) => {
+					state.error = error;
+				});
 			},
 		});
 
 		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, INSECURE);
 
 		try {
-			// Obtain the incoming stream object but never consume it.
+			// Obtain the incoming stream object but leave it unread during the stall.
 			const outer = wt.incomingUnidirectionalStreams.getReader();
 			const { value: recvStream } = await readWithTimeout(
 				outer,
@@ -399,9 +412,21 @@ describe("hardening regressions", () => {
 			// bounds it to a small prefix; pre-fix the client drained the wire
 			// eagerly and the server reached CHUNKS with no pushback.
 			await Bun.sleep(1500);
+			expect(state.error).toBeNull();
 			expect(state.sent).toBeGreaterThan(0); // transfer actually started
 			expect(state.sent).toBeLessThan(CHUNKS);
 			expect(state.sent).toBeLessThan(100);
+			// Keep the readable reachable throughout the stall. Otherwise GC can
+			// send STOP_SENDING and a failed flood looks like backpressure.
+			const reader = (recvStream as ReadableStream<Uint8Array>).getReader();
+			const resumed = await readWithTimeout(
+				reader,
+				5000,
+				"parked stream resume",
+			);
+			expect(resumed.done).toBe(false);
+			expect(resumed.value?.[0]).toBe(7);
+			reader.releaseLock();
 		} finally {
 			wt.close();
 			await server.close();
@@ -460,7 +485,11 @@ describe("hardening regressions", () => {
 						"stream-only stats client read",
 					);
 					if (done) break;
-					if (value) received += value.byteLength;
+					if (value) {
+						if (value.some((byte) => byte !== 9))
+							throw new Error("corrupt stream-only echo");
+						received += value.byteLength;
+					}
 				}
 			})();
 
@@ -500,8 +529,8 @@ describe("hardening regressions", () => {
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
 				void (async () => {
-					const chunk = new Uint8Array(CHUNK_SIZE).fill(0x5c);
-					const writers = Array.from({ length: STREAMS }, async () => {
+					const writers = Array.from({ length: STREAMS }, async (_, tag) => {
+						const chunk = new Uint8Array(CHUNK_SIZE).fill(tag);
 						const w = await s.createUnidirectionalStream();
 						w.on("error", () => {});
 						for (let i = 0; i < CHUNKS_PER; i++) {
@@ -522,6 +551,7 @@ describe("hardening regressions", () => {
 		try {
 			const reader = wt.incomingUnidirectionalStreams.getReader();
 			const drained: Promise<number>[] = [];
+			const tags = new Set<number>();
 			for (let s = 0; s < STREAMS; s++) {
 				const { value: recvStream, done } = await readWithTimeout(
 					reader,
@@ -534,6 +564,7 @@ describe("hardening regressions", () => {
 					(async () => {
 						const r = (recvStream as ReadableStream<Uint8Array>).getReader();
 						let got = 0;
+						let tag: number | undefined;
 						while (true) {
 							const { done: d, value } = await readWithTimeout(
 								r,
@@ -541,14 +572,23 @@ describe("hardening regressions", () => {
 								"a concurrent stream stalled (budget-notify starvation)",
 							);
 							if (d) break;
-							if (value) got += value.byteLength;
+							if (value?.length) {
+								tag ??= value[0];
+								if (value.some((byte) => byte !== tag))
+									throw new Error("mixed stream payload");
+								got += value.byteLength;
+							}
 						}
+						if (tag !== undefined) tags.add(tag);
 						return got;
 					})(),
 				);
 			}
 			const totals = await Promise.all(drained);
 			expect(totals.length).toBe(STREAMS);
+			expect(tags).toEqual(
+				new Set(Array.from({ length: STREAMS }, (_, i) => i)),
+			);
 			for (const got of totals) {
 				expect(got).toBe(CHUNKS_PER * CHUNK_SIZE);
 			}
@@ -608,7 +648,11 @@ describe("hardening regressions", () => {
 					"stalled receive stream did not resume delivering",
 				);
 				if (done) break;
-				if (value) received += value.byteLength;
+				if (value) {
+					if (value.some((byte) => byte !== 0xab))
+						throw new Error("corrupt resumed stream");
+					received += value.byteLength;
+				}
 			}
 			expect(received).toBe(CHUNKS * CHUNK_SIZE);
 		} finally {

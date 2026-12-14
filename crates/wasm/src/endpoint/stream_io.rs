@@ -59,7 +59,7 @@ impl WtEndpoint {
         };
         let dir = if bidi { Dir::Bi } else { Dir::Uni };
         let handle = self.next_stream;
-        let Some(next_stream) = self.next_stream.checked_add(1) else {
+        let Ok(signed_handle) = i32::try_from(handle) else {
             self.set_last_error("E_LIMIT_EXCEEDED: stream handle space exhausted");
             return -1;
         };
@@ -108,7 +108,7 @@ impl WtEndpoint {
         // out ahead of any payload once credit opens.
         self.write_protocol(h, sid, &header, false);
 
-        self.next_stream = next_stream;
+        self.next_stream += 1;
         self.index_insert(handle, h, sid, session_id);
         // Self-opened uni has no recv half on our side.
         self.half_done
@@ -119,7 +119,7 @@ impl WtEndpoint {
             }
         }
         self.stream_reservations.insert(handle, reservation);
-        handle as i32
+        signed_handle
     }
 
     pub fn stream_write(&mut self, stream: u32, data: &[u8]) -> i64 {

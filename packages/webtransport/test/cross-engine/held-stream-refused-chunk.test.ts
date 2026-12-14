@@ -19,6 +19,7 @@ import {
 	startServer,
 	WAIT_MS,
 } from "../helpers/session-end-writers.js";
+import { readBytes } from "../helpers/engine-parity-rig.js";
 import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
@@ -107,11 +108,7 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 							);
 							const accepted = await acceptFirst(other, kind);
 							const peerReader = readableOf(accepted).getReader();
-							const first = await readWithTimeout(
-								peerReader,
-								WAIT_MS,
-								"peer read",
-							);
+							const first = await readBytes(peerReader, 3);
 
 							const refused = await settle(
 								writer.write("oops" as unknown as Uint8Array),
@@ -127,6 +124,9 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 							next.catch(() => {});
 							const afterGc = await settle(next, PENDING_MS);
 							const counted = await abandoned(opener, wt, session);
+							if (opener === "server") {
+								expect(session.metricsSnapshot().streamsActive).toBe(1);
+							}
 
 							const abort = await settle(writer.abort(9), WAIT_MS);
 							const afterAbort = await settle(next, PENDING_MS);
@@ -135,12 +135,10 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 							const afterClose = await settle(next, WAIT_MS);
 
 							expect({
-								first: Array.from(
-									(first.value as Uint8Array | undefined) ?? [],
-								),
+								first,
 								refused: (refused as Loose)?.name,
 								afterGc: readOutcome(afterGc),
-								abandoned: counted ?? 0,
+								abandoned: counted,
 								abort: readOutcome(abort),
 								afterAbort: readOutcome(afterAbort),
 								afterClose: readOutcome(afterClose),
@@ -148,7 +146,9 @@ describe.skipIf(!wasmAvailable)("a held stream that refused a chunk", () => {
 								first: [1, 2, 3],
 								refused: "TypeError",
 								afterGc: "pending",
-								abandoned: 0,
+								// Both portable server adapters omit native-only counters.
+								abandoned:
+									opener === "client" && client === "native" ? 0 : undefined,
 								abort: "done or data",
 								afterAbort: "pending",
 								afterClose: "E_SESSION_CLOSED",

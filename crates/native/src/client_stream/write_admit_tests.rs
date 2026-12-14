@@ -109,6 +109,17 @@ impl Half {
         }
     }
 
+    async fn next_chunk(&mut self) -> SendChunk {
+        match tokio::time::timeout(BOUND, self.rx.recv())
+            .await
+            .expect("chunk enqueue deadline")
+        {
+            Some(StreamCmd::Data(chunk)) => chunk,
+            Some(_) => panic!("a control command where data was expected"),
+            None => panic!("writer closed before enqueue"),
+        }
+    }
+
     pub(super) fn chunk_sizes(&mut self) -> Vec<u64> {
         let mut sizes = Vec::new();
         while let Ok(cmd) = self.rx.try_recv() {
@@ -154,7 +165,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new();
+    let state = WriteState::new(BridgeRuntime::Server);
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -193,13 +204,17 @@ async fn a_parked_lone_writers_piece_is_its_ask_one_step_then_the_room_there_is_
     let mut held = half.chunk();
     let write = s.park(&half, 256 * KIB).await;
     held.release_part(STEP as usize);
-    s.wait_until("a step went in", |s| s.queued() == 256 * KIB)
-        .await;
+    // Reservation updates the counters before enqueue. Wait for the data
+    // itself and retain both chunks so neither grants unintended extra room.
+    let first = half.next_chunk().await;
+    assert_eq!(first.as_bytes().len() as u64, STEP);
+    assert_eq!(s.queued(), 256 * KIB);
     s.wait_until("parked again", |s| s.line_len() == 1).await;
     held.release_part(40 * KIB as usize);
-    s.wait_until("the room went in", |s| s.queued() == 256 * KIB)
-        .await;
-    assert_eq!(half.chunk_sizes(), vec![STEP, 40 * KIB]);
+    let second = half.next_chunk().await;
+    assert_eq!(second.as_bytes().len() as u64, 40 * KIB);
+    assert_eq!(s.queued(), 256 * KIB);
+    drop((first, second));
     drop(held);
     settled(write).await.expect("admitted in full");
     assert_eq!(
@@ -229,7 +244,7 @@ async fn a_contended_place_takes_one_step_and_rejoins_the_back_r4() {
         .await;
     s.session.lifecycle.close();
     for write in writes {
-        assert!(settled(write).await.is_err());
+        assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
     }
     assert_eq!(halves[0].chunk_sizes()[0], STEP, "b and c stood ready");
     assert_eq!(halves[1].chunk_sizes()[0], STEP, "c stood ready");
@@ -337,9 +352,8 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
         .await;
     let mut held = holder.chunk();
     held.release_part(STEP as usize);
-    s.wait_until("the first place took the step", |s| s.queued() == half_room)
-        .await;
-    let step = first.chunk();
+    let step = first.next_chunk().await;
+    assert_eq!(s.queued(), half_room);
     assert_eq!(step.as_bytes().len() as u64, STEP);
     assert!(pending(&bidi_write).await, "behind the first place");
     drop((held, step));
@@ -379,7 +393,8 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .await
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
-    let (tx, state) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+    let (tx, state) =
+        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
     let real = Half {
         handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
@@ -599,7 +614,7 @@ struct Gated {
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new();
+        let state = WriteState::new(BridgeRuntime::Server);
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),
@@ -656,12 +671,14 @@ async fn two_concurrent_writes_on_one_stream_are_admitted_whole_in_order_g3() {
     }
     settled(first).await.expect("first");
     settled(second).await.expect("second");
+    assert_eq!(got.len(), 8 * STEP as usize);
     let switch = got.iter().position(|&b| b == 2).expect("second bytes");
     assert_eq!(
         switch,
         4 * STEP as usize,
         "the first write went in whole first"
     );
+    assert!(got[..switch].iter().all(|&b| b == 1));
     assert!(got[switch..].iter().all(|&b| b == 2), "no interleaving");
 }
 
@@ -714,29 +731,27 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
     assert_eq!(sizes.iter().sum::<u64>(), 8 * STEP);
 }
 
-/// The holder is stuck where a reset does not reach it (enqueueing behind a
-/// full command queue nobody drains), so only the waiter's own wait on the
-/// half's end can settle it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// Poll the gate waiter before allowing the holder to observe the reset, so
+/// its failure cannot depend on the holder releasing the gate.
+#[tokio::test]
 async fn a_gate_waiter_settles_at_once_on_reset() {
     let s = Session::new();
     let g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
-    for _ in 0..STREAM_CHANNEL_CAPACITY {
-        settled(g.write(1, 0))
-            .await
-            .expect("fills the command queue");
-    }
-    let holder = g.write(10, 1);
-    gate_waiter(&holder).await;
-    let waiter = g.write(10, 2);
-    gate_waiter(&waiter).await;
-    let at = tokio::time::Instant::now();
+    g.fill_queue().await;
+    let mut holder = Box::pin(g.handle.write_bytes(vec![1; 10]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    let mut waiter = Box::pin(g.handle.write_bytes(vec![2; 10]));
+    assert!(poll_once(waiter.as_mut()).is_none());
+
     g.handle.reset(3).expect("reset");
-    assert_eq!(settled(waiter).await, Err("E_STREAM_RESET".to_string()));
-    assert!(at.elapsed() < Duration::from_millis(500));
-    assert!(pending(&holder).await, "the holder is still stuck");
-    drop(g);
-    assert!(settled(holder).await.is_err());
+    let result =
+        poll_once(waiter.as_mut()).expect("waiter observes reset with the gate still held");
+    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert!(!g.state.gate.is_free());
+    let result =
+        poll_once(holder.as_mut()).expect("holder observes reset with the channel still full");
+    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert!(g.state.gate.is_free());
 }
 
 /// Nothing admitted: the gate is free again and the half is untouched.
@@ -845,12 +860,18 @@ async fn writes_racing_for_one_gate_never_interleave_or_stall() {
                 .expect("bridge");
             bytes.extend(chunk);
         }
-        let runs = bytes.windows(2).filter(|pair| pair[0] != pair[1]).count();
-        assert_eq!(
-            runs,
-            WRITERS as usize - 1,
-            "round {round}: writes interleaved"
-        );
+        let size = (STEP + 100) as usize;
+        assert_eq!(bytes.len(), WRITERS as usize * size);
+        let mut ids = Vec::new();
+        for chunk in bytes.chunks_exact(size) {
+            assert!(
+                chunk.iter().all(|&byte| byte == chunk[0]),
+                "round {round}: writes interleaved"
+            );
+            ids.push(chunk[0]);
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=WRITERS).collect::<Vec<_>>(), "round {round}");
         assert!(started.elapsed() < Duration::from_secs(120), "time limit");
     }
     drop(handle);
@@ -896,6 +917,36 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
         assert!(g.state.gate.is_free(), "gate free");
     }
     assert_eq!(s.queued(), 0);
+}
+
+// A peer may stop a sibling before its session close reaches this writer.
+// Hold the sibling's reservation instead of relying on packet timing.
+#[tokio::test]
+async fn sibling_release_can_finish_admission_only_while_the_session_is_live() {
+    for close_first in [false, true] {
+        let s = Session::new();
+        let mut sibling = s.half(s.budget(2 * STEP, 2 * STEP, LONG_MS));
+        let mut writer = s.half(s.budget(2 * STEP, 2 * STEP, LONG_MS));
+        settled(sibling.write(STEP)).await.unwrap();
+        let held = sibling.chunk();
+        let write = s.park(&writer, 2 * STEP).await;
+        assert_eq!(s.queued(), 2 * STEP);
+        if close_first {
+            s.session.lifecycle.close();
+            drop(held);
+            assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
+            assert_eq!(s.queued(), STEP);
+            assert_eq!(writer.chunk_sizes(), [STEP]);
+        } else {
+            drop(held);
+            settled(write).await.unwrap();
+            s.session.lifecycle.close();
+            assert_eq!(s.queued(), 2 * STEP);
+            assert_eq!(writer.chunk_sizes(), [STEP, STEP]);
+        }
+        assert_eq!(s.line_len(), 0);
+        assert_eq!(s.queued(), 0);
+    }
 }
 
 // ----- the FIN only while no write is active (Amendment A1) -----------------
@@ -1007,17 +1058,51 @@ async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
     let write = g.write(3 * STEP, 1);
     s.wait_until("a step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        g.rx.len() == 1 && s.line_len() == 1
     })
     .await;
     g.handle.finish().expect("finish");
-    assert!(settled(write).await.is_err());
+    assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, STEP as usize)],
         "no FIN after the prefix"
     );
     assert_eq!(g.state.abort.code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
+    let s = Session::new();
+    let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel(1);
+    let (stop_tx, _stop_rx) = oneshot::channel();
+    let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
+    *handle.budget.lock().unwrap() = Some(s.budget(STEP, 256 * KIB, LONG_MS));
+    let writer = Arc::clone(&handle);
+    let (done, outcome) = std::sync::mpsc::channel();
+    tokio::spawn(async move {
+        let result = writer.write_bytes(vec![1; 3 * STEP as usize]).await;
+        done.send(result.map_err(|e| e.reason)).unwrap();
+    });
+    let prefix = tokio::time::timeout(BOUND, rx.recv())
+        .await
+        .expect("prefix queued in time")
+        .expect("writer sent a command");
+    assert!(matches!(&prefix, StreamCmd::Data(chunk) if chunk.as_bytes().len() == STEP as usize));
+
+    // finish() wakes the writer before it looks up the sender to claim the
+    // FIN. Hold that lookup until the writer has reset the half and exited.
+    std::thread::scope(|scope| {
+        let _sender = handle.write_tx.lock().unwrap();
+        scope.spawn(|| handle.finish().expect("finish"));
+        let result = outcome.recv_timeout(BOUND).expect("woken writer exits");
+        assert_eq!(result, Err("E_STREAM_RESET".to_string()));
+        assert_eq!(handle.write_state().unwrap().abort.code(), Some(0));
+    });
+    assert!(rx.is_empty(), "no FIN after the prefix");
+    drop(prefix);
+    assert_eq!(s.queued(), 0);
 }
 
 /// The write's last piece is past its finish check, waiting to enqueue, when
@@ -1072,9 +1157,9 @@ async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
     let handle = Arc::clone(&g.handle);
     let finishing =
         tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
-    assert!(settled(write).await.is_err());
+    assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     let outcome = settled(finishing).await;
-    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(outcome.unwrap_err(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, STEP as usize)],
@@ -1173,7 +1258,7 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
     );
     g.handle.finish().expect("finish");
     let outcome = drive(&mut waiter, || false).await.expect("settles");
-    assert!(outcome.is_err());
+    assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, 10), Seen::Data(2, STEP as usize)],

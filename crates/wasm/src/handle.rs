@@ -21,7 +21,7 @@ impl HandleAllocator {
 
 #[cfg(test)]
 mod tests {
-    use super::{HandleAllocator, HANDLE_SPACE_EXHAUSTED};
+    use super::HandleAllocator;
 
     #[test]
     fn allocate_from_initial_state_should_start_at_one() {
@@ -34,7 +34,13 @@ mod tests {
     fn allocate_at_u32_boundary_should_never_wrap_or_return_zero() {
         let mut allocator = HandleAllocator { next: u32::MAX };
         assert_eq!(allocator.allocate(), Ok(u32::MAX));
-        assert_eq!(allocator.allocate(), Err(HANDLE_SPACE_EXHAUSTED));
-        assert_eq!(allocator.allocate(), Err(HANDLE_SPACE_EXHAUSTED));
+        assert_eq!(
+            allocator.allocate(),
+            Err("E_LIMIT_EXCEEDED: endpoint handle space exhausted")
+        );
+        assert_eq!(
+            allocator.allocate(),
+            Err("E_LIMIT_EXCEEDED: endpoint handle space exhausted")
+        );
     }
 }

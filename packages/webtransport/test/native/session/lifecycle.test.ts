@@ -7,7 +7,6 @@
 
 import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
 
 async function connectWithRetry(
 	url: string,
@@ -42,10 +41,9 @@ async function waitUntil(
 
 describe("lifecycle", () => {
 	it("onSession sync throw is handled and surfaced via log callback", async () => {
-		const port = nextPort(21430, 2000);
 		const logs: string[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {
 				throw new Error("sync boom");
@@ -54,9 +52,12 @@ describe("lifecycle", () => {
 				logs.push(`${e.level}:${e.msg}`);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const saw = await waitUntil(
 				() =>
@@ -72,7 +73,10 @@ describe("lifecycle", () => {
 				client.closed.then((info) => ({ ok: true, info })),
 				Bun.sleep(5000).then(() => ({ ok: false })),
 			]);
-			expect(closedResult.ok).toBe(true);
+			expect(closedResult).toMatchObject({
+				ok: true,
+				info: { code: 0, reason: "E_INTERNAL" },
+			});
 		} finally {
 			client.close();
 			await server.close();
@@ -80,10 +84,9 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("onSession async rejection is handled and surfaced via log callback", async () => {
-		const port = nextPort(21430, 2000);
 		const logs: string[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async () => {
 				throw new Error("async boom");
@@ -92,9 +95,12 @@ describe("lifecycle", () => {
 				logs.push(`${e.level}:${e.msg}`);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const saw = await waitUntil(
 				() =>
@@ -110,7 +116,10 @@ describe("lifecycle", () => {
 				client.closed.then((info) => ({ ok: true, info })),
 				Bun.sleep(5000).then(() => ({ ok: false })),
 			]);
-			expect(closedResult.ok).toBe(true);
+			expect(closedResult).toMatchObject({
+				ok: true,
+				info: { code: 0, reason: "E_INTERNAL" },
+			});
 		} finally {
 			client.close();
 			await server.close();
@@ -118,24 +127,39 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("log callback throw does not break event handling", async () => {
-		const port = nextPort(21430, 2000);
 		let sessions = 0;
+		let logged = false;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {
 				sessions++;
+				if (sessions === 1) throw new Error("invoke logger");
 			},
-			log: () => {
+			log: (event) => {
+				if (event.msg.includes("invoke logger")) logged = true;
 				throw new Error("logger failed");
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
-			const accepted = await waitUntil(() => sessions === 1, 5000);
-			expect(accepted).toBe(true);
+			expect(await waitUntil(() => logged, 5000)).toBe(true);
+			const second = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
+			try {
+				expect(await waitUntil(() => sessions === 2, 5000)).toBe(true);
+			} finally {
+				second.close();
+			}
 		} finally {
 			client.close();
 			await server.close();
@@ -143,18 +167,20 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("server close => session closed promises settle", async () => {
-		const port = nextPort(21430, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
@@ -171,7 +197,9 @@ describe("lifecycle", () => {
 				Bun.sleep(5000).then(() => null),
 			]);
 			expect(results).not.toBeNull();
-			expect((results as any[]).every((r) => r?.ok)).toBe(true);
+			expect(results).toEqual([
+				{ ok: true, v: { code: 3993, reason: "E_SERVER_CLOSING" } },
+			]);
 		} finally {
 			client.close();
 			await server.close();
@@ -179,9 +207,8 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("server close resolves without hanging", async () => {
-		const port = nextPort(21430, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -189,18 +216,35 @@ describe("lifecycle", () => {
 		await expect(closePromise).resolves.toBeUndefined();
 	});
 
-	it("metricsSnapshot after close returns consistent shape", () => {
-		const port = nextPort(21430, 2000);
+	it("metricsSnapshot after close reports released resources", async () => {
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		const m = server.metricsSnapshot();
-		expect(typeof m.sessionsActive).toBe("number");
-		expect(typeof m.streamsActive).toBe("number");
-		expect(typeof m.queuedBytesGlobal).toBe("number");
-		expect(typeof m.limitExceededCount).toBe("number");
-		server.close();
-	});
+		try {
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{ tls: { insecureSkipVerify: true } },
+			);
+			try {
+				expect(
+					await waitUntil(
+						() => server.metricsSnapshot().sessionsActive === 1,
+						5000,
+					),
+				).toBe(true);
+				await server.close();
+				const m = server.metricsSnapshot();
+				expect(m.sessionsActive).toBe(0);
+				expect(m.streamsActive).toBe(0);
+				expect(m.queuedBytesGlobal).toBe(0);
+				expect(m.limitExceededCount).toBe(0);
+			} finally {
+				client.close();
+			}
+		} finally {
+			await server.close();
+		}
+	}, 15000);
 });

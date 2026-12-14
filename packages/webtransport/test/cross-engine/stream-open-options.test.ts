@@ -7,15 +7,24 @@
  * `sendOrder` as WebIDL `long long` does, without `[EnforceRange]`.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import {
 	connect,
 	createServer as createNativeServer,
 	WebTransport,
 	WebTransportError,
 } from "../../src/index.js";
-import { webIdlLongLong } from "../../src/shared/send-scheduler.js";
+import {
+	adoptOpenedStream,
+	boundNativeCapacityWait,
+	createPollingCapacityWaiter,
+	openStreamWithWait,
+} from "../../src/native/streams/stream-open.js";
+import {
+	SendScheduler,
+	webIdlLongLong,
+} from "../../src/shared/send-scheduler.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
@@ -38,7 +47,8 @@ type Opener = {
 async function outcome(call: () => unknown) {
 	try {
 		const value = await withTimeout(Promise.resolve(call()), WAIT_MS, "open");
-		(value as { destroy?: () => void })?.destroy?.();
+		if (!value || typeof value !== "object") return "missing stream";
+		(value as { destroy?: () => void }).destroy?.();
 		return "opened";
 	} catch (error) {
 		return error instanceof WebTransportError
@@ -80,6 +90,11 @@ async function refusals(session: Opener, keys: string[]) {
 		expect(
 			await outcome(() =>
 				session.createBidirectionalStream({ waitUntilAvailable: true }),
+			),
+		).toBe("opened");
+		expect(
+			await outcome(() =>
+				session.createUnidirectionalStream({ waitUntilAvailable: true }),
 			),
 		).toBe("opened");
 	}
@@ -148,6 +163,64 @@ async function wasmPair() {
 }
 
 describe("session stream-open options", () => {
+	test("invalid wait flags reject before a native open", async () => {
+		let attempts = 0;
+		for (const value of [0, "false", null, {}]) {
+			await expect(
+				openStreamWithWait(
+					async () => ++attempts,
+					{ waitUntilAvailable: value as boolean },
+					50,
+					() => false,
+				),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+		}
+		expect(attempts).toBe(0);
+	});
+
+	test("capacity waiters retain receiver, direction and remaining budget", async () => {
+		const calls: string[] = [];
+		const handle = {
+			async waitBidiCapacity(ms: number) {
+				expect(this).toBe(handle);
+				calls.push("bidi:" + ms);
+			},
+			async waitUniCapacity(ms: number) {
+				expect(this).toBe(handle);
+				calls.push("uni:" + ms);
+			},
+		};
+		await boundNativeCapacityWait(handle, "bidi")!(17);
+		await boundNativeCapacityWait(handle, "uni")!(31);
+		expect(calls).toEqual(["bidi:17", "uni:31"]);
+		expect(boundNativeCapacityWait({}, "uni")).toBeUndefined();
+	});
+
+	test("closure during a polling wait or during adoption never hands out a dead stream", async () => {
+		let closed = false;
+		const poll = createPollingCapacityWaiter(() => closed);
+		await poll(1);
+		closed = true;
+		await expect(poll(20)).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+		closed = false;
+		const stream = {};
+		expect(
+			adoptOpenedStream(
+				() => stream,
+				() => closed,
+			),
+		).toBe(stream);
+		expect(() =>
+			adoptOpenedStream(
+				() => {
+					closed = true;
+					return stream;
+				},
+				() => closed,
+			),
+		).toThrow("E_SESSION_CLOSED");
+	});
+
 	test("native ClientSession and ServerSession take only waitUntilAvailable", async () => {
 		const pair = await nativePair();
 		try {
@@ -188,10 +261,10 @@ describe("W3C facade sendOrder", () => {
 		expect(() => webIdlLongLong(Symbol("s"))).toThrow(TypeError);
 	});
 
-	test("both facades open with any sendOrder a number converts from", async () => {
+	const values: unknown[] = ["x", 1.5, 2 ** 70, -1, Number.NaN];
+	test("native facade opens with any sendOrder a number converts from", async () => {
 		const native = await nativePair();
 		const wt = new WebTransport(native.client as never);
-		const values: unknown[] = ["x", 1.5, 2 ** 70, -1, Number.NaN];
 		try {
 			for (const sendOrder of values) {
 				expect(
@@ -208,23 +281,157 @@ describe("W3C facade sendOrder", () => {
 		} finally {
 			await native.close();
 		}
-		if (!wasm) return;
+	});
+	test.skipIf(!wasm)(
+		"wasm facade opens with any sendOrder a number converts from",
+		async () => {
+			const pair = await wasmPair();
+			try {
+				for (const sendOrder of values) {
+					expect(
+						await outcome(() =>
+							pair.facade.createBidirectionalStream({ sendOrder } as never),
+						),
+					).toBe("opened");
+					expect(
+						await outcome(() =>
+							pair.facade.createUnidirectionalStream({ sendOrder } as never),
+						),
+					).toBe("opened");
+				}
+			} finally {
+				await pair.close();
+			}
+		},
+	);
+});
+
+test("sendOrder applies ToNumber once and propagates conversion errors", () => {
+	for (const value of [
+		Object(7n),
+		{ valueOf: () => 3n },
+		{ [Symbol.toPrimitive]: () => 2n },
+	]) {
+		expect(() => webIdlLongLong(value)).toThrow(TypeError);
+	}
+	let calls = 0;
+	expect(
+		webIdlLongLong({
+			valueOf() {
+				calls++;
+				return "-3.8";
+			},
+		}),
+	).toBe(-3);
+	expect(calls).toBe(1);
+	const sentinel = new Error("conversion");
+	let thrown: unknown;
+	try {
+		webIdlLongLong({
+			valueOf() {
+				throw sentinel;
+			},
+		});
+	} catch (error) {
+		thrown = error;
+	}
+	expect(thrown).toBe(sentinel);
+});
+
+test("SendScheduler preserves the next group and individual rejection on removal", async () => {
+	const scheduler = new SendScheduler();
+	const started: number[] = [];
+	const failure = new Error("job failed");
+	const jobs = [1, 1, 2, 3, 3].map((groupId) =>
+		scheduler.enqueue({ groupId, sendOrder: 0 }, async () => {
+			started.push(groupId);
+			if (groupId === 2) throw failure;
+		}),
+	);
+	const results = await withTimeout(
+		Promise.allSettled(jobs),
+		2000,
+		"scheduled jobs",
+	);
+	expect(started).toEqual([1, 2, 3, 1, 3]);
+	expect(results.map((r) => r.status)).toEqual([
+		"fulfilled",
+		"fulfilled",
+		"rejected",
+		"fulfilled",
+		"fulfilled",
+	]);
+	const failed = results[2];
+	expect(failed?.status === "rejected" && failed.reason).toBe(failure);
+});
+
+async function rejectBigInt(
+	wt: WebTransport | WasmWebTransport,
+	session: Opener,
+) {
+	const options = { sendOrder: Object(7n) } as never;
+	const bidi = spyOn(session, "createBidirectionalStream");
+	const uni = spyOn(session, "createUnidirectionalStream");
+	try {
+		await expect(wt.createBidirectionalStream(options)).rejects.toBeInstanceOf(
+			TypeError,
+		);
+		expect(bidi).not.toHaveBeenCalled();
+		await expect(wt.createUnidirectionalStream(options)).rejects.toBeInstanceOf(
+			TypeError,
+		);
+		expect(uni).not.toHaveBeenCalled();
+		expect(() => wt.datagrams.createWritable(options)).toThrow(TypeError);
+	} finally {
+		bidi.mockRestore();
+		uni.mockRestore();
+	}
+}
+test("native sendOrder rejects boxed BigInt before allocating", async () => {
+	const pair = await nativePair();
+	try {
+		await rejectBigInt(
+			new WebTransport(pair.client as never),
+			pair.client as Opener,
+		);
+	} finally {
+		await pair.close();
+	}
+});
+test.skipIf(!wasm)(
+	"wasm sendOrder rejects boxed BigInt before allocating",
+	async () => {
 		const pair = await wasmPair();
 		try {
-			for (const sendOrder of values) {
-				expect(
-					await outcome(() =>
-						pair.facade.createBidirectionalStream({ sendOrder } as never),
-					),
-				).toBe("opened");
-				expect(
-					await outcome(() =>
-						pair.facade.createUnidirectionalStream({ sendOrder } as never),
-					),
-				).toBe("opened");
-			}
+			await rejectBigInt(pair.facade, pair.client as Opener);
 		} finally {
 			await pair.close();
 		}
+	},
+);
+
+test("SendScheduler leaves the next priority batch to its own microtask", async () => {
+	const scheduler = new SendScheduler();
+	const started: string[] = [];
+	const jobs: Promise<void>[] = [];
+	function submit(label: string, sendOrder = 0) {
+		jobs.push(
+			scheduler.enqueue({ groupId: 1, sendOrder }, async () => {
+				started.push(label);
+			}),
+		);
+	}
+	submit("first");
+	queueMicrotask(() => {
+		// The priority submission is already scheduled when the next batch begins.
+		// A redundant drain from the first batch could run before that submission.
+		queueMicrotask(() => submit("high", 10));
+		submit("low");
 	});
+	submit("second");
+	await Promise.resolve();
+	await Promise.resolve();
+	expect(jobs).toHaveLength(4);
+	await withTimeout(Promise.all(jobs), 2000, "priority batches");
+	expect(started).toEqual(["first", "second", "high", "low"]);
 });

@@ -194,7 +194,13 @@ export function createServerIncomingUniStreams(
 	// Pull-based for the same backpressure reasons as the bidi variant.
 	return createServerIncomingStreamLoop({
 		accept: () => nativeHandle.acceptUniStream(),
-		discardAccepted: (nativeStream) => nativeStream?.stopSending?.(0),
+		discardAccepted: (nativeStream) => {
+			try {
+				nativeStream.stopSending?.(0);
+			} finally {
+				nativeStream.dispose?.();
+			}
+		},
 		wrap: (nativeStream, onDisposed) => {
 			const direct = createServerIncomingUniWebReadable(
 				nativeStream,

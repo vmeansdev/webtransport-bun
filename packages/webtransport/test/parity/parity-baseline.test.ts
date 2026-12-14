@@ -7,8 +7,11 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { WebTransport } from "../../src/index.js";
-import { WasmWebTransport } from "../../src/wasm/facade/wasm-webtransport.js";
+import { WebTransport, WebTransportSendGroup } from "../../src/index.js";
+import {
+	WasmWebTransport,
+	WasmWebTransportSendGroup,
+} from "../../src/wasm/facade/wasm-webtransport.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,
@@ -36,21 +39,22 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			const wt = await harness.open({});
 
 			// Lifecycle
-			expect("ready" in wt).toBe(true);
-			expect("closed" in wt).toBe(true);
-			expect("draining" in wt).toBe(true);
+			expect(wt.ready).toBeInstanceOf(Promise);
+			expect(wt.closed).toBeInstanceOf(Promise);
+			expect(wt.draining).toBeInstanceOf(Promise);
 
 			// Datagrams (WebTransportDatagramDuplexStream)
 			expect("datagrams" in wt).toBe(true);
 			expect(wt.datagrams).toBeDefined();
-			expect("readable" in wt.datagrams).toBe(true);
-			expect("writable" in wt.datagrams).toBe(true);
+			expect(wt.datagrams.readable).toBeInstanceOf(ReadableStream);
+			expect(wt.datagrams.writable).toBeInstanceOf(WritableStream);
 			expect(typeof wt.datagrams.createWritable).toBe("function");
-			expect(typeof wt.datagrams.maxDatagramSize).toBe("number");
+			expect(wt.datagrams.maxDatagramSize).toBeGreaterThan(0);
+			expect(wt.datagrams.maxDatagramSize).toBeLessThanOrEqual(1200);
 
 			// Streams
-			expect("incomingBidirectionalStreams" in wt).toBe(true);
-			expect("incomingUnidirectionalStreams" in wt).toBe(true);
+			expect(wt.incomingBidirectionalStreams).toBeInstanceOf(ReadableStream);
+			expect(wt.incomingUnidirectionalStreams).toBeInstanceOf(ReadableStream);
 			expect(typeof wt.createBidirectionalStream).toBe("function");
 			expect(typeof wt.createUnidirectionalStream).toBe("function");
 			expect(typeof wt.createSendGroup).toBe("function");
@@ -62,11 +66,13 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		test("send groups come only from createSendGroup, as in W3C", async () => {
 			const wt = await harness.open({});
 			const group = wt.createSendGroup();
-			const SendGroup = Object.getPrototypeOf(group).constructor as new (
+			const SendGroup = (isWasmParityBackend()
+				? WasmWebTransportSendGroup
+				: WebTransportSendGroup) as unknown as new (
 				...args: unknown[]
 			) => unknown;
 			expect(group).toBeInstanceOf(SendGroup);
-			expect(await group.getStats()).toBeDefined();
+			expect(await group.getStats()).toEqual({ bytesSent: 0 });
 			expect(() => new SendGroup()).toThrow(TypeError);
 			expect(() => new SendGroup(wt, 0)).toThrow("Illegal constructor");
 			wt.close();
@@ -78,8 +84,15 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			expect(typeof wt.getStats).toBe("function");
 			const stats = await wt.getStats();
 			expect(stats).toBeDefined();
+			for (const value of [
+				stats.bytesSent,
+				stats.bytesReceived,
+				stats.packetsSent,
+				stats.packetsReceived,
+			])
+				expect(Number.isSafeInteger(value)).toBe(true);
 			expect(stats.datagrams).toBeDefined();
-			expect(typeof stats.datagrams.droppedIncoming).toBe("number");
+			expect(stats.datagrams.droppedIncoming).toBe(0);
 			// W3C: `datagrams` is required, its members are optional and an
 			// unavailable stat is absent. The wasm engine cannot count expired
 			// or lost datagrams and omits them (6285b4d8; docs/PARITY_MATRIX.md,
@@ -90,14 +103,20 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 				stats.datagrams.lostOutgoing,
 			];
 			if (isWasmParityBackend()) {
-				expect(uncounted).toEqual([undefined, undefined, undefined]);
+				for (const key of [
+					"expiredIncoming",
+					"expiredOutgoing",
+					"lostOutgoing",
+				])
+					expect(key in stats.datagrams).toBe(false);
 			} else {
-				for (const value of uncounted) expect(typeof value).toBe("number");
+				expect(uncounted).toEqual([0, 0, 0]);
+				expect(stats).toHaveProperty("estimatedSendRate", null);
 			}
-			expect(typeof stats.bytesSent).toBe("number");
-			expect(typeof stats.bytesReceived).toBe("number");
-			expect(typeof stats.packetsSent).toBe("number");
-			expect(typeof stats.packetsReceived).toBe("number");
+			expect(stats.bytesSent).toBeGreaterThan(0);
+			expect(stats.bytesReceived).toBeGreaterThan(0);
+			expect(stats.packetsSent).toBeGreaterThan(0);
+			expect(stats.packetsReceived).toBeGreaterThan(0);
 
 			wt.close();
 		});

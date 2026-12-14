@@ -20,7 +20,7 @@ describe("wasm StreamSignals", () => {
 		expect(signals.stopCode).toBe(8);
 	});
 
-	test("each signal raised before subscription is replayed once to a late consumer", () => {
+	test("pending reset and session end are consumed once while the stop code stays latched", () => {
 		const signals = new StreamSignals();
 		signals.reset(3);
 		signals.stopped(4);
@@ -31,6 +31,7 @@ describe("wasm StreamSignals", () => {
 		signals.onSessionEnded(() => seen.push("ended"));
 		signals.onReset((code) => seen.push(`again:${code}`));
 		signals.onSessionEnded(() => seen.push("ended again"));
-		expect(seen).toEqual(["reset:3", "stopped:4", "ended"]);
+		signals.onStopped((code) => seen.push(`latched:${code}`));
+		expect(seen).toEqual(["reset:3", "stopped:4", "ended", "latched:4"]);
 	});
 });

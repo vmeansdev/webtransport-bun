@@ -100,16 +100,15 @@ fn linux_sendmmsg_and_segmented_fallback_reach_loopback_without_duplication() {
         segment_size: None,
         src_ip: Some("127.0.0.2".parse().unwrap()),
     };
-    let pending = vec![
-        QueuedTransmit::new(&transmit.as_transmit(), None),
-        QueuedTransmit::new(&transmit.as_transmit(), None),
-    ];
+    let first = QueuedTransmit::new(&transmit.as_transmit(), None);
+    transmit.contents = vec![7, 8];
+    let pending = vec![first, QueuedTransmit::new(&transmit.as_transmit(), None)];
     flush(&sender, &state, &pending, &control).unwrap();
     transmit.contents = vec![2, 3, 4, 5, 6];
     transmit.segment_size = Some(2);
     send_one_fallback(&sender, &state, &transmit, &control).unwrap();
     let mut buf = [0; 32];
-    for expected in [&[0, 1][..], &[0, 1], &[2, 3], &[4, 5], &[6]] {
+    for expected in [&[0, 1][..], &[7, 8], &[2, 3], &[4, 5], &[6]] {
         let (length, source) = receiver.recv_from(&mut buf).unwrap();
         assert_eq!(&buf[..length], expected);
         assert_eq!(source.ip(), transmit.src_ip.unwrap());
@@ -151,4 +150,108 @@ fn linux_hard_fallback_error_is_not_converted_to_success() {
         src_ip: None,
     };
     assert!(send_one_fallback(&socket, &state, &transmit, &Backpressure::default()).is_err());
+}
+
+#[test]
+fn priority_send_preserves_kernel_failure_and_one_datagram_success() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let mut transmit = OwnedTransmit {
+        destination: receiver.local_addr().unwrap(),
+        ecn: None,
+        contents: vec![3, 4],
+        segment_size: None,
+        src_ip: None,
+    };
+    assert!(matches!(
+        try_send_priority(&socket, &transmit.as_transmit()),
+        PrioritySend::Sent
+    ));
+    let mut bytes = [0; 3];
+    let len = receiver.recv(&mut bytes).unwrap();
+    assert_eq!(&bytes[..len], &[3, 4]);
+    transmit.destination = "[::1]:4433".parse().unwrap();
+    assert!(
+        matches!(try_send_priority(&socket, &transmit.as_transmit()),PrioritySend::Error(e) if e.raw_os_error().is_some())
+    );
+}
+
+// Script only the current test thread. Other loopback sockets always use the kernel.
+thread_local! {
+    static CONGESTED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static INTERRUPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static POLL_LIMIT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn syscall_error(code: libc::c_int) -> libc::c_int {
+    // SAFETY: Linux exposes a writable errno slot local to this calling thread.
+    unsafe {
+        *libc::__errno_location() = code;
+    }
+    -1
+}
+
+pub(super) fn send_or_block(send: impl FnOnce() -> libc::c_int) -> libc::c_int {
+    let count = CONGESTED.get();
+    if count == 0 {
+        return send();
+    }
+    CONGESTED.set(count - 1);
+    syscall_error(libc::EAGAIN)
+}
+
+pub(super) fn poll_or_interrupt(poll: impl FnOnce() -> libc::c_int) -> libc::c_int {
+    if let Some(left) = POLL_LIMIT.get() {
+        assert!(left > 0, "writable readiness ignored");
+        POLL_LIMIT.set(Some(left - 1));
+    }
+    if INTERRUPT.replace(false) {
+        return syscall_error(libc::EINTR);
+    }
+    poll()
+}
+
+#[test]
+fn retry_after_two_blocked_sends_and_interrupted_poll_records_one_interval() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let state = wtransport::quinn::udp::UdpSocketState::new((&socket).into()).unwrap();
+    let diagnostics = Component::test_armed("udp-socket");
+    let control = Backpressure {
+        diagnostics: Some(Arc::clone(&diagnostics)),
+        ..Backpressure::default()
+    };
+    let transmit = Transmit {
+        destination: receiver.local_addr().unwrap(),
+        ecn: None,
+        contents: &[8],
+        segment_size: None,
+        src_ip: None,
+    };
+    CONGESTED.set(2);
+    INTERRUPT.set(true);
+    POLL_LIMIT.set(Some(4));
+    flush(
+        &socket,
+        &state,
+        &[QueuedTransmit::new(&transmit, None)],
+        &control,
+    )
+    .unwrap();
+    assert_eq!(POLL_LIMIT.get(), Some(1));
+    assert_eq!(
+        diagnostics.test_snapshot()["phases"][0]["intervals"][3]["histogram"]["count"],
+        1
+    );
+    let mut buf = [0; 2];
+    let len = receiver.recv(&mut buf).unwrap();
+    assert_eq!(&buf[..len], &[8]);
 }

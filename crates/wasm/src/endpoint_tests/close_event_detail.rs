@@ -48,13 +48,13 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
     let chunk = vec![0xabu8; 64 * 1024];
     let stream = server.open_stream(conn_a, session_a, false);
     assert!(stream > 0);
-    loop {
+    // No packets leave A. Bound setup even if a regression removes flow control.
+    let blocked = (0..1024).any(|_| {
         let n = server.stream_write(stream as u32, &chunk);
         assert!(n >= 0);
-        if n == 0 {
-            break;
-        }
-    }
+        n == 0
+    });
+    assert!(blocked, "stalled peer never exhausted its write window");
     assert!(
         server
             .last_error

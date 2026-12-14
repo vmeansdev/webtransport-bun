@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicBool;
+
 struct WakeCounter(std::sync::atomic::AtomicUsize);
 impl std::task::Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
@@ -25,10 +27,12 @@ fn repoll_replaces_the_waker_and_ready_removes_registration() {
     backpressure.drained();
     assert_eq!(old.0.load(Ordering::SeqCst), 0);
     assert_eq!(replacement.0.load(Ordering::SeqCst), 1);
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&new_waker))
-        .is_ready());
+    assert!(matches!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&new_waker)),
+        Poll::Ready(Ok(()))
+    ));
     assert!(backpressure.wakers.lock().unwrap().is_empty());
 }
 
@@ -78,7 +82,10 @@ fn drain_refill_and_stale_full_mark_leave_current_waiters_armed() {
     backpressure.drained();
     assert_eq!(counter.0.load(Ordering::SeqCst), 2);
     backpressure.block(stale);
-    assert!(poller.as_mut().poll_writable(&mut cx).is_ready());
+    assert!(matches!(
+        poller.as_mut().poll_writable(&mut cx),
+        Poll::Ready(Ok(()))
+    ));
     assert!(backpressure.wakers.lock().unwrap().is_empty());
 }
 
@@ -129,16 +136,22 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
             let result = poller
                 .as_mut()
                 .poll_writable(&mut Context::from_waker(&waker));
-            assert_eq!(result.is_pending(), refill);
+            if refill {
+                assert!(result.is_pending());
+            } else {
+                assert!(matches!(result, Poll::Ready(Ok(()))));
+            }
             assert_eq!(
                 backpressure.wakers.lock().unwrap().len(),
                 usize::from(refill)
             );
             backpressure.drained();
-            assert!(poller
-                .as_mut()
-                .poll_writable(&mut Context::from_waker(&waker))
-                .is_ready());
+            assert!(matches!(
+                poller
+                    .as_mut()
+                    .poll_writable(&mut Context::from_waker(&waker)),
+                Poll::Ready(Ok(()))
+            ));
             drop(poller);
             assert!(backpressure.wakers.lock().unwrap().is_empty());
             done_tx.send(()).unwrap();
@@ -152,21 +165,27 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
 
 #[test]
 fn drain_wakes_outside_the_registry_lock() {
-    struct LockCheckingWake(std::sync::Weak<Backpressure>);
+    struct LockCheckingWake(std::sync::Weak<Backpressure>, AtomicU64);
     impl std::task::Wake for LockCheckingWake {
         fn wake(self: Arc<Self>) {
             assert!(self.0.upgrade().unwrap().wakers.try_lock().is_ok());
+            self.1.fetch_add(1, Ordering::SeqCst);
         }
     }
     let backpressure = Arc::new(Backpressure::default());
     backpressure.block(backpressure.generation());
-    let waker = Waker::from(Arc::new(LockCheckingWake(Arc::downgrade(&backpressure))));
+    let probe = Arc::new(LockCheckingWake(
+        Arc::downgrade(&backpressure),
+        AtomicU64::new(0),
+    ));
+    let waker = Waker::from(Arc::clone(&probe));
     let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
     assert!(poller
         .as_mut()
         .poll_writable(&mut Context::from_waker(&waker))
         .is_pending());
     backpressure.drained();
+    assert_eq!(probe.1.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -335,9 +354,63 @@ fn local_socket() -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>) {
         raw.try_clone().unwrap(),
     )
     .unwrap();
-    let socket = Arc::new(BatchedUdpSocket::spawn(inner, raw, 2, Duration::ZERO));
+    let socket = Arc::new(BatchedUdpSocket::spawn(inner, raw, 2, Duration::ZERO).unwrap());
     drop(guard);
     (runtime, socket)
+}
+
+#[test]
+fn invalid_batch_setup_returns_an_io_error() {
+    let (_runtime, socket) = local_socket();
+    let raw = socket.direct_socket.try_clone().unwrap();
+    let error =
+        BatchedUdpSocket::spawn(Arc::clone(&socket.inner), raw, 0, Duration::ZERO).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_poisoned_control_lock_still_publishes_the_first_error() {
+    let control = Backpressure::default();
+    let _ = std::panic::catch_unwind(|| {
+        let _held = control.control_lock.lock().unwrap();
+        panic!("poison control");
+    });
+    assert!(control.wait_control(Duration::ZERO).is_ok());
+    control.fail(io::ErrorKind::BrokenPipe.into());
+    control.fail(io::ErrorKind::ConnectionReset.into());
+    assert_eq!(
+        control.check().unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    assert_eq!(
+        control
+            .wait_control(Duration::from_secs(1))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::BrokenPipe
+    );
+}
+
+#[test]
+fn poisoned_credit_accounting_preserves_the_original_limit() {
+    let budget = OutputBudget::new(2);
+    let held = budget.reserve(9).unwrap();
+    let _ = std::panic::catch_unwind(|| {
+        let _guard = budget.usage.lock().unwrap();
+        panic!("poison intact credits");
+    });
+    let other: Vec<_> = (1..budget.max_count)
+        .map(|_| budget.reserve(1).unwrap())
+        .collect();
+    assert!(matches!(budget.reserve(1), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    drop((held, other));
+    assert_eq!(
+        *budget
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        (0, 0)
+    );
 }
 
 fn controlled_socket<F>(flush: F) -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>)
@@ -516,6 +589,7 @@ fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
 fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
     struct Probe {
         control: Arc<Backpressure>,
+        drops: AtomicU64,
         locked_drops: AtomicU64,
     }
     unsafe fn clone_probe(data: *const ()) -> std::task::RawWaker {
@@ -524,6 +598,7 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
     }
     unsafe fn drop_probe(data: *const ()) {
         let probe = Arc::from_raw(data.cast::<Probe>());
+        probe.drops.fetch_add(1, Ordering::SeqCst);
         if probe.control.recv_waker.try_lock().is_err() {
             probe.locked_drops.fetch_add(1, Ordering::SeqCst);
         }
@@ -556,9 +631,10 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
                 // Deterministic publication window before fail() can wake
                 // the receive waiter: poll_recv's recheck owns removal.
                 let control = self.control.upgrade().unwrap();
-                *control.terminal.lock().unwrap() =
-                    Some(StoredError::capture(&io::ErrorKind::BrokenPipe.into()));
-                control.failed.store(true, Ordering::Release);
+                control
+                    .terminal
+                    .set(StoredError::capture(&io::ErrorKind::BrokenPipe.into()))
+                    .unwrap();
                 Poll::Pending
             } else {
                 Poll::Ready(Ok(0))
@@ -577,6 +653,7 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
         });
         let probe = Arc::new(Probe {
             control,
+            drops: AtomicU64::new(0),
             locked_drops: AtomicU64::new(0),
         });
         let waker = unsafe {
@@ -588,9 +665,16 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
         let mut bytes = [0; 8];
         let mut bufs = [io::IoSliceMut::new(&mut bytes)];
         let mut meta = [RecvMeta::default()];
-        assert!(socket
-            .poll_recv(&mut Context::from_waker(&waker), &mut bufs, &mut meta)
-            .is_ready());
+        let result = socket.poll_recv(&mut Context::from_waker(&waker), &mut bufs, &mut meta);
+        if terminal {
+            assert!(matches!(result, Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::BrokenPipe));
+        } else {
+            assert!(matches!(result, Poll::Ready(Ok(0))));
+        }
+        assert!(
+            probe.drops.load(Ordering::SeqCst) > 0,
+            "drop probe never ran"
+        );
         assert_eq!(
             probe.locked_drops.load(Ordering::SeqCst),
             0,
@@ -635,11 +719,42 @@ fn terminal_error_wakes_receive_waiter_and_surfaces_on_all_io_paths() {
     );
 }
 
+fn run_batch_child(child_key: &str, expected: &str, batch: &str, mode: &str) {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(child_key, expected)
+        .stdout(std::process::Stdio::piped())
+        .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
+        .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", mode)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let output = child.wait_with_output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                status.success() && stdout.contains("1 passed;"),
+                "batch={batch}, mode={mode}: {stdout}"
+            );
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("batch mode child timed out");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn batch_zero_runtime_returns_the_stock_quinn_socket_and_poller() {
-    // This test does not mutate process-wide knobs. The native test process
-    // starts with the documented default, and other tests pass batch sizes
-    // directly to spawn rather than changing the environment.
+    const CHILD: &str = "WT_TEST_STOCK_SOCKET_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        run_batch_child(CHILD, "1", "0", "wait");
+        return;
+    }
     assert_eq!(configured_batch(), None);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -683,7 +798,7 @@ fn accepted_hard_failure_is_sticky_on_the_socket() {
     assert_eq!(*socket.budget.usage.lock().unwrap(), (1, 1));
     release_tx.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !socket.backpressure.failed.load(Ordering::Acquire) {
+    while socket.backpressure.terminal.get().is_none() {
         assert!(
             Instant::now() < deadline,
             "flusher did not publish the injected failure"
@@ -1080,14 +1195,20 @@ fn full_ring_parks_the_driver_until_drained() {
     let mut cx = Context::from_waker(&waker);
     let backpressure = Backpressure::default();
 
-    assert!(backpressure.poll_writable(0, &mut cx).is_ready());
+    assert!(matches!(
+        backpressure.poll_writable(0, &mut cx),
+        Poll::Ready(Ok(()))
+    ));
     let seen = backpressure.generation();
     backpressure.block(seen);
     assert!(backpressure.poll_writable(0, &mut cx).is_pending());
     assert_eq!(counter.0.load(Ordering::SeqCst), 0);
     backpressure.drained();
     assert_eq!(counter.0.load(Ordering::SeqCst), 1, "parked driver woken");
-    assert!(backpressure.poll_writable(0, &mut cx).is_ready());
+    assert!(matches!(
+        backpressure.poll_writable(0, &mut cx),
+        Poll::Ready(Ok(()))
+    ));
 }
 
 /// A producer that saw a full ring, then lost the race to a drain, must
@@ -1101,7 +1222,7 @@ fn a_block_that_lost_the_race_to_a_drain_is_ignored() {
     backpressure.drained();
     backpressure.block(seen);
     assert!(
-        backpressure.poll_writable(0, &mut cx).is_ready(),
+        matches!(backpressure.poll_writable(0, &mut cx), Poll::Ready(Ok(()))),
         "stale block on an empty ring must not park drivers"
     );
     let seen = backpressure.generation();
@@ -1245,6 +1366,12 @@ fn output_completion_rejects_terminal_error_even_with_zero_credits() {
 /// does), and read them all back.
 #[test]
 fn batched_sends_arrive_in_order() {
+    // Socket statistics are process-wide. Other tests also inject increments.
+    const CHILD: &str = "WT_TEST_ORDERED_BATCH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        run_batch_child(CHILD, "1", "16", "wait");
+        return;
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1262,8 +1389,10 @@ fn batched_sends_arrive_in_order() {
         wtransport::quinn::Runtime::wrap_udp_socket(&wtransport::quinn::TokioRuntime, sender)
             .expect("wrap");
     let before = stats();
-    let socket = BatchedUdpSocket::spawn(inner, flusher_socket, 16, Duration::from_micros(250));
+    let socket =
+        BatchedUdpSocket::spawn(inner, flusher_socket, 16, Duration::from_micros(250)).unwrap();
     let count = 200usize;
+    let mut retries = 0;
     let send_deadline = Instant::now() + Duration::from_secs(5);
     for i in 0..count {
         let payload = format!("datagram-{i:04}");
@@ -1278,6 +1407,7 @@ fn batched_sends_arrive_in_order() {
             match result {
                 Ok(()) => break,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    retries += 1;
                     assert!(Instant::now() < send_deadline, "batch send deadline");
                     std::thread::sleep(Duration::from_micros(50));
                 }
@@ -1294,23 +1424,190 @@ fn batched_sends_arrive_in_order() {
         .expect("this socket's accepted output completed");
     let after = stats();
     assert!(socket.backpressure.check().is_ok());
-    assert!(
-        after.blocked > 0,
-        "a 16-slot ring fed 200 datagrams pushed back"
-    );
+    // Scheduling determines whether the ring fills. Every reported block
+    // must correspond to one observed WouldBlock, including the zero case.
+    assert_eq!(after.blocked - before.blocked, retries);
+    assert_eq!(after.errors, before.errors);
+    assert_eq!(after.dropped, before.dropped);
+    assert_eq!(after.congestion_dropped, before.congestion_dropped);
     if cfg!(target_os = "linux") {
+        assert_eq!(after.messages - before.messages, count as u64);
+        assert_eq!(after.fallback, before.fallback);
         assert!(
-            after.messages >= count as u64,
-            "sendmmsg carried the datagrams: before={before:?}, after={after:?}, messages_delta={}, fallback_delta={}, errors_delta={}",
-            after.messages.saturating_sub(before.messages),
-            after.fallback.saturating_sub(before.fallback),
-            after.errors.saturating_sub(before.errors),
+            (1..=16).contains(&after.max_batch),
+            "loopback scheduling may flush a single packet but cannot exceed the batch cap"
         );
-        assert!(after.max_batch >= 2, "at least one real batch formed");
     } else {
-        assert!(
-            after.fallback >= count as u64,
-            "non-Linux sends one at a time"
-        );
+        assert_eq!(after.fallback - before.fallback, count as u64);
     }
+}
+
+#[test]
+fn configured_batch_refuses_drop_before_startup() {
+    // Each combination needs a fresh process because the knobs are cached.
+    const CHILD: &str = "WT_TEST_BATCH_MODE_CHILD";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let result = validate_configured_output_mode();
+        if mode == "reject" {
+            assert!(result.unwrap_err().contains("must be wait"));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+        return;
+    }
+    for (batch, mode, expected) in [
+        ("2", "drop", "reject"),
+        ("0", "drop", "accept"),
+        ("2", "wait", "accept"),
+    ] {
+        run_batch_child(CHILD, expected, batch, mode);
+    }
+}
+
+#[test]
+fn ring_diagnostics_distinguish_full_episodes_from_repeated_marks_and_waiter_removal() {
+    let diag = Component::test_armed("udp-socket");
+    let counts = || {
+        let snap = diag.test_snapshot();
+        let full = &snap["phases"][0]["intervals"][2];
+        let waiters = &snap["gauges"][3];
+        assert_eq!(full["name"], "ringFull");
+        assert_eq!(waiters["name"], "waiterRegistrations");
+        (
+            full["histogram"]["count"].as_u64().unwrap(),
+            full["histogram"]["rejected"].as_u64().unwrap(),
+            waiters["gauge"]["current"].as_u64().unwrap(),
+            snap["errors"].as_u64().unwrap(),
+        )
+    };
+    let bp = Backpressure {
+        diagnostics: Some(Arc::clone(&diag)),
+        ..Default::default()
+    };
+    let generation = bp.generation();
+    bp.block(generation);
+    assert!(bp.blocked_interval.lock().unwrap().is_some());
+    assert_eq!(counts(), (0, 0, 0, 0));
+    bp.block(generation);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(bp.poll_writable(7, &mut cx).is_pending());
+    assert!(bp.poll_writable(7, &mut cx).is_pending());
+    assert_eq!(counts(), (0, 1, 1, 0));
+    bp.unregister(7);
+    assert_eq!(counts(), (0, 1, 0, 0));
+    bp.unregister(7);
+    assert_eq!(counts(), (0, 1, 0, 0));
+    bp.drained();
+    assert_eq!(counts(), (1, 1, 0, 0));
+    bp.block(generation);
+    assert!(!bp.is_full());
+    assert_eq!(counts(), (1, 2, 0, 0));
+}
+
+#[test]
+fn disconnected_ring_clears_only_a_restored_priority_mark() {
+    for priority in [false, true] {
+        let events = std::cell::RefCell::new(Vec::new());
+        let error = dispatch_priority_or_ring(
+            priority,
+            || {
+                events.borrow_mut().push("direct");
+                PrioritySend::WouldBlock
+            },
+            || {
+                events.borrow_mut().push("enqueue");
+                RingEnqueue::Disconnected
+            },
+            || events.borrow_mut().push("restore"),
+            || events.borrow_mut().push("clear"),
+            || panic!("disconnected ring cannot wait for capacity"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        if priority {
+            assert_eq!(
+                events.into_inner(),
+                ["direct", "restore", "enqueue", "clear"]
+            );
+        } else {
+            assert_eq!(events.into_inner(), ["enqueue"]);
+        }
+    }
+}
+
+#[test]
+fn flusher_honors_sticky_failure_before_dequeue_and_nonzero_batch_wait() {
+    let packet = Transmit {
+        destination: "127.0.0.1:1234".parse().unwrap(),
+        ecn: None,
+        contents: &[1],
+        segment_size: None,
+        src_ip: None,
+    };
+    for already_failed in [true, false] {
+        let backpressure = Backpressure::default();
+        let (tx, rx) = sync_channel(2);
+        tx.send(QueuedTransmit::new(&packet, None)).unwrap();
+        // Keep the sender connected only for the timed receive. Disconnect
+        // before testing sticky failure so a broken guard cannot spin.
+        let mut sender = Some(tx);
+        if already_failed {
+            backpressure.fail(io::ErrorKind::BrokenPipe.into());
+            sender.take();
+        }
+        let wait = Duration::from_millis(40);
+        let start = Instant::now();
+        let mut batches = Vec::new();
+        run_flusher(rx, 2, wait, &backpressure, |batch| {
+            batches.push((batch.len(), start.elapsed()));
+            sender.take();
+            Ok(())
+        });
+        if already_failed {
+            assert!(batches.is_empty(), "terminal output must never flush");
+        } else {
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].0, 1);
+            assert!(
+                batches[0].1 >= wait,
+                "partial batch flushed before its wait elapsed"
+            );
+        }
+    }
+}
+
+#[test]
+fn prefilled_flusher_emits_full_batches_then_the_ordered_tail() {
+    // All five items are ready before the flusher runs. Loopback delivery
+    // alone cannot force a producer and worker to overlap.
+    let (tx, rx) = sync_channel(5);
+    for id in 0u8..5 {
+        let packet = Transmit {
+            destination: "127.0.0.1:1234".parse().unwrap(),
+            ecn: None,
+            contents: &[id],
+            segment_size: None,
+            src_ip: None,
+        };
+        tx.try_send(QueuedTransmit::new(&packet, None)).unwrap();
+    }
+    drop(tx);
+    let mut groups = Vec::new();
+    run_flusher(rx, 2, Duration::ZERO, &Backpressure::default(), |batch| {
+        groups.push(
+            batch
+                .iter()
+                .map(|item| item.transmit.contents.to_vec())
+                .collect::<Vec<_>>(),
+        );
+        Ok(())
+    });
+    assert_eq!(
+        groups,
+        vec![
+            vec![vec![0], vec![1]],
+            vec![vec![2], vec![3]],
+            vec![vec![4]]
+        ]
+    );
 }

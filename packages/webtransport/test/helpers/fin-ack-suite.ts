@@ -77,6 +77,7 @@ async function closeAfter(
 		for (const [i, p] of pairs.entries())
 			seen[`${side} ${p.kind}`] = settled[i];
 	});
+	expect(Object.keys(seen).sort()).toEqual([`${side} bidi`, `${side} uni`]);
 	return seen;
 }
 

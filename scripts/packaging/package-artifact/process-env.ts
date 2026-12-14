@@ -20,9 +20,4 @@ export function envInteger(name: string, fallback: number): number {
 	return parsed;
 }
 
-export function formatCapturedOutput(stdout: string, stderr: string): string {
-	const sections: string[] = [];
-	if (stdout.length > 0) sections.push(`stdout:\n${stdout}`);
-	if (stderr.length > 0) sections.push(`stderr:\n${stderr}`);
-	return sections.length > 0 ? `\n${sections.join("\n")}` : "";
-}
+export { formatCapturedOutput } from "../../process-tree.ts";

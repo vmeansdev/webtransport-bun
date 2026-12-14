@@ -1,9 +1,6 @@
+import { runChild, childResult } from "../../helpers/child.js";
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Duplex } from "node:stream";
-import { fileURLToPath } from "node:url";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -22,9 +19,33 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
-import { nextWithTimeout, readWithTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+} from "../../helpers/harness.js";
 
 describe("internal TS error propagation", () => {
+	it("async datagram sends decode native error strings and null success", async () => {
+		let result: string | null = "E_BACKPRESSURE_TIMEOUT: queue stalled";
+		const session = __TESTING__.createNativeClientSessionForTests({
+			sendDatagram: async () => result,
+			close: () => {},
+		});
+		try {
+			const failed = session.sendDatagram(Uint8Array.of(1));
+			await expect(failed).rejects.toBeInstanceOf(WebTransportError);
+			await expect(failed).rejects.toMatchObject({
+				code: E_BACKPRESSURE_TIMEOUT,
+			});
+			result = null;
+			await expect(
+				session.sendDatagram(Uint8Array.of(2)),
+			).resolves.toBeUndefined();
+		} finally {
+			session.close();
+		}
+	});
 	it("native error parser only recognizes enumerated stable codes", async () => {
 		expect(__TESTING__.nativeErrorCodes).toEqual([
 			E_TLS,
@@ -199,15 +220,10 @@ describe("internal TS error propagation", () => {
 	it("legacy knob keeps the readDatagram rejection assertions intact", async () => {
 		// WEBTRANSPORT_DATAGRAM_BATCH is resolved once at module initialization,
 		// so the legacy path can only be asserted in a fresh process.
-		const dir = mkdtempSync(join(tmpdir(), "wt-h7-legacy-"));
-		const script = join(dir, "child.ts");
-		const internalModule = fileURLToPath(
-			new URL("../../../src/internal.ts", import.meta.url),
-		);
-		await Bun.write(
-			script,
+		const run = await runChild(
 			`
-			const { __TESTING__ } = await import(${JSON.stringify(internalModule)});
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
+			const { __TESTING__ } = await import(INTERNAL_MODULE);
 			const cfg = __TESTING__.datagramBatchConfigForTests();
 			if (cfg.batchSize !== 0) throw new Error("child did not resolve the legacy knob");
 
@@ -221,7 +237,7 @@ describe("internal TS error propagation", () => {
 				close: () => {},
 			});
 			try {
-				await failing.incomingDatagrams()[Symbol.asyncIterator]().next();
+				await childWait.nextWithTimeout(failing.incomingDatagrams()[Symbol.asyncIterator](), 30000, "child pull");
 				results.propagated = "no-throw";
 			} catch (e: any) {
 				results.propagated = e?.code ?? String(e);
@@ -232,42 +248,18 @@ describe("internal TS error propagation", () => {
 				readDatagramBatch: async () => { batchCalls++; return null; },
 				close: () => {},
 			});
-			const end = await closing.incomingDatagrams()[Symbol.asyncIterator]().next();
+			const end = await childWait.nextWithTimeout(closing.incomingDatagrams()[Symbol.asyncIterator](), 30000, "child pull");
 			results.closeIsEof = end.done;
 			results.batchCalls = batchCalls;
-			console.log("__RESULT__" + JSON.stringify(results));
+			report(results);
 			`,
+			{ WEBTRANSPORT_DATAGRAM_BATCH: "0" },
 		);
-		try {
-			const proc = Bun.spawn([process.execPath, script], {
-				env: { ...process.env, WEBTRANSPORT_DATAGRAM_BATCH: "0" },
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const exited = await Promise.race([
-				proc.exited,
-				Bun.sleep(60_000).then(() => "timeout" as const),
-			]);
-			const stdout = await new Response(proc.stdout).text();
-			const stderr = await new Response(proc.stderr).text();
-			if (exited === "timeout") {
-				proc.kill();
-				throw new Error(`legacy-knob child did not exit\n${stdout}\n${stderr}`);
-			}
-			expect(exited).toBe(0);
-			const line = stdout
-				.split("\n")
-				.find((l) => l.startsWith("__RESULT__"))
-				?.slice("__RESULT__".length);
-			if (!line) throw new Error(`no result line\n${stdout}\n${stderr}`);
-			expect(JSON.parse(line)).toEqual({
-				propagated: E_INTERNAL,
-				closeIsEof: true,
-				batchCalls: 0,
-			});
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+		expect(childResult(run)).toEqual({
+			propagated: E_INTERNAL,
+			closeIsEof: true,
+			batchCalls: 0,
+		});
 	}, 90_000);
 
 	it("NativeClientSession.incomingBidirectionalStreams propagates non-close errors", async () => {
@@ -351,6 +343,7 @@ describe("internal TS error propagation", () => {
 			},
 		};
 		let accepted = true;
+		let disposals = 0;
 		const readable = __TESTING__.createServerIncomingBidiStreamsForTests(
 			{
 				acceptBidiStream: async () => {
@@ -358,6 +351,9 @@ describe("internal TS error propagation", () => {
 					accepted = false;
 					return {
 						id: 1,
+						dispose: () => {
+							disposals++;
+						},
 						read: async () => null,
 						write: async () => {},
 						finish: () => {},
@@ -377,9 +373,10 @@ describe("internal TS error propagation", () => {
 		if (result.done || !result.value) throw new Error("missing bidi stream");
 		const writer = result.value.writable.getWriter();
 		endSession();
-		await expect(writer.write(new Uint8Array([1]))).rejects.toBeInstanceOf(
-			WebTransportError,
-		);
+		await expect(writer.write(new Uint8Array([1]))).rejects.toMatchObject({
+			code: E_SESSION_CLOSED,
+		});
+		expect(disposals).toBe(1);
 		writer.releaseLock();
 		await reader.cancel();
 	});
@@ -422,6 +419,38 @@ describe("internal TS error propagation", () => {
 		expect(calls).toContain("write");
 		expect(calls).toContain("finish");
 		expect(calls.filter((c) => c.startsWith("reset"))).toEqual([]);
+	});
+
+	it("a cancelled byte datagram read stops pulling when its in-flight empty message arrives", async () => {
+		let deliver!: (data: Uint8Array) => void;
+		const packet = new Promise<Uint8Array>((resolve) => {
+			deliver = resolve;
+		});
+		let pulls = 0;
+		const next = async () => (++pulls === 1 ? packet : null);
+		const session = __TESTING__.createNativeClientSessionForTests({
+			readDatagram: next,
+			readDatagramBatch: async () => {
+				const value = await next();
+				return value ? [value] : null;
+			},
+		});
+		const reader = new WebTransport(session, {
+			datagramsReadableType: "bytes",
+		}).datagrams.readable.getReader();
+		const read = readWithTimeout(reader, 1000, "cancel pending byte read");
+		await waitFor(
+			() => pulls,
+			(n) => n === 1,
+			1000,
+			1,
+			"first datagram requested",
+		);
+		await reader.cancel();
+		deliver(new Uint8Array());
+		expect((await read).done).toBe(true);
+		await Bun.sleep(0);
+		expect(pulls).toBe(1);
 	});
 
 	it("canceling the incoming uni reader leaves accepted streams readable", async () => {

@@ -42,18 +42,12 @@ impl SessionLifecycle {
 
 /// Remove session from registry. Call when connection closes.
 pub fn remove(session_id: &str) {
-    super::closing::forget(session_id);
-    mark_closed_and_notify_capacity_waiters(session_id);
-    if let Some((_, state)) = REGISTRY.remove(session_id) {
-        mark_state_closed_and_notify(&state);
-    }
+    take_entry(session_id, true);
 }
 
 /// Get per-session metrics by session id. Returns None if session not found.
 pub fn get_session_metrics(session_id: &str) -> Option<Arc<SessionMetrics>> {
-    REGISTRY
-        .get(session_id)
-        .map(|entry| Arc::clone(&entry.session_metrics))
+    with_live(session_id, |_, state| Arc::clone(&state.session_metrics))
 }
 
 /// End a WebTransport session, telling the peer why.
@@ -65,11 +59,14 @@ pub fn get_session_metrics(session_id: &str) -> Option<Arc<SessionMetrics>> {
 /// reads/writes fail immediately either way and iterators and bridge tasks
 /// unblock without waiting on the wire.
 pub fn close_session(session_id: &str, code: u32, reason: &str) {
-    mark_closed_and_notify_capacity_waiters(session_id);
-    if let Some((_, state)) = REGISTRY.remove(session_id) {
+    let Some(mut entry) = REGISTRY.get_mut(session_id) else {
+        return;
+    };
+    if let Some(state) = entry.live.take() {
         mark_state_closed_and_notify(&state);
-        state.conn.close_session(code, reason);
-        super::closing::track(session_id, state.owner_server_id, state.conn.clone());
+        entry.conn.close_session(code, reason);
+        // Release the shard before dropping queued streams and datagrams.
+        drop(entry);
     }
 }
 
@@ -78,9 +75,7 @@ pub fn close_session(session_id: &str, code: u32, reason: &str) {
 /// Sends a `WT_DRAIN_SESSION` capsule. The session stays in the registry: a
 /// drain is a warning, not an ending.
 pub fn drain_session(session_id: &str) {
-    if let Some(entry) = REGISTRY.get(session_id) {
-        entry.conn.drain_session();
-    }
+    with_live(session_id, |entry, _| entry.conn.drain_session());
 }
 
 /// Tell the peer not to open any further session on this connection (H3 `GOAWAY`).
@@ -92,9 +87,7 @@ pub fn drain_session(session_id: &str) {
 /// the "refuse a second session" enforcement is not exercisable through the
 /// public API; the observable effect is the peer's `draining` settling.
 pub fn send_goaway(session_id: &str) {
-    if let Some(entry) = REGISTRY.get(session_id) {
-        entry.conn.send_goaway();
-    }
+    with_live(session_id, |entry, _| entry.conn.send_goaway());
 }
 
 /// Tear a session down at the QUIC level without a close capsule.
@@ -102,10 +95,8 @@ pub fn send_goaway(session_id: &str) {
 /// For teardowns that are not an application close — a contained panic, an
 /// internal invariant failure — where the peer only needs the connection gone.
 pub fn abort_session(session_id: &str, code: u32, reason: &[u8]) {
-    mark_closed_and_notify_capacity_waiters(session_id);
-    if let Some((_, state)) = REGISTRY.remove(session_id) {
-        mark_state_closed_and_notify(&state);
-        state.conn.close(wtransport::VarInt::from_u32(code), reason);
+    if let Some(entry) = take_entry(session_id, true) {
+        entry.conn.close(wtransport::VarInt::from_u32(code), reason);
     }
 }
 
@@ -113,18 +104,13 @@ pub fn abort_session(session_id: &str, code: u32, reason: &[u8]) {
 pub fn close_all(code: u32, reason: &[u8]) {
     let keys: Vec<String> = REGISTRY.iter().map(|e| e.key().clone()).collect();
     for key in keys {
-        mark_closed_and_notify_capacity_waiters(&key);
-        if let Some((_, state)) = REGISTRY.remove(&key) {
-            mark_state_closed_and_notify(&state);
-            state.conn.close(wtransport::VarInt::from_u32(code), reason);
-        }
+        abort_session(&key, code, reason);
     }
 }
 
 /// Close all sessions owned by a specific server instance.
 ///
-/// A session the application already closed is no longer registered, so its
-/// own close stays the one on the wire.
+/// Leave a connection already flushing an application close to its driver.
 pub fn close_all_for_owner(owner_server_id: u64, code: u32, reason: &[u8]) {
     let keys: Vec<String> = REGISTRY
         .iter()
@@ -138,21 +124,30 @@ pub fn close_all_for_owner(owner_server_id: u64, code: u32, reason: &[u8]) {
 
 /// Close one session for server shutdown, at the QUIC level.
 pub fn reap_session(session_id: &str, code: u32, reason: &[u8]) {
-    mark_closed_and_notify_capacity_waiters(session_id);
-    if let Some((_, state)) = REGISTRY.remove(session_id) {
-        mark_state_closed_and_notify(&state);
-        // Counted here, not at teardown: a locally closed connection
-        // reports no application code, so this is the only place that
-        // knows the session was reaped rather than lost.
-        state.metrics.record_session_reaped();
-        state.conn.close(wtransport::VarInt::from_u32(code), reason);
-    }
+    let Some(SessionEntry {
+        conn,
+        live: Some(state),
+        ..
+    }) = take_entry(session_id, false)
+    else {
+        return;
+    };
+    // A locally closed transport has no application code to identify a reap.
+    state.metrics.record_session_reaped();
+    conn.close(wtransport::VarInt::from_u32(code), reason);
 }
 
-fn mark_closed_and_notify_capacity_waiters(session_id: &str) {
-    if let Some(entry) = REGISTRY.get(session_id) {
-        mark_state_closed_and_notify(&entry);
-    }
+fn take_entry(session_id: &str, include_closing: bool) -> Option<SessionEntry> {
+    REGISTRY
+        .remove_if(session_id, |_, entry| {
+            if let Some(state) = &entry.live {
+                mark_state_closed_and_notify(state);
+                true
+            } else {
+                include_closing
+            }
+        })
+        .map(|(_, entry)| entry)
 }
 
 fn mark_state_closed_and_notify(state: &SessionState) {

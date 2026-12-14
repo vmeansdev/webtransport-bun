@@ -74,8 +74,8 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   `CONNECTION_REFUSED` to `E_LIMIT_EXCEEDED`. Unit tests:
   `endpoint_tests/session_cap_refusal.rs`.
 - Client certificate pinning via `serverCertificateHashes` (ECDSA P-256,
-  ≤ 14-day validity — enforced in `verify.rs`). This is the default and the
-  only path with end-to-end proof.
+  ≤ 14-day validity — enforced in `verify.rs`). The pinned handshake and CA-root
+  handshake both have end-to-end coverage.
 - Client CA-root trust via `caPem` (user-supplied roots) is **implemented and
   end-to-end verified**. `wasm-ca-trust.test.ts` runs a server holding a
   CA-issued leaf against a client trusting only that CA over the in-memory
@@ -130,11 +130,25 @@ shaped by what browsers do rather than by one draft:
   `IndexedDBTicketStoreHost`; Bun/Node file durability via `FileTicketStoreHost`.
   Tickets auto-dump on manager close when a store is configured.
 
+## Session limits and identifiers
+
+The internal `wtMaxSessions` setting clamps to 1–256 per connection.
+A session exposes its own decimal identifier. Client debug logs qualify
+that identifier as `connection:session` to disambiguate pooled connections.
+
+## Datagram accounting
+
+Both the configured maximum and the QUIC path limit constrain outgoing
+datagrams. On receive, drive the endpoint connection that owns the packet.
+Unknown packets do not authorize a scan of all live connections. For a live
+server session, check ingress rate before the configured size and event
+budget. Size and queue rejection have separate drop counters. The server
+may defer reads for budget pressure. A client keeps pulling and drops
+unaffordable datagrams. See [the receive overflow policy](SPEC.md) for
+limits, transport-buffer eviction and the permanently undersized case.
+
 ## Still out of 1.0 scope (non-goals)
 
-- **No WebTransport-layer datagram-size or flow accounting** beyond quinn's
-  transport limits and the H3 frame cap above. Application datagram size is
-  bounded by the QUIC path MTU / quinn datagram limits.
 - Porting `wtransport` into wasm32 (Tokio / native UDP).
 - Browser server outside Chromium Isolated Web App + Direct Sockets.
 - Treating `scale-10k-multisource` as a GA blocker (`gaRequired: false`).
@@ -149,3 +163,40 @@ App; see `README.md` and `docs/COMPATIBILITY.md`. On that path,
 `certHashBase64`). It is not the root native sync `createServer`. `/wasm`
 remains a **candidate** surface until coupled promote succeeds — tracked in
 `docs/WASM_1.0_PLAN.md` and `docs/release-status.json`.
+
+## Application error mapping checks
+
+The [HTTP/3 WebTransport draft](https://datatracker.ietf.org/doc/html/draft-ietf-webtrans-http3-17#section-4.4)
+assigns the inclusive range `0x52e4a40fa8db` through `0x52e5ac983162`.
+Map each unsigned 32-bit input in increasing order and skip reserved HTTP/3
+codes. The first gap follows input 29. Decoding must reject gaps and recover
+every original input. The normal suite checks fixed vectors and sampled inputs.
+Run the full sweep explicitly with
+`cargo test --release --manifest-path crates/wasm/Cargo.toml wt_error::tests::exhaustive_property_holds -- --ignored`.
+
+### Internal v4 event fixtures
+
+Each record starts with a one-byte tag and a QUIC variable-length connection
+identifier. The following fields are in wire order. Integers use QUIC varints,
+flags use one byte (0 or 1), and byte strings carry a varint byte length.
+Reason and detail strings use UTF-8. These records cross the engine/host
+boundary inside the package.
+
+| Tag | Event | Fields after connection |
+| --- | --- | --- |
+| 1 | connected | none |
+| 2 | session established | session ID |
+| 3 | datagram | session ID, payload bytes, host token |
+| 4 | closed | code, detail |
+| 5 | stream opened | session ID, stream ID, bidirectional flag |
+| 6 | stream data | stream ID, FIN flag, payload bytes, host token |
+| 7 | stream reset | stream ID, code |
+| 8 | stream stopped | stream ID, code |
+| 9 | session closed | session ID, code, reason, detail |
+| 10 | session draining | session ID |
+| 11 | stream finished | stream ID |
+
+For compatibility the decoder treats an absent or truncated trailing detail as empty and
+a missing or zero host token as no reservation. Reject a record truncated
+inside its mandatory prefix. Encoder and decoder tests use fixed byte
+examples so a coordinated change to both ends still requires review.

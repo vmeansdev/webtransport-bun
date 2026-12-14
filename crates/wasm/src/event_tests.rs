@@ -1,61 +1,43 @@
 use super::*;
 
-fn roundtrip(ev: WtEvent, host_token: Option<u32>) {
-    let wire = ev.encode_with_host_token(host_token);
-    assert!(!wire.is_empty());
-    assert_eq!(
-        wire[0],
-        match &ev {
-            WtEvent::Connected { .. } => tag::CONNECTED,
-            WtEvent::SessionEstablished { .. } => tag::SESSION_ESTABLISHED,
-            WtEvent::Datagram { .. } => tag::DATAGRAM,
-            WtEvent::ConnectionClosed { .. } => tag::CLOSED,
-            WtEvent::StreamOpened { .. } => tag::STREAM_OPENED,
-            WtEvent::StreamData { .. } => tag::STREAM_DATA,
-            WtEvent::StreamReset { .. } => tag::STREAM_RESET,
-            WtEvent::StreamStopped { .. } => tag::STREAM_STOPPED,
-            WtEvent::SessionClosed { .. } => tag::SESSION_CLOSED,
-            WtEvent::SessionDraining { .. } => tag::SESSION_DRAINING,
-            WtEvent::StreamFinished { .. } => tag::STREAM_FINISHED,
-        }
-    );
-    // Decode enough fields to prove layout (manual spot-check via re-encode equality).
-    let again = match &ev {
-        WtEvent::Datagram { .. } | WtEvent::StreamData { .. } => {
-            ev.encode_with_host_token(host_token)
-        }
-        _ => ev.encode(),
-    };
-    assert_eq!(wire, again);
+// Host event wire v4. The TypeScript decoder consumes the same literal examples.
+fn check_wire(ev: WtEvent, host_token: Option<u32>, expected: &[u8]) {
+    assert_eq!(ev.encode_with_host_token(host_token), expected);
+    if host_token.is_none() {
+        assert_eq!(ev.encode(), expected);
+    }
 }
 
 #[test]
-fn golden_wire_roundtrip_every_variant() {
-    roundtrip(WtEvent::Connected { conn: 1 }, None);
-    roundtrip(
+fn golden_wire_bytes_every_variant() {
+    check_wire(WtEvent::Connected { conn: 1 }, None, &[1, 1]);
+    check_wire(
         WtEvent::SessionEstablished {
             conn: 2,
             session_id: 4,
         },
         None,
+        &[2, 2, 4],
     );
-    roundtrip(
+    check_wire(
         WtEvent::Datagram {
             conn: 3,
             session_id: 8,
             data: b"hi".to_vec(),
         },
         Some(9),
+        &[3, 3, 8, 2, 104, 105, 9],
     );
-    roundtrip(
+    check_wire(
         WtEvent::ConnectionClosed {
             conn: 4,
             code: 42,
             detail: String::new(),
         },
         None,
+        &[4, 4, 42, 0],
     );
-    roundtrip(
+    check_wire(
         WtEvent::StreamOpened {
             conn: 5,
             session_id: 12,
@@ -63,8 +45,9 @@ fn golden_wire_roundtrip_every_variant() {
             bidi: true,
         },
         None,
+        &[5, 5, 12, 7, 1],
     );
-    roundtrip(
+    check_wire(
         WtEvent::StreamData {
             conn: 6,
             stream: 1,
@@ -72,25 +55,32 @@ fn golden_wire_roundtrip_every_variant() {
             data: b"x".to_vec(),
         },
         Some(3),
+        &[6, 6, 1, 1, 1, 120, 3],
     );
-    roundtrip(
+    check_wire(
         WtEvent::StreamReset {
             conn: 7,
             stream: 2,
             code: 1,
         },
         None,
+        &[7, 7, 2, 1],
     );
-    roundtrip(
+    check_wire(
         WtEvent::StreamStopped {
             conn: 8,
             stream: 3,
             code: 2,
         },
         None,
+        &[8, 8, 3, 2],
     );
-    roundtrip(WtEvent::StreamFinished { conn: 8, stream: 3 }, None);
-    roundtrip(
+    check_wire(
+        WtEvent::StreamFinished { conn: 8, stream: 3 },
+        None,
+        &[11, 8, 3],
+    );
+    check_wire(
         WtEvent::SessionClosed {
             conn: 9,
             session_id: 16,
@@ -99,8 +89,9 @@ fn golden_wire_roundtrip_every_variant() {
             detail: String::new(),
         },
         None,
+        &[9, 9, 16, 0, 0, 0],
     );
-    roundtrip(
+    check_wire(
         WtEvent::SessionClosed {
             conn: 9,
             session_id: 16,
@@ -109,13 +100,35 @@ fn golden_wire_roundtrip_every_variant() {
             detail: String::new(),
         },
         None,
+        &[9, 9, 16, 42, 3, 98, 121, 101, 0],
     );
-    roundtrip(
+    check_wire(
         WtEvent::SessionDraining {
             conn: 10,
             session_id: 4,
         },
         None,
+        &[10, 10, 4],
+    );
+    check_wire(
+        WtEvent::StreamOpened {
+            conn: 5,
+            session_id: 12,
+            stream: 7,
+            bidi: false,
+        },
+        None,
+        &[5, 5, 12, 7, 0],
+    );
+    check_wire(
+        WtEvent::StreamData {
+            conn: 6,
+            stream: 1,
+            fin: false,
+            data: vec![120],
+        },
+        None,
+        &[6, 6, 1, 0, 1, 120, 0],
     );
 }
 
@@ -155,7 +168,7 @@ fn closed_wire_appends_detail_after_code() {
             detail: detail.to_string(),
         }
         .encode();
-        assert_eq!(wire[0], tag::CLOSED);
+        assert_eq!(wire[0], 4);
         let mut off = 1;
         let (conn, n) = varint::decode(&wire[off..]).unwrap();
         off += n;
@@ -223,7 +236,7 @@ fn datagram_wire_includes_session_id_before_payload() {
 }
 
 #[test]
-fn payload_event_frames_are_pre_sized_without_reallocation() {
+fn payload_event_frames_match_the_predicted_size_and_final_capacity() {
     let assert_frame = |event: WtEvent, host_token: Option<u32>| {
         let expected = encoded_capacity_hint(&event, host_token);
         let wire = event.encode_with_host_token(host_token);

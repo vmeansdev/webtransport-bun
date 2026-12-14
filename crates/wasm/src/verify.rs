@@ -208,7 +208,7 @@ impl ClientTrust {
             (Some(_), Some(_)) => Err(
                 "E_INVALID_ARGUMENT: certHashesBase64 and caPem are mutually exclusive".to_string(),
             ),
-            (None, None) => Err("certHashesBase64 missing".to_string()),
+            (None, None) => Err("E_TLS: certHashesBase64 missing".to_string()),
             (Some(csv), None) => Ok(Self::Pinned(PinnedCertVerifier::parse_hashes(csv)?)),
             (None, Some(pem)) => Ok(Self::CaRoots(pem.to_string())),
         }

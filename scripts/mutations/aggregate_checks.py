@@ -1,0 +1,133 @@
+"""Controls for combining the independent operating-system mutation jobs."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from aggregate import aggregate, supported_ids
+from targets import ADDON, RUST, TARGETS
+
+REVISION = "ab" * 20
+
+
+def fixture(number):
+    equivalent = number == 678
+    return {
+        "id": number,
+        "revision": REVISION,
+        "structural": 1501 <= number <= 1505,
+        "contained": number in (40, 161, 260, 261, 262) or 482 <= number <= 498,
+        "host": "win32" if number in (252, 393) else "linux",
+        "target": TARGETS[number][0],
+        "test": RUST[number][0] if number in RUST else ADDON[number][1],
+        "phases": {"original": "pass", "inverted": "pass" if equivalent else "detected",
+                   "restored": "pass"},
+        "disposition": "equivalent" if equivalent else "killed",
+    }
+
+
+class AggregateChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directories = [Path(tmp.name) / host for host in ("linux", "win32")]
+        for directory in self.directories:
+            directory.mkdir()
+        self.rows = {i: fixture(i) for i in TARGETS}
+
+    def write(self):
+        for directory in self.directories:
+            with (directory / "results.jsonl").open("w", encoding="utf-8") as file:
+                for row in self.rows.values():
+                    if row["host"] == directory.name:
+                        print(json.dumps(row), file=file)
+
+    def test_complete_ledgers_in_reverse_order(self):
+        self.write()
+        results = aggregate(REVISION, reversed(self.directories))
+        self.assertEqual(len(results), 55)
+        self.assertEqual([r["id"] for r in results], sorted(TARGETS))
+        self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
+
+    def test_structural_detection_cannot_be_counted_as_execution(self):
+        self.rows[1501]["structural"] = False
+        self.write()
+        with self.assertRaisesRegex(ValueError, "incorrect structural classification"):
+            aggregate(REVISION, self.directories)
+
+    def test_platform_partition(self):
+        self.assertEqual(supported_ids("win32"), {252, 393})
+        self.assertEqual(supported_ids("linux") - supported_ids("darwin"), {389, 390, 535})
+        self.assertEqual(supported_ids("unknown"), set())
+
+    def test_missing_case_or_duplicate_job(self):
+        self.write()
+        with self.assertRaisesRegex(ValueError, "duplicate mutation ID"):
+            aggregate(REVISION, self.directories * 2)
+        del self.rows[252]
+        self.write()
+        with self.assertRaisesRegex(ValueError, "missing mutation IDs.*252"):
+            aggregate(REVISION, self.directories)
+
+    def test_substituted_identity_or_invalid_host(self):
+        for number, field, value, message in (
+            (12, "revision", "cd" * 20, "wrong revision"),
+            (65, "test", "different TLS test", "incorrect target or test"),
+            (389, "target", "different.rs", "incorrect target or test"),
+            (252, "host", "linux", "unsupported host"),
+            (535, "host", "win32", "unsupported host"),
+            (150, "id", 150.0, "unknown mutation ID"),
+            (161, "contained", False, "incorrect containment classification"),
+        ):
+            with self.subTest(number=number, field=field):
+                self.rows[number][field] = value
+                self.write()
+                with self.assertRaisesRegex(ValueError, message):
+                    aggregate(REVISION, self.directories)
+                self.rows[number] = fixture(number)
+
+    def test_phase_and_verdict_must_agree(self):
+        for number, phase, value in ((275, "original", "abort"), (722, "inverted", "timeout"),
+                                     (482, "restored", "activation-missing"),
+                                     (678, "inverted", "detected")):
+            with self.subTest(number=number, phase=phase):
+                self.rows[number]["phases"][phase] = value
+                self.write()
+                with self.assertRaisesRegex(ValueError, "unexpected phases"):
+                    aggregate(REVISION, self.directories)
+                self.rows[number] = fixture(number)
+        self.rows[275]["disposition"] = "equivalent"
+        self.write()
+        with self.assertRaisesRegex(ValueError, "inconsistent disposition"):
+            aggregate(REVISION, self.directories)
+
+    def test_mixed_hosts_and_empty_extra_ledger(self):
+        self.write()
+        extra = self.directories[0].parent / "darwin"
+        extra.mkdir()
+        (extra / "results.jsonl").touch()
+        with self.assertRaisesRegex(ValueError, "empty ledger"):
+            aggregate(REVISION, [*self.directories, extra])
+        self.rows[12]["host"] = "darwin"
+        linux = self.directories[0] / "results.jsonl"
+        with linux.open("w", encoding="utf-8") as file:
+            for number in (12, 65):
+                print(json.dumps(self.rows[number]), file=file)
+        with self.assertRaisesRegex(ValueError, "multiple hosts"):
+            aggregate(REVISION, self.directories)
+
+    def test_contradictory_json_fields(self):
+        self.write()
+        with (self.directories[0] / "results.jsonl").open("a", encoding="utf-8") as file:
+            print('{"phases":{"inverted":"timeout","inverted":"detected"}}', file=file)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON field"):
+            aggregate(REVISION, self.directories)
+
+    def test_short_revision_and_unregistered_case_are_rejected(self):
+        self.write()
+        with self.assertRaisesRegex(ValueError, "full lowercase commit SHA"):
+            aggregate(REVISION[:8], self.directories)
+        self.rows[252]["id"] = 99999
+        self.write()
+        with self.assertRaisesRegex(ValueError, "unknown mutation ID"):
+            aggregate(REVISION, self.directories)

@@ -11,6 +11,7 @@ import {
 	listRunArtifacts,
 	producerPolicyFailures,
 	type RunView,
+	runSourceProblem,
 	runWorkflowPath,
 } from "./run-lookup.ts";
 import type { ManifestEntry } from "./types.ts";
@@ -41,7 +42,7 @@ export function producerFailures(
 					"--repo",
 					repository,
 					"--json",
-					"headSha,status,conclusion,workflowName,jobs",
+					"event,headSha,status,conclusion,workflowName,jobs",
 				],
 				root,
 			) as RunView;
@@ -55,10 +56,9 @@ export function producerFailures(
 	if (run instanceof Error)
 		return [`evidence ${entry.id}: producing run ${key} could not be read`];
 	const failures: string[] = [];
-	if (run.headSha !== entry.commit)
-		failures.push(
-			`evidence ${entry.id}: run ${key} built ${String(run.headSha)}, not ${entry.commit}`,
-		);
+	const sourceProblem = runSourceProblem(run, entry.commit);
+	if (sourceProblem)
+		failures.push(`evidence ${entry.id}: run ${key} ${sourceProblem}`);
 	if (run.workflowName !== producer.workflow)
 		failures.push(
 			`evidence ${entry.id}: run ${key} is workflow ${String(run.workflowName)}, not ${producer.workflow}`,

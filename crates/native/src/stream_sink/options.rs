@@ -134,3 +134,44 @@ pub fn resolve_sink_options(
         idle_timeout,
     })
 }
+
+#[test]
+fn sink_options_pin_the_wire_flags_and_frame_capacity() {
+    let mut opts = NativeStreamSinkOptions {
+        data_capacity: 65_536,
+        drop_newest: None,
+        wall_clock: None,
+        framing: None,
+        backpressure_timeout_ms: None,
+        idle_timeout_ms: None,
+    };
+    let defaults = resolve_sink_options(&opts).unwrap();
+    assert_eq!(
+        (defaults.mode, defaults.clock, defaults.flags),
+        (OverflowMode::Block, SinkClock::Monotonic, 0)
+    );
+    // RFC §4 reserves a 32-byte record header within a quarter-ring record.
+    let cap = 65_536 / 4 - 32;
+    opts.framing = Some(StreamSinkFramingOptions {
+        header_bytes: 4,
+        length_offset: 0,
+        length_width: 4,
+        big_endian: None,
+        length_includes_header: None,
+        max_frame_bytes: cap,
+    });
+    let framed = resolve_sink_options(&opts).unwrap();
+    assert_eq!(framed.flags, 1);
+    assert_eq!(framed.framing.unwrap().max_frame_bytes, cap as usize);
+    opts.drop_newest = Some(true);
+    let loss = resolve_sink_options(&opts).unwrap();
+    assert_eq!((loss.mode, loss.flags), (OverflowMode::DropNewest, 3));
+    opts.wall_clock = Some(true);
+    let wall = resolve_sink_options(&opts).unwrap();
+    assert_eq!((wall.clock, wall.flags), (SinkClock::Wall, 7));
+    opts.framing.as_mut().unwrap().max_frame_bytes += 1;
+    assert_eq!(
+        resolve_sink_options(&opts).err().as_deref(),
+        Some("E_SINK_BAD_OPTIONS: maxFrameBytes 16353 exceeds the 16352 byte cap for this ring")
+    );
+}

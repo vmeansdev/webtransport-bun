@@ -7,6 +7,8 @@ import { createServer, type ServerSession } from "../../src/index.js";
 import { generateCertForNames } from "./certs.js";
 import { sleep, withTimeout } from "./harness.js";
 
+import { terminateConnectWorker } from "./terminate-connect-worker.js";
+
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 if (!cert) throw new Error("certificate generation failed");
 const sessions: ServerSession[] = [];
@@ -27,7 +29,8 @@ try {
 		const blocking = new Promise<void>((resolve) =>
 			worker.addEventListener("message", () => resolve(), { once: true }),
 		);
-		worker.postMessage({ port: server.address.port, take });
+		const gate = new Int32Array(new SharedArrayBuffer(4));
+		worker.postMessage({ port: server.address.port, take, gate: gate.buffer });
 		await withTimeout(blocking, 8000, "the worker blocks");
 		await withTimeout(
 			(async () => {
@@ -38,7 +41,7 @@ try {
 		);
 		const session = sessions[before] as ServerSession;
 		if (!take) await sleep(100);
-		worker.terminate();
+		terminateConnectWorker(worker, gate);
 		const info = await withTimeout(session.closed, 5000, "session closes");
 		process.stdout.write(`${JSON.stringify(info)}\n`);
 	}

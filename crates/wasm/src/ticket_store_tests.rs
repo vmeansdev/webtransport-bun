@@ -286,12 +286,14 @@ fn zero_rtt_resumes_when_tickets_available() {
         .streams()
         .open(quinn_proto::Dir::Uni)
         .expect("0-rtt open uni");
-    pair.client_conns
+    let written = pair
+        .client_conns
         .get_mut(&ch2)
         .unwrap()
         .send_stream(stream)
         .write(b"early-hello")
         .expect("0-rtt write");
+    assert_eq!(written, b"early-hello".len());
     pair.drive_until_connected(ch2).expect("handshake2");
     assert!(
         pair.client_conns[&ch2].accepted_0rtt(),
@@ -308,7 +310,7 @@ fn zero_rtt_rejected_when_server_disables_early_data() {
     let (server_cfg, client_cfg) =
         configs_with_early_data(true, &[b"h3"], client_store.clone(), server_store.clone())
             .expect("crypto");
-    let mut pair = Pair::new(server_cfg, client_cfg).expect("pair");
+    let mut pair = Pair::new(server_cfg.clone(), client_cfg).expect("pair");
     let ch1 = pair.begin_connect().expect("connect1");
     pair.drive_until_connected(ch1).expect("handshake1");
     assert!(
@@ -318,11 +320,8 @@ fn zero_rtt_rejected_when_server_disables_early_data() {
     let client_config = pair.client_config.clone();
     pair.close_client(ch1);
 
-    // Reuse the same client config (ticket store + enable_early_data). Rebuild
-    // only the server with early data disabled so 0-RTT is offered then rejected.
-    let (mut server_cfg2, _ignored_client) =
-        configs_with_early_data(true, &[b"h3"], client_store.clone(), server_store.clone())
-            .expect("crypto2");
+    // Keep the original credentials and storage. Change only early data.
+    let mut server_cfg2 = server_cfg;
     configure_server_early_data(&mut server_cfg2, false, server_store);
     let mut pair2 = Pair::new_with_client_config(server_cfg2, client_config).expect("pair2");
     let ch2 = pair2.begin_connect().expect("connect2");
@@ -337,12 +336,14 @@ fn zero_rtt_rejected_when_server_disables_early_data() {
         .streams()
         .open(quinn_proto::Dir::Uni)
         .expect("open");
-    let _ = pair2
+    let written = pair2
         .client_conns
         .get_mut(&ch2)
         .unwrap()
         .send_stream(stream)
-        .write(b"early-reject-me");
+        .write(b"early-reject-me")
+        .expect("write before rejection");
+    assert_eq!(written, b"early-reject-me".len());
     pair2.drive_until_connected(ch2).expect("handshake2");
     assert!(
         !pair2.client_conns[&ch2].accepted_0rtt(),
@@ -356,16 +357,19 @@ fn early_data_disabled_skips_0rtt_even_with_shared_store() {
     // Establish with early data so tickets exist...
     let (server_on, client_on) =
         configs_with_early_data(true, &[b"h3"], store.clone(), store.clone()).expect("on");
-    let mut pair = Pair::new(server_on, client_on).expect("pair");
+    let mut pair = Pair::new(server_on.clone(), client_on.clone()).expect("pair");
     let ch1 = pair.begin_connect().expect("c1");
     pair.drive_until_connected(ch1).expect("hs1");
     pair.close_client(ch1);
-
-    // ...then rebuild configs with enable=false but the same ticket store.
-    let (server_off, client_off) =
-        configs_with_early_data(false, &[b"h3"], store.clone(), store).expect("off");
-    let mut pair2 = Pair::new(server_off, client_off).expect("pair2");
+    let available = store.client_ticket_count("localhost");
+    assert!(available > 0);
+    // Keep verifier identity and the resumption store. A newly built config
+    // would silently pass even if the disable switch stopped working.
+    let mut client_off = client_on;
+    configure_client_early_data(&mut client_off, false, store.clone());
+    let mut pair2 = Pair::new(server_on, client_off).expect("pair2");
     let ch2 = pair2.begin_connect().expect("c2");
+    assert_eq!(store.client_ticket_count("localhost"), available - 1);
     assert!(
         !pair2.client_conns[&ch2].has_0rtt(),
         "enable_early_data=false must not offer 0-RTT"
@@ -392,7 +396,8 @@ fn export_import_client_tickets_round_trips_across_stores() {
     let mut pair = Pair::new(server_cfg, client_cfg).expect("pair");
     let ch1 = pair.begin_connect().expect("connect1");
     pair.drive_until_connected(ch1).expect("handshake1");
-    assert!(client_store.client_ticket_count("localhost") > 0);
+    let issued = client_store.client_ticket_count("localhost");
+    assert!(issued > 0);
     pair.close_client(ch1);
 
     let blob = client_store
@@ -403,8 +408,11 @@ fn export_import_client_tickets_round_trips_across_stores() {
     // Fresh store + ClientConfig sharing the same crypto base would be
     // required for quinn has_0rtt; here we only assert vault hydrate.
     let hydrated = Arc::new(InMemoryTicketStore::new(64));
+    // Looking up the wrong authority must not consume the real ticket.
+    assert!(!hydrated.import_client_tickets("other.example", &blob));
+    assert_eq!(hydrated.client_ticket_count("other.example"), 0);
     assert!(hydrated.import_client_tickets("localhost", &blob));
-    assert!(hydrated.client_ticket_count("localhost") > 0);
+    assert_eq!(hydrated.client_ticket_count("localhost"), issued);
     assert!(!hydrated.import_client_tickets("localhost", &blob));
 }
 
@@ -424,8 +432,8 @@ fn vault_blob_rejects_sequential_u64_forge() {
     let blob = client_store
         .export_client_tickets("localhost")
         .expect("export");
-    assert_eq!(blob.len(), super::CLIENT_TICKET_BLOB_LEN);
-    assert_eq!(&blob[..4], super::CLIENT_TICKET_BLOB_MAGIC);
+    assert_eq!(blob.len(), 4 + 32);
+    assert_eq!(&blob[..4], b"WT0T");
 
     // Legacy sequential forge: WT0T + u64 LE id — wrong length / not in vault.
     let mut forged = Vec::from(*super::CLIENT_TICKET_BLOB_MAGIC);
@@ -449,7 +457,8 @@ fn vault_evicts_oldest_when_at_capacity() {
     let _vault = VAULT_TESTS.write().unwrap_or_else(|e| e.into_inner());
     super::client_ticket_vault_clear_for_test();
     let mut blobs = Vec::new();
-    for i in 0..(super::MAX_CLIENT_TICKET_VAULT_ENTRIES + 2) {
+    const CAP: usize = 64;
+    for i in 0..(CAP + 2) {
         let name = format!("host{i}.example");
         let blob = super::client_ticket_vault_put(super::ExportedClientTickets {
             server_name: rustls::pki_types::ServerName::try_from(name).expect("name"),
@@ -458,10 +467,7 @@ fn vault_evicts_oldest_when_at_capacity() {
         });
         blobs.push(blob);
     }
-    assert_eq!(
-        super::client_ticket_vault_len_for_test(),
-        super::MAX_CLIENT_TICKET_VAULT_ENTRIES
-    );
+    assert_eq!(super::client_ticket_vault_len_for_test(), CAP);
     let probe = Arc::new(InMemoryTicketStore::new(8));
     assert!(
         !probe.import_client_tickets("host0.example", &blobs[0]),
@@ -471,6 +477,77 @@ fn vault_evicts_oldest_when_at_capacity() {
         !probe.import_client_tickets("host1.example", &blobs[1]),
         "second-oldest must also be gone"
     );
-    let newest_name = format!("host{}.example", super::MAX_CLIENT_TICKET_VAULT_ENTRIES + 1);
+    assert!(probe.import_client_tickets("host2.example", &blobs[2]));
+    let newest_name = format!("host{}.example", CAP + 1);
     assert!(probe.import_client_tickets(&newest_name, blobs.last().unwrap()));
+}
+
+#[test]
+fn real_client_ticket_queue_caps_at_eight_and_drains_exactly_eight() {
+    use rustls::client::ClientSessionStore;
+    let dest = InMemoryTicketStore::new(64);
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let mut issued = 0;
+    for _ in 0..9 {
+        let source = Arc::new(InMemoryTicketStore::new(64));
+        let (server, client) = configs_with_early_data(
+            true,
+            &[b"h3"],
+            source.clone(),
+            Arc::new(InMemoryTicketStore::new(64)),
+        )
+        .unwrap();
+        let mut pair = Pair::new(server, client).unwrap();
+        let ch = pair.begin_connect().unwrap();
+        pair.drive_until_connected(ch).unwrap();
+        let count = source.client_ticket_count("localhost");
+        assert!(count > 0);
+        for _ in 0..count {
+            let ticket = source.take_tls13_ticket(&name).unwrap();
+            dest.insert_tls13_ticket(name.clone(), ticket);
+            issued += 1;
+            assert_eq!(dest.client_ticket_count("localhost"), issued.min(8));
+        }
+        pair.close_client(ch);
+        if issued > 8 {
+            break;
+        }
+    }
+    assert!(issued > 8);
+    for _ in 0..8 {
+        assert!(dest.take_tls13_ticket(&name).is_some());
+    }
+    assert!(dest.take_tls13_ticket(&name).is_none());
+}
+
+#[test]
+fn vault_restore_requeues_once_and_evicts_the_oldest_when_a_dial_filled_the_gap() {
+    let _vault = VAULT_TESTS.write().unwrap_or_else(|e| e.into_inner());
+    super::client_ticket_vault_clear_for_test();
+    let exported = || super::ExportedClientTickets {
+        server_name: rustls::pki_types::ServerName::try_from("restore.example").unwrap(),
+        kx_hint: None,
+        tls13: vec![],
+    };
+    let token = [7; super::CLIENT_TICKET_TOKEN_LEN];
+    super::client_ticket_vault_restore(token, exported());
+    super::client_ticket_vault_restore(token, exported());
+    {
+        let vault = super::vault::client_ticket_vault()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(vault.order.iter().copied().collect::<Vec<_>>(), [token]);
+    }
+    let pending = super::client_ticket_vault_take(&token).unwrap();
+    // A concurrent dial can occupy the vacated slot before a mismatched
+    // authority returns the ticket. Restoration must still obey the cap.
+    for i in 10..74 {
+        super::client_ticket_vault_restore([i; super::CLIENT_TICKET_TOKEN_LEN], exported());
+    }
+    super::client_ticket_vault_restore(token, pending);
+    assert_eq!(super::client_ticket_vault_len_for_test(), 64);
+    assert!(super::client_ticket_vault_take(&[10; super::CLIENT_TICKET_TOKEN_LEN]).is_none());
+    assert!(super::client_ticket_vault_take(&[11; super::CLIENT_TICKET_TOKEN_LEN]).is_some());
+    assert!(super::client_ticket_vault_take(&token).is_some());
+    super::client_ticket_vault_clear_for_test();
 }

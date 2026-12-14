@@ -86,6 +86,7 @@ describe("documentation truth policy", () => {
 			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
 			policy.workflow = ".github/workflows/scratch.yml";
 		});
+		expect(unknown.status).toBe(1);
 		expect(unknown.stderr).toContain(
 			"workflow .github/workflows/scratch.yml does not exist",
 		);
@@ -103,6 +104,7 @@ describe("documentation truth policy", () => {
 			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
 			policy.jobs = ["lint"];
 		});
+		expect(job.status).toBe(1);
 		expect(job.stderr).toContain(".github/workflows/test.yml has no job lint");
 		const artifact = runPolicy((fixture) => {
 			const policy = getAt(fixture.registry.claims, 1).producers?.[0] ?? {};
@@ -303,6 +305,101 @@ describe("documentation truth policy", () => {
 		);
 	});
 
+	function replaceClient(file: string, before: string, after: string) {
+		return runPolicy((_fixture, root) => {
+			const path = join(root, "crates", "native", "src", "client", file);
+			const original = readFileSync(path, "utf8");
+			const mutated = original.replace(before, after);
+			if (mutated === original) throw new Error(`fixture lacks ${before}`);
+			writeFileSync(path, mutated);
+		});
+	}
+
+	for (const [name, call] of [
+		["read_datagram", "state.read_one().await"],
+		["read_datagram_batch", "state.read_batch(max).await"],
+	] as const) {
+		it(`rejects a client runtime hop inside ${name}_inner`, () => {
+			const result = replaceClient(
+				"session_ops.rs",
+				`Ok(${call})`,
+				`CLIENT_RUNTIME\n                .spawn(async move { Ok(${call}) }).await?`,
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(
+				`client/session_ops.rs: ${name}_inner must not hop onto the client runtime`,
+			);
+		});
+
+		it(`requires ${name}_inner to use env.spawn_future directly`, () => {
+			const result = replaceClient(
+				"session_ops.rs",
+				`env.spawn_future(async move { Ok(${call}) })`,
+				`other.spawn_future(async move { Ok(${call}) })`,
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(
+				`${name}_inner must return env.spawn_future directly`,
+			);
+		});
+
+		it(`rejects a redirected ${name} read even inside env.spawn_future`, () => {
+			const result = replaceClient(
+				"session_ops.rs",
+				call,
+				"redirected().await",
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(
+				`${name}_inner must await ${call} directly`,
+			);
+		});
+	}
+
+	for (const [name, args] of [
+		["read_datagram", "env"],
+		["read_datagram_batch", "env, max"],
+		["send_datagram", "env, data"],
+		["send_datagram_batch", "env, data, elapsed_ms"],
+	] as const) {
+		it(`rejects bypassing the ${name} client delegate`, () => {
+			const result = replaceClient(
+				"session_handle.rs",
+				`self.${name}_inner(${args})`,
+				`self.redirect(${args})`,
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(
+				`client/session_handle.rs: ${name} must delegate directly to ${name}_inner`,
+			);
+		});
+
+		it(`rejects a missing ${name} client delegate`, () => {
+			const result = replaceClient(
+				"session_ops.rs",
+				`fn ${name}_inner(`,
+				`fn ${name}_inner_disabled(`,
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(`missing ${name}_inner entry point`);
+		});
+	}
+
+	it("requires the client no-hop contract in the architecture", () => {
+		const result = runPolicy((_fixture, root) => {
+			const path = join(root, "docs", "ARCHITECTURE.md");
+			writeFileSync(
+				path,
+				readFileSync(path, "utf8").replace(
+					"without `CLIENT_RUNTIME.spawn`",
+					"using the client runtime",
+				),
+			);
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("must document client datagram delivery");
+	});
+
 	it("rejects architecture text that drops the delivery-path contract", () => {
 		const result = runPolicy((_fixture, root) => {
 			const path = join(root, "docs", "ARCHITECTURE.md");
@@ -446,6 +543,7 @@ describe("documentation truth policy", () => {
 
 	it("accepts a state-neutral package README", () => {
 		const result = runPolicy(() => {});
+		expect(result.status, result.stderr).toBe(0);
 		expect(result.stderr).not.toContain("packages/webtransport/README.md");
 	});
 

@@ -202,7 +202,16 @@ pub(super) fn send_one_fallback(
         transmit,
         |segment| {
             backpressure.check()?;
-            let result = state.try_send(socket.into(), segment);
+            let send = || state.try_send(socket.into(), segment);
+            #[cfg(test)]
+            let send = || {
+                if BLOCK_NEXT_FALLBACK.replace(false) {
+                    Err(io::ErrorKind::WouldBlock.into())
+                } else {
+                    send()
+                }
+            };
+            let result = send();
             if result.is_ok() {
                 if let Some(wait) = interval.borrow_mut().take() {
                     wait.finish();
@@ -278,3 +287,12 @@ pub(super) fn flush(
     }
     Ok(())
 }
+
+#[cfg(test)]
+thread_local! {
+    static BLOCK_NEXT_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+#[path = "flusher_tests.rs"]
+mod tests;

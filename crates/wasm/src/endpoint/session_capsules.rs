@@ -221,6 +221,7 @@ impl WtEndpoint {
     /// state. Dropping the `in_streams` entry is also what stops a server's
     /// ended CONNECT from counting as an admitted-but-unlatched request.
     pub(super) fn stop_connect_recv(&mut self, h: ConnectionHandle, sid: StreamId) {
+        self.cancel_qpack_read(h, sid);
         if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
         }

@@ -20,6 +20,7 @@ import {
 	nextWithTimeout,
 	readWithTimeout,
 	sleep,
+	waitFor,
 	withTimeout,
 } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
@@ -695,7 +696,15 @@ function datagramBudgetCases(): ParityCase[] {
 								},
 							),
 						);
-						await sleep(100);
+						await waitFor(
+							() => refused.length,
+							(n) => n > 0,
+							WAIT_MS,
+							5,
+							"waiting-byte refusal",
+						);
+						expect(refused).toStrictEqual([{ tag: 5, code: "E_QUEUE_FULL" }]);
+						expect(sent).toStrictEqual([]);
 						const iterator = rig.session
 							.incomingDatagrams()
 							[Symbol.asyncIterator]();
@@ -715,7 +724,8 @@ function datagramBudgetCases(): ParityCase[] {
 							received.push(value[0] as number);
 						}
 						reader.releaseLock();
-						return { refused, sent, received };
+						// Native callbacks can run out of order after FIFO transmission.
+						return { refused, sent: sent.sort((a, b) => a - b), received };
 					},
 				);
 			},
@@ -750,6 +760,10 @@ function datagramBudgetCases(): ParityCase[] {
 const cases: ParityCase[] = [
 	{
 		name: "oversize sendDatagram is refused with E_QUEUE_FULL",
+		expected: {
+			serverSend: { error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" } },
+			facadeWrite: { ok: "undefined" },
+		},
 		async run(engine) {
 			return withRig(engine, {}, async (rig) => {
 				const client = await rig.open();
@@ -800,24 +814,12 @@ const cases: ParityCase[] = [
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			expect(c).toHaveProperty("expected");
+			expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

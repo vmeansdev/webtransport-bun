@@ -3,7 +3,7 @@
  * caller's options, so a write to them would silently change later defaults.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, expectTypeOf, it } from "bun:test";
 import {
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
@@ -51,11 +51,9 @@ describe("exported wasm default limits", () => {
 	});
 
 	it("are typed as numbers, not literals", () => {
-		const limit: number = DEFAULT_WASM_LIMITS.maxSessions;
-		const rate: number = DEFAULT_WASM_RATE_LIMITS.handshakesPerSec;
-		// A literal type would make this comparison a compile error under
-		// `tsc --noEmit` ("This comparison appears to be unintentional").
-		expect(DEFAULT_WASM_LIMITS.maxSessions === 7).toBe(false);
-		expect(limit + rate).toBe(2020);
+		expectTypeOf(DEFAULT_WASM_LIMITS.maxSessions).toEqualTypeOf<number>();
+		expectTypeOf(
+			DEFAULT_WASM_RATE_LIMITS.handshakesPerSec,
+		).toEqualTypeOf<number>();
 	});
 });

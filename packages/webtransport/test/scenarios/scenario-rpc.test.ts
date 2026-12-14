@@ -71,6 +71,7 @@ describe("scenario example: rpc and tunnels", () => {
 			for (const direction of [report.up, report.down]) {
 				expect(direction.bytesReceived).toBeGreaterThan(0);
 				expect(direction.exact).toBe(true);
+				expect(direction.bytesReceived).toBe(direction.bytesSent);
 				expect(direction.latencyP50Ms).toBeGreaterThan(0);
 			}
 			await until(() => rpc.tunnelsDone >= 5, 2000);

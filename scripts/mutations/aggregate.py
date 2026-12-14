@@ -1,0 +1,112 @@
+"""Verify the union of disjoint mutation ledgers for one PR revision."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+from targets import ADDON, CONTAINED, RUST, TARGETS
+
+# Pin the audit inventory independently of the executable manifest. A deleted
+# or renumbered target must not shrink the expected evidence set.
+LINUX = {389, 390, 535}
+WINDOWS = {252, 393}
+REQUIRED = {
+    12, 40, 65, 82, 91, 142, 150, 161, 166, 231, 260, 261, 262,
+    275, 286, 295, 356, 357, 360, 367, 368, 369, *range(482, 499),
+    520, 678, 722, 792, 794, *range(1501, 1507),
+} | LINUX | WINDOWS
+
+
+def supported_ids(host):
+    if host == "win32":
+        return WINDOWS.copy()
+    if host == "linux":
+        return REQUIRED - WINDOWS
+    if host == "darwin":
+        return REQUIRED - LINUX - WINDOWS
+    return set()
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        result[key] = value
+    return result
+
+
+def validate_row(row, revision):
+    if not isinstance(row, dict):
+        raise ValueError("expected a JSON object")
+    number = row.get("id")
+    if type(number) is not int or number not in REQUIRED:
+        raise ValueError(f"unknown mutation ID {number!r}")
+    if row.get("revision") != revision:
+        raise ValueError(f"{number}: wrong revision")
+    host = row.get("host")
+    if number not in supported_ids(host):
+        raise ValueError(f"{number}: unsupported host {host!r}")
+    test = RUST[number][0] if number in RUST else ADDON[number][1]
+    if row.get("target") != TARGETS[number][0] or row.get("test") != test:
+        raise ValueError(f"{number}: incorrect target or test")
+    if row.get("contained") is not (number in CONTAINED):
+        raise ValueError(f"{number}: incorrect containment classification")
+    if row.get("structural") is not (1501 <= number <= 1505):
+        raise ValueError(f"{number}: incorrect structural classification")
+    equivalent = number == 678
+    phases = {"original": "pass", "inverted": "pass" if equivalent else "detected",
+              "restored": "pass"}
+    if row.get("phases") != phases:
+        raise ValueError(f"{number}: unexpected phases {row.get('phases')!r}")
+    if row.get("disposition") != ("equivalent" if equivalent else "killed"):
+        raise ValueError(f"{number}: inconsistent disposition")
+    return number, host
+
+
+def aggregate(revision, directories):
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("expected a full lowercase commit SHA")
+    if (set(TARGETS) != REQUIRED or (RUST.keys() | ADDON.keys()) != REQUIRED
+            or RUST.keys() & ADDON.keys()):
+        raise ValueError("manifest differs from the required mutation inventory")
+    evidence = {}
+    for directory in directories:
+        path = directory / "results.jsonl"
+        host = None
+        with path.open(encoding="utf-8") as ledger:
+            for index, line in enumerate(ledger, 1):
+                try:
+                    row = json.loads(line, object_pairs_hook=unique_fields)
+                    number, observed = validate_row(row, revision)
+                    if host is not None and observed != host:
+                        raise ValueError("multiple hosts in one ledger")
+                    if number in evidence:
+                        raise ValueError(f"duplicate mutation ID {number}")
+                    host = observed
+                    evidence[number] = row
+                except ValueError as exc:
+                    raise ValueError(f"{path}:{index}: {exc}") from exc
+        if host is None:
+            raise ValueError(f"{path}: empty ledger")
+    missing = REQUIRED - evidence.keys()
+    if missing:
+        raise ValueError(f"missing mutation IDs {sorted(missing)}")
+    return [evidence[key] for key in sorted(evidence)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("directories", type=Path, nargs="+")
+    args = parser.parse_args()
+    try:
+        results = aggregate(args.revision, args.directories)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    for row in results:
+        print(json.dumps(row, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

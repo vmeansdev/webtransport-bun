@@ -1,11 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { createServer } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-
-const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
+import { runChild } from "../../helpers/child.js";
 
 // A client that calls session.close() and then process.exit() straight away
 // used to kill the addon's client thread before the close was sent, leaving
@@ -13,7 +9,6 @@ const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
 describe("client close survives an immediate process.exit()", () => {
 	it("the server sees every session close", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
@@ -25,33 +20,25 @@ describe("client close survives an immediate process.exit()", () => {
 			},
 			onSession: () => {},
 		});
-		const dir = mkdtempSync(join(tmpdir(), "wt-close-on-exit-"));
 		try {
-			const script = join(dir, "client.ts");
-			writeFileSync(
-				script,
-				`import { connect } from ${JSON.stringify(INDEX)};
+			const { exitCode, stdout, stderr } = await runChild(
+				`const { connect } = await import(PUBLIC_MODULE);
+const before = process.listenerCount("exit");
 const url = "https://127.0.0.1:${server.address.port}/";
 const sessions = await Promise.all(
 	Array.from({ length: 20 }, () => connect(url, { tls: { insecureSkipVerify: true } })),
 );
 console.log("connected", sessions.length);
 for (const s of sessions) s.close();
+console.log("exit hooks", process.listenerCount("exit") - before);
 process.exit(0);
 `,
+				{ WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1" },
+				20_000,
 			);
-			const child = Bun.spawn([process.execPath, script], {
-				env: {
-					...process.env,
-					WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
-				},
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const exited = await Promise.race([child.exited, Bun.sleep(20_000)]);
-			if (exited === undefined) child.kill();
-			expect(exited).toBe(0);
-			expect(await new Response(child.stdout).text()).toContain("connected 20");
+			expect(exitCode, stderr).toBe(0);
+			expect(stdout.split(/\r?\n/)).toContain("connected 20");
+			expect(stdout.split(/\r?\n/)).toContain("exit hooks 1");
 
 			const deadline = Date.now() + 5000;
 			while (
@@ -62,7 +49,6 @@ process.exit(0);
 			}
 			expect(server.metricsSnapshot().sessionsActive).toBe(0);
 		} finally {
-			rmSync(dir, { recursive: true, force: true });
 			await server.close();
 			cert.cleanup();
 		}

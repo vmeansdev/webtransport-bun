@@ -1,6 +1,7 @@
 /** Release evidence lifecycle: upload gating, CI fragments and registered producers. */
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -8,17 +9,19 @@ import {
 	type RegisteredClaim,
 	validateRegistry,
 } from "../../../../scripts/release-claims.ts";
+import { runSourceProblem } from "../../../../scripts/release-evidence-lib.ts";
 
 import {
 	CLI,
 	cleanupTemp,
 	cli,
 	FAKE_TOKEN,
+	FIXTURE_RUNS,
 	FIXTURE_WORKFLOWS,
 	fetchIwa,
 	fuzzSmoke,
 	inputDir,
-	iwaEvidence,
+	iwaEvidencePair,
 	makeFixture,
 	manifest,
 	nativeGates,
@@ -42,6 +45,30 @@ setDefaultTimeout(60_000);
 afterEach(cleanupTemp);
 
 describe("release evidence lifecycle", () => {
+	it("binds registered push, dispatch and scheduled runs to their candidate checkout", () => {
+		const commit = "a".repeat(40);
+		for (const event of ["push", "workflow_dispatch", "schedule"]) {
+			expect(
+				runSourceProblem({ event, headSha: commit }, commit),
+			).toBeUndefined();
+			expect(
+				runSourceProblem({ event, headSha: "b".repeat(40) }, commit),
+			).toContain("not the candidate");
+		}
+		// The separate workflow_run publisher consumes a release run's artifacts.
+		// The registered producer for the package proof is that original release run.
+		for (const event of [
+			"pull_request",
+			"pull_request_target",
+			"workflow_run",
+			undefined,
+		]) {
+			expect(runSourceProblem({ event, headSha: commit }, commit)).toContain(
+				"exact candidate checkout",
+			);
+		}
+	});
+
 	it("upload is a dry run by default and never creates a release unasked", () => {
 		const fixture = makeFixture();
 		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
@@ -94,22 +121,27 @@ describe("release evidence lifecycle", () => {
 		const gates = nativeGates(fixture.commit);
 		gates["commands/bun-test.json"].exitCode = 3;
 		const failed = writeTree(inputDir(fixture, "failed"), gates);
-		expect(
-			packageLocal(
-				fixture,
-				"native-local-gates",
-				"native-local-gates-local-2",
-				failed,
-			).stderr,
-		).toContain("exitCode 3");
+		const refusedFailed = packageLocal(
+			fixture,
+			"native-local-gates",
+			"native-local-gates-local-2",
+			failed,
+		);
+		expect(refusedFailed.status).toBe(1);
+		expect(refusedFailed.stderr).toContain("exitCode 3");
 		const unknown = writeTree(
 			inputDir(fixture, "unknown"),
 			nativeGates(fixture.commit),
 		);
-		expect(
-			packageLocal(fixture, "made-up-claim", "made-up-claim-local-1", unknown)
-				.stderr,
-		).toContain("not in docs/release-claims.json");
+		const refusedUnknown = packageLocal(
+			fixture,
+			"made-up-claim",
+			"made-up-claim-local-1",
+			unknown,
+		);
+		expect(refusedUnknown.status).toBe(1);
+		expect(refusedUnknown.stderr).toContain("not in docs/release-claims.json");
+		expect(manifest(fixture).entries).toEqual([]);
 	});
 
 	it("fetches a CI run artifact only when the run built the candidate and succeeded", () => {
@@ -132,6 +164,12 @@ describe("release evidence lifecycle", () => {
 				{ conclusion: "failure" },
 				artifact,
 			);
+			state.runs["14"] = runView(
+				fixture,
+				14,
+				{ event: "pull_request" },
+				artifact,
+			);
 		});
 		const fetch = (id: string) =>
 			cli(
@@ -150,6 +188,11 @@ describe("release evidence lifecycle", () => {
 		const failedRun = fetch("13");
 		expect(failedRun.status).toBe(1);
 		expect(failedRun.stderr).toContain("concluded failure");
+		const merged = fetch("14");
+		expect(merged.status).toBe(1);
+		expect(merged.stderr).toContain(
+			"event pull_request does not establish an exact candidate checkout",
+		);
 		const ok = fetch("11");
 		expect(ok.status, ok.stderr).toBe(0);
 		const entry = manifest(fixture).entries[0];
@@ -179,11 +222,52 @@ describe("release evidence lifecycle", () => {
 			state.runs["21"] = runView(
 				fixture,
 				21,
-				{ status: "in_progress", conclusion: "" },
+				{ workflowName: "release", status: "in_progress", conclusion: "" },
 				artifact,
 			);
 			state.runs["22"] = runView(fixture, 22, {}, artifact);
 			state.runs["23"] = runView(fixture, 23, {}, artifact);
+			const active = {
+				workflowName: "release",
+				status: "in_progress",
+				conclusion: "",
+			};
+			state.runs["24"] = runView(
+				fixture,
+				24,
+				{ ...active, workflowName: "fuzz" },
+				artifact,
+			);
+			state.runs["25"] = runView(
+				fixture,
+				25,
+				{ ...active, status: "queued" },
+				artifact,
+			);
+			state.runs["26"] = runView(
+				fixture,
+				26,
+				{ ...active, ...FIXTURE_RUNS.fuzz },
+				artifact,
+			);
+			state.runs["27"] = runView(
+				fixture,
+				27,
+				{ ...active, workflowName: "fuzz", ...FIXTURE_RUNS.release },
+				artifact,
+			);
+			state.runs["28"] = runView(
+				fixture,
+				28,
+				{
+					...active,
+					jobs: [
+						...(FIXTURE_RUNS.release?.jobs ?? []),
+						{ name: "other", status: "completed", conclusion: "failure" },
+					],
+				},
+				artifact,
+			);
 		});
 		// Local bytes can never be stamped with a run's provenance.
 		const package_ = cli(
@@ -202,7 +286,10 @@ describe("release evidence lifecycle", () => {
 		expect(package_.stderr).toContain("fetch --run");
 		const fetch = (
 			runId: string,
-			extra: string[] = [],
+			{
+				workflow,
+				artifactName = "fuzz-evidence",
+			}: { workflow?: string; artifactName?: string } = {},
 			env: Record<string, string> = {},
 		) =>
 			spawnSync(
@@ -213,10 +300,10 @@ describe("release evidence lifecycle", () => {
 					"--run",
 					runId,
 					"--artifact",
-					"fuzz-evidence",
+					artifactName,
 					"--claim",
 					"fuzz-gates",
-					...extra,
+					...(workflow ? ["--workflow", workflow] : []),
 					"--root",
 					fixture.root,
 				],
@@ -226,17 +313,42 @@ describe("release evidence lifecycle", () => {
 					encoding: "utf8",
 				},
 			);
-		expect(fetch("21").stderr).toContain("only a completed run");
-		expect(fetch("22", ["--workflow", "release"]).stderr).toContain(
-			"is workflow fuzz",
+		const unfinished = fetch("21");
+		expect(unfinished.status).toBe(1);
+		expect(unfinished.stderr).toContain("only a completed run");
+		const wrongWorkflow = fetch("22", { workflow: "release" });
+		expect(wrongWorkflow.status).toBe(1);
+		expect(wrongWorkflow.stderr).toContain("is workflow fuzz");
+		const missing = fetch("22", { artifactName: "missing-artifact" });
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain(
+			"lists 0 artifact(s) named missing-artifact",
 		);
-		expect(fetch("22", ["--artifact", "missing-artifact"]).status).not.toBe(0);
-		// The in-progress run may fetch its own artifacts from inside itself.
-		const self = fetch("21", [], {
-			GITHUB_RUN_ID: "21",
+		// A matching runner alone cannot turn arbitrary unfinished work into evidence.
+		const context = (id: string) => ({
+			GITHUB_RUN_ID: id,
 			GITHUB_SHA: fixture.commit,
 			GITHUB_REPOSITORY: REPO,
 		});
+		for (const id of ["24", "25", "26", "27"]) {
+			const refused = fetch(id, {}, context(id));
+			expect(refused.status, `run ${id}: ${refused.stderr}`).toBe(1);
+			expect(refused.stderr).toContain("only a completed run");
+		}
+		for (const wrong of [
+			{ GITHUB_RUN_ID: "22" },
+			{ GITHUB_SHA: "a".repeat(40) },
+			{ GITHUB_REPOSITORY: "other/repo" },
+		]) {
+			const refused = fetch("21", {}, { ...context("21"), ...wrong });
+			expect(refused.status, refused.stderr).toBe(1);
+			expect(refused.stderr).toContain("only a completed run");
+		}
+		const failedSelf = fetch("28", {}, context("28"));
+		expect(failedSelf.status).toBe(1);
+		expect(failedSelf.stderr).toContain("unsuccessful job");
+		expect(manifest(fixture).entries).toEqual([]);
+		const self = fetch("21", {}, context("21"));
 		expect(self.status, self.stderr).toBe(0);
 		const done = fetch("23");
 		expect(done.status, done.stderr).toBe(0);
@@ -250,7 +362,11 @@ describe("release evidence lifecycle", () => {
 		};
 		expect(recorded.name).toBe("fuzz-evidence");
 		expect(recorded.id).toBe(2301);
-		expect(recorded.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+		const digest = createHash("sha256")
+			.update("release-smoke.json")
+			.update(readFileSync(join(artifact, "release-smoke.json")))
+			.digest("hex");
+		expect(recorded.digest).toBe(`sha256:${digest}`);
 		// Verify re-checks the artifact against the run's listing.
 		expect(
 			cli(fixture, "upload", "--create-prerelease", "--execute").status,
@@ -328,11 +444,17 @@ describe("release evidence lifecycle", () => {
 		expect(scratch.stderr).toContain(
 			"run workflow is .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
 		);
-		expect(fetch("52").stderr).toContain("no fuzz job ran in the run");
-		expect(fetch("53").stderr).toContain(
+		const missingJob = fetch("52");
+		expect(missingJob.status).toBe(1);
+		expect(missingJob.stderr).toContain("no fuzz job ran in the run");
+		const failedJob = fetch("53");
+		expect(failedJob.status).toBe(1);
+		expect(failedJob.stderr).toContain(
 			"a fuzz job did not complete successfully",
 		);
-		expect(fetch("54", "fuzz-evidence-extra").stderr).toContain(
+		const extraArtifact = fetch("54", "fuzz-evidence-extra");
+		expect(extraArtifact.status).toBe(1);
+		expect(extraArtifact.stderr).toContain(
 			"artifact fuzz-evidence-extra does not match fuzz-evidence",
 		);
 		expect(manifest(fixture).entries).toEqual([]);
@@ -348,8 +470,10 @@ describe("release evidence lifecycle", () => {
 		).toBe(0);
 		expect(cli(fixture, "verify", "--integrity-only").status).toBe(0);
 		writeState(fixture, (state) => {
-			(state.runs["55"] as Record<string, unknown>).path =
-				".github/workflows/scratch.yml";
+			Object.assign(state.runs["55"] as Record<string, unknown>, {
+				path: ".github/workflows/scratch.yml",
+				event: "pull_request",
+			});
 		});
 		const moved = cli(fixture, "verify", "--integrity-only");
 		expect(moved.status).toBe(1);
@@ -357,6 +481,9 @@ describe("release evidence lifecycle", () => {
 			"ran .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
 		);
 		expect(moved.stderr).toContain("does not accept this producer");
+		expect(moved.stderr).toContain(
+			"event pull_request does not establish an exact candidate checkout",
+		);
 	});
 
 	it("refuses a producer whose workflow at the candidate is not the reviewed one", () => {
@@ -383,7 +510,7 @@ describe("release evidence lifecycle", () => {
 				matrix,
 				{
 					path: ".github/workflows/test.yml",
-					artifact: "release-evidence-native-gates-ubuntu-latest",
+					artifact: "release-evidence-native-gates-macos-latest",
 					jobs: [
 						{
 							name: "test (macos-latest, 1.3.14)",
@@ -459,9 +586,7 @@ describe("release evidence lifecycle", () => {
 			fixture,
 			"iwa-direct-sockets",
 			"iwa-direct-sockets-local-1",
-			writeTree(inputDir(fixture, "iwa"), {
-				"evidence.json": iwaEvidence(fixture.commit),
-			}),
+			writeTree(inputDir(fixture, "iwa"), iwaEvidencePair(fixture.commit)),
 		);
 		expect(local.status).toBe(1);
 		expect(local.stderr).toContain("GitHub Actions run");

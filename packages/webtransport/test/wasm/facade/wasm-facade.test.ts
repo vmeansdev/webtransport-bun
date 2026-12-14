@@ -64,7 +64,7 @@ describe("wasm backend facade (P3)", () => {
 			client.onDatagram((d) => {
 				dgram = d.slice();
 			});
-			client.sendDatagram(new TextEncoder().encode("dg"));
+			await client.sendDatagram(new TextEncoder().encode("dg"));
 
 			let dl = Date.now() + 3000;
 			while (dgram === null && Date.now() < dl) await Bun.sleep(5);
@@ -75,21 +75,19 @@ describe("wasm backend facade (P3)", () => {
 
 			// Bidi stream round-trip via the facade.
 			const stream = client.createBidirectionalStream();
-			let echo: Uint8Array | null = null;
+			const echo: number[] = [];
 			stream.onData((data) => {
-				if (data.length > 0) echo = data.slice();
+				echo.push(...data);
 			});
-			stream.write(new TextEncoder().encode("stream-hi"));
+			await stream.writeAll(new TextEncoder().encode("stream-hi"));
 
 			dl = Date.now() + 3000;
-			while (echo === null && Date.now() < dl) await Bun.sleep(5);
-			expect(echo).not.toBeNull();
-			expect(new TextDecoder().decode(echo as unknown as Uint8Array)).toBe(
-				"stream-hi",
-			);
+			while (echo.length < 9 && Date.now() < dl) await Bun.sleep(5);
+			expect(echo).toHaveLength(9);
+			expect(new TextDecoder().decode(Uint8Array.from(echo))).toBe("stream-hi");
 
-			clientMgr.close();
-			server.close();
+			await clientMgr.close();
+			await server.close();
 		},
 	);
 
@@ -162,16 +160,17 @@ describe("wasm backend facade (P3)", () => {
 			const stats = await primary.getStats();
 			expect(stats.bytesSent).toBeGreaterThan(0);
 			expect(stats.packetsSent).toBeGreaterThan(0);
-			expect(stats.bytesReceived).toBeGreaterThanOrEqual(0);
+			expect(stats.bytesReceived).toBeGreaterThan(0);
+			expect(stats.packetsReceived).toBeGreaterThan(0);
 
-			await expect(clientMgr.openSession(primarySession.conn)).rejects.toThrow(
-				/E_LIMIT_EXCEEDED/,
-			);
+			await expect(
+				clientMgr.openSession(primarySession.conn),
+			).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
 
 			secondary.close();
 			primary.close();
-			clientMgr.close();
-			server.close();
+			await clientMgr.close();
+			await server.close();
 		},
 	);
 
@@ -187,9 +186,17 @@ describe("wasm backend facade (P3)", () => {
 				"127.0.0.1:5544",
 				{ enable0Rtt: true, enableDynamicQpack: true },
 			);
-			const { transport } = await createUnifiedClient({
+			const configs: unknown[] = [];
+			const observed: WasmModule = {
+				...wasm,
+				wt_new_endpoint_with_options(json) {
+					configs.push(JSON.parse(json));
+					return wasm.wt_new_endpoint_with_options(json);
+				},
+			};
+			const { transport, manager } = await createUnifiedClient({
 				kind: "wasm",
-				wasm,
+				wasm: observed,
 				udp: relay.endpoint({ address: "127.0.0.1", port: 5544 }),
 				authority: "localhost",
 				addr: "127.0.0.1:5544",
@@ -198,9 +205,22 @@ describe("wasm backend facade (P3)", () => {
 				shareProcess0RttTicketStore: true,
 				enableDynamicQpack: true,
 			});
-			await withTimeout(transport.ready, 5000, "unified.ready");
-			transport.close();
-			server.close();
+			try {
+				await withTimeout(transport.ready, 5000, "unified.ready");
+				expect(configs).toEqual([
+					expect.objectContaining({
+						isServer: false,
+						enable0Rtt: true,
+						shareProcess0RttTicketStore: true,
+						qpackMaxTableCapacity: 4096,
+						qpackBlockedStreams: 16,
+					}),
+				]);
+			} finally {
+				transport.close();
+				await manager.close();
+				await server.close();
+			}
 		},
 	);
 });

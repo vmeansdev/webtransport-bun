@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
 // ============================================================================
-// EXAMPLE — COMPILES ONLY; NEVER LOADED, NEVER ATTACHED, NEVER TESTED
+// QUIC-LB steering example for SK_REUSEPORT
 // ============================================================================
 //
-// This file is a reference for operators writing their own SK_REUSEPORT
-// steering program. It is not built by this repository, not run by any test,
-// and not shipped in the npm package. Read it, port it, verify it yourself.
+// This operator example is excluded from the npm package. The Linux dispatch
+// harness loads the compiled filter and observes receiving sockets. See
+// README.md for the tested configurations and campaign history.
 //
 // Written against Linux **7.0.0-30-generic** (the campaign's bare-metal box) as
 // the reference target. The maps are declared in libbpf's BTF style
@@ -16,22 +16,7 @@
 // through `BPF_CORE_READ`, and so is compiled against one kernel's ABI rather
 // than relocated onto whatever kernel loads it.
 //
-// Exactly one thing has been established about it: on 2026-08-21, on that box,
-// `clang -target bpf -O2 -g -c steer_by_cid.bpf.c` compiled it clean against
-// that kernel's headers with libbpf-dev installed — zero diagnostics, a
-// 15,984-byte object. That is a syntax and types result and nothing more.
-//
-// UPDATE (same day): the CURRENT text — with every review fix below — was
-// recompiled clean on the same box, same command, at tip f7c9058. The
-// original 2026-08-21 object was built
-// from the revision before the review fixes below (short-header fixed-bit test
-// removed; Initial/0-RTT routed by DCID; `steer_stats` moved to a per-CPU
-// array). The re-compile on the box is OWED and has not been run — treat the
-// clean-compile claim as applying to the earlier revision until it is redone.
-//
-// It has NEVER been submitted to a verifier, NEVER attached to a socket, and
-// NEVER carried a packet. Verifier acceptance and runtime behavior on any
-// kernel you target — including that one — remain entirely yours to establish.
+// Verify compilation, verifier acceptance and routing on each target kernel.
 //
 // ----------------------------------------------------------------------------
 // THE CONFIGURATION MUST MATCH THE SERVER, BYTE FOR BYTE
@@ -388,25 +373,9 @@ int steer_by_cid(struct sk_reuseport_md *reuse)
 		case QUIC_LONG_TYPE_0RTT:
 		case QUIC_LONG_TYPE_HANDSHAKE:
 		default:
-			// Initial and 0-RTT fall through to the same DCID check
-			// as Handshake, deliberately. Only the client's *first*
-			// Initial carries a destination CID the client invented
-			// (RFC 9000 §7.2); from the moment it sees the server's
-			// Initial or Retry it uses the server's Source
-			// Connection ID as the DCID "for subsequent packets,
-			// including any 0-RTT packets" (§7.2). Retransmitted
-			// Initials, the Initial that acknowledges the server's
-			// flight, and post-Initial 0-RTT therefore all carry OUR
-			// server ID and are routable. Rejecting the whole packet
-			// type would push every one of them onto the 4-tuple
-			// hash and stretch the unsteerable window well past
-			// where it actually ends.
-			//
-			// The genuinely unroutable case — the client's opening
-			// Initial — is not special-cased because it does not
-			// need to be: its DCID is random, so it fails the
-			// CID_LEN check, the rotation check, or the map lookup,
-			// and lands in the same fallback by the ordinary path.
+			// Opening Initials can use the prefix hash below. Once the
+			// client adopts a server-issued ID, the configured layout
+			// routes it via the server map, including later Initials.
 			//
 			// Residual risk, stated: a client-chosen random CID that
 			// is exactly CID_LEN octets AND whose top three bits

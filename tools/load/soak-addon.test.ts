@@ -15,6 +15,8 @@ import {
 	aggregateSegments,
 	bunVersionAtLeast,
 	computeSegmentObservedOperationCounts,
+	countLsof,
+	countProcSockets,
 	evaluateTrendAndRecovery,
 	type H7HostedExpectations,
 	loadProportionalRssCeilMb,
@@ -334,24 +336,23 @@ function writeH7Pair(
 ): { aggregatePath: string; segmentPath: string } {
 	const root = mkdtempSync(join(tmpdir(), `soak-h7-${label}-`));
 	tempRoots.push(root);
-	// A negative fixture may be one the aggregator refuses outright. Pairing it
-	// with the aggregate of a pristine segment keeps the file on disk, and
-	// leaves the verifier — not this helper — to reject it.
-	let aggregate: Record<string, unknown>;
-	try {
-		aggregate = aggregateSegments([seg]) as unknown as Record<string, unknown>;
-	} catch {
-		aggregate = aggregateSegments([h7Segment()]) as unknown as Record<
-			string,
-			unknown
-		>;
-	}
+	// Only explicitly malformed fixtures pair a pristine aggregate with a bad segment.
+	const aggregate = aggregateSegments([seg]) as unknown as Record<
+		string,
+		unknown
+	>;
 	mutateAggregate(aggregate);
 	const aggregatePath = join(root, "soak-aggregate-2h.json");
 	const segmentPath = join(root, "soak-artifacts-seg-01-of-01.json");
 	writeFileSync(aggregatePath, JSON.stringify(aggregate, null, 2), "utf8");
 	writeFileSync(segmentPath, JSON.stringify(seg, null, 2), "utf8");
 	return { aggregatePath, segmentPath };
+}
+
+function writeMalformedH7Pair(label: string, seg: SegmentArtifact) {
+	const paths = writeH7Pair(label, h7Segment());
+	writeFileSync(paths.segmentPath, JSON.stringify(seg), "utf8");
+	return paths;
 }
 
 function runValidator(overrides: Record<string, string | undefined> = {}) {
@@ -624,55 +625,209 @@ describe("soak campaign integrity", () => {
 		expect(bunVersionAtLeast("", "1.3.14")).toBe(false);
 	});
 
-	test("aggregateSegments rejects missing required operation evidence and cleanup drift", () => {
+	test("aggregateSegments requires independent evidence for every operation", () => {
 		const base = segment(1);
-		const missingEvidence = seal({
-			...base,
-			requiredOperationClasses: [
-				"datagram-echo",
-				"uni-echo",
-				"bidi-echo",
-				"stream-reset",
-				"stop-sending",
-				"idle-peers",
-				"overload",
-				"reconnect-churn",
-				"cert-rotation",
-			],
-			observedOperationCounts: {
-				"datagram-echo": 2,
-				"uni-echo": 2,
-				"bidi-echo": 0,
-				"stream-reset": 1,
-				"stop-sending": 1,
-				"idle-peers": 1,
-				overload: 1,
-				"reconnect-churn": 1,
-				"cert-rotation": 1,
-			},
-			baselineMetrics: {
-				rssMb: 100,
-				heapUsedMb: 24,
-				fd: 20,
-				sockets: 3,
-				sessionsActive: 0,
-				streamsActive: 0,
-				sessionTasksActive: 0,
-				streamTasksActive: 0,
-				queuedBytesGlobal: 0,
-			},
-			finalMetrics: {
-				...base.finalMetrics,
-				heapUsedMb: 28,
-				sockets: 7,
-				sessionsActive: 0,
-				streamsActive: 0,
-			},
-		} as SegmentArtifact);
-		expect(() => aggregateSegments([missingEvidence, segment(2)])).toThrow(
-			/required operation|cleanup/i,
+		const check = (changed: SegmentArtifact) =>
+			aggregateSegments([seal(changed), segment(2)]);
+		for (const name of base.requiredOperationClasses) {
+			expect(() =>
+				check({
+					...base,
+					requiredOperationClasses: base.requiredOperationClasses.filter(
+						(key) => key !== name,
+					),
+				}),
+			).toThrow(`did not require the ${name} operation class`);
+			for (const count of [
+				undefined,
+				0,
+				-1,
+				0.1,
+				Number.MAX_SAFE_INTEGER + 1,
+				"2",
+			]) {
+				expect(() =>
+					check({
+						...base,
+						observedOperationCounts: {
+							...base.observedOperationCounts,
+							[name]: count,
+						},
+					} as SegmentArtifact),
+				).toThrow(`missing required operation class ${name}`);
+			}
+		}
+		expect(() => check({ ...base, requiredOperationClasses: [] })).toThrow(
+			"did not require",
 		);
+		expect(() =>
+			check({
+				...base,
+				requiredOperationClasses: [
+					...base.requiredOperationClasses,
+					"overload",
+				],
+			}),
+		).toThrow("duplicate");
+		expect(
+			check({
+				...base,
+				requiredOperationClasses: [...base.requiredOperationClasses].reverse(),
+			}).status,
+		).toBe("pass");
 	});
+
+	test("checks each sample gauge independently before summarizing", () => {
+		const base = segment(1);
+		const check = (patch: Record<string, unknown>) =>
+			aggregateSegments([
+				seal({
+					...base,
+					samples: h7Samples(3).map((row, i) =>
+						i === 1 ? { ...row, ...patch } : row,
+					),
+				}),
+				segment(2),
+			]);
+		const counts = [
+			"fd",
+			"sockets",
+			"sessions",
+			"streams",
+			"sessionTasks",
+			"streamTasks",
+			"queued",
+		];
+		const memory = ["rss", "heapUsedMb"];
+		const optional = [
+			"rawRssMb",
+			"rssAnonMb",
+			"vmSwapMb",
+			"committedMb",
+			"heapCapacityMb",
+			"privateDirtyMb",
+			"lazyFreeMb",
+			"anonymousMb",
+		];
+		for (const key of [...counts, ...memory, ...optional, "objectCount"]) {
+			const integer = counts.includes(key) || key === "objectCount";
+			for (const value of [
+				-1,
+				NaN,
+				Infinity,
+				null,
+				"0",
+				...(integer ? [0.1, Number.MAX_SAFE_INTEGER + 1] : []),
+				...(counts.includes(key) || memory.includes(key) ? [undefined] : []),
+			]) {
+				expect(() => check({ [key]: value })).toThrow("invalid sample." + key);
+			}
+			expect(check({ [key]: integer ? 0 : 0.25 }).status).toBe("pass");
+		}
+	});
+	test("aggregateSegments validates each independent cleanup bound", () => {
+		const base = segment(1);
+		const tolerance = {
+			fd: 4,
+			sockets: 1,
+			sessionsActive: 0,
+			streamsActive: 0,
+			sessionTasksActive: 1,
+			streamTasksActive: 1,
+			queuedBytesGlobal: 65536,
+		};
+		for (const key of Object.keys(tolerance) as (keyof typeof tolerance)[]) {
+			const limit = base.baselineMetrics[key] + tolerance[key];
+			const at = (value: number) =>
+				aggregateSegments([
+					segment(1, { finalMetrics: { ...base.finalMetrics, [key]: value } }),
+					segment(2),
+				]);
+			expect(at(limit).status, key).toBe("pass");
+			expect(() => at(limit + 1), key).toThrow(
+				"cleanup did not recover to baseline",
+			);
+		}
+		for (const phase of ["baselineMetrics", "finalMetrics"] as const) {
+			for (const key of [...Object.keys(tolerance), "heapUsedMb", "rssMb"]) {
+				const values: unknown[] = [
+					undefined,
+					null,
+					-1,
+					"2",
+					Number.NaN,
+					Number.POSITIVE_INFINITY,
+				];
+				if (key in tolerance) values.push(0.5, Number.MAX_SAFE_INTEGER + 1);
+				for (const value of values) {
+					const changed = segment(1, {
+						[phase]: { ...base[phase], [key]: value },
+					});
+					expect(() => aggregateSegments([changed, segment(2)])).toThrow(
+						`invalid ${phase}.${key}`,
+					);
+				}
+			}
+		}
+	});
+
+	test("procfs skips disappearing descriptors and propagates other failures", () => {
+		const root = mkdtempSync(join(tmpdir(), "soak-proc-"));
+		tempRoots.push(root);
+		writeFileSync(join(root, "1"), "");
+		writeFileSync(join(root, "2"), "");
+		expect(
+			countProcSockets(root, (path) => {
+				if (path.endsWith("1"))
+					throw Object.assign(new Error("gone"), { code: "ENOENT" });
+				return "socket:[123]";
+			}),
+		).toBe(1);
+		expect(countProcSockets(root, () => "pipe:[45]")).toBe(0);
+		expect(() =>
+			countProcSockets(root, () => {
+				throw Object.assign(new Error("denied"), { code: "EACCES" });
+			}),
+		).toThrow("denied");
+		expect(() => countProcSockets(join(root, "gone"))).toThrow("ENOENT");
+	});
+
+	test("lsof requires successful complete output or a genuine empty socket selection", async () => {
+		const spawn = (script: string) =>
+			Bun.spawn([process.execPath, "-e", script], {
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+		const report = 'console.log("COMMAND PID USER FD\\nbun 12 user 1u")';
+		await expect(countLsof(spawn(report), false)).resolves.toBe(1);
+		await expect(countLsof(spawn("process.exit(1)"), true)).resolves.toBe(0);
+		await expect(countLsof(spawn("process.exit(1)"), false)).rejects.toThrow(
+			"exit 1",
+		);
+		await expect(countLsof(spawn("process.exit(2)"), true)).rejects.toThrow(
+			"exit 2",
+		);
+		await expect(
+			countLsof(spawn(`${report};process.exit(1)`), true),
+		).rejects.toThrow("exit 1");
+		await expect(
+			countLsof(spawn('console.error("failed");process.exit(1)'), true),
+		).rejects.toThrow("failed");
+		await expect(
+			countLsof(spawn(`${report};console.error("partial")`), false),
+		).rejects.toThrow("partial");
+		await expect(countLsof(spawn("process.exit(0)"), true)).rejects.toThrow(
+			"missing output",
+		);
+		await expect(
+			countLsof(spawn('console.log("unexpected")'), false),
+		).rejects.toThrow("invalid lsof output");
+		const proc = spawn(
+			'const fs=require("node:fs");fs.closeSync(1);fs.closeSync(2);setTimeout(()=>{},10000)',
+		);
+		await expect(countLsof(proc, false, 200)).rejects.toThrow("timed out");
+		expect(proc.signalCode).not.toBeNull();
+	}, 5000);
 
 	test("aggregate executable exits cleanly outside bun test", () => {
 		const root = mkdtempSync(join(tmpdir(), "soak-executable-"));
@@ -702,6 +857,7 @@ describe("soak campaign integrity", () => {
 		expect(rightResult.status).toBe(0);
 		const leftAggregate = JSON.parse(readFileSync(leftOut, "utf8"));
 		const rightAggregate = JSON.parse(readFileSync(rightOut, "utf8"));
+		expect(leftAggregate.aggregateHash).toMatch(/^[a-f0-9]{64}$/);
 		expect(leftAggregate.aggregateHash).toBe(rightAggregate.aggregateHash);
 		expect(
 			leftAggregate.segments.map((item: { file: string }) => item.file),
@@ -751,37 +907,74 @@ describe("soak campaign integrity", () => {
 		await expect(
 			readProcessTextBounded("stubborn-probe", proc, 25),
 		).rejects.toThrow(/timed out/i);
+		expect(
+			await Promise.race([
+				proc.exited.then(() => "exited"),
+				Bun.sleep(1000).then(() => "live"),
+			]),
+		).toBe("exited");
 	}, 5_000);
 });
 
+type SoakStep = {
+	name?: string;
+	uses?: string;
+	with?: Record<string, string>;
+	env?: Record<string, string>;
+	run?: string;
+	if?: string;
+	"timeout-minutes"?: string;
+};
+
 describe("hosted soak orchestration policy", () => {
+	const workflow = Bun.YAML.parse(readFileSync(WORKFLOW, "utf8")) as {
+		jobs: { soak: { steps: SoakStep[]; "timeout-minutes": string } };
+	};
+	const job = workflow.jobs.soak;
+	const steps = job.steps;
+	const named = (name: string) => {
+		const step = steps.find((item) => item.name === name);
+		if (!step) throw new Error(`missing workflow step ${name}`);
+		return step;
+	};
+	const campaign = named("Validate campaign inputs");
+	const soak = steps.find((step) => step.name?.startsWith("Soak ("));
 	test("pins actions and exact release toolchains", () => {
-		const workflow = readFileSync(WORKFLOW, "utf8");
-		const actionRefs = [...workflow.matchAll(/uses:\s*([^\s#]+)/g)].map(
-			(match) => match[1] ?? "",
-		);
-		expect(actionRefs.length).toBeGreaterThan(0);
-		for (const actionRef of actionRefs) {
-			expect(actionRef).toMatch(/@[0-9a-f]{40}$/);
+		const actions = steps.filter((step) => step.uses);
+		for (const action of actions) expect(action.uses).toMatch(/@[0-9a-f]{40}$/);
+		for (const [action, key, value] of [
+			["dtolnay/rust-toolchain", "toolchain", "1.95.0"],
+			["actions/setup-node", "node-version", "22.23.1"],
+			["oven-sh/setup-bun", "bun-version", "1.4.5"],
+		] as const) {
+			const matching = actions.filter((step) =>
+				step.uses?.startsWith(`${action}@`),
+			);
+			expect(matching).toHaveLength(1);
+			expect(matching[0]?.with?.[key], action).toBe(value);
 		}
-		expect(workflow).toContain("toolchain: 1.95.0");
-		expect(workflow).toContain('node-version: "22.23.1"');
-		// At or above 1.3.14, which is a floor: Bun <=1.3.13 leaks
-		// WritableStreams on rejected close (OOM-killed the 24h soak, run
-		// 31134714109).
-		expect(workflow).toContain('bun-version: "1.4.5"');
 	});
 
 	test("downloads the prior artifact chain and makes aggregation mandatory", () => {
 		const workflow = readFileSync(WORKFLOW, "utf8");
-		expect(workflow).toContain(
-			"Resolve previous segment artifact automatically",
+		const previous = named("Resolve previous segment artifact automatically");
+		const download = named("Download prior campaign segment artifacts");
+		const aggregate = named("Aggregate the complete campaign");
+		const last =
+			"github.event.inputs.segment_index == github.event.inputs.segment_count";
+		expect(download.if).toBe(
+			`${last} && github.event.inputs.segment_index != '1'`,
 		);
-		expect(workflow).toContain("Download prior campaign segment artifacts");
-		expect(workflow).toContain("/actions/artifacts");
-		expect(workflow).toContain("jq -rs --arg name");
-		expect(workflow).not.toContain("head -n1");
-		expect(workflow).toContain("Aggregate the complete campaign");
+		expect(aggregate.if).toBe(last);
+		expect(steps.indexOf(download)).toBeLessThan(steps.indexOf(aggregate));
+		expect(aggregate.run).toMatch(
+			/^\s*bun tools\/load\/soak-addon\.ts aggregate /m,
+		);
+		for (const step of [previous, download]) {
+			expect(step.run).toContain("/actions/artifacts");
+			expect(step.run).toContain("jq -rs --arg name");
+			expect(step.run).not.toContain("head -n1");
+		}
 		expect(workflow).not.toContain("Aggregate skipped");
 		expect(workflow).not.toContain("previous_final_hash:");
 		expect(workflow).not.toContain("1 for 1h/self-hosted");
@@ -789,15 +982,15 @@ describe("hosted soak orchestration policy", () => {
 
 	test("caps each job and soak step near one hosted segment", () => {
 		const workflow = readFileSync(WORKFLOW, "utf8");
-		expect(workflow).toContain(
+		expect(job["timeout-minutes"]).toContain(
 			"github.event.inputs.runner_type == 'github-hosted' && 330 || (github.event.inputs.segment_count == '1' && github.event.inputs.duration_hours == '72' && 4380 || github.event.inputs.segment_count == '1' && github.event.inputs.duration_hours == '24' && 1500 || 390)",
 		);
-		expect(workflow).toContain(
+		expect(soak?.["timeout-minutes"]).toContain(
 			"github.event.inputs.runner_type == 'github-hosted' && 300 || (github.event.inputs.segment_count == '1' && github.event.inputs.duration_hours == '72' && 4350 || github.event.inputs.segment_count == '1' && github.event.inputs.duration_hours == '24' && 1470 || 365)",
 		);
 		// Segment policy moved into the input validator when runner_mode was
 		// added; the combos are asserted there, mode-explicitly.
-		const validator = readFileSync(VALIDATOR, "utf8");
+
 		for (const combo of [
 			"github-hosted:shared:24:5",
 			"github-hosted:dedicated:24:5",
@@ -808,7 +1001,17 @@ describe("hosted soak orchestration policy", () => {
 			"self-hosted:shared:72:1",
 			"self-hosted:dedicated:72:1",
 		]) {
-			expect(validator).toContain(`"${combo}"`);
+			const [RUNNER_TYPE, RUNNER_MODE, DURATION_HOURS, SEGMENT_COUNT] =
+				combo.split(":");
+			const env = { RUNNER_TYPE, RUNNER_MODE, DURATION_HOURS, SEGMENT_COUNT };
+			expect(runValidator(env).status, combo).toBe(0);
+			expect(
+				runValidator({
+					...env,
+					SEGMENT_COUNT: SEGMENT_COUNT === "1" ? "5" : "1",
+				}).status,
+				combo,
+			).toBe(1);
 		}
 		expect(workflow).not.toContain("44640");
 	});
@@ -829,13 +1032,25 @@ describe("hosted soak orchestration policy", () => {
 	});
 
 	test("validates structured segment evidence before upload", () => {
-		const workflow = readFileSync(WORKFLOW, "utf8");
-		expect(workflow).toContain("Validate segment evidence contract");
-		expect(workflow).toContain("requiredOperationClasses");
-		expect(workflow).toContain("observedOperationCounts");
-		expect(workflow).toContain("baselineMetrics");
-		expect(workflow).toContain("heapUsedMb");
-		expect(workflow).toContain("sockets");
+		const validate = named("Validate segment evidence contract");
+		expect(steps.indexOf(validate)).toBeLessThan(
+			steps.indexOf(named("Upload current segment artifact")),
+		);
+		expect(validate.if).toBeUndefined();
+		expect(validate.run).toContain(".requiredOperationClasses |");
+		for (const name of [
+			"datagram-echo",
+			"uni-echo",
+			"bidi-echo",
+			"stream-reset",
+			"stop-sending",
+		]) {
+			expect(validate.run).toContain(`.observedOperationCounts."${name}" > 0`);
+		}
+		for (const phase of ["baselineMetrics", "finalMetrics"]) {
+			for (const field of ["heapUsedMb", "sockets"])
+				expect(validate.run).toContain(`.${phase}.${field} >= 0`);
+		}
 	});
 
 	test("a dispatched RSS ceiling may tighten the load-proportional default but never loosen it", () => {
@@ -922,19 +1137,42 @@ describe("hosted soak orchestration policy", () => {
 	});
 
 	test("validates campaign inputs before any toolchain setup", () => {
-		const workflow = readFileSync(WORKFLOW, "utf8");
-		const validateAt = workflow.indexOf("- name: Validate campaign inputs");
-		const checkoutAt = workflow.indexOf("uses: actions/checkout@");
-		expect(checkoutAt).toBeGreaterThan(0);
+		const validateAt = steps.indexOf(campaign);
+		const checkoutAt = steps.findIndex((step) =>
+			step.uses?.startsWith("actions/checkout@"),
+		);
+		expect(checkoutAt).toBeGreaterThanOrEqual(0);
 		expect(validateAt).toBeGreaterThan(checkoutAt);
-		for (const setup of [
-			"uses: dtolnay/rust-toolchain@",
-			"uses: actions/setup-node@",
-			"uses: oven-sh/setup-bun@",
-			"- name: Install deps",
+		expect(campaign.if).toBeUndefined();
+		expect(campaign.run).toMatch(
+			/^env -u ACTUAL_HEAD bash scripts\/validate-soak-inputs\.sh$/m,
+		);
+		for (const key of [
+			"DATAGRAM_BATCH",
+			"RSS_CEILING_MB",
+			"COMMITTED_ABORT_MB",
+			"CANDIDATE_REF",
 		]) {
-			expect(workflow.indexOf(setup), setup).toBeGreaterThan(validateAt);
+			expect(campaign.env?.[key]).toBe(
+				gh(`github.event.inputs.${key.toLowerCase()}`),
+			);
 		}
+		for (const key of ["DATAGRAM_BATCH", "RSS_CEILING_MB"]) {
+			expect(soak?.env?.[`INPUT_${key}`]).toBe(
+				gh(`github.event.inputs.${key.toLowerCase()}`),
+			);
+		}
+		for (const action of [
+			"dtolnay/rust-toolchain@",
+			"actions/setup-node@",
+			"oven-sh/setup-bun@",
+		]) {
+			expect(
+				steps.findIndex((step) => step.uses?.startsWith(action)),
+				action,
+			).toBeGreaterThan(validateAt);
+		}
+		expect(steps.indexOf(named("Install deps"))).toBeGreaterThan(validateAt);
 	});
 
 	test("pins the hosted H7 lane and refuses to downscale it", () => {
@@ -983,7 +1221,7 @@ describe("h7 hosted evidence contract", () => {
 	test("rejects tampered segment and aggregate hashes", () => {
 		const tamperedSegment = h7Segment();
 		tamperedSegment.segmentHash = "0".repeat(64);
-		const first = writeH7Pair("seg-hash", tamperedSegment);
+		const first = writeMalformedH7Pair("seg-hash", tamperedSegment);
 		expect(() =>
 			verifyH7Hosted(first.aggregatePath, first.segmentPath, H7_EXPECTATIONS),
 		).toThrow(/hash/i);
@@ -1082,10 +1320,11 @@ describe("h7 hosted evidence contract", () => {
 			],
 		];
 		for (const [label, override, pattern] of cases) {
-			const { aggregatePath, segmentPath } = writeH7Pair(
-				"neg",
-				h7Segment(override),
-			);
+			const { aggregatePath, segmentPath } = (
+				label === "wrong segment count" || label === "wrong segment index"
+					? writeMalformedH7Pair
+					: writeH7Pair
+			)("neg", h7Segment(override));
 			expect(
 				() => verifyH7Hosted(aggregatePath, segmentPath, H7_EXPECTATIONS),
 				label,
@@ -1158,10 +1397,9 @@ describe("h7 hosted evidence contract", () => {
 			],
 		];
 		for (const [label, override, pattern] of cases) {
-			const { aggregatePath, segmentPath } = writeH7Pair(
-				"delivery",
-				h7Segment(override),
-			);
+			const { aggregatePath, segmentPath } = (
+				label === "non-finite ratio" ? writeMalformedH7Pair : writeH7Pair
+			)("delivery", h7Segment(override));
 			expect(
 				() => verifyH7Hosted(aggregatePath, segmentPath, H7_EXPECTATIONS),
 				label,
@@ -1227,6 +1465,16 @@ describe("h7 hosted evidence contract", () => {
 		).not.toThrow();
 	});
 
+	test("rejects duplicate and reversed interior timestamps with intact endpoints", () => {
+		for (const offset of [0, -1]) {
+			const samples = h7Samples(H7_SAMPLE_COUNT);
+			samples[12]!.ts_ms = samples[11]!.ts_ms + offset;
+			const pair = writeH7Pair("order" + offset, h7Segment({ samples }));
+			expect(() =>
+				verifyH7Hosted(pair.aggregatePath, pair.segmentPath, H7_EXPECTATIONS),
+			).toThrow("strictly increasing");
+		}
+	});
 	test("rejects a sample series that does not actually cover the wall span", () => {
 		// All three of these carry a full 240-sample count and were accepted by
 		// the count-only floor. A count is not a density.
@@ -1436,7 +1684,7 @@ describe("h7 hosted evidence contract", () => {
 	});
 
 	test("rejects a missing or unobserved datagram-echo operation class", () => {
-		const notRequired = writeH7Pair(
+		const notRequired = writeMalformedH7Pair(
 			"noreq",
 			h7Segment({
 				requiredOperationClasses: [
@@ -1459,7 +1707,7 @@ describe("h7 hosted evidence contract", () => {
 			),
 		).toThrow(/did not require the datagram-echo/i);
 
-		const unobserved = writeH7Pair(
+		const unobserved = writeMalformedH7Pair(
 			"noobs",
 			h7Segment({
 				observedOperationCounts: {
@@ -1482,7 +1730,7 @@ describe("h7 hosted evidence contract", () => {
 				unobserved.segmentPath,
 				H7_EXPECTATIONS,
 			),
-		).toThrow(/required operation class|canonically equal/i);
+		).toThrow(/missing required operation class datagram-echo/i);
 	});
 
 	test("rejects an excessive charged peak, heap debug, and a wrong breaker", () => {
@@ -1502,7 +1750,7 @@ describe("h7 hosted evidence contract", () => {
 			const run = writeH7Pair("knobs", h7Segment({ debugKnobs: knobs }));
 			expect(() =>
 				verifyH7Hosted(run.aggregatePath, run.segmentPath, H7_EXPECTATIONS),
-			).toThrow();
+			).toThrow(knobs.heapDebug ? /heapDebug/ : /committedAbortMb/);
 		}
 	});
 
@@ -1525,18 +1773,51 @@ describe("h7 hosted evidence contract", () => {
 		const finalMetrics = drifted.finalMetrics as Record<string, number>;
 		finalMetrics.sessionsActive = 3;
 		const sealed = seal(drifted);
-		const run = writeH7Pair("gauges", sealed);
+		const run = writeMalformedH7Pair("gauges", sealed);
 		expect(() =>
 			verifyH7Hosted(run.aggregatePath, run.segmentPath, H7_EXPECTATIONS),
-		).toThrow();
+		).toThrow(/cleanup did not recover to baseline/);
 	});
 
 	test("records the resolved knob and ceiling and carries them into the aggregate", () => {
-		const harness = readFileSync(HARNESS, "utf8");
-		expect(harness).toContain("datagramBatchResolved");
-		expect(harness).toContain("rssCeilMb: RSS_CEIL_MB");
-		expect(harness).toContain("datagramBatchConfigForTests");
-		expect(harness).toContain("nativePayloadDeliveryModeForTests");
+		// The knobs are resolved at import. Use a fresh process with a
+		// request above both caps, distinct from either resolved value.
+		const probe = spawnSync(
+			process.execPath,
+			[
+				"-e",
+				`import { resolveH7Delivery, RSS_CEIL_MB } from ${JSON.stringify(HARNESS)};
+				console.log(JSON.stringify({ ceiling: RSS_CEIL_MB,
+					delivery: resolveH7Delivery({datagramsSent: 4, datagramsReceived: 3}) }));`,
+			],
+			{
+				env: {
+					...process.env,
+					SOAK_SESSIONS: "250",
+					SOAK_RSS_CEIL_MB: "1750",
+					WEBTRANSPORT_DATAGRAM_BATCH: "999",
+					WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS: "0",
+					WEBTRANSPORT_PAYLOAD_DELIVERY: "buffer-copy",
+				},
+				encoding: "utf8",
+				timeout: 10000,
+			},
+		);
+		expect(probe.status, probe.stderr).toBe(0);
+		expect(JSON.parse(probe.stdout)).toEqual({
+			ceiling: 1024,
+			delivery: {
+				datagramBatchRequested: "999",
+				datagramBatchResolved: 256,
+				payloadDeliveryRequested: "buffer-copy",
+				payloadDeliveryResolved: "buffer-copy",
+				diagnosticsEnabled: false,
+				diagnostics: null,
+				datagramsSent: 4,
+				datagramsReceived: 3,
+				deliveryRatio: 0.75,
+			},
+		});
 
 		const aggregate = aggregateSegments([h7Segment()]) as unknown as Record<
 			string,
@@ -1705,7 +1986,7 @@ describe("soak trend analysis", () => {
 		).toBe(true);
 	});
 
-	test("rejects recovery that leaves heap and sockets above baseline", () => {
+	test("separates socket recovery from sustained heap drift", () => {
 		const samples: Sample[] = [
 			{
 				ts_ms: 0,
@@ -1789,11 +2070,32 @@ describe("soak trend analysis", () => {
 		);
 
 		expect(result.pass).toBe(false);
-		expect(
-			result.failures.some(
-				(failure) => failure.includes("heap") || failure.includes("socket"),
-			),
-		).toBe(true);
+		expect(result.failures).toContainEqual(
+			expect.stringContaining("phase overload recovery sockets"),
+		);
+		expect(result.failures.join("\n")).not.toContain("heap drift");
+		const heapOnly = samples.map((sample) => ({
+			...sample,
+			sockets: 2,
+			heapUsedMb: sample.phase === "recovery" ? 220 : 20,
+		}));
+		const drift = evaluateTrendAndRecovery(
+			heapOnly,
+			[
+				{
+					name: "overload",
+					startedAtMs: 120000,
+					endedAtMs: 180000,
+					pass: true,
+					notes: [],
+				},
+			],
+			512 * 1024 * 1024,
+		);
+		expect(drift.pass).toBe(false);
+		expect(drift.failures).toContainEqual(
+			expect.stringContaining("heap drift"),
+		);
 	});
 
 	test("does not flag recovered overload peaks as RSS or heap drift", () => {
@@ -1907,7 +2209,7 @@ describe("soak trend analysis", () => {
 		).toBe(false);
 	});
 
-	test("rejects steady-state recovery that leaves fd sessions and streams elevated", () => {
+	test("rejects steady-state recovery with elevated fd and sessions despite transient stream churn", () => {
 		const samples: Sample[] = [
 			{
 				ts_ms: 0,
@@ -2005,7 +2307,7 @@ describe("soak trend analysis", () => {
 		).toBe(false);
 	});
 
-	test("rejects overload recovery that leaves fd sessions and streams elevated", () => {
+	test("rejects overload recovery with elevated fd and sessions despite transient stream churn", () => {
 		const samples: Sample[] = [
 			{
 				ts_ms: 0,
@@ -2109,17 +2411,16 @@ describe("soak trend analysis", () => {
 		);
 
 		expect(result.pass).toBe(false);
-		expect(
-			result.failures.some(
-				(failure) =>
-					failure.includes("phase overload recovery fd") ||
-					failure.includes("phase overload recovery sessions") ||
-					failure.includes("phase overload recovery streams"),
-			),
-		).toBe(true);
+		expect(result.failures).toContainEqual(
+			expect.stringContaining("phase overload recovery fd"),
+		);
+		expect(result.failures).toContainEqual(
+			expect.stringContaining("phase overload recovery sessions"),
+		);
+		expect(result.failures.join("\n")).not.toContain("recovery streams");
 	});
 
-	test("rejects reconnect-churn recovery that leaves fd sessions and streams elevated", () => {
+	test("rejects reconnect-churn recovery with elevated fd and sessions despite transient stream churn", () => {
 		const samples: Sample[] = [
 			{
 				ts_ms: 0,
@@ -2223,13 +2524,12 @@ describe("soak trend analysis", () => {
 		);
 
 		expect(result.pass).toBe(false);
-		expect(
-			result.failures.some(
-				(failure) =>
-					failure.includes("phase reconnect-churn recovery fd") ||
-					failure.includes("phase reconnect-churn recovery sessions") ||
-					failure.includes("phase reconnect-churn recovery streams"),
-			),
-		).toBe(true);
+		expect(result.failures).toContainEqual(
+			expect.stringContaining("phase reconnect-churn recovery fd"),
+		);
+		expect(result.failures).toContainEqual(
+			expect.stringContaining("phase reconnect-churn recovery sessions"),
+		);
+		expect(result.failures.join("\n")).not.toContain("recovery streams");
 	});
 });

@@ -10,6 +10,7 @@ import {
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_RATE_LIMITED,
+	E_SERVER_CLOSING,
 	E_SESSION_CLOSED,
 	E_SESSION_IDLE_TIMEOUT,
 	E_STOP_SENDING,
@@ -21,7 +22,11 @@ import {
 	WT_STOP_SENDING,
 } from "../../../src/index.js";
 import { generateLocalhostCert } from "../../helpers/certs.js";
-import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
+import {
+	forEachWithTimeout,
+	nextWithTimeout,
+	withTimeout,
+} from "../../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../../helpers/network.js";
 
 const DATAGRAM_TIMEOUT_MS = 5000;
@@ -36,6 +41,7 @@ describe("webtransport package exports", () => {
 		expect(E_TLS).toBe("E_TLS");
 		expect(E_HANDSHAKE_TIMEOUT).toBe("E_HANDSHAKE_TIMEOUT");
 		expect(E_SESSION_CLOSED).toBe("E_SESSION_CLOSED");
+		expect(E_SERVER_CLOSING).toBe("E_SERVER_CLOSING");
 		expect(E_SESSION_IDLE_TIMEOUT).toBe("E_SESSION_IDLE_TIMEOUT");
 		expect(E_STREAM_RESET).toBe("E_STREAM_RESET");
 		expect(E_STOP_SENDING).toBe("E_STOP_SENDING");
@@ -59,10 +65,15 @@ describe("webtransport package exports", () => {
 	it("exports stream control symbols", () => {
 		expect(typeof WT_RESET).toBe("symbol");
 		expect(typeof WT_STOP_SENDING).toBe("symbol");
+		expect(Object.is(WT_RESET, WT_STOP_SENDING)).toBe(false);
 	});
 
 	it("exports DEFAULT_LIMITS with AGENTS.md values", () => {
+		expect(Object.isFrozen(DEFAULT_LIMITS)).toBe(true);
 		expect(DEFAULT_LIMITS.maxSessions).toBe(2000);
+		expect(DEFAULT_LIMITS.maxStreamsPerSessionUni).toBe(200);
+		expect(DEFAULT_LIMITS.maxStreamsPerSessionBidi).toBe(200);
+		expect(DEFAULT_LIMITS.streamIdleWarningMs).toBe(30000);
 		expect(DEFAULT_LIMITS.maxHandshakesInFlight).toBe(200);
 		expect(DEFAULT_LIMITS.maxStreamsGlobal).toBe(50_000);
 		expect(DEFAULT_LIMITS.maxDatagramSize).toBe(1200);
@@ -73,35 +84,42 @@ describe("webtransport package exports", () => {
 	});
 
 	it("exports DEFAULT_RATE_LIMITS", () => {
+		expect(Object.isFrozen(DEFAULT_RATE_LIMITS)).toBe(true);
 		expect(DEFAULT_RATE_LIMITS.handshakesPerSec).toBe(20);
 		expect(DEFAULT_RATE_LIMITS.handshakesBurst).toBe(40);
 		expect(DEFAULT_RATE_LIMITS.handshakesBurstPerPrefix).toBe(100);
 		expect(DEFAULT_RATE_LIMITS.datagramsPerSec).toBe(2000);
 	});
 
-	it("createServer returns a server instance", () => {
+	it("createServer returns a server instance", async () => {
 		const server = createServer({
-			port: 4433,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		expect(server).toBeDefined();
-		expect(server.address).toBeDefined();
-		expect(server.address.port).toBe(4433);
-		expect(typeof server.updateCert).toBe("function");
-		expect(typeof server.updateTls).toBe("function");
-		expect(typeof server.replaceSniCerts).toBe("function");
-		expect(typeof server.upsertSniCert).toBe("function");
-		expect(typeof server.removeSniCert).toBe("function");
-		expect(typeof server.setUnknownSniPolicy).toBe("function");
-		expect(typeof server.tlsSnapshot).toBe("function");
-		expect(typeof server.close).toBe("function");
+		try {
+			expect(server).toBeDefined();
+			expect(server.address).toBeDefined();
+			expect(Number.isInteger(server.address.port)).toBe(true);
+			expect(server.address.port).toBeGreaterThan(0);
+			expect(server.address.port).toBeLessThanOrEqual(65535);
+			expect(typeof server.updateCert).toBe("function");
+			expect(typeof server.updateTls).toBe("function");
+			expect(typeof server.replaceSniCerts).toBe("function");
+			expect(typeof server.upsertSniCert).toBe("function");
+			expect(typeof server.removeSniCert).toBe("function");
+			expect(typeof server.setUnknownSniPolicy).toBe("function");
+			expect(typeof server.tlsSnapshot).toBe("function");
+			expect(typeof server.close).toBe("function");
+		} finally {
+			await server.close();
+		}
 	});
 
 	it("createServer rejects unsupported tls.caPem with E_UNSUPPORTED_ARGUMENT", () => {
 		expect(() =>
 			createServer({
-				port: 4434,
+				port: 0,
 				tls: {
 					certPem: "",
 					keyPem: "",
@@ -121,6 +139,7 @@ describe("webtransport package exports", () => {
 			onSession: () => {},
 		});
 		try {
+			expect(server.address.port).toBe(port);
 			expect(() =>
 				createServer({
 					port,
@@ -139,13 +158,14 @@ describe("webtransport package exports", () => {
 		try {
 			expect(() =>
 				createServer({
-					port: 4435,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: () => {},
 				}),
-			).toThrow(/empty certPem\/keyPem is not allowed in production/);
+			).toThrow(/E_TLS: empty certPem\/keyPem is not allowed in production/);
 		} finally {
-			process.env.NODE_ENV = prev;
+			if (prev === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = prev;
 		}
 	});
 
@@ -154,13 +174,22 @@ describe("webtransport package exports", () => {
 		process.env.NODE_ENV = "production";
 		try {
 			const server = createServer({
-				port: 4436,
+				port: 0,
 				tls: { certPem: "", keyPem: "", allowSelfSigned: true },
 				onSession: () => {},
 			});
-			await server.close();
+			try {
+				const client = await connectWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{ tls: { insecureSkipVerify: true } },
+				);
+				client.close();
+			} finally {
+				await server.close();
+			}
 		} finally {
-			process.env.NODE_ENV = prev;
+			if (prev === undefined) delete process.env.NODE_ENV;
+			else process.env.NODE_ENV = prev;
 		}
 	});
 
@@ -338,6 +367,7 @@ describe("server keepalive (parity backport B2)", () => {
 				serverSession = s;
 			},
 		});
+		const startedAt = performance.now();
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
 		});
@@ -348,8 +378,16 @@ describe("server keepalive (parity backport B2)", () => {
 			}
 			expect(serverSession).not.toBeNull();
 
-			const info = await serverSession.closed;
-			expect(String(info?.reason ?? "")).toContain("E_SESSION_IDLE_TIMEOUT");
+			const info = await withTimeout(
+				serverSession.closed,
+				5000,
+				"server idle close",
+			);
+			expect(performance.now() - startedAt).toBeGreaterThanOrEqual(1200);
+			expect(info).toMatchObject({
+				code: 3990,
+				reason: E_SESSION_IDLE_TIMEOUT,
+			});
 		} finally {
 			client.close();
 			await server.close();

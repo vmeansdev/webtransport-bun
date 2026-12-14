@@ -1,17 +1,26 @@
 import { describe, expect, test } from "bun:test";
+import {
+	copyFileSync,
+	cpSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { WebTransportError } from "../../../src/shared/errors.js";
 import { connectWasm, serveOverUdp } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
-import { DirectSocketsUdpTransport } from "../../../src/wasm/transport/direct-sockets.js";
 import {
 	createIwaServer,
 	createServer,
-	loadWasmWebModule,
 	memoizeSuccessfulLoad,
-	resetWasmWebModuleLoaderForTests,
 } from "../../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
+import { DirectSocketsUdpTransport } from "../../../src/wasm/transport/direct-sockets.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
-import { withTimeout } from "../../helpers/harness.js";
+import { waitFor, withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -35,7 +44,10 @@ describe("wasm createServer plug-and-play", () => {
 				wasm: wasmAvailable ? wasm : ({} as never),
 				onSession: () => {},
 			}),
-		).rejects.toThrow(/UDPSocket unavailable|E_UNSUPPORTED_ARGUMENT/);
+		).rejects.toMatchObject({
+			code: "E_UNSUPPORTED_ARGUMENT",
+			message: expect.stringContaining("UDPSocket unavailable"),
+		});
 	});
 
 	test("rejects out-of-range ports", async () => {
@@ -49,7 +61,10 @@ describe("wasm createServer plug-and-play", () => {
 					bind: async () => relay.a,
 					onSession: () => {},
 				}),
-			).rejects.toThrow(/port must be an integer|E_INVALID_ARGUMENT/);
+			).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+				message: expect.stringContaining("port must be an integer"),
+			});
 		}
 	});
 
@@ -66,13 +81,14 @@ describe("wasm createServer plug-and-play", () => {
 			}
 		};
 		const relay = new InMemoryRelay();
-		let closes = 0;
+		const closes: number[] = [];
 		// InMemoryRelay endpoints do not report a bound port.
 		const bind = async () => {
 			const udp = relay.endpoint({ address: "127.0.0.1", port: 9 });
+			const owner = closes.push(0) - 1;
 			const close = udp.close?.bind(udp);
 			udp.close = () => {
-				closes++;
+				closes[owner] = (closes[owner] ?? 0) + 1;
 				close?.();
 			};
 			return udp;
@@ -97,7 +113,7 @@ describe("wasm createServer plug-and-play", () => {
 			),
 		).toEqual({ code: "E_INVALID_ARGUMENT", message });
 		// The transport bind() handed over is released either way.
-		expect(closes).toBe(2);
+		expect(closes).toEqual([1, 1]);
 	});
 
 	test("rejects empty PEM without allowSelfSigned", async () => {
@@ -110,7 +126,10 @@ describe("wasm createServer plug-and-play", () => {
 				bind: async () => relay.a,
 				onSession: () => {},
 			}),
-		).rejects.toThrow(/certPem\/keyPem required|E_TLS/);
+		).rejects.toMatchObject({
+			code: "E_TLS",
+			message: expect.stringContaining("certPem/keyPem required"),
+		});
 	});
 
 	test("refuses a generated-certificate validityDays or commonName it would clamp or misread", async () => {
@@ -147,8 +166,8 @@ describe("wasm createServer plug-and-play", () => {
 				bind: async () => relay.a,
 				onSession: () => {},
 			}).then(
-				(server) => {
-					void server.close();
+				async (server) => {
+					await server.close();
 					return null;
 				},
 				(e: { code?: string; message?: string }) => e,
@@ -202,20 +221,76 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("ephemeral"));
 
-			await withTimeout(
-				(async () => {
-					while (dgram === null) await Bun.sleep(5);
-				})(),
+			await waitFor(
+				() => dgram,
+				(value) => value !== null,
 				5000,
+				5,
 				"ephemeral-port datagram echo",
 			);
 			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
 				"ephemeral",
 			);
 
-			clientMgr.close();
-			clientUdp.close();
+			await clientMgr.close();
+			await clientUdp.close();
 			await server.close();
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
+		"every server close caller waits for the owned port to be released before rebinding",
+		async () => {
+			let bound = false;
+			let releases = 0;
+			let release!: () => void;
+			const start = () =>
+				createServer({
+					wasm,
+					port: 4433,
+					tls: { allowSelfSigned: true },
+					onSession() {},
+					bind: async () => {
+						if (bound) throw new Error("port still bound");
+						bound = true;
+						return {
+							send() {},
+							onPacket() {},
+							close: () =>
+								new Promise<void>((resolve) => {
+									releases++;
+									release = () => {
+										bound = false;
+										resolve();
+									};
+								}),
+						};
+					},
+				});
+			const server = await start();
+			let reentered: Promise<void> | undefined;
+			server.unwrap().onClosed(() => {
+				reentered = server.close();
+			});
+			const closing = server.close();
+			expect(server.close()).toBe(closing);
+			expect(reentered).toBe(closing);
+			expect(releases).toBe(1);
+			await expect(start()).rejects.toThrow("port still bound");
+			let settled = false;
+			const markSettled = () => {
+				settled = true;
+			};
+			void closing.then(markSettled, markSettled);
+			await Bun.sleep(0);
+			expect(settled).toBe(false);
+			release();
+			await withTimeout(closing, 500, "first socket released");
+			const rebound = await start();
+			const last = rebound.close();
+			release();
+			await withTimeout(last, 500, "rebound socket released");
+			expect(releases).toBe(2);
 		},
 	);
 
@@ -285,7 +360,7 @@ describe("wasm createServer plug-and-play", () => {
 				},
 			});
 
-			expect(server.certHashBase64.length).toBeGreaterThan(10);
+			expect(server.certHashBase64).toMatch(/^[A-Za-z0-9+/]{43}=$/);
 			expect(server.address).toEqual({ host: "127.0.0.1", port: 4433 });
 			expect(server.tlsSnapshot().defaultCertHashBase64).toBe(
 				server.certHashBase64,
@@ -306,11 +381,11 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("pnp-dg"));
 
-			await withTimeout(
-				(async () => {
-					while (dgram === null) await Bun.sleep(5);
-				})(),
+			await waitFor(
+				() => dgram,
+				(value) => value !== null,
 				3000,
+				5,
 				"datagram echo",
 			);
 
@@ -318,7 +393,7 @@ describe("wasm createServer plug-and-play", () => {
 				"pnp-dg",
 			);
 
-			clientMgr.close();
+			await clientMgr.close();
 			await server.close();
 			await server.close(); // idempotent
 		},
@@ -453,9 +528,9 @@ describe("wasm createServer plug-and-play", () => {
 				{ certHashBase64: pinnedHash },
 			);
 
-			let echoes = 0;
-			client.onDatagram(() => {
-				echoes += 1;
+			const echoes: string[] = [];
+			client.onDatagram((data) => {
+				echoes.push(new TextDecoder().decode(data));
 			});
 
 			const SENDS = 40;
@@ -518,27 +593,30 @@ describe("wasm createServer plug-and-play", () => {
 			expect(server.certHashBase64).toBe(pinnedHash);
 
 			// The session kept echoing throughout the rotation.
-			await withTimeout(
-				(async () => {
-					while (echoes < SENDS) await Bun.sleep(5);
-				})(),
+			await waitFor(
+				() => echoes.length,
+				(count) => count >= SENDS,
 				5000,
+				5,
 				"echo traffic across SNI rotation",
 			);
 
 			// ...and still echoes once the rotation has settled.
-			const before = echoes;
+			const before = new Set(echoes);
+			expect(before).toEqual(
+				new Set(Array.from({ length: SENDS }, (_, i) => `load-${i}`)),
+			);
 			await client.sendDatagram(new TextEncoder().encode("post-rotation"));
-			await withTimeout(
-				(async () => {
-					while (echoes <= before) await Bun.sleep(5);
-				})(),
+			await waitFor(
+				() => echoes.includes("post-rotation"),
+				Boolean,
 				5000,
+				5,
 				"post-rotation echo",
 			);
 
-			clientMgr.close();
-			clientUdp.close();
+			await clientMgr.close();
+			await clientUdp.close();
 			await server.close();
 		},
 		// Generates four P-256 certs in wasm on top of a live handshake.
@@ -765,13 +843,35 @@ describe("wasm createServer plug-and-play", () => {
 	});
 
 	test("resetWasmWebModuleLoaderForTests restores a fresh loader", async () => {
-		resetWasmWebModuleLoaderForTests();
-		const first = await loadWasmWebModule().catch(() => null);
-		resetWasmWebModuleLoaderForTests();
-		const second = await loadWasmWebModule().catch(() => null);
-		// Whether or not wasm-dist/web is present, the reset must not throw and
-		// must keep returning a consistent result.
-		expect(first === null).toBe(second === null);
+		// A fresh URL isolates the actual loader and a successful, observable
+		// wasm-bindgen initializer from other tests and the installed web assets.
+		const root = mkdtempSync(join(tmpdir(), "wt-module-reset-"));
+		try {
+			const source = join(import.meta.dir, "../../../src");
+			const loader = join(root, "src/wasm/create-server-loader.ts");
+			const dist = join(root, "wasm-dist/web");
+			mkdirSync(join(root, "src/wasm"), { recursive: true });
+			mkdirSync(dist, { recursive: true });
+			copyFileSync(join(source, "wasm/create-server-loader.ts"), loader);
+			cpSync(join(source, "shared"), join(root, "src/shared"), {
+				recursive: true,
+			});
+			writeFileSync(
+				join(dist, "webtransport_wasm.js"),
+				"export let count = 0; export default async function init() { count++; }",
+			);
+			const isolated = (await import(pathToFileURL(loader).href)) as {
+				loadWasmWebModule(): Promise<{ count: number }>;
+				resetWasmWebModuleLoaderForTests(): void;
+			};
+			expect((await isolated.loadWasmWebModule()).count).toBe(1);
+			expect((await isolated.loadWasmWebModule()).count).toBe(1);
+			isolated.resetWasmWebModuleLoaderForTests();
+			expect((await isolated.loadWasmWebModule()).count).toBe(2);
+			expect((await isolated.loadWasmWebModule()).count).toBe(2);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	test.skipIf(!wasmAvailable)(
@@ -806,16 +906,17 @@ describe("wasm createServer plug-and-play", () => {
 				{ certHashBase64: server.certHashBase64 },
 			);
 
-			await withTimeout(
-				(async () => {
-					while (reported.length === 0) await Bun.sleep(5);
-				})(),
+			await waitFor(
+				() => reported.length,
+				(count) => count > 0,
 				5000,
+				5,
 				"async onSession rejection reported",
 			);
+			expect(reported).toHaveLength(1);
 			expect(String(reported[0])).toContain("handler blew up");
 
-			clientMgr.close();
+			await clientMgr.close();
 			await server.close();
 		},
 	);
@@ -955,7 +1056,11 @@ describe("wasm createServer plug-and-play", () => {
 
 			// Upserting a differently spelled twin replaces the entry in place.
 			await server.upsertSniCert(entry("xn--bcher-kva.example"));
-			expect(server.tlsSnapshot().sniServerNames).toHaveLength(3);
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
+				"*.wild.example",
+				"seed.example",
+				"xn--bcher-kva.example",
+			]);
 
 			// Names native refuses are refused here, with the same detail.
 			for (const [bad, detail] of [
@@ -982,7 +1087,11 @@ describe("wasm createServer plug-and-play", () => {
 					message: expect.stringMatching(detail),
 				});
 			}
-			expect(server.tlsSnapshot().sniServerNames).toHaveLength(3);
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
+				"*.wild.example",
+				"seed.example",
+				"xn--bcher-kva.example",
+			]);
 
 			await server.removeSniCert("bücher.EXAMPLE.");
 			await server.updateTls({ sniRemove: ["*.WILD.example"] });

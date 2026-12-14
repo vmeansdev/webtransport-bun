@@ -116,7 +116,8 @@ pub(super) async fn drive_accepted_session(
         }
     }
 
-    let stream_capacity_notify = session_registry::get_stream_capacity_notify(&id);
+    // The application may close the session as soon as Accepted is delivered.
+    let stream_state = session_registry::stream_driver_state(&id);
 
     if let Some(ref tx) = stx {
         if tx
@@ -135,62 +136,61 @@ pub(super) async fn drive_accepted_session(
         }
     }
 
-    let Some(bidi_discard) = session_registry::bidi_discard_state(&id) else {
-        return;
-    };
-    stream_accept::spawn_bidi_accept_loop(
-        id.clone(),
-        owner_server_id,
-        peer_ip_addr,
-        connection.clone(),
-        Arc::clone(&metrics),
-        Arc::clone(&session_metrics),
-        limits.clone(),
-        rate_limits.clone(),
-        stream_capacity_notify.clone(),
-        bidi_discard,
-        bidi_accept_tx,
-    );
+    if let Some((notify, bidi_discard, uni_discard)) = stream_state {
+        let stream_capacity_notify = Some(notify);
+        stream_accept::spawn_bidi_accept_loop(
+            id.clone(),
+            owner_server_id,
+            peer_ip_addr,
+            connection.clone(),
+            Arc::clone(&metrics),
+            Arc::clone(&session_metrics),
+            limits.clone(),
+            rate_limits.clone(),
+            stream_capacity_notify.clone(),
+            bidi_discard,
+            bidi_accept_tx,
+        );
 
-    let Some(uni_discard) = session_registry::uni_discard_state(&id) else {
-        return;
-    };
-    stream_accept::spawn_uni_accept_loop(
-        id.clone(),
-        owner_server_id,
-        peer_ip_addr,
-        connection.clone(),
-        Arc::clone(&metrics),
-        Arc::clone(&session_metrics),
-        limits.clone(),
-        rate_limits.clone(),
-        stream_capacity_notify.clone(),
-        uni_discard,
-        uni_accept_tx,
-    );
+        stream_accept::spawn_uni_accept_loop(
+            id.clone(),
+            owner_server_id,
+            peer_ip_addr,
+            connection.clone(),
+            Arc::clone(&metrics),
+            Arc::clone(&session_metrics),
+            limits.clone(),
+            rate_limits.clone(),
+            stream_capacity_notify.clone(),
+            uni_discard,
+            uni_accept_tx,
+        );
 
-    stream_create::spawn_create_bidi_loop(
-        id.clone(),
-        owner_server_id,
-        connection.clone(),
-        Arc::clone(&metrics),
-        Arc::clone(&session_metrics),
-        limits.clone(),
-        stream_capacity_notify.clone(),
-        create_bi_rx,
-    );
+        stream_create::spawn_create_bidi_loop(
+            id.clone(),
+            owner_server_id,
+            connection.clone(),
+            Arc::clone(&metrics),
+            Arc::clone(&session_metrics),
+            limits.clone(),
+            stream_capacity_notify.clone(),
+            create_bi_rx,
+        );
 
-    stream_create::spawn_create_uni_loop(
-        id.clone(),
-        owner_server_id,
-        connection.clone(),
-        Arc::clone(&metrics),
-        Arc::clone(&session_metrics),
-        limits.clone(),
-        stream_capacity_notify,
-        create_uni_rx,
-    );
+        stream_create::spawn_create_uni_loop(
+            id.clone(),
+            owner_server_id,
+            connection.clone(),
+            Arc::clone(&metrics),
+            Arc::clone(&session_metrics),
+            limits.clone(),
+            stream_capacity_notify,
+            create_uni_rx,
+        );
+    }
 
+    // This task owns transport cleanup and the Closed event even if shutdown
+    // claimed the session before its stream loops could start.
     datagram_loop::spawn_datagram_receive_loop(
         id,
         owner_server_id,

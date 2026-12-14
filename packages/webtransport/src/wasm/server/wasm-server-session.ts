@@ -1,9 +1,11 @@
-import type { WasmSession } from "../api.js";
+import { E_INVALID_ARGUMENT } from "../../shared/errors.js";
 import { assertKnownKeys } from "../../shared/options/options.js";
 import {
 	CONNECT_TIME_OPTION_KEYS,
+	createW3CMappedError,
 	validateW3CWrapOptions,
 } from "../../shared/options/w3c-client-options.js";
+import type { WasmSession } from "../api.js";
 import {
 	WasmWebTransport,
 	type WasmWebTransportOptions,
@@ -64,8 +66,10 @@ export class WasmServerSession {
 	 */
 	#web(): WasmWebTransport {
 		if (this.#usedCallbacks) {
-			throw new Error(
-				"WasmServerSession: the deprecated onDatagram/onIncomingStream callbacks and the W3C stream surface are mutually exclusive on one session — pick one",
+			throw createW3CMappedError(
+				E_INVALID_ARGUMENT,
+				"E_INVALID_ARGUMENT: the deprecated onDatagram/onIncomingStream callbacks and the W3C stream surface are mutually exclusive on one session",
+				this.#options.strictW3CErrors,
 			);
 		}
 		if (!this.#wt) {
@@ -76,8 +80,10 @@ export class WasmServerSession {
 
 	#markCallbackUse(): void {
 		if (this.#wt) {
-			throw new Error(
-				"WasmServerSession: the W3C stream surface is already in use on this session — the deprecated onDatagram/onIncomingStream callbacks cannot also be installed",
+			throw createW3CMappedError(
+				E_INVALID_ARGUMENT,
+				"E_INVALID_ARGUMENT: the W3C stream surface is already in use on this session",
+				this.#options.strictW3CErrors,
 			);
 		}
 		this.#usedCallbacks = true;

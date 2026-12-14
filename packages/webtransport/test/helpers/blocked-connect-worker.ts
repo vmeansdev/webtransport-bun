@@ -4,16 +4,19 @@
  * terminated. With `take`, it first waits for the connect, so the session
  * is taken and held when the thread blocks.
  *
- * It blocks in `Atomics.wait` rather than a busy loop because Bun's
- * `terminate()` interrupts a wait within milliseconds but can leave a
- * synchronous loop running for seconds, and the environment, with its
- * cleanup, is torn down only once the thread stops.
+ * The parent requests termination before waking the gate. This lets runtimes
+ * that cannot interrupt Atomics.wait tear down their worker without running
+ * a queued connect callback while the parent is preparing the teardown.
  */
 
 declare var self: Worker;
 
 self.onmessage = async (event: MessageEvent) => {
-	const { port, take } = event.data as { port: number; take: boolean };
+	const { port, take, gate } = event.data as {
+		port: number;
+		take: boolean;
+		gate: SharedArrayBuffer;
+	};
 	const { connect } = await import("../../src/index.js");
 	const connecting = connect(`https://127.0.0.1:${port}/`, {
 		tls: { insecureSkipVerify: true },
@@ -24,5 +27,5 @@ self.onmessage = async (event: MessageEvent) => {
 		connecting.catch(() => {});
 	}
 	postMessage("blocking");
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);
+	Atomics.wait(new Int32Array(gate), 0, 0, 20_000);
 };

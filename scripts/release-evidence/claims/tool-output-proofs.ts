@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
+import { fuzzReportProblems } from "./fuzz-proof.ts";
 import {
 	isObject,
 	parsedJson,
@@ -16,36 +17,10 @@ export function fuzzReleaseSmoke(ctx: ProofContext): string[] {
 		(d) => basename(d.name) === "release-smoke.json",
 	);
 	if (docs.length !== 1) return ["expected exactly one release-smoke.json"];
-	const problems = requireProvenance(ctx, "the fuzz release smoke");
-	const doc = docs[0]?.doc;
-	if (!isObject(doc))
-		return [...problems, "release-smoke.json is not an object"];
-	if (!Array.isArray(doc.failures) || doc.failures.length !== 0)
-		problems.push("release-smoke.json records failures");
-	if (!Array.isArray(doc.commandResults) || doc.commandResults.length === 0)
-		problems.push("release-smoke.json ran no commands");
-	else
-		doc.commandResults.forEach((result, index) => {
-			if (
-				!isObject(result) ||
-				result.exitCode !== 0 ||
-				result.timedOut !== false
-			)
-				problems.push(
-					`release-smoke.json commandResults[${index}] did not exit 0 in time`,
-				);
-		});
-	if (
-		!Array.isArray(doc.corpora) ||
-		doc.corpora.length === 0 ||
-		doc.corpora.some(
-			(c) => !isObject(c) || !Array.isArray(c.files) || c.files.length === 0,
-		)
-	)
-		problems.push("release-smoke.json lists an empty or missing corpus");
-	if (!positiveInt(doc.fixedDurationSecs))
-		problems.push("release-smoke.json has no positive fuzz duration");
-	return problems;
+	return [
+		...requireProvenance(ctx, "the fuzz release smoke"),
+		...fuzzReportProblems(docs[0]?.doc),
+	];
 }
 
 /** Re-runs the real floor gate (scripts/check-llvm-cov-floors.py) over the

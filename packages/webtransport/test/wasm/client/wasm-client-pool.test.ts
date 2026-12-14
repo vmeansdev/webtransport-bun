@@ -187,7 +187,7 @@ describe("wasm client pool key", () => {
 	);
 
 	test.skipIf(!wasmAvailable)(
-		"every other endpoint-shaping option splits the pool",
+		"session and QPACK limits independently split the pool",
 		async () => {
 			const relay = new InMemoryRelay();
 			startServer(relay, 6112);
@@ -195,6 +195,7 @@ describe("wasm client pool key", () => {
 				{},
 				{ wtMaxSessions: 8 },
 				{ qpackMaxTableCapacity: 2048 },
+				{ qpackMaxTableCapacity: 2048, qpackBlockedStreams: 4 },
 			];
 			const managers = new Set<WasmTransportManager>();
 			let port = 7120;
@@ -320,6 +321,41 @@ describe("wasm client pool lifetime and ownership", () => {
 	);
 
 	test.skipIf(!wasmAvailable)(
+		"a pool hit awaits asynchronous disposal and releases its lease if disposal fails",
+		async () => {
+			const relay = new InMemoryRelay();
+			const server = startServer(relay, 6143);
+			__setWasmClientPoolLimitForTests(1);
+			const first = await connectPooled(relay, 7241, 6143);
+			let release!: () => void;
+			const udp = spyUdp(relay, 7242);
+			udp.close = () =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			const opening = connectPooled(relay, 7242, 6143, {}, udp);
+			await until(() => !!release, 500, "unused socket closing");
+			expect(server.sessions).toHaveLength(1);
+			release();
+			const second = await bounded(opening, 1_000, "pooled dial");
+			expect(second.manager).toBe(first.manager);
+			await closeSession(first.session);
+			await closeSession(second.session);
+
+			udp.close = async () => {
+				throw new Error("could not release unused port");
+			};
+			await expect(
+				connectPooled(relay, 7242, 6143, {}, udp),
+			).rejects.toMatchObject({ code: "E_INTERNAL" });
+			expect(server.sessions).toHaveLength(2);
+			const next = await connectPooled(relay, 7243, 6143, { wtMaxSessions: 2 });
+			expect(first.manager.isClosed).toBe(true);
+			expect(next.manager).not.toBe(first.manager);
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
 		"the pooled manager owns the transport it was created with",
 		async () => {
 			const relay = new InMemoryRelay();
@@ -361,6 +397,7 @@ describe("wasm connection release", () => {
 				"server connection gone",
 			);
 			await until(() => udp.closes >= 1, 3000, "client socket released");
+			expect(udp.closes).toBe(1);
 			expect(manager.isClosed).toBe(true);
 			expect(server.manager.metricsSnapshot().sessionsActive).toBe(0);
 		},
@@ -431,7 +468,7 @@ describe("wasm facade datagram bound follows the session budget", () => {
 				maxQueuedBytesPerSession: 64 * 1024,
 				maxQueuedBytesPerStream: 64 * 1024,
 			};
-			const { session } = await connectWasm(
+			const { session, manager } = await connectWasm(
 				wasm,
 				relay.endpoint({ address: LOCAL, port: 7501 }),
 				"localhost",
@@ -446,24 +483,44 @@ describe("wasm facade datagram bound follows the session budget", () => {
 			const serverSession = server.sessions[0] as WasmSession;
 			expect(session.maxQueuedBytesPerSession).toBe(64 * 1024);
 			for (let i = 0; i < 100; i++) {
-				await serverSession.sendDatagram(new Uint8Array(1000));
+				await serverSession.sendDatagram(new Uint8Array(1000).fill(i));
 			}
-			await Bun.sleep(300);
+			// A full queue is not an arrival barrier. Reading before the last
+			// packet arrives frees space for it and measures cumulative traffic.
+			// This dedicated client has one session and no unrelated drops.
+			await until(
+				() =>
+					session.metricsSnapshot().datagramsIn +
+						manager.metricsSnapshot().datagramsDropped ===
+					100,
+				3000,
+				"all 100 datagrams accepted or dropped before the first read",
+			);
+			expect(session.metricsSnapshot()).toMatchObject({
+				datagramsIn: 65,
+				queuedBytes: 65_000,
+			});
+			expect(manager.metricsSnapshot().datagramsDropped).toBe(35);
 			const reader = facade.datagrams.readable.getReader();
+			const seen = new Set<number>();
 			let bytes = 0;
-			for (;;) {
+			for (let i = 0; i < 65; i++) {
 				const next = await readWithTimeout(
 					reader,
-					150,
+					1000,
 					"facade datagram drain",
-				).catch(() => null);
-				if (next === null || next.done) break;
+				);
+				if (next.done) throw new Error("facade datagrams ended during drain");
+				const id = next.value[0] as number;
+				expect(id).toBeLessThan(100);
+				expect(seen.has(id)).toBe(false);
+				expect(next.value).toEqual(new Uint8Array(1000).fill(id));
+				seen.add(id);
 				bytes += next.value.byteLength;
 			}
-			expect(bytes).toBeGreaterThan(0);
-			// The whole budget, as native queues unread datagrams up to it (until
-			// 1.0.0 the facade kept half, dropping datagrams native delivers).
-			expect(bytes).toBeLessThanOrEqual(64 * 1024);
+			expect(bytes).toBe(65_000);
+			expect(session.metricsSnapshot().queuedBytes).toBe(0);
+			reader.releaseLock();
 		},
 	);
 });
@@ -545,7 +602,10 @@ describe("wasm ticket store failures", () => {
 				"connect",
 			);
 			await session.ready;
-			expect(manager.takeResourceError()).not.toBe("");
+			expect(session.has0Rtt).toBe(false);
+			expect(manager.takeResourceError()).toContain(
+				"ticketStore.take did not settle within 400ms",
+			);
 		},
 	);
 
@@ -596,8 +656,10 @@ describe("wasm ticket store failures", () => {
 				"manager.close()",
 			);
 			expect(store.puts).toBe(1);
-			expect(["resolved", "rejected"]).toContain(outcome);
-			expect(manager.takeResourceError()).not.toBe("");
+			expect(outcome).toBe("rejected");
+			expect(manager.takeResourceError()).toContain(
+				"ticketStore.put did not settle within 400ms",
+			);
 		},
 	);
 });
@@ -616,7 +678,7 @@ describe("wasm server ticketStore", () => {
 					`${LOCAL}:0`,
 					{ ticketStore: new ScriptedTicketStore({}) },
 				),
-			).toThrow(/E_UNSUPPORTED_ARGUMENT/);
+			).toThrow(expect.objectContaining({ code: "E_UNSUPPORTED_ARGUMENT" }));
 		},
 	);
 

@@ -148,11 +148,37 @@ mod tests {
     fn generates_p256_short_lived_cert() {
         let now = 1_700_000_000; // fixed unix ts
         let c = generate("localhost", 14, now).expect("cert");
-        assert!(c.cert_pem.contains("BEGIN CERTIFICATE"));
-        assert!(c.key_pem.contains("BEGIN PRIVATE KEY"));
-        assert!(!c.cert_der.is_empty());
-        assert!(!c.key_der.is_empty());
-        assert_eq!(sha256_base64(&c.cert_der).len(), 44);
+        use base64::Engine as _;
+        use sha2::{Digest, Sha256};
+        use x509_parser::oid_registry::{OID_EC_P256, OID_KEY_TYPE_EC_PUBLIC_KEY};
+        assert_eq!(pem_to_der(&c.cert_pem), c.cert_der);
+        let key = rustls_pemfile::private_key(&mut c.key_pem.as_bytes())
+            .expect("key PEM")
+            .expect("one key");
+        assert_eq!(key.secret_der(), c.key_der);
+        let (_, cert) = x509_parser::parse_x509_certificate(&c.cert_der).expect("leaf DER");
+        let algorithm = &cert.public_key().algorithm;
+        assert_eq!(algorithm.algorithm, OID_KEY_TYPE_EC_PUBLIC_KEY);
+        let curve = algorithm
+            .parameters
+            .as_ref()
+            .expect("curve")
+            .as_oid()
+            .expect("curve OID");
+        assert_eq!(curve, OID_EC_P256);
+        let hash = base64::engine::general_purpose::STANDARD
+            .decode(sha256_base64(&c.cert_der))
+            .expect("standard base64");
+        assert_eq!(hash, Sha256::digest(&c.cert_der).to_vec());
+    }
+
+    #[test]
+    fn pin_uses_standard_padded_sha256_base64() {
+        // Independent known answer for bytes 00 through ff, with both alphabet separators.
+        assert_eq!(
+            sha256_base64(&(0u8..=255).collect::<Vec<_>>()),
+            "QK/y6dLYki5Hr9RkjmlnSXFYeF+9Hahw5xECZr+USIA="
+        );
     }
 
     #[test]
@@ -161,8 +187,13 @@ mod tests {
         assert_eq!(clamp_validity_days(0), 1);
         assert_eq!(clamp_validity_days(14), 14);
         assert_eq!(clamp_validity_days(365), 14);
-        let c = generate("localhost", 365, 1_700_000_000).expect("cert");
-        assert!(!c.cert_der.is_empty());
+        let now = 1_700_000_000;
+        for (requested, days) in [(0, 1), (7, 7), (14, 14), (365, 14)] {
+            let c = generate("localhost", requested, now).expect("cert");
+            let (_, cert) = x509_parser::parse_x509_certificate(&c.cert_der).expect("leaf DER");
+            assert_eq!(cert.validity().not_before.timestamp(), now);
+            assert_eq!(cert.validity().not_after.timestamp(), now + days * 86_400);
+        }
     }
 
     #[test]
@@ -218,7 +249,10 @@ mod tests {
             Ok(_) => panic!("validity arithmetic must fail closed"),
             Err(error) => error,
         };
-        assert_eq!(error, validity_end_out_of_range());
+        assert_eq!(
+            error,
+            "certificate validity end is outside the supported time range"
+        );
     }
 
     #[test]

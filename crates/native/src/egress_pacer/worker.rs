@@ -148,6 +148,12 @@ impl Drop for ExitGuard {
     }
 }
 
+// A submission can acquire the queue after the timeout elapsed but
+// before the waiting worker reacquires the lock.
+fn should_retire(timeout: bool, queue: &super::core::Queue) -> bool {
+    timeout && queue.jobs.is_empty()
+}
+
 /// The pacer thread: pop a job, split it into clumps, and give each clump one
 /// departure time.
 fn run(cfg: PacerConfig) {
@@ -175,7 +181,7 @@ fn run(cfg: PacerConfig) {
                     Err(_) => return,
                 };
                 queue = next;
-                if timeout && queue.jobs.is_empty() {
+                if should_retire(timeout, &queue) {
                     // Exit rather than hold a thread for a server that has
                     // stopped broadcasting; the next submission respawns.
                     queue.thread_running = false;
@@ -261,3 +267,7 @@ fn record_clump(txtime: Instant) {
     LATE_NANOS_MAX.fetch_max(nanos, Ordering::Relaxed);
     LATE_NANOS_MAX_WINDOW.fetch_max(nanos, Ordering::Relaxed);
 }
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod lifecycle_tests;

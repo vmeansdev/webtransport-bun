@@ -11,7 +11,7 @@ describe("runtime-portable deadline helpers", () => {
 	const srcRoot = fileURLToPath(new URL("../../src/", import.meta.url));
 	const originalSetTimeout = globalThis.setTimeout;
 	const originalClearTimeout = globalThis.clearTimeout;
-	const originalAbortController = globalThis.AbortController;
+
 	const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
 	const clearedTimers = new Set<ReturnType<typeof setTimeout>>();
 	// Only clears of timers the spy created count: leftovers from earlier
@@ -37,10 +37,11 @@ describe("runtime-portable deadline helpers", () => {
 		spiedTimers.clear();
 		globalThis.setTimeout = originalSetTimeout;
 		globalThis.clearTimeout = originalClearTimeout;
-		globalThis.AbortController = originalAbortController;
 	});
 
-	function installTimerSpies(): void {
+	// These helpers schedule synchronously. Restore setTimeout before the first
+	// await so unrelated jobs cannot add to this test's timer inventory.
+	function trackTimers<T>(start: () => T): T {
 		globalThis.setTimeout = ((
 			handler: Parameters<typeof setTimeout>[0],
 			timeout?: number,
@@ -61,26 +62,35 @@ describe("runtime-portable deadline helpers", () => {
 			pendingTimers.delete(timer);
 			return originalClearTimeout(timer);
 		}) as typeof clearTimeout;
+		try {
+			return start();
+		} finally {
+			globalThis.setTimeout = originalSetTimeout;
+		}
 	}
 
-	it("sleep resolves early when aborted and clears its timer", async () => {
-		installTimerSpies();
+	it("sleep rejects when aborted and clears its timer", async () => {
 		const controller = new AbortController();
-		const sleepPromise = sleep(1_000, controller.signal);
+		const sleepPromise = trackTimers(() => sleep(1_000, controller.signal));
 
-		controller.abort(new Error("stop"));
+		const reason = new Error("stop");
+		controller.abort(reason);
 
-		await expect(sleepPromise).rejects.toThrow("stop");
+		await expect(sleepPromise).rejects.toBe(reason);
 		expect(clearedTimers.size).toBe(1);
 		expect(pendingTimers.size).toBe(0);
 	});
 
 	it("withDeadline returns early results and clears its timeout", async () => {
-		installTimerSpies();
-
-		const result = await withDeadline(Promise.resolve("ready"), 1_000, {
-			timeoutMessage: "timed out",
-		});
+		const ready = trackTimers(() =>
+			withDeadline(Promise.resolve("ready"), 1_000, {
+				timeoutMessage: "timed out",
+			}),
+		);
+		// A separate job starting and clearing a timer cannot change our counts.
+		const unrelated = setTimeout(() => {}, 1_000);
+		clearTimeout(unrelated);
+		const result = await ready;
 
 		expect(result).toBe("ready");
 		expect(clearedTimers.size).toBe(1);
@@ -88,29 +98,34 @@ describe("runtime-portable deadline helpers", () => {
 	});
 
 	it("withDeadline rejects on timeout and clears its timeout", async () => {
-		installTimerSpies();
-
 		await expect(
-			withDeadline(new Promise<never>(() => {}), 1, {
-				timeoutMessage: "timed out",
-			}),
-		).rejects.toThrow("timed out");
+			trackTimers(() =>
+				withDeadline(new Promise<never>(() => {}), 1, {
+					timeoutMessage: "timed out",
+				}),
+			),
+		).rejects.toMatchObject({
+			code: "E_BACKPRESSURE_TIMEOUT",
+			message: "timed out",
+		});
 		expect(clearedTimers.size).toBe(1);
 		expect(pendingTimers.size).toBe(0);
 	});
 
 	it("withDeadline rejects on abort and clears its timeout", async () => {
-		installTimerSpies();
 		const controller = new AbortController();
 		const pending = new Promise<never>(() => {});
-		const deadlinePromise = withDeadline(pending, 1_000, {
-			signal: controller.signal,
-			timeoutMessage: "timed out",
-		});
+		const deadlinePromise = trackTimers(() =>
+			withDeadline(pending, 1_000, {
+				signal: controller.signal,
+				timeoutMessage: "timed out",
+			}),
+		);
 
-		controller.abort(new Error("abort requested"));
+		const reason = new Error("abort requested");
+		controller.abort(reason);
 
-		await expect(deadlinePromise).rejects.toThrow("abort requested");
+		await expect(deadlinePromise).rejects.toBe(reason);
 		expect(clearedTimers.size).toBe(1);
 		expect(pendingTimers.size).toBe(0);
 	});
@@ -129,6 +144,8 @@ describe("runtime-portable deadline helpers", () => {
 			monotonicNow += 75;
 			expect(deadline.remainingMs()).toBe(0);
 			expect(deadline.expired()).toBe(true);
+			monotonicNow += 1;
+			expect(deadline.remainingMs()).toBe(0);
 		} finally {
 			Date.now = originalDateNow;
 		}
@@ -140,5 +157,52 @@ describe("runtime-portable deadline helpers", () => {
 		);
 
 		expect(offenders).toEqual([]);
+	});
+
+	for (const pre of [true, false]) {
+		it(`observes late rejection when abort is ${pre ? "already set" : "delivered during wait"}`, async () => {
+			const controller = new AbortController();
+			const reason = new Error("stop");
+			if (pre) controller.abort(reason);
+			let fail!: (e: Error) => void;
+			const input = new Promise<never>((_, reject) => {
+				fail = reject;
+			});
+			const result = trackTimers(() =>
+				withDeadline(input, 1000, { signal: controller.signal }),
+			);
+			if (!pre) controller.abort(reason);
+			await expect(result).rejects.toBe(reason);
+			expect(pendingTimers.size).toBe(0);
+			expect(clearedTimers.size).toBe(pre ? 0 : 1);
+			fail(new Error("late input"));
+			await Bun.sleep(1);
+		});
+	}
+
+	it("pre-aborted sleep preserves the reason without scheduling", async () => {
+		const controller = new AbortController();
+		const reason = new Error("stop");
+		controller.abort(reason);
+		await expect(trackTimers(() => sleep(500, controller.signal))).rejects.toBe(
+			reason,
+		);
+		expect(pendingTimers.size).toBe(0);
+		expect(clearedTimers.size).toBe(0);
+	});
+	it("timeouts preserve an explicit reason and otherwise describe the clamped delay", async () => {
+		const reason = new Error("expired");
+		const pending = new Promise<never>(() => {});
+		await expect(
+			trackTimers(() => withDeadline(pending, 0, { timeoutReason: reason })),
+		).rejects.toBe(reason);
+		await expect(
+			trackTimers(() => withDeadline(pending, -10)),
+		).rejects.toMatchObject({
+			code: "E_BACKPRESSURE_TIMEOUT",
+			message: "E_BACKPRESSURE_TIMEOUT: operation timed out after 1ms",
+		});
+		expect(pendingTimers.size).toBe(0);
+		expect(clearedTimers.size).toBe(2);
 	});
 });

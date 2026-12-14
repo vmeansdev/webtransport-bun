@@ -51,7 +51,7 @@ impl Default for Limits {
 }
 
 /// Smallest accepted value of each integer field. Kept in step with
-/// `LIMIT_FLOORS` in `packages/webtransport/src/index.ts`, which rejects first;
+/// `LIMIT_FLOORS` in `shared/options/limit-ranges.ts`, which rejects first;
 /// this parser refuses the same inputs so a direct addon call cannot have a
 /// value silently replaced either.
 const FLOORS: &[(&str, u64)] = &[
@@ -63,7 +63,7 @@ const FLOORS: &[(&str, u64)] = &[
     ("maxDatagramSize", 1),
     ("maxQueuedBytesGlobal", 0),
     ("maxQueuedBytesPerSession", 0),
-    ("maxQueuedBytesPerStream", 0),
+    ("maxQueuedBytesPerStream", 1),
     ("backpressureTimeoutMs", 100),
     ("handshakeTimeoutMs", 100),
     ("idleTimeoutMs", 1000),

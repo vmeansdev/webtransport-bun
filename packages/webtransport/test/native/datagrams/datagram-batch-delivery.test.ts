@@ -13,20 +13,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	createServer,
-	E_INTERNAL,
-	WebTransportError,
-} from "../../../src/index.js";
+import { E_INTERNAL, WebTransportError } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
-import {
-	forEachWithTimeout,
-	nextWithTimeout,
-	withHarness,
-} from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
 
-const BASE_PORT = 19600;
 const CHILD_TIMEOUT_MS = 60_000;
 
 const INTERNAL_MODULE = fileURLToPath(
@@ -64,6 +54,11 @@ async function runChild(
 	const childEnv: Record<string, string> = {};
 	for (const [k, v] of Object.entries(process.env))
 		if (v !== undefined) childEnv[k] = v;
+	// A child with no override tests defaults, even when the parent was
+	// launched with the legacy path or instrumentation enabled.
+	delete childEnv.WEBTRANSPORT_DATAGRAM_BATCH;
+	delete childEnv.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS;
+	delete childEnv.WEBTRANSPORT_PAYLOAD_DELIVERY;
 	for (const [k, v] of Object.entries(env)) {
 		if (v === undefined) delete childEnv[k];
 		else childEnv[k] = v;
@@ -78,20 +73,21 @@ async function runChild(
 	try {
 		// The deadline timer is cleared on every path; an uncancelled one would
 		// keep the test runner's loop alive for its full duration per child.
-		const exited = await Promise.race([
-			proc.exited,
+		const result = await Promise.race([
+			Promise.all([
+				proc.exited,
+				new Response(proc.stdout).text(),
+				new Response(proc.stderr).text(),
+			]),
 			new Promise<"timeout">((resolve) => {
 				timer = setTimeout(() => resolve("timeout"), timeoutMs);
 			}),
 		]);
-		const stdout = await new Response(proc.stdout).text();
-		const stderr = await new Response(proc.stderr).text();
-		if (exited === "timeout") {
-			proc.kill();
-			throw new Error(
-				`child did not exit within ${timeoutMs}ms\nstdout:\n${stdout}\nstderr:\n${stderr}`,
-			);
+		if (result === "timeout") {
+			proc.kill("SIGKILL");
+			throw Error(`child timed out after ${timeoutMs}ms`);
 		}
+		const [exited, stdout, stderr] = result;
 		const line = stdout
 			.split("\n")
 			.find((l) => l.startsWith("__RESULT__"))
@@ -219,7 +215,7 @@ describe("native payload delivery mode seam", () => {
 		`;
 		const dflt = childResult(await runChild(body));
 		expect(dflt.mode).toBe("arraybuffer");
-		expect(dflt.engineOwnedMax).toBeGreaterThan(0);
+		expect(dflt.engineOwnedMax).toBe(256 * 1024);
 
 		const copy = childResult(
 			await runChild(body, { WEBTRANSPORT_PAYLOAD_DELIVERY: "buffer-copy" }),
@@ -461,15 +457,33 @@ describe("shared incoming-datagram generator", () => {
 		expect(callsAtYield).toEqual([1, 1, 1, 2]);
 	});
 
+	it("delivers every byte in a short batch before observing EOF", async () => {
+		const tail = Array.from({ length: 5 }, (_, i) => Uint8Array.of(i, 255 - i));
+		const { handle, calls } = scriptedHandle([tail, null]);
+		const gen = iterate(handle, never, 64, passthrough);
+		for (let i = 0; i < 5; i++)
+			expect(await nextWithTimeout(gen, 2000, "partial batch")).toEqual({
+				done: false,
+				value: Uint8Array.of(i, 255 - i),
+			});
+		expect(calls).toEqual([64]);
+		expect((await nextWithTimeout(gen, 2000, "EOF")).done).toBe(true);
+		expect(calls).toEqual([64, 64]);
+	});
 	it("treats a null batch as EOF and an empty array as EOF", async () => {
 		for (const terminal of [null, [] as Uint8Array[]]) {
-			const { handle } = scriptedHandle([[new Uint8Array([9])], terminal]);
+			const { handle, calls } = scriptedHandle([
+				[Uint8Array.of(9)],
+				terminal,
+				[Uint8Array.of(10)], // a pull past EOF must not reach this
+			]);
 			const gen = iterate(handle, never, 64, passthrough);
 			const seen: number[] = [];
 			await forEachWithTimeout(gen, 2000, "pull to EOF", (d) => {
 				seen.push(d[0]!);
 			});
 			expect(seen).toEqual([9]);
+			expect(calls).toEqual([64, 64]);
 		}
 	});
 
@@ -529,6 +543,7 @@ describe("batch diagnostics", () => {
 	// The generator is driven directly so the counter assertions do not depend
 	// on real network timing; the selected generator is the production one.
 	const driveBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const cfg = __TESTING__.datagramBatchConfigForTests();
 		const iterate = __TESTING__.createIncomingDatagramIteratorForTests;
@@ -543,9 +558,9 @@ describe("batch diagnostics", () => {
 			readDatagramBatch: async () => (i < batches.length ? batches[i++] : null),
 		};
 		const seen = [];
-		for await (const d of iterate(handle, () => false, cfg.batchSize, (e) => e)) {
+		await childWait.forEachWithTimeout(iterate(handle, () => false, cfg.batchSize, (e) => e),30000,"child iteration",d=>{
 			seen.push(d[0]);
-		}
+		});
 		report({ cfg, seen, diag: __TESTING__.datagramBatchDiagnosticsSnapshotForTests() });
 	`;
 
@@ -615,80 +630,25 @@ describe("batch diagnostics", () => {
 });
 
 describe("live batched delivery over a real session", () => {
-	async function echoRoundTrip(batchSize: number, count: number) {
-		return await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 150);
-			const received: Uint8Array[] = [];
-			const server = h.track(
-				createServer({
-					port,
-					tls: { certPem: "", keyPem: "" },
-					onSession: async (s) => {
-						await forEachWithTimeout(
-							s.incomingDatagrams(),
-							15_000,
-							"server incoming datagram",
-							async (d) => {
-								received.push(new Uint8Array(d));
-								await s.sendDatagram(d);
-							},
-						);
-					},
-				}),
-			);
-			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true },
-				}),
-			);
-			const sent: Uint8Array[] = [];
-			for (let i = 0; i < count; i++) {
-				// Distinct length and content per datagram so an out-of-order or
-				// duplicated delivery cannot pass as identity.
-				const payload = new Uint8Array(8 + (i % 17));
-				payload.fill((i * 13 + 5) & 0xff);
-				payload[0] = i & 0xff;
-				payload[1] = (i >> 8) & 0xff;
-				sent.push(payload);
-				await client.sendDatagram(payload);
-			}
-			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
-			const echoed: Uint8Array[] = [];
-			// Datagrams are lossy by definition, so this asserts identity and
-			// backing of what does arrive, not a delivery count.
-			const deadline = Date.now() + 8000;
-			while (echoed.length < count && Date.now() < deadline) {
-				const next = await nextWithTimeout(
-					iter,
-					2500,
-					`batch=${batchSize} echo read`,
-				).catch(() => ({ done: true, value: undefined }) as const);
-				if (next.done || !next.value) break;
-				echoed.push(new Uint8Array(next.value as Uint8Array));
-			}
-			return { sent, echoed };
-		});
-	}
-
 	// Driven from a child so each batch size is a fresh module init, which is
 	// the only way the knob is ever resolved in production.
 	const liveEchoBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const { createServer, connect } = await import(PUBLIC_MODULE);
 		const cfg = __TESTING__.datagramBatchConfigForTests();
-		const port = Number(process.env.WT_TEST_PORT);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
-				for await (const d of s.incomingDatagrams()) await s.sendDatagram(d);
+				await childWait.forEachWithTimeout(s.incomingDatagrams(),30000,"echo",d=>s.sendDatagram(d));
 			},
 		});
 		let client;
 		const connectDeadline = Date.now() + 8000;
 		for (;;) {
 			try {
-				client = await connect("https://127.0.0.1:" + port, {
+				client = await connect("https://127.0.0.1:" + server.address.port, {
 					tls: { insecureSkipVerify: true },
 				});
 				break;
@@ -712,11 +672,15 @@ describe("live batched delivery over a real session", () => {
 		const echoed = [];
 		const readDeadline = Date.now() + 8000;
 		while (echoed.length < count && Date.now() < readDeadline) {
-			const n = await Promise.race([
-				iter.next(),
-				Bun.sleep(1500).then(() => ({ done: true, value: undefined })),
-			]);
-			if (n.done || !n.value) break;
+			let elapsed = false;
+			const n = await childWait.nextWithTimeout(iter, 1500, "child pull", () => {
+				elapsed = true;
+			}).catch((error) => {
+				if (!elapsed) throw error;
+				return null;
+			});
+			if (n === null) break;
+			if (n.done || !n.value) throw Error("unexpected echo EOF");
 			echoed.push({
 				bytes: Array.from(n.value),
 				isBuffer: Buffer.isBuffer(n.value),
@@ -726,7 +690,6 @@ describe("live batched delivery over a real session", () => {
 		client.close();
 		await server.close();
 		report({ batchSize: cfg.batchSize, sent, echoed });
-		process.exit(0);
 	`;
 
 	for (const batchSize of [1, 2, 64]) {
@@ -734,11 +697,12 @@ describe("live batched delivery over a real session", () => {
 			const res = childResult(
 				await runChild(liveEchoBody, {
 					WEBTRANSPORT_DATAGRAM_BATCH: String(batchSize),
-					WT_TEST_PORT: String(nextPort(BASE_PORT, 150)),
 				}),
 			);
 			expect(res.batchSize).toBe(batchSize);
-			expect(res.echoed.length).toBeGreaterThan(0);
+			// Tolerate loopback loss, but a single echo cannot establish order.
+			expect(res.sent).toHaveLength(40);
+			expect(res.echoed.length).toBeGreaterThan(res.sent.length / 2);
 			// Every datagram that arrived must be an exact, in-order prefix-subset
 			// of what was sent: identity plus ordering, tolerant of UDP loss.
 			let cursor = 0;
@@ -755,14 +719,4 @@ describe("live batched delivery over a real session", () => {
 			}
 		}, 40_000);
 	}
-
-	it("delivers a partial final batch and then ends at EOF", async () => {
-		const { sent, echoed } = await echoRoundTrip(64, 5);
-		expect(sent).toHaveLength(5);
-		expect(echoed.length).toBeGreaterThan(0);
-		expect(echoed.length).toBeLessThanOrEqual(5);
-		for (const got of echoed) {
-			expect(sent.some((s) => Bun.deepEquals(s, got))).toBe(true);
-		}
-	}, 30_000);
 });

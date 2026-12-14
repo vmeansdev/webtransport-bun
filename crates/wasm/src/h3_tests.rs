@@ -66,10 +66,10 @@ fn parsers_never_panic_on_structured_adversarial_input() {
 fn control_preamble_roundtrips_settings() {
     let buf = encode_control_preamble(16);
     let (st, n0) = varint::decode(&buf).unwrap();
-    assert_eq!(st, stream_type::CONTROL);
+    assert_eq!(st, 0);
     let rest = &buf[n0..];
     let (ft, n1) = varint::decode(rest).unwrap();
-    assert_eq!(ft, frame::SETTINGS);
+    assert_eq!(ft, 4);
     let rest = &rest[n1..];
     let (len, n2) = varint::decode(rest).unwrap();
     let payload = &rest[n2..n2 + len as usize];
@@ -83,15 +83,12 @@ fn control_preamble_roundtrips_settings() {
     let buf_dyn = encode_control_preamble_with(16, &QpackLocalSettings::default());
     let rest = &buf_dyn[varint::decode(&buf_dyn).unwrap().1..];
     let (ft, n1) = varint::decode(rest).unwrap();
-    assert_eq!(ft, frame::SETTINGS);
+    assert_eq!(ft, 4);
     let rest = &rest[n1..];
     let (len, n2) = varint::decode(rest).unwrap();
     let s_dyn = parse_settings(&rest[n2..n2 + len as usize]).unwrap();
-    assert_eq!(
-        s_dyn.qpack_max_table_capacity,
-        DEFAULT_QPACK_MAX_TABLE_CAPACITY
-    );
-    assert_eq!(s_dyn.qpack_blocked_streams, DEFAULT_QPACK_BLOCKED_STREAMS);
+    assert_eq!(s_dyn.qpack_max_table_capacity, 4096);
+    assert_eq!(s_dyn.qpack_blocked_streams, 16);
 }
 
 #[test]
@@ -101,24 +98,21 @@ fn max_sessions_uses_chromium_draft07_codepoint() {
     // round-trip through our own parser can't catch a fabricated id, so
     // assert the exact varint bytes appear on the wire.
     assert_eq!(setting::WEBTRANSPORT_MAX_SESSIONS, 0xc671_706a);
-    let mut id_bytes = Vec::new();
-    varint::encode(setting::WEBTRANSPORT_MAX_SESSIONS, &mut id_bytes);
     let buf = encode_control_preamble(42);
-    assert!(
-        buf.windows(id_bytes.len())
-            .any(|w| w == id_bytes.as_slice()),
-        "max-sessions codepoint 0xc671706a must appear in the SETTINGS frame"
-    );
+    // Eight-byte QUIC varint for draft-07 followed by the one-byte limit.
+    assert!(settings_payload(&buf)
+        .windows(9)
+        .any(|w| w == [0xc0, 0, 0, 0, 0xc6, 0x71, 0x70, 0x6a, 42]));
 }
 
 #[test]
 fn control_preamble_can_advertise_zero_qpack_for_compat() {
     let buf = encode_control_preamble_with(1, &QpackLocalSettings::disabled());
     let (st, n0) = varint::decode(&buf).unwrap();
-    assert_eq!(st, stream_type::CONTROL);
+    assert_eq!(st, 0);
     let rest = &buf[n0..];
     let (ft, n1) = varint::decode(rest).unwrap();
-    assert_eq!(ft, frame::SETTINGS);
+    assert_eq!(ft, 4);
     let rest = &rest[n1..];
     let (len, n2) = varint::decode(rest).unwrap();
     let payload = &rest[n2..n2 + len as usize];
@@ -152,11 +146,11 @@ fn safari_settings_fill_the_flow_control_fields() {
         (0x7, 100),
         (0x33, 1),
         (0x1f * 12345 + 0x21, 0),
-        (setting::WEBTRANSPORT_MAX_SESSIONS, 1),
-        (setting::WT_MAX_SESSIONS_D13, 1),
-        (setting::WT_INITIAL_MAX_DATA, 8_388_608),
-        (setting::WT_INITIAL_MAX_STREAMS_UNI, 100),
-        (setting::WT_INITIAL_MAX_STREAMS_BIDI, 100),
+        (0xc671_706a, 1),
+        (0x14e9_cd29, 1),
+        (0x2b61, 8_388_608),
+        (0x2b64, 100),
+        (0x2b65, 100),
     ]))
     .unwrap();
     assert_eq!(s.max_sessions, 1);
@@ -174,7 +168,7 @@ fn firefox_settings_leave_the_flow_control_fields_zero() {
     let s = parse_settings(&encode_pairs(&[
         (0x1, 65536),
         (0x7, 20),
-        (setting::ENABLE_WEBTRANSPORT, 1),
+        (0x2b60_3742, 1),
         (0xffd277, 1),
         (0x33, 1),
         (0x8, 1),
@@ -199,6 +193,7 @@ fn max_sessions_any_is_the_larger_codepoint() {
     assert_eq!(with(2, 0).max_sessions_any(), 2);
     assert_eq!(with(0, 3).max_sessions_any(), 3);
     assert_eq!(with(5, 3).max_sessions_any(), 5);
+    assert_eq!(with(3, 5).max_sessions_any(), 5);
     assert_eq!(with(1, 1).max_sessions_any(), 1);
 }
 
@@ -206,9 +201,9 @@ fn max_sessions_any_is_the_larger_codepoint() {
 fn extra_settings_are_appended_and_round_trip() {
     let qpack = QpackLocalSettings::disabled();
     let extra = [
-        (setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
-        (setting::WT_INITIAL_MAX_STREAMS_BIDI, 1 << 59),
-        (setting::WT_INITIAL_MAX_DATA, (1 << 62) - 1),
+        (0x2b64, 1u64 << 60),
+        (0x2b65, 1 << 59),
+        (0x2b61, (1 << 62) - 1),
     ];
     let buf = encode_control_preamble_with_extra(2, &qpack, &extra);
     let s = parse_settings(settings_payload(&buf)).unwrap();
@@ -226,7 +221,7 @@ fn advertised_settings_capacity_matches_decoder_default() {
     let buf = encode_control_preamble(2);
     let rest = &buf[varint::decode(&buf).unwrap().1..];
     let (ft, n1) = varint::decode(rest).unwrap();
-    assert_eq!(ft, frame::SETTINGS);
+    assert_eq!(ft, 4);
     let rest = &rest[n1..];
     let (len, n2) = varint::decode(rest).unwrap();
     let s = parse_settings(&rest[n2..n2 + len as usize]).unwrap();
@@ -240,7 +235,7 @@ fn advertised_settings_capacity_matches_decoder_default() {
     let buf_dyn = encode_control_preamble_with(2, &settings);
     let rest = &buf_dyn[varint::decode(&buf_dyn).unwrap().1..];
     let (ft, n1) = varint::decode(rest).unwrap();
-    assert_eq!(ft, frame::SETTINGS);
+    assert_eq!(ft, 4);
     let rest = &rest[n1..];
     let (len, n2) = varint::decode(rest).unwrap();
     let s_dyn = parse_settings(&rest[n2..n2 + len as usize]).unwrap();
@@ -332,11 +327,11 @@ fn dynamic_qpack_insert_index_roundtrip() {
     assert_eq!(ric, 1);
     assert_eq!(hdrs, vec![(":protocol".into(), "webtransport".into())]);
     let ack = encode_section_acknowledgement(0);
-    assert!(!ack.is_empty());
+    assert_eq!(ack, [0x80]);
     let ici = encode_insert_count_increment(1);
-    let (n, delta, _acks) = feed_decoder_stream(&ici).unwrap();
+    let (n, instructions) = decoder_instructions(&ici).unwrap();
     assert_eq!(n, ici.len());
-    assert_eq!(delta, 1);
+    assert_eq!(instructions, [DecoderInstruction::InsertCountIncrement(1)]);
 }
 
 #[test]
@@ -356,6 +351,7 @@ fn peer_ici_advances_encoder_known_received_count() {
     enc.insert_literal_instruction("x", "y").unwrap();
     enc.note_peer_ici(1).unwrap();
     assert_eq!(enc.known_received_count(), enc.table.insert_count());
+    enc.insert_literal_instruction("ack", "next").unwrap();
     enc.note_section_ack(enc.table.insert_count());
     assert_eq!(enc.known_received_count(), enc.table.insert_count());
 }
@@ -363,7 +359,7 @@ fn peer_ici_advances_encoder_known_received_count() {
 #[test]
 fn encode_connect_request_with_indexes_when_capacity_nonzero() {
     let mut enc = QpackEncoder::new(4096);
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert!(encoded.ric > 0);
     assert!(!encoded.encoder_stream.is_empty());
 
@@ -375,7 +371,7 @@ fn encode_connect_request_with_indexes_when_capacity_nonzero() {
     assert_eq!(n, encoded.encoder_stream.len());
     // Strip H3 HEADERS frame wrapper to get field section.
     let (ft, n0) = varint::decode(&encoded.headers_frame).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &encoded.headers_frame[n0..];
     let (len, n2) = varint::decode(rest).unwrap();
     let section = &rest[n2..n2 + len as usize];
@@ -439,6 +435,7 @@ fn a_static_only_section_over_the_field_count_cap_is_rejected() {
     let dec = QpackDecoder::disabled();
     let mut section = vec![0x00, 0x00];
     // Indexed static `:method CONNECT` (index 15), one byte per field.
+    assert_eq!(MAX_FIELD_COUNT, 256);
     section.extend(std::iter::repeat_n(0xc0 | 15, MAX_FIELD_COUNT));
     assert_eq!(
         decode_field_section(&section, &dec).unwrap().0.len(),
@@ -472,6 +469,9 @@ fn a_large_but_legitimate_connect_request_still_decodes() {
     let (len, n1) = varint::decode(&frame[n0..]).unwrap();
     let hdrs = decode_literal_headers(&frame[n0 + n1..n0 + n1 + len as usize]).unwrap();
     assert_eq!(hdrs.len(), 5);
+    assert!(hdrs
+        .iter()
+        .any(|(name, value)| name == ":path" && value == &path));
 }
 
 #[test]
@@ -491,7 +491,8 @@ fn settings_advertise_the_field_section_limit_and_tolerate_receiving_it() {
             found = Some(val);
         }
     }
-    assert_eq!(found, Some(MAX_FIELD_SECTION_SIZE as u64));
+    assert_eq!(setting::MAX_FIELD_SECTION_SIZE, 6);
+    assert_eq!(found, Some(65_536));
     // And a peer's copy of the setting parses without disturbing the rest.
     let ps = parse_settings(payload).unwrap();
     assert!(ps.webtransport && ps.h3_datagram);
@@ -500,7 +501,7 @@ fn settings_advertise_the_field_section_limit_and_tolerate_receiving_it() {
 #[test]
 fn encoder_awaiting_the_peer_stays_literal_until_settings_arrive() {
     let mut enc = QpackEncoder::awaiting_peer(4096);
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert_eq!(encoded.ric, 0);
     assert!(encoded.encoder_stream.is_empty());
     assert_eq!(enc.table().insert_count(), 0);
@@ -517,24 +518,36 @@ fn peer_settings_cap_the_encoder_at_the_smaller_capacity() {
     // A peer that advertises nothing (the RFC default) keeps us literal.
     let mut enc = QpackEncoder::awaiting_peer(4096);
     enc.apply_peer_settings(0, 16);
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert_eq!((encoded.ric, encoded.encoder_stream.len()), (0, 0));
 }
 
 #[test]
 fn required_insert_count_is_encoded_against_the_peer_maximum() {
-    let mut enc = QpackEncoder::awaiting_peer(4096);
+    // At 32 inserts the local 512-byte table wraps its FullRange. The
+    // peer advertised 1024, whose FullRange is 64 (RFC 9204 §4.5.1.1).
+    let mut enc = QpackEncoder::awaiting_peer(512);
     enc.apply_peer_settings(1024, 16);
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
-    // The decoder advertised 1024, so it decodes with MaxEntries 32.
     let mut dec = QpackDecoder::new(&QpackLocalSettings {
         max_table_capacity: 1024,
         max_blocked_streams: 16,
     });
-    feed_encoder_stream(&mut dec, &encoded.encoder_stream).unwrap();
+    let mut instructions = enc.set_capacity_instruction(512).unwrap();
+    for i in 0..32 {
+        instructions.extend(enc.insert_literal_instruction("x", &i.to_string()).unwrap());
+        enc.note_peer_ici(1).unwrap();
+    }
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
+    instructions.extend_from_slice(&encoded.encoder_stream);
+    assert_eq!(
+        feed_encoder_stream(&mut dec, &instructions).unwrap(),
+        instructions.len()
+    );
     let (_, n0) = varint::decode(&encoded.headers_frame).unwrap();
     let (len, n1) = varint::decode(&encoded.headers_frame[n0..]).unwrap();
     let section = &encoded.headers_frame[n0 + n1..n0 + n1 + len as usize];
+    assert_eq!(encoded.ric, 37);
+    assert_eq!(section[0], 38);
     let (headers, ric) = decode_field_section(section, &dec).unwrap();
     assert_eq!(ric, encoded.ric);
     assert_eq!(headers.len(), 5);
@@ -544,16 +557,16 @@ fn required_insert_count_is_encoded_against_the_peer_maximum() {
 fn blocked_streams_budget_limits_references_to_unacknowledged_entries() {
     let mut enc = QpackEncoder::awaiting_peer(4096);
     enc.apply_peer_settings(4096, 1);
-    let first = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let first = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert!(first.ric > 0, "one blocked stream is allowed");
     let inserts = enc.table().insert_count();
     // The budget is spent until the peer acknowledges: literals only.
-    let second = encode_connect_request_with(&mut enc, "other", "/x").unwrap();
+    let second = encode_connect_request_with(&mut enc, 4, "other", "/x").unwrap();
     assert_eq!(second.ric, 0);
     assert!(second.encoder_stream.is_empty());
     assert_eq!(enc.table().insert_count(), inserts);
     enc.note_peer_ici(inserts).unwrap();
-    let third = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let third = encode_connect_request_with(&mut enc, 8, "localhost", "/").unwrap();
     assert!(third.ric > 0 && third.ric <= inserts);
     assert!(
         third.encoder_stream.is_empty(),
@@ -565,7 +578,7 @@ fn blocked_streams_budget_limits_references_to_unacknowledged_entries() {
 fn zero_blocked_streams_allow_only_acknowledged_references() {
     let mut enc = QpackEncoder::awaiting_peer(4096);
     enc.apply_peer_settings(4096, 0);
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert_eq!(encoded.ric, 0);
     assert_eq!(enc.table().insert_count(), 0);
 }
@@ -573,7 +586,7 @@ fn zero_blocked_streams_allow_only_acknowledged_references() {
 #[test]
 fn encode_connect_request_with_stays_literal_when_capacity_zero() {
     let mut enc = QpackEncoder::disabled();
-    let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "localhost", "/").unwrap();
     assert_eq!(encoded.ric, 0);
     assert!(encoded.encoder_stream.is_empty());
     assert_eq!(
@@ -668,7 +681,7 @@ fn dynamic_qpack_blocked_when_ric_exceeds_inserts() {
 fn connect_request_headers_roundtrip() {
     let f = encode_connect_request("example.com", "/chat");
     let (ft, n0) = varint::decode(&f).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &f[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let payload = &rest[n1..n1 + len as usize];
@@ -741,7 +754,8 @@ fn decode_chromium_style_connect_request() {
 #[test]
 fn connect_response_status_200() {
     let f = encode_connect_response_ok();
-    let (_t, n0) = varint::decode(&f).unwrap();
+    let (tag, n0) = varint::decode(&f).unwrap();
+    assert_eq!(tag, 1);
     let rest = &f[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let hdrs = decode_literal_headers(&rest[n1..n1 + len as usize]).unwrap();
@@ -756,6 +770,7 @@ fn datagram_quarter_id_roundtrip() {
     assert_eq!(payload, b"hello");
 
     let wrapped = wrap_datagram(8, b"x"); // stream 8 -> qsid 2
+    assert_eq!(wrapped, [2, b'x']);
     let (qsid, _) = unwrap_datagram(&wrapped).unwrap();
     assert_eq!(qsid, 2);
 }
@@ -780,11 +795,14 @@ fn datagram_prefix_len_matches_wrap() {
         4u64 << 30,
     ];
     for sid in cases {
-        assert_eq!(
-            datagram_prefix_len(sid),
-            wrap_datagram(sid, &[]).len(),
-            "session id {sid}"
-        );
+        let expected = match sid / 4 {
+            0..=63 => 1,
+            64..=16383 => 2,
+            16384..=1_073_741_823 => 4,
+            _ => 8,
+        };
+        assert_eq!(datagram_prefix_len(sid), expected, "session id {sid}");
+        assert_eq!(wrap_datagram(sid, &[]).len(), expected, "session id {sid}");
     }
 }
 
@@ -881,15 +899,16 @@ fn decode_field_section_post_base_and_s_bit_prefix() {
 
 #[test]
 fn encode_with_scratch_leaves_encoder_unchanged_on_err() {
-    // Capacity too small for ":status" + long value under KRC floor 0.
-    let mut enc = QpackEncoder::new(20);
-    let _ = enc.set_capacity_instruction(20);
-    // Force known_received_count=0 so eviction of any insert is refused.
+    // The first CONNECT field needs 46 bytes. The next insertion would
+    // evict it before acknowledgement, so partial changes must roll back.
+    let mut enc = QpackEncoder::new(64);
+    enc.set_capacity_instruction(64).unwrap();
     let before_ic = enc.table.insert_count();
     let before_cap = enc.table.max_capacity();
     let result = encode_connect_request_with(
         &mut enc,
-        "this-authority-is-definitely-too-long-for-twenty-byte-table",
+        0,
+        "example.com",
         "/also-a-long-path-that-cannot-fit",
     );
     assert!(
@@ -1032,13 +1051,13 @@ fn wasm_dynamic_qpack_roundtrip_after_rfc_base() {
         max_blocked_streams: 16,
     });
 
-    let encoded = encode_connect_request_with(&mut enc, "example.com", "/chat").unwrap();
+    let encoded = encode_connect_request_with(&mut enc, 0, "example.com", "/chat").unwrap();
     let n = feed_encoder_stream(&mut dec, &encoded.encoder_stream).unwrap();
     assert_eq!(n, encoded.encoder_stream.len());
 
     // Strip the H3 HEADERS frame wrapper.
     let (ft, n0) = varint::decode(&encoded.headers_frame).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &encoded.headers_frame[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let section = &rest[n1..n1 + len as usize];
@@ -1088,37 +1107,37 @@ fn required_insert_count_unwraps_within_the_window_and_rejects_outside_it() {
     assert_eq!(decode_required_insert_count(0, cap, 8), Ok(0));
 }
 
-/// RFC 9204 §4.4 — a decoder-stream instruction split across TCP-ish
-/// boundaries must be left unconsumed rather than half-applied, for every
-/// one of the three instruction shapes.
+fn decoder_instructions(data: &[u8]) -> Result<(usize, Vec<DecoderInstruction>), QpackError> {
+    let mut instructions = Vec::new();
+    let consumed = feed_decoder_stream(data, |instruction| {
+        instructions.push(instruction);
+        Ok(())
+    })?;
+    Ok((consumed, instructions))
+}
+
 #[test]
 fn decoder_stream_leaves_truncated_instructions_unconsumed() {
-    // Stream Cancellation (01) is parsed and consumed like the others.
-    let (consumed, ici, acks) = feed_decoder_stream(&[0x45]).expect("stream cancellation");
-    assert_eq!(consumed, 1);
-    assert_eq!(ici, 0);
-    assert!(acks.is_empty(), "cancellation is not a section ack");
-
-    // Section Acknowledgement (1) with a continuation byte missing.
-    let (consumed, ici, acks) = feed_decoder_stream(&[0xff]).expect("truncated ack");
-    assert_eq!(consumed, 0, "a partial section ack must not be consumed");
-    assert_eq!(ici, 0);
-    assert!(acks.is_empty());
-
-    // Stream Cancellation (01) with a continuation byte missing.
-    let (consumed, _ici, _acks) = feed_decoder_stream(&[0x7f]).expect("truncated cancel");
-    assert_eq!(consumed, 0);
-
-    // Insert Count Increment (00) with a continuation byte missing.
-    let (consumed, ici, _acks) = feed_decoder_stream(&[0x3f]).expect("truncated ici");
-    assert_eq!(consumed, 0);
-    assert_eq!(ici, 0, "a partial increment must not be applied");
-
-    // A complete instruction ahead of a partial one is still consumed.
-    let (consumed, ici, acks) = feed_decoder_stream(&[0x81, 0x3f]).expect("mixed");
-    assert_eq!(consumed, 1);
-    assert_eq!(acks, vec![1]);
-    assert_eq!(ici, 0);
+    use DecoderInstruction::*;
+    for prefix in [0xff, 0x7f, 0x3f] {
+        assert_eq!(decoder_instructions(&[prefix]), Ok((0, vec![])));
+    }
+    let mut instructions = encode_section_acknowledgement(84);
+    instructions.extend(encode_stream_cancellation(348));
+    instructions.extend(encode_insert_count_increment(2));
+    let end = instructions.len();
+    instructions.push(0x3f);
+    assert_eq!(
+        decoder_instructions(&instructions),
+        Ok((
+            end,
+            vec![
+                SectionAcknowledgement(84),
+                StreamCancellation(348),
+                InsertCountIncrement(2)
+            ]
+        ))
+    );
 }
 
 /// RFC 9204 §3.2.2 — the encoder must not evict entries the peer has not
@@ -1180,6 +1199,9 @@ fn decoder_table_capacity_is_bounded_by_advertised_settings() {
         max_blocked_streams: 2,
     });
     assert_eq!(dec.known_received_count(), 0);
+    dec.table_mut().set_capacity(128).unwrap();
+    dec.table_mut().insert("x".into(), "1".into()).unwrap();
+    dec.table_mut().insert("x".into(), "2".into()).unwrap();
     dec.note_insert_count_increment(2);
     assert_eq!(dec.known_received_count(), 2);
 
@@ -1388,7 +1410,12 @@ fn invalid_value_bytes_on_the_encoder_stream_are_errors() {
         );
         // A dynamic-table name reference reads the value the same way.
         dec.table_mut().insert("x".into(), "y".into()).unwrap();
-        let wire = insert_name_ref_wire(false, 1, value);
+        let valid = insert_name_ref_wire(false, 0, string_literal(false, b"valid"));
+        let mut control = qpack_test_decoder();
+        control.table_mut().set_capacity(4096).unwrap();
+        control.table_mut().insert("x".into(), "y".into()).unwrap();
+        assert_eq!(feed_encoder_stream(&mut control, &valid), Ok(valid.len()));
+        let wire = insert_name_ref_wire(false, 0, value);
         assert_eq!(
             feed_encoder_stream(&mut dec, &wire),
             Err(QpackError::Invalid)
@@ -1457,7 +1484,7 @@ fn overlong_integers_on_the_encoder_stream_are_errors() {
 fn overlong_integers_on_the_decoder_stream_are_errors() {
     for first in [0xff, 0x7f, 0x3f] {
         assert_eq!(
-            feed_decoder_stream(&overlong_int(first)),
+            decoder_instructions(&overlong_int(first)),
             Err(QpackError::Invalid),
             "{first:#x}"
         );
@@ -1465,15 +1492,21 @@ fn overlong_integers_on_the_decoder_stream_are_errors() {
     // A complete instruction ahead of the bad one does not hide it.
     let mut wire = vec![0x81];
     wire.extend(overlong_int(0x3f));
-    assert_eq!(feed_decoder_stream(&wire), Err(QpackError::Invalid));
+    assert_eq!(decoder_instructions(&wire), Err(QpackError::Invalid));
 }
 
 #[test]
 fn zero_insert_count_increment_is_a_decoder_stream_error() {
     // RFC 9204 §4.4.3: an increment of zero is a connection error.
-    assert_eq!(feed_decoder_stream(&[0x00]), Err(QpackError::Invalid));
-    assert_eq!(feed_decoder_stream(&[0x81, 0x00]), Err(QpackError::Invalid));
-    assert_eq!(feed_decoder_stream(&[0x01]).unwrap(), (1, 1, vec![]));
+    assert_eq!(decoder_instructions(&[0x00]), Err(QpackError::Invalid));
+    assert_eq!(
+        decoder_instructions(&[0x81, 0x00]),
+        Err(QpackError::Invalid)
+    );
+    assert_eq!(
+        decoder_instructions(&[0x01]).unwrap(),
+        (1, vec![DecoderInstruction::InsertCountIncrement(1)])
+    );
 }
 
 fn table_snapshot(dec: &QpackDecoder) -> (u64, usize, Vec<(String, String)>) {
@@ -1514,7 +1547,7 @@ fn valid_instructions_fed_byte_by_byte_match_a_whole_feed() {
     let whole: Vec<u8> = instructions.iter().flatten().copied().collect();
     let mut expected = qpack_test_decoder();
     assert_eq!(feed_encoder_stream(&mut expected, &whole), Ok(whole.len()));
-    assert!(expected.table().insert_count() >= 6);
+    assert_eq!(expected.table().insert_count(), 7);
 
     let mut dec = qpack_test_decoder();
     for instruction in &instructions {
@@ -1540,11 +1573,18 @@ fn decoder_stream_instructions_fed_byte_by_byte_match_a_whole_feed() {
     qpack_int(0x40, 6, 1000, &mut cancel);
     let mut ici = Vec::new();
     qpack_int(0x00, 6, 1000, &mut ici);
-    for instruction in [ack, cancel, ici] {
-        let whole = feed_decoder_stream(&instruction).unwrap();
-        assert_eq!(whole.0, instruction.len());
+    for (instruction, expected) in [
+        (ack, DecoderInstruction::SectionAcknowledgement(1000)),
+        (cancel, DecoderInstruction::StreamCancellation(1000)),
+        (ici, DecoderInstruction::InsertCountIncrement(1000)),
+    ] {
+        let whole = decoder_instructions(&instruction).unwrap();
+        assert_eq!(whole, (instruction.len(), vec![expected]));
         for cut in 1..instruction.len() {
-            assert_eq!(feed_decoder_stream(&instruction[..cut]).unwrap().0, 0);
+            assert_eq!(
+                decoder_instructions(&instruction[..cut]).unwrap(),
+                (0, vec![])
+            );
         }
     }
 }
@@ -1587,4 +1627,107 @@ fn dynamic_table_post_base_out_of_range_and_zero_capacity_evict_cleanly() {
     // Shrinking to 0 capacity exercises full eviction (additional == usize::MAX).
     table.set_capacity(0).expect("zero cap");
     assert_eq!(table.get_absolute(1), None);
+}
+
+#[test]
+fn outstanding_sections_bound_known_and_blocking_references_without_changing_the_encoder() {
+    let mut enc = QpackEncoder::awaiting_peer(128);
+    enc.apply_peer_settings(128, 1);
+    let first = encode_status_response_with(&mut enc, 0, "200").unwrap();
+    assert_eq!(first.ric, 1);
+    enc.note_peer_ici(1).unwrap();
+    assert_eq!(encoder::MAX_OUTSTANDING_SECTIONS, 128);
+    for stream in 1..encoder::MAX_OUTSTANDING_SECTIONS as u64 {
+        let section = encode_status_response_with(&mut enc, stream * 4, "200").unwrap();
+        assert_eq!(section.ric, 1);
+        assert!(section.encoder_stream.is_empty());
+    }
+    let next = encoder::MAX_OUTSTANDING_SECTIONS as u64 * 4;
+    for stream in [0, next] {
+        let section = encode_status_response_with(&mut enc, stream, "404").unwrap();
+        assert_eq!(section.headers_frame, encode_status_response("404"));
+        assert_eq!(section.ric, 0);
+        assert!(section.encoder_stream.is_empty());
+    }
+    assert_eq!(
+        enc.outstanding_sections(),
+        encoder::MAX_OUTSTANDING_SECTIONS
+    );
+    assert_eq!(enc.table().insert_count(), 1);
+    enc.apply_decoder_instruction(DecoderInstruction::SectionAcknowledgement(0))
+        .unwrap();
+    let next = encode_status_response_with(&mut enc, next, "404").unwrap();
+    assert_eq!(next.ric, 2);
+    assert_eq!(
+        enc.outstanding_sections(),
+        encoder::MAX_OUTSTANDING_SECTIONS
+    );
+}
+
+#[test]
+fn cancel_frees_a_blocked_stream_without_acknowledging_its_inserts() {
+    let mut enc = QpackEncoder::awaiting_peer(128);
+    enc.apply_peer_settings(128, 1);
+    let first = encode_status_response_with(&mut enc, 4, "200").unwrap();
+    assert_eq!(first.ric, 1);
+    assert_eq!(
+        encode_status_response_with(&mut enc, 4, "404").unwrap().ric,
+        0
+    );
+    assert_eq!(
+        encode_status_response_with(&mut enc, 8, "200").unwrap().ric,
+        0
+    );
+    feed_decoder_stream(&encode_stream_cancellation(4), |ins| {
+        enc.apply_decoder_instruction(ins)
+    })
+    .unwrap();
+    assert_eq!(enc.outstanding_sections(), 0);
+    assert_eq!(enc.known_received_count(), 0);
+    let retry = encode_status_response_with(&mut enc, 8, "200").unwrap();
+    assert_eq!(retry.ric, 1);
+    assert!(
+        retry.encoder_stream.is_empty(),
+        "the original insertion stays in the table"
+    );
+    feed_decoder_stream(&encode_section_acknowledgement(8), |ins| {
+        enc.apply_decoder_instruction(ins)
+    })
+    .unwrap();
+    assert_eq!(enc.known_received_count(), 1);
+    assert_eq!(enc.outstanding_sections(), 0);
+}
+
+#[test]
+fn inserts_stay_pinned_until_all_referencing_sections_are_retired() {
+    let mut enc = QpackEncoder::new(64); // room for one :status field
+    let first = encode_status_response_with(&mut enc, 0, "200").unwrap();
+    enc.note_peer_ici(first.ric).unwrap();
+    assert_eq!(
+        encode_status_response_with(&mut enc, 4, "200").unwrap().ric,
+        1
+    );
+    enc.apply_decoder_instruction(DecoderInstruction::SectionAcknowledgement(0))
+        .unwrap();
+    assert!(encode_status_response_with(&mut enc, 8, "404").is_err());
+    assert_eq!(enc.table().get_absolute(1), Some((":status", "200")));
+    enc.apply_decoder_instruction(DecoderInstruction::StreamCancellation(4))
+        .unwrap();
+    assert_eq!(
+        encode_status_response_with(&mut enc, 8, "404").unwrap().ric,
+        2
+    );
+    assert_eq!(enc.table().get_absolute(1), None);
+}
+
+#[test]
+fn an_acknowledgement_precedes_a_following_increment_in_the_same_read() {
+    let mut enc = QpackEncoder::new(128);
+    encode_status_response_with(&mut enc, 0, "200").unwrap();
+    encode_status_response_with(&mut enc, 4, "404").unwrap();
+    let mut instructions = encode_section_acknowledgement(0);
+    instructions.extend(encode_insert_count_increment(1));
+    feed_decoder_stream(&instructions, |ins| enc.apply_decoder_instruction(ins)).unwrap();
+    assert_eq!(enc.known_received_count(), 2);
+    assert_eq!(enc.outstanding_sections(), 1);
 }

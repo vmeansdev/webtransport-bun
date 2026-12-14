@@ -39,6 +39,8 @@ import { type GeneratedCert, generateLocalhostCert } from "./certs.js";
 import { nextPort, openWTWithRetry } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
+import { generateTestCaChain } from "./wasm-test-ca.js";
+
 export type ParityBackend = "native" | "wasm";
 
 export const PARITY_BACKEND: ParityBackend =
@@ -105,7 +107,7 @@ type ParityHarness = {
 	/**
 	 * Drive this backend's client into a bounded handshake timeout and return
 	 * the rejection. Never awaits an unbounded network wait: native uses its
-	 * own 150ms deadline against TEST-NET, wasm dials an unbound relay address.
+	 * own 150ms deadline against a silent loopback socket, wasm dials an unbound relay address.
 	 */
 	handshakeTimeoutError: (opts: ParityOpenOptions) => Promise<unknown>;
 	/**
@@ -154,17 +156,17 @@ function nativeTls(): { certPem: string; keyPem: string } {
 async function createNativeHarness(
 	opts?: HarnessOptions,
 ): Promise<ParityHarness> {
-	const port = nextPort(15550, 1000);
 	const server: PortableServer = await createPortableServer({
 		backend: "native",
 		host: "127.0.0.1",
-		port,
+		port: 0,
 		tls: nativeTls(),
 		limits: opts?.serverLimits,
 		onSession: async (s) => {
 			await opts?.onSession?.(s);
 		},
 	});
+	const port = server.address.port;
 	const url = `https://127.0.0.1:${port}`;
 	// Warm the listener.
 	const warm = await openWTWithRetry(url, {
@@ -200,19 +202,27 @@ async function createNativeHarness(
 			await server.close();
 		},
 		async handshakeTimeoutError(clientOpts) {
-			// 192.0.2.1 (TEST-NET) is unroutable; our own 150ms deadline bounds
-			// the wait, and a refused connect can win with E_INTERNAL.
-			const wt = new WebTransport("https://192.0.2.1:443", {
-				tls: { insecureSkipVerify: true },
-				limits: { handshakeTimeoutMs: 150 },
-				...clientOpts,
+			// A bound socket consumes packets without replying. A port refusal cannot win the race.
+			const silent = await Bun.udpSocket({
+				hostname: "127.0.0.1",
+				port: 0,
+				socket: { data() {} },
 			});
-			return wt.ready.then(
-				() => {
-					throw new Error("expected ready to reject");
-				},
-				(error: unknown) => error,
-			);
+			try {
+				const wt = new WebTransport(`https://127.0.0.1:${silent.port}`, {
+					tls: { insecureSkipVerify: true },
+					limits: { handshakeTimeoutMs: 150 },
+					...clientOpts,
+				});
+				return await wt.ready.then(
+					() => {
+						throw new Error("expected ready to reject");
+					},
+					(error: unknown) => error,
+				);
+			} finally {
+				silent.close();
+			}
 		},
 		async queueFullDatagramError(clientOpts) {
 			// SCOPE: this exercises the JS error-remap layer only — the
@@ -244,12 +254,14 @@ async function createWasmHarness(
 	const wasm = await getWasm();
 	const relay = new InMemoryRelay();
 	const serverAddr = { address: "127.0.0.1", port: nextPort(24400, 1000) };
+	const { certPem, keyPem, caPem } = generateTestCaChain(wasm, "localhost");
+	const pooledManagers = new Set<WasmTransportManager>();
 
 	const server = await createPortableServer({
 		backend: "wasm",
 		host: serverAddr.address,
 		port: serverAddr.port,
-		tls: { allowSelfSigned: true },
+		tls: { certPem, keyPem },
 		limits: opts?.serverLimits,
 		wasmModule: wasm,
 		wasmBind: async () => relay.endpoint(serverAddr),
@@ -259,12 +271,8 @@ async function createWasmHarness(
 	});
 	const certHashBase64 = server.certHashBase64;
 
-	// What a wasm user passes to connectWasm for the options native takes on
-	// `new WebTransport(url, options)`. `tls` is native-only here (the native
-	// harness skips verification); the wasm client pins the server's live hash
-	// unless the caller pins or pools. Pooling forbids pinning and wasm has no
-	// insecureSkipVerify, so pooled connects here cannot establish — the
-	// pooled-reuse tests are guarded on wasm and covered by wasm-parity-helpers.
+	// Dedicated clients pin the leaf. Pooled clients use the test CA so the
+	// same trust identity remains valid when another connection reuses the endpoint.
 	const connectOptions = (
 		clientOpts: ParityOpenOptions,
 	): WasmConnectOptions => ({
@@ -275,6 +283,9 @@ async function createWasmHarness(
 		serverCertificateHashes: clientOpts.serverCertificateHashes,
 		strictW3CErrors: clientOpts.strictW3CErrors,
 		datagramsReadableType: clientOpts.datagramsReadableType,
+		...(clientOpts.allowPooling && !clientOpts.serverCertificateHashes
+			? { caPem }
+			: {}),
 		...(clientOpts.allowPooling || clientOpts.serverCertificateHashes
 			? {}
 			: { certHashBase64 }),
@@ -294,10 +305,13 @@ async function createWasmHarness(
 			wasm,
 			relay.endpoint(ephemeralClient),
 			"localhost",
-			`${ephemeralClient.address}:${ephemeralClient.port}`,
+			clientOpts.allowPooling
+				? "127.0.0.1:0"
+				: `${ephemeralClient.address}:${ephemeralClient.port}`,
 			`${serverAddr.address}:${serverAddr.port}`,
 			connectOpts,
 		);
+		if (clientOpts.allowPooling) pooledManagers.add(manager);
 		return { session, manager };
 	};
 
@@ -307,7 +321,7 @@ async function createWasmHarness(
 		const originalClose = wt.close.bind(wt);
 		wt.close = (info?: WebTransportCloseInfo) => {
 			originalClose(info);
-			manager.close();
+			if (!clientOpts.allowPooling) void manager.close().catch(() => {});
 		};
 		return wt;
 	};
@@ -340,8 +354,9 @@ async function createWasmHarness(
 		},
 		poolMetrics: () => wasmClientPoolMetricsSnapshot(),
 		async close() {
-			spare.manager.close();
+			await spare.manager.close();
 			await server.close();
+			await Promise.all([...pooledManagers].map((manager) => manager.close()));
 		},
 		async handshakeTimeoutError(clientOpts) {
 			// Nothing is bound at this relay address, so the relay drops every

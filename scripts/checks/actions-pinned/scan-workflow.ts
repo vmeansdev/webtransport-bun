@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { actionPinViolation } from "./action-pins.ts";
+import { validateDispatchInputs } from "./dispatch-inputs.ts";
 import { ANY_PUBLISH, isPlainEcho } from "./publish-commands.ts";
 import { validatePublishHandoff } from "./publish-handoff.ts";
 import {
@@ -14,7 +15,6 @@ import {
 	jobBlocks,
 	logicalCommands,
 	stepBlocks,
-	stepRun,
 } from "./workflow-blocks.ts";
 import { scalar } from "./workflow-files.ts";
 
@@ -100,6 +100,7 @@ export function scanWorkflow(path: string): Violation[] {
 	}
 
 	const jobs = jobBlocks(lines);
+	validateDispatchInputs(lines, jobs, add);
 	if (file === "publish.yml" || file === "publish.yaml") {
 		validatePublishHandoff(lines, jobs, add);
 	}
@@ -107,19 +108,6 @@ export function scanWorkflow(path: string): Violation[] {
 	for (const job of jobs) {
 		const block = lines.slice(job.start, job.end + 1);
 		const text = block.join("\n");
-		for (const step of stepBlocks(lines, job)) {
-			const command = stepRun(step);
-			if (!/\$\{\{\s*github\.event\.inputs\.[A-Za-z0-9_-]+/.test(command)) {
-				continue;
-			}
-			const relativeLine = step.lines.findIndex((line) =>
-				/\$\{\{\s*github\.event\.inputs\.[A-Za-z0-9_-]+/.test(line),
-			);
-			add(
-				step.start + Math.max(relativeLine, 0),
-				"workflow_dispatch inputs must pass through step env, not shell run source",
-			);
-		}
 		if (
 			/uses:\s*['"]?actions\/checkout@/.test(text) &&
 			!hasPermission(block, "contents", "read") &&

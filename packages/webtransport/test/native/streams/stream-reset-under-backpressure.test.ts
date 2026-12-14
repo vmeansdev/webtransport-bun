@@ -105,19 +105,20 @@ describe("write deadline and reset under backpressure", () => {
 					stalled.on("error", () => {});
 					const closedP = closed(stalled);
 					const chunk = new Uint8Array(512);
-					const started = Date.now();
+					let started = performance.now();
 					let failure: Error | null | undefined = null;
 					// The peer never reads. Small writes fill the QUIC window, then
 					// the 256-command queue, before the 256 KiB byte budget binds.
 					const stopAt = Date.now() + 20_000;
 					while (!failure && Date.now() < stopAt) {
+						started = performance.now();
 						failure = await within(
 							writeOnce(stalled, chunk),
 							"write callback",
 							BACKPRESSURE_MS + WAIT_MS,
 						);
 					}
-					const elapsedMs = Date.now() - started;
+					const elapsedMs = performance.now() - started;
 					await within(closedP, "server stalled stream close");
 					// a new stream on the same session must not inherit the stall
 					const sibling = await open();
@@ -155,7 +156,8 @@ describe("write deadline and reset under backpressure", () => {
 			expect(result.code).toBe(E_BACKPRESSURE_TIMEOUT);
 			expect(result.destroyed).toBe(true);
 			// the write failed at its deadline, with generous scheduling slack
-			expect(result.elapsedMs).toBeLessThan(15_000);
+			expect(result.elapsedMs).toBeGreaterThanOrEqual(450);
+			expect(result.elapsedMs).toBeLessThan(BACKPRESSURE_MS + 1500);
 
 			await settles(
 				() => server.metricsSnapshot().streamsActive <= 1,
@@ -175,15 +177,10 @@ describe("write deadline and reset under backpressure", () => {
 
 			// the client side of the reset stream settles instead of hanging
 			const writer = first.value.writable.getWriter();
-			const closeOutcome = await within(
-				writer.close().then(
-					() => "closed",
-					() => "rejected",
-				),
+			await within(
+				writer.close().catch(() => undefined),
 				"client writable.close() on the reset stream",
 			);
-			expect(["closed", "rejected"]).toContain(closeOutcome);
-
 			reader.releaseLock();
 			await second.value.writable.close().catch(() => {});
 			// On a timeout, report what the server still holds.

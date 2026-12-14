@@ -31,46 +31,6 @@ pub(super) struct ActiveSendWindow {
 /* Pure helpers — everything a unit test can reach without a network           */
 /* -------------------------------------------------------------------------- */
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg(test)]
-pub(super) struct ScheduleAccounting {
-    pub(super) due: u64,
-    pub(super) fired: u64,
-    pub(super) skipped: u64,
-    pub(super) unpresented: u64,
-}
-
-#[cfg(test)]
-impl ScheduleAccounting {
-    pub(super) fn reconciled(self) -> bool {
-        self.due
-            == self
-                .fired
-                .saturating_add(self.skipped)
-                .saturating_add(self.unpresented)
-    }
-}
-
-#[cfg(test)]
-pub(super) fn schedule_accounting(
-    elapsed: Duration,
-    interval: Duration,
-    phase_offset: f64,
-    fired: u64,
-    skipped: u64,
-    processed: u64,
-    capacity: Option<u64>,
-) -> ScheduleAccounting {
-    let wall_due = ticks_due_after(elapsed, interval, phase_offset);
-    let due = capacity.map_or(wall_due, |cap| wall_due.min(cap));
-    ScheduleAccounting {
-        due,
-        fired,
-        skipped,
-        unpresented: due.saturating_sub(processed),
-    }
-}
-
 pub(super) fn send_window_kind(phase: u8) -> Option<SendWindowKind> {
     match phase {
         PHASE_STEADY => Some(SendWindowKind::Steady),
@@ -158,27 +118,6 @@ fn account_window_ticks(
         }
         SendWindowKind::Post | SendWindowKind::Storm => {}
     }
-}
-
-#[cfg(test)]
-pub(super) fn window_schedule_accounting(
-    elapsed: Duration,
-    interval: Duration,
-    phase_offset: f64,
-    fired: u64,
-    skipped: u64,
-    processed: u64,
-    capacity: Option<u64>,
-) -> ScheduleAccounting {
-    schedule_accounting(
-        elapsed,
-        interval,
-        phase_offset,
-        fired,
-        skipped,
-        processed,
-        capacity,
-    )
 }
 
 fn open_send_window(

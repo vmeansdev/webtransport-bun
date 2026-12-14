@@ -1,6 +1,31 @@
 use super::*;
 use std::os::fd::IntoRawFd;
 
+// Count calls at the socket boundary while retaining the real kernel result.
+pub(super) struct CountedSocket {
+    inner: UnixDatagram,
+    attempts: usize,
+}
+
+impl CountedSocket {
+    pub(super) fn new(inner: UnixDatagram) -> Self {
+        Self { inner, attempts: 0 }
+    }
+
+    pub(super) fn send(&mut self, frame: &[u8]) -> io::Result<usize> {
+        self.attempts += 1;
+        self.inner.send(frame)
+    }
+}
+
+impl std::ops::Deref for CountedSocket {
+    type Target = UnixDatagram;
+
+    fn deref(&self) -> &UnixDatagram {
+        &self.inner
+    }
+}
+
 fn pair() -> (Channel, UnixDatagram) {
     let (child, parent) = UnixDatagram::pair().unwrap();
     parent.set_nonblocking(true).unwrap();
@@ -13,6 +38,17 @@ fn pair() -> (Channel, UnixDatagram) {
     )
     .unwrap();
     (channel, parent)
+}
+
+fn assert_peer_closed(parent: &UnixDatagram) {
+    // Another test can reuse the channel's descriptor number as soon as it closes.
+    assert_eq!(
+        parent
+            .send(b"probe")
+            .expect_err("channel socket still open")
+            .kind(),
+        io::ErrorKind::ConnectionRefused
+    );
 }
 
 async fn ready(parent: &UnixDatagram) -> Vec<u8> {
@@ -34,18 +70,28 @@ async fn ready(parent: &UnixDatagram) -> Vec<u8> {
 
 #[test]
 fn descriptor_flags_peer_validation_and_drop() {
-    let (channel, _parent) = pair();
+    let (child, parent) = UnixDatagram::pair().unwrap();
+    // Rust creates close-on-exec sockets. Clear this bit to exercise its
+    // installation by Channel rather than the standard library default.
+    let fd = child.as_raw_fd();
+    assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
+    child.set_nonblocking(false).unwrap();
+    let channel = Channel::with_peer(
+        child.into_raw_fd(),
+        "a".repeat(64),
+        false,
+        unsafe { libc::getpid() },
+        unsafe { libc::geteuid() },
+    )
+    .unwrap();
     let fd = channel.socket.as_raw_fd();
-    assert_ne!(
-        unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC,
-        0
-    );
-    assert_ne!(
-        unsafe { libc::fcntl(fd, libc::F_GETFL) } & libc::O_NONBLOCK,
-        0
-    );
+    let descriptor = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    let status = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    assert!(descriptor >= 0 && status >= 0);
+    assert_ne!(descriptor & libc::FD_CLOEXEC, 0);
+    assert_ne!(status & libc::O_NONBLOCK, 0);
     drop(channel);
-    assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    assert_peer_closed(&parent);
     for (pid, uid) in [
         (unsafe { libc::getpid() } + 1, unsafe { libc::geteuid() }),
         (unsafe { libc::getpid() }, unsafe { libc::geteuid() } + 1),
@@ -55,12 +101,31 @@ fn descriptor_flags_peer_validation_and_drop() {
     }
     assert!(Channel::open(2, "a".repeat(64), false).is_err());
     assert!(Channel::open(i32::MAX, "a".repeat(64), false).is_err());
+    let reject_socket = |fd| {
+        Channel::with_peer(
+            fd,
+            "a".repeat(64),
+            false,
+            unsafe { libc::getpid() },
+            unsafe { libc::geteuid() },
+        )
+        .err()
+        .expect("invalid socket accepted")
+    };
     let unconnected = UnixDatagram::unbound().unwrap();
-    assert!(Channel::open(unconnected.into_raw_fd(), "a".repeat(64), false).is_err());
+    assert_eq!(
+        reject_socket(unconnected.into_raw_fd()).kind(),
+        io::ErrorKind::NotConnected
+    );
     let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
-    assert!(Channel::open(stream.into_raw_fd(), "a".repeat(64), false).is_err());
+    assert!(reject_socket(stream.into_raw_fd())
+        .to_string()
+        .contains("requires AF_UNIX SOCK_DGRAM"));
     let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    assert!(Channel::open(udp.into_raw_fd(), "a".repeat(64), false).is_err());
+    udp.connect(udp.local_addr().unwrap()).unwrap();
+    assert!(reject_socket(udp.into_raw_fd())
+        .to_string()
+        .contains("requires AF_UNIX SOCK_DGRAM"));
 }
 
 #[tokio::test]
@@ -75,16 +140,34 @@ async fn exact_ack_and_driver_boundaries_complete() {
     };
     let (result, ()) = tokio::join!(channel.start(&addresses), peer);
     result.unwrap();
-    for name in ["connect", "steady", "drain", "idle", "stop"] {
+    let token = "a".repeat(64);
+    let mut previous = 0;
+    for (index, name) in ["connect", "steady", "drain", "idle", "stop"]
+        .into_iter()
+        .enumerate()
+    {
         assert_eq!(channel.boundary(name, || 42).unwrap(), 42);
-        assert!(String::from_utf8(ready(&parent).await)
-            .unwrap()
-            .contains(&format!("\t{name}\t")));
+        let frame = String::from_utf8(ready(&parent).await).unwrap();
+        let fields: Vec<_> = frame.strip_suffix('\n').unwrap().split('\t').collect();
+        assert_eq!(fields.len(), 7);
+        assert_eq!(&fields[..3], &["G6RD1", "PHASE", token.as_str()]);
+        assert_eq!(fields[3], (index + 1).to_string());
+        assert_eq!(fields[4], name);
+        let before = fields[5].parse::<u64>().unwrap();
+        let after = fields[6].parse::<u64>().unwrap();
+        assert!(before > 0 && before >= previous && after >= before);
+        previous = after;
     }
     channel.end().unwrap();
-    assert!(String::from_utf8(ready(&parent).await)
+    let frame = String::from_utf8(ready(&parent).await).unwrap();
+    let ns = frame
+        .strip_prefix(&format!("G6RD1\tEND\t{token}\t6\t"))
         .unwrap()
-        .contains("\tEND\t"));
+        .strip_suffix('\n')
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(ns >= previous);
     assert!(channel.end().is_err());
 }
 
@@ -111,7 +194,12 @@ async fn malformed_stale_oversized_and_duplicate_ack_fail() {
             }
         };
         let (result, ()) = tokio::join!(channel.start(&addresses), peer);
-        assert!(result.is_err(), "mode {mode}");
+        assert_eq!(
+            result.unwrap_err().kind(),
+            io::ErrorKind::InvalidData,
+            "mode {mode}"
+        );
+        assert!(channel.failed);
         assert!(!channel.armed);
     }
 }
@@ -129,8 +217,7 @@ async fn ack_timeout_and_cancel_are_bounded() {
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert!(began.elapsed() >= Duration::from_millis(2000));
     assert!(!channel.armed);
-    let (mut channel, _parent) = pair();
-    let fd = channel.socket.as_raw_fd();
+    let (mut channel, parent) = pair();
     assert!(tokio::time::timeout(
         Duration::from_millis(5),
         channel.start(&["0.0.0.0:30000".parse().unwrap()])
@@ -138,7 +225,7 @@ async fn ack_timeout_and_cancel_are_bounded() {
     .await
     .is_err());
     drop(channel);
-    assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    assert_peer_closed(&parent);
 }
 
 #[test]
@@ -149,16 +236,27 @@ fn closure_saturation_and_unexpected_control_fail_without_retry() {
     assert!(channel.failed);
     let (mut channel, _parent) = pair();
     let began = std::time::Instant::now();
-    let mut failed = false;
-    for _ in 0..4096 {
-        if channel.send(&[0; 16384]).is_err() {
-            failed = true;
-            break;
+    let mut accepted = 0;
+    let frame = [0; 16384];
+    loop {
+        assert!(accepted < 4096, "socket never saturated");
+        match channel.send(&frame) {
+            Ok(()) => accepted += 1,
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+                break;
+            }
         }
     }
-    assert!(failed && channel.failed);
+    assert!(accepted > 0);
+    assert!(channel.failed);
+    assert_eq!(channel.socket.attempts, accepted + 1);
+    assert!(channel.send(b"after saturation").is_err());
+    assert_eq!(channel.socket.attempts, accepted + 1);
     assert!(began.elapsed() < Duration::from_secs(1));
     let (mut channel, parent) = pair();
     parent.send(b"extra").unwrap();
     assert!(channel.no_control().is_err());
+    assert!(channel.failed);
+    assert!(channel.send(b"after failure").is_err());
 }

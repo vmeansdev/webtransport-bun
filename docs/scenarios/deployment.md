@@ -143,11 +143,10 @@ sudo ./attach.sh stats
 ```
 
 `steer_stats` index 0 counts steered packets and index 1 counts fallbacks. It
-is a per-CPU map: each counter is the **sum** over CPUs. Fallbacks are
-expected for each connection's first client flight (the client invents that
-connection ID). A fallback count that keeps climbing after handshakes settle
-means the layout disagrees with a server's `quicLb` option, or a slot is
-empty.
+is a per-CPU map: each counter is the **sum** over CPUs. The example hashes eligible opening DCIDs of at least eight bytes whose
+length differs from the configured server layout. IDs of the configured
+length use the server map. If fallback counts rise, check ID lengths,
+rotation, map entries and socket availability.
 
 ### 4. Tune the host
 

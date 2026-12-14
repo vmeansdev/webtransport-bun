@@ -18,11 +18,11 @@ blocking the release, and only its uploaded artifact is required.
 
 - **Path**: `tools/bench/approved-baselines.json`
 - **Status today**: `blocked`
-- **Reason**: nobody has captured an approved baseline. The `lastAttempt`
-  recorded in the file (2026-07-22) failed on a since-fixed toolchain problem
-  (the local build resolved `rustc 1.85.0`; the release toolchain is now pinned
-  to 1.95.0 in `.github/release-toolchain.json`), and no capture has been
-  attempted since.
+- The July 22 capture used Rust 1.85.0 and could not build the addon. The
+  December 12 advisory run built the addon with Rust 1.95.0 and recorded all
+  ten metrics. The regression comparison still requires a release-candidate
+  baseline with its approver, capture artifact and machine identity.
+  [Hosted measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49011716459/job/150757142105)
 - **Rule**: do not populate thresholds by hand. Only promote this file to
   `status: "approved"` from a successful release-candidate capture on the exact
   machine/runtime you want to gate.

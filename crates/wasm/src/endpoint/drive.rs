@@ -237,27 +237,13 @@ impl WtEndpoint {
                 .get_mut(&h)
                 .and_then(|c| c.streams().open(Dir::Bi))
             {
-                let authority = self
-                    .sessions
-                    .get(&h)
-                    .map(|s| s.authority.clone())
-                    .unwrap_or_default();
-                let encoded = self
-                    .sessions
-                    .get_mut(&h)
-                    .and_then(|s| {
-                        h3::encode_connect_request_with(&mut s.qpack_encoder, &authority, "/").ok()
-                    })
-                    .unwrap_or_else(|| h3::EncodedHeaders {
-                        headers_frame: h3::encode_connect_request(&authority, "/"),
-                        encoder_stream: Vec::new(),
-                        ric: 0,
-                    });
+                let Some(s) = self.sessions.get_mut(&h) else {
+                    return;
+                };
+                s.connect_stream = Some(bidi);
+                s.connect_self_opened = true;
+                let encoded = s.encode_connect_request(bidi);
                 self.write_encoded_headers(h, bidi, encoded);
-                if let Some(s) = self.sessions.get_mut(&h) {
-                    s.connect_stream = Some(bidi);
-                    s.connect_self_opened = true;
-                }
             }
         }
     }

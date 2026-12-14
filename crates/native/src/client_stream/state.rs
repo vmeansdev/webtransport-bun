@@ -4,7 +4,7 @@ use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::stream_fault::StreamFault;
 use napi::Result;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, Notify};
 
@@ -67,6 +67,10 @@ pub(super) async fn abortable<F: std::future::Future>(
 
 /// Failure slot plus abort signal for one stream's write half.
 pub struct WriteState {
+    runtime: BridgeRuntime,
+    /// Reset, dispose, or a peer fault cancels enqueues already waiting on
+    /// the bridge. A graceful FIN waits for those writes.
+    enqueue_cancelled: AtomicBool,
     pub(super) fault: Mutex<Option<StreamFault>>,
     pub(super) abort: SendAbort,
     /// Woken, for every waiter, when the half ends: a recorded fault, a reset,
@@ -78,8 +82,10 @@ pub struct WriteState {
 }
 
 impl WriteState {
-    pub(super) fn new() -> Arc<Self> {
+    pub(super) fn new(runtime: BridgeRuntime) -> Arc<Self> {
         Arc::new(Self {
+            runtime,
+            enqueue_cancelled: AtomicBool::new(false),
             fault: Mutex::new(None),
             abort: SendAbort::new(),
             ended: Notify::new(),
@@ -91,7 +97,7 @@ impl WriteState {
     /// every write waiting on it.
     pub(super) fn abort(&self, code: u32) {
         self.abort.fire(code);
-        self.ended.notify_waiters();
+        self.cancel_enqueues();
     }
 
     pub(super) fn fault(&self) -> Option<StreamFault> {
@@ -105,7 +111,31 @@ impl WriteState {
                 *guard = Some(fault);
             }
         }
+        self.cancel_enqueues();
+    }
+
+    pub(super) fn cancel_enqueues(&self) {
+        self.enqueue_cancelled.store(true, Ordering::Release);
         self.ended.notify_waiters();
+    }
+
+    pub(super) async fn enqueues_cancelled(&self) {
+        loop {
+            let ended = self.ended.notified();
+            if self.enqueue_cancelled.load(Ordering::Acquire) {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    pub(super) fn send_finish(&self, tx: &mpsc::Sender<StreamCmd>) {
+        if let Err(mpsc::error::TrySendError::Full(cmd)) = tx.try_send(StreamCmd::Finish) {
+            let tx = tx.clone();
+            self.runtime.get().spawn(async move {
+                let _ = tx.send(cmd).await;
+            });
+        }
     }
 }
 

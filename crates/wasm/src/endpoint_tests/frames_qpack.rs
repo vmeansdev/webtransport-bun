@@ -44,8 +44,8 @@ fn decode_frame_header_ready_path_and_incomplete_splits() {
         decode_frame_header(&buf),
         FrameHdr::Ready {
             ftype: h3::frame::HEADERS,
-            total: _,
-            header: _
+            total: 5,
+            header: 2
         }
     ));
 
@@ -123,20 +123,15 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
     );
     server.sessions.insert(h, sess);
 
-    let mut ctrl_bytes = Vec::new();
-    crate::varint::encode(h3::stream_type::CONTROL, &mut ctrl_bytes);
-    ctrl_bytes.extend_from_slice(&h3::encode_control_preamble(2)[1..]); // body after type
-                                                                        // Full preamble includes stream type; process_in_stream expects type prefix.
     let preamble = h3::encode_control_preamble(2);
     server.process_in_stream(h, ctrl, &preamble, false, Instant::now());
-    assert!(
-        server.sessions.get(&h).unwrap().peer_settings.is_some()
-            || !server.sessions.get(&h).unwrap().control_rx.is_empty()
-            || server.sessions.get(&h).unwrap().peer_settings.is_none()
-    );
+    let session = &server.sessions[&h];
+    assert_eq!(session.peer_settings.as_ref().unwrap().max_sessions, 2);
+    assert!(session.control_rx.is_empty());
 
     let mut qe = Vec::new();
     crate::varint::encode(h3::stream_type::QPACK_ENCODER, &mut qe);
+    qe.push(0x3f); // incomplete Set Dynamic Table Capacity
     server.process_in_stream(h, qenc, &qe, false, Instant::now());
     assert_eq!(
         server
@@ -151,9 +146,10 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         0
     );
 
+    assert_eq!(server.sessions[&h].qpack_encoder_rx, [0x3f]);
     let mut qd = Vec::new();
     crate::varint::encode(h3::stream_type::QPACK_DECODER, &mut qd);
-    qd.extend_from_slice(&[0xAB; 8]);
+    qd.push(0xff); // incomplete Section Acknowledgment
     server.process_in_stream(h, qdec, &qd, false, Instant::now());
     assert_eq!(
         server
@@ -168,6 +164,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         0
     );
 
+    assert_eq!(server.sessions[&h].qpack_decoder_rx, [0xff]);
     let mut bad_wt = Vec::new();
     crate::varint::encode(h3::stream_type::WT_UNI, &mut bad_wt);
     crate::varint::encode(999_999, &mut bad_wt); // unknown session id
@@ -340,7 +337,7 @@ fn parse_connect_qpack_blocked_with_zero_max_closes() {
             ..Session::default()
         },
     );
-    client.parse_client_connect(h2);
+    client.retry_blocked_connects(h2);
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {
@@ -361,7 +358,7 @@ fn qpack_blocked_with_room_to_wait_does_not_close() {
     crate::varint::encode(section.len() as u64, &mut frame);
     frame.extend_from_slice(&section);
 
-    let (mut server, h, sid) = server_with_request(frame);
+    let (mut server, h, sid) = server_with_request(frame.clone());
     server.sessions.get_mut(&h).unwrap().qpack_decoder =
         h3::QpackDecoder::new(&h3::QpackLocalSettings {
             max_table_capacity: 4096,
@@ -370,15 +367,7 @@ fn qpack_blocked_with_room_to_wait_does_not_close() {
     let before = server.events.len();
     server.parse_server_connect(h, sid);
     assert_eq!(server.events.len(), before, "blocked with budget must wait");
-    assert!(
-        !server.sessions[&h]
-            .in_streams
-            .get(&sid)
-            .unwrap()
-            .buf
-            .is_empty(),
-        "frame remains buffered while blocked"
-    );
+    assert_eq!(server.sessions[&h].in_streams[&sid].buf, frame);
 }
 
 #[test]
@@ -454,30 +443,67 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
 
 #[test]
 fn encode_status_and_connect_ok_fall_back_when_dynamic_qpack_insert_fails() {
-    // Tiny dynamic table cannot hold ":status"/code → encode_*_with Err → static fallback.
-    let (mut server, h, sid) = server_with_request(h3::encode_get_request("localhost", "/x"));
-    server.sessions.get_mut(&h).unwrap().qpack_encoder = h3::QpackEncoder::new(8);
-    server.parse_server_connect(h, sid);
-    assert!(
-        server
-            .sessions
-            .get(&h)
-            .unwrap()
+    for (request, status) in [
+        (h3::encode_get_request("localhost", "/x"), b"404"),
+        (h3::encode_connect_request("localhost", "/"), b"200"),
+    ] {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sh = *server.sessions.keys().next().unwrap();
+        let ch = client.id_to_handle[&cid];
+        let session = server.sessions.get_mut(&sh).unwrap();
+        session.qpack_encoder = h3::QpackEncoder::new(8);
+        assert!(session.qpack_encoder_send.is_some());
+        // Send a second request, then inspect the raw response before client H3 dispatch.
+        let conn = client.conns.get_mut(&ch).unwrap();
+        let sid = conn.streams().open(quinn_proto::Dir::Bi).unwrap();
+        assert_eq!(
+            conn.send_stream(sid).write(&request).unwrap(),
+            request.len()
+        );
+        assert!(relay_client_to_server(&mut client, &mut server));
+        let mut packets = Vec::new();
+        server.poll_transmits(Instant::now(), &mut packets);
+        for (packet, _) in packets {
+            if let Some(quinn_proto::DatagramEvent::ConnectionEvent(handle, event)) =
+                client.inner.handle(
+                    Instant::now(),
+                    SADDR.parse().unwrap(),
+                    None,
+                    None,
+                    bytes::BytesMut::from(packet.as_slice()),
+                    &mut Vec::new(),
+                )
+            {
+                assert_eq!(handle, ch);
+                client.conns.get_mut(&ch).unwrap().handle_event(event);
+            }
+        }
+        let mut stream = client.conns.get_mut(&ch).unwrap().recv_stream(sid);
+        let mut chunks = stream.read(true).unwrap();
+        let mut response = Vec::new();
+        while let Ok(Some(chunk)) = chunks.next(1024) {
+            response.extend_from_slice(&chunk.bytes);
+        }
+        let _ = chunks.finalize();
+        // HEADERS, length 15, RIC/base zero, literal :status and three value bytes.
+        let mut expected = b"\x01\x0f\x00\x00\x27\x00:status\x03".to_vec();
+        expected.extend_from_slice(status);
+        if status == b"200" {
+            // Session flow-control capsules can follow the successful HEADERS.
+            assert!(response.starts_with(&expected), "{response:?}");
+        } else {
+            assert_eq!(response, expected);
+        }
+        assert!(server.sessions[&sh]
             .in_streams
             .get(&sid)
-            .unwrap()
-            .buf
-            .is_empty(),
-        "404 fallback must still drain the non-CONNECT request"
-    );
-
-    let (mut server2, h2, sid2) = server_with_request(h3::encode_connect_request("localhost", "/"));
-    server2.sessions.get_mut(&h2).unwrap().qpack_encoder = h3::QpackEncoder::new(8);
-    server2.parse_server_connect(h2, sid2);
-    assert!(
-        server2.sessions.get(&h2).unwrap().established,
-        "CONNECT ok fallback must still establish"
-    );
+            .is_none_or(|s| s.buf.is_empty()));
+        assert_eq!(
+            server.sessions[&sh].extra_sessions.contains(&sid),
+            status == b"200"
+        );
+        assert_eq!(server.sessions[&sh].qpack_encoder.table().insert_count(), 0);
+    }
 }
 
 #[test]

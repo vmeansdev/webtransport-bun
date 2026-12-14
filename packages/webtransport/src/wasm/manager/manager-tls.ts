@@ -8,6 +8,8 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../../shared/errors.js";
+import { closeUdpTransport } from "../transport/udp-close.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
 import type { ErrorCode, MetricsSnapshot } from "../../shared/types.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 import { parseCounterSnapshot, withTicketStoreBound } from "./reservations.js";
@@ -201,12 +203,14 @@ export function persistManagerTicketsOnClose(params: {
 	if (!authority || !params.ticketStore || !params.options.enable0Rtt) {
 		return Promise.resolve();
 	}
-	const persisted = params.dumpTickets(authority).then(() => undefined);
-	persisted.catch((error) => {
-		params.emitLog("ticket_persist_failed", { authority });
-		params.reportResourceError(error);
-	});
-	return persisted;
+	return params.dumpTickets(authority).then(
+		() => undefined,
+		(error) => {
+			params.emitLog("ticket_persist_failed", { authority });
+			params.reportResourceError(error);
+			throw error;
+		},
+	);
 }
 
 export function closeManagerResources(params: {
@@ -220,16 +224,16 @@ export function closeManagerResources(params: {
 			): void;
 		}
 	>;
-	streams: Map<number, { _dropRetained(): void }>;
+	streams: Map<number, { _closeFromConnection(): void }>;
 	streamSessionIds: Map<number, unknown>;
-	failedPendingOpens: Map<string, string>;
+	liveClientConns: Set<number>;
 	hostReservations: Set<{ release(): boolean }>;
 	rejectDatagramWaiters: () => void;
 	closeListeners: Set<() => void>;
-	takeOwnedTransport: () => { close?: () => void } | null;
+	takeOwnedTransport: () => UdpTransport | null;
 	captureSnapshot: () => void;
 	reportError: (err: unknown) => void;
-}): void {
+}): Promise<void> {
 	const guard = (step: () => void) => {
 		try {
 			step();
@@ -252,7 +256,7 @@ export function closeManagerResources(params: {
 	guard(() => params.endpoint.beginClose());
 	guard(() => params.rejectDatagramWaiters());
 	for (const stream of params.streams.values()) {
-		guard(() => stream._dropRetained());
+		guard(() => stream._closeFromConnection());
 	}
 	for (const reservation of [...params.hostReservations]) {
 		guard(() => reservation.release());
@@ -260,12 +264,15 @@ export function closeManagerResources(params: {
 	params.sessions.clear();
 	params.streams.clear();
 	params.streamSessionIds.clear();
-	params.failedPendingOpens.clear();
+	params.liveClientConns.clear();
 	guard(() => params.captureSnapshot());
 	guard(() => params.endpoint.finishClose());
 	const transport = params.takeOwnedTransport();
-	guard(() => transport?.close?.());
+	const released = transport
+		? closeUdpTransport(transport, true)
+		: Promise.resolve();
 	const listeners = [...params.closeListeners];
 	params.closeListeners.clear();
 	for (const listener of listeners) guard(listener);
+	return released;
 }

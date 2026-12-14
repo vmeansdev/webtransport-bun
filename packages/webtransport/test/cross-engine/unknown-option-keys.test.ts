@@ -9,15 +9,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	connectWasm,
-	createUnifiedClient,
-	createWasmServer,
-	normalizeWasmEndpointOptions,
-	serveOverUdp,
-	WasmWebTransport,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -30,9 +21,22 @@ import {
 } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
 import { validateStreamSinkOptions } from "../../src/sink/sink.js";
+import {
+	connectWasm,
+	createUnifiedClient,
+	createWasmServer,
+	MemoryTicketStoreHost,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
+	type WasmEndpointOptions,
+	type WasmLimitsOptions,
+	type WasmRateLimitOptions,
+	WasmWebTransport,
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
+import { validateWasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
-import { validateWasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
@@ -116,8 +120,10 @@ describe("native createServer", () => {
 
 describe("native server TLS updates", () => {
 	let server: WebTransportServer;
+	let baseline: ReturnType<WebTransportServer["tlsSnapshot"]>;
 	beforeAll(() => {
 		server = createServer(serverBase());
+		baseline = structuredClone(server.tlsSnapshot());
 	});
 	afterAll(() => server.close());
 
@@ -152,7 +158,7 @@ describe("native server TLS updates", () => {
 		);
 	});
 	test("the refused updates changed nothing", () => {
-		expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+		expect(server.tlsSnapshot()).toEqual(baseline);
 	});
 });
 
@@ -309,24 +315,24 @@ describe("wasm endpoint options", () => {
 				path,
 			);
 		});
-		// A client takes no rateLimits at all (tested below).
-		test.skipIf(path.startsWith("rateLimits."))(
-			`connectWasm refuses ${path}`,
-			async () => {
-				await expectUnknownKey(
-					() =>
-						connectWasm(
-							noWasm,
-							relay.a,
-							"localhost",
-							undefined,
-							undefined,
-							loose(opts),
-						),
-					path,
-				);
-			},
-		);
+		// Client validation stops at the unsupported parent before inspecting keys.
+		const clientPath = path.startsWith("rateLimits.") ? "rateLimits" : path;
+		const label =
+			clientPath === path ? path : `rateLimits before validating ${path}`;
+		test(`connectWasm refuses ${label}`, async () => {
+			await expectUnknownKey(
+				() =>
+					connectWasm(
+						noWasm,
+						relay.a,
+						"localhost",
+						undefined,
+						undefined,
+						loose(opts),
+					),
+				clientPath,
+			);
+		});
 		test(`serveOverUdp refuses ${path}`, async () => {
 			await expectUnknownKey(
 				() =>
@@ -489,7 +495,99 @@ describe("wasm endpoint options", () => {
 		);
 	});
 
-	test("every documented endpoint key is accepted", () => {
+	// Independent inventory in TEST_CONTRACTS_RUNTIME.md. Required<> makes a
+	// new optional field a compile failure until it has a concrete control.
+	const limits = {
+		maxSessions: 11,
+		maxHandshakesInFlight: 7,
+		maxStreamsPerSessionBidi: 13,
+		maxStreamsPerSessionUni: 17,
+		maxStreamsGlobal: 73,
+		maxDatagramSize: 1100,
+		maxQueuedBytesGlobal: 8388608,
+		maxQueuedBytesPerSession: 1048576,
+		maxQueuedBytesPerStream: 131072,
+		backpressureTimeoutMs: 1200,
+		handshakeTimeoutMs: 3500,
+		idleTimeoutMs: 56000,
+		streamIdleWarningMs: 18000,
+	} satisfies Required<WasmLimitsOptions>;
+	const rates = {
+		handshakesPerSec: 3,
+		handshakesBurst: 5,
+		streamOpensPerSec: 7,
+		streamOpensBurst: 11,
+		datagramsIngressPerSec: 13,
+		datagramsIngressBurst: 17,
+	} satisfies WasmRateLimitOptions;
+	const aliases = {
+		streamsPerSec: 7,
+		streamsBurst: 11,
+		datagramsPerSec: 13,
+		datagramsBurst: 17,
+	} satisfies WasmRateLimitOptions;
+	// Duplicate aliases are illegal together. Combine only for checking
+	// completeness and generating misspellings, never as valid input.
+	const rateKeys = {
+		...rates,
+		...aliases,
+	} satisfies Required<WasmRateLimitOptions>;
+	const endpoint = {
+		limits,
+		rateLimits: rates,
+		wtMaxSessions: 4,
+		enable0Rtt: true,
+		shareProcess0RttTicketStore: false,
+		qpackMaxTableCapacity: 2048,
+		qpackBlockedStreams: 9,
+		enableDynamicQpack: true,
+		ticketStore: new MemoryTicketStoreHost(),
+		congestionControl: "throughput",
+		log: () => {},
+		debug: true,
+	} satisfies Required<WasmEndpointOptions>;
+
+	test("every documented endpoint key is accepted and normalizes to the wire inventory", () => {
+		const expected = {
+			limits: { ...limits },
+			rateLimits: { ...rates },
+			wtMaxSessions: 4,
+			enable0Rtt: true,
+			shareProcess0RttTicketStore: false,
+			qpackMaxTableCapacity: 2048,
+			qpackBlockedStreams: 9,
+			enableDynamicQpack: true,
+			congestionControl: "throughput",
+		} as const;
+		expect(normalizeWasmEndpointOptions(endpoint)).toStrictEqual(expected);
+		expect(
+			normalizeWasmEndpointOptions({
+				...endpoint,
+				rateLimits: { handshakesPerSec: 3, handshakesBurst: 5, ...aliases },
+			}),
+		).toStrictEqual(expected);
+	});
+
+	for (const [prefix, inventory] of [
+		["", endpoint],
+		["limits", limits],
+		["rateLimits", rateKeys],
+	] as const) {
+		for (const key of Object.keys(inventory)) {
+			const typo = `${key}x`;
+			const path = prefix ? `${prefix}.${typo}` : typo;
+			test(`endpoint inventory refuses undefined misspelling ${path}`, async () => {
+				const extra = { [typo]: undefined };
+				const options = prefix ? { [prefix]: extra } : extra;
+				await expectUnknownKey(
+					() => normalizeWasmEndpointOptions(options),
+					path,
+				);
+			});
+		}
+	}
+
+	test("explicitly disabled options and undefined hosts remain valid", () => {
 		expect(() =>
 			normalizeWasmEndpointOptions({
 				limits: { maxSessions: 10, idleTimeoutMs: 60_000 },
@@ -553,6 +651,7 @@ describe.skipIf(!wasmAvailable)("wasm server TLS updates", () => {
 			onSession: () => {},
 		});
 		try {
+			const baseline = structuredClone(server.tlsSnapshot());
 			await expectUnknownKey(
 				() => server.updateTls(loose({ unknownSniPolicy: "reject", bogus: 1 })),
 				"bogus",
@@ -574,7 +673,7 @@ describe.skipIf(!wasmAvailable)("wasm server TLS updates", () => {
 				() => server.replaceSniCerts(loose([{ ...sniEntry, bogus: 1 }])),
 				"sni[0].bogus",
 			);
-			expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+			expect(server.tlsSnapshot()).toEqual(baseline);
 		} finally {
 			await server.close();
 		}

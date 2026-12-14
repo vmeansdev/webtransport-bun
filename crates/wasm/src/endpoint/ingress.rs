@@ -89,8 +89,8 @@ impl WtEndpoint {
             match ev {
                 DatagramEvent::NewConnection(incoming) => {
                     let mut accept_buf = Vec::new();
-                    let handshake = match self.admit_handshake() {
-                        Ok(handshake) => handshake,
+                    let (id, handshake) = match self.admit_handshake() {
+                        Ok(admission) => admission,
                         Err(err) => {
                             self.set_last_error(err);
                             let transmit = self.inner.refuse(incoming, &mut accept_buf);
@@ -102,13 +102,7 @@ impl WtEndpoint {
                     // counts it (parse_server_connect).
                     match self.inner.accept(incoming, now, &mut accept_buf, None) {
                         Ok((handle, conn)) => {
-                            let id = match self.register(handle) {
-                                Ok(id) => id,
-                                Err(err) => {
-                                    self.set_last_error(err);
-                                    return;
-                                }
-                            };
+                            self.register(handle, id);
                             self.conns.insert(handle, conn);
                             let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity)
                                 .unwrap_or(0);
@@ -177,16 +171,21 @@ impl WtEndpoint {
     }
 
     /// The local connect path's mirrored budgets.
-    pub(super) fn admit_new_connection(&mut self) -> Result<(Reservation, Reservation), String> {
-        let handshake = self.admit_handshake()?;
+    pub(super) fn admit_new_connection(
+        &mut self,
+    ) -> Result<(u32, Reservation, Reservation), String> {
+        let (id, handshake) = self.admit_handshake()?;
         let session = self.governor.reserve_session(0)?;
-        Ok((handshake, session))
+        Ok((id, handshake, session))
     }
 
     /// `maxHandshakesInFlight`: a refusal here is a QUIC CONNECTION_REFUSED,
     /// before any TLS work, as on native. The handshake rate is checked at the
     /// CONNECT instead (see `parse_server_connect`).
-    pub(super) fn admit_handshake(&mut self) -> Result<Reservation, String> {
-        Ok(self.governor.reserve_handshake()?)
+    pub(super) fn admit_handshake(&mut self) -> Result<(u32, Reservation), String> {
+        if self.next_id == u32::MAX {
+            return Err("E_LIMIT_EXCEEDED: connection id space exhausted".into());
+        }
+        Ok((self.next_id, self.governor.reserve_handshake()?))
     }
 }

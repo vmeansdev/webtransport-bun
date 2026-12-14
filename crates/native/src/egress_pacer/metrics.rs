@@ -101,14 +101,16 @@ impl Counters {
 
 /// How many open snapshot marks are kept before the oldest is dropped.
 ///
-/// A caller that takes marks and never reads them would otherwise grow this map
+/// A caller that takes marks and never reads them would otherwise grow this queue
 /// without limit. The bench takes one per rung, so this is two orders of
 /// magnitude of headroom over the intended use.
 pub(super) const MARKS_MAX: usize = 64;
 
-fn marks() -> &'static Mutex<BTreeMap<u32, Counters>> {
-    static MARKS: OnceLock<Mutex<BTreeMap<u32, Counters>>> = OnceLock::new();
-    MARKS.get_or_init(|| Mutex::new(BTreeMap::new()))
+type MarkQueue = VecDeque<(u32, Counters)>;
+
+fn marks() -> &'static Mutex<MarkQueue> {
+    static MARKS: OnceLock<Mutex<MarkQueue>> = OnceLock::new();
+    MARKS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MARKS_MAX)))
 }
 
 pub(super) static NEXT_MARK: AtomicU32 = AtomicU32::new(1);
@@ -131,27 +133,28 @@ pub(crate) fn snapshot() -> u32 {
     take_mark(counters)
 }
 
-/// Store one mark and name it. Split from `snapshot` only so the token and
-/// eviction rules are reachable from a test binary, where `config()` is
-/// permanently off and `snapshot` can only ever return `0`.
+/// Order snapshots by insertion, not by numeric token. After u32 wrap a
+/// small token names the newest snapshot, even when the queue is full.
 pub(super) fn take_mark(counters: Counters) -> u32 {
+    let mut marks = marks().lock().unwrap_or_else(|poison| poison.into_inner());
     let mut token = NEXT_MARK.fetch_add(1, Ordering::Relaxed);
     if token == 0 {
-        // Wrapped. `0` is the "no window" answer and must never name a real
-        // mark, so skip it rather than hand back an ambiguous token.
+        // Zero always means that the pacer was off.
         token = NEXT_MARK.fetch_add(1, Ordering::Relaxed);
     }
-    if let Ok(mut marks) = marks().lock() {
-        while marks.len() >= MARKS_MAX {
-            marks.pop_first();
-        }
-        marks.insert(token, counters);
+    if marks.len() == MARKS_MAX {
+        marks.pop_front();
     }
+    marks.push_back((token, counters));
     token
 }
 
 pub(super) fn read_mark(token: u32) -> Option<Counters> {
-    marks().lock().ok()?.get(&token).copied()
+    marks()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .iter()
+        .find_map(|&(id, counters)| (id == token).then_some(counters))
 }
 
 /// Counters as a JSON string. `"{}"` when the knob is off.

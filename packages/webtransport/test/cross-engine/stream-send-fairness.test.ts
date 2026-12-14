@@ -5,11 +5,8 @@
  * a short backpressureTimeoutMs stand in for a slow path; the server reads
  * every stream through one shared pacer (an aggregate read rate), so the
  * reader is slow but never stalls, and no wall-clock throttle sits on the
- * path. Each case asserts completion only: no write fails and no stream is
- * stopped.
- *
- * Cases the current code is known to fail are test.todo, named with the
- * phase of the native send-admission series expected to turn them green.
+ * path. Each stream must deliver all bytes and end with FIN. A tagged
+ * payload pairs each stream with its writer even if the order changes.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -164,90 +161,90 @@ async function startPair(
 	};
 }
 
-/** The server reads every incoming stream, all of them through one pacer of
- * `rate` bytes/s, and records any read that fails. */
-function pacedReader(session: ServerSession, rate: number) {
-	const errors: (string | null)[] = [];
-	const readers: Promise<void>[] = [];
+type Transfer = { tag: number; bytes: number };
+type Outcome = { sent: Transfer[]; received: Transfer[] };
+type Send = (shapes: number[][], until?: number) => Promise<Transfer[]>;
+
+/** One shared pacer across all active streams. A read only completes on FIN. */
+async function pacedReader(
+	session: ServerSession,
+	rate: number,
+	count: number,
+) {
 	let free = 0;
-	let open = true;
 	const readOne = async (readable: ReadableStream<Uint8Array>) => {
 		const reader = readable.getReader();
+		let bytes = 0;
+		let tag: number | undefined;
 		try {
-			while (open) {
+			for (;;) {
 				const chunk = await readWithTimeout(reader, SETTLE_MS, "paced read");
-				if (chunk.done) return;
+				if (chunk.done) {
+					if (tag === undefined) throw new Error("empty stream");
+					return { tag, bytes };
+				}
+				tag ??= chunk.value[0];
+				if (!chunk.value.every((byte) => byte === tag))
+					throw new Error("mixed stream payloads");
+				bytes += chunk.value.length;
 				const now = performance.now();
 				free = Math.max(free, now) + (chunk.value.length / rate) * 1000;
 				if (free - now >= 1) await sleep(free - now);
 			}
-		} catch (error) {
-			if (open) errors.push((error as { code?: string }).code ?? null);
+		} finally {
+			reader.releaseLock();
 		}
 	};
 	const incoming = session.incomingBidirectionalStreams.getReader();
-	const accepting = (async () => {
-		while (open) {
-			const next = await readWithTimeout(incoming, SETTLE_MS, "accept").catch(
-				() => ({ done: true as const, value: undefined }),
-			);
-			if (next.done) return;
-			readers.push(readOne(next.value.readable));
-		}
-	})();
-	return {
-		errors,
-		/** Every stream accepted so far read to its end or its error. */
-		drained: () =>
-			withTimeout(Promise.all(readers), SETTLE_MS, "readers drained"),
-		async stop() {
-			open = false;
-			await incoming.cancel().catch(() => {});
-			await withTimeout(accepting, WAIT_MS, "accept loop");
-		},
-	};
+	try {
+		// Register all accepts before sending. A snapshot of currently active
+		// readers could otherwise succeed before the final stream arrived.
+		return await Promise.all(
+			Array.from({ length: count }, async () => {
+				const next = await readWithTimeout(incoming, SETTLE_MS, "accept");
+				if (next.done) throw new Error("incoming streams ended early");
+				return readOne(next.value.readable);
+			}),
+		);
+	} finally {
+		incoming.releaseLock();
+	}
 }
 
-/** Each stream writes its sizes back to back; the codes of failed writes. */
-async function writeStreams(
-	client: Client,
-	shapes: number[][],
-	until?: number,
-): Promise<(string | null)[]> {
-	const failed: (string | null)[] = [];
-	await Promise.all(
-		shapes.map(async (sizes) => {
-			const stream = await client.createBidirectionalStream();
-			const writer = stream.writable.getWriter();
-			writer.closed.catch(() => {});
-			for (let i = 0; i < sizes.length; i++) {
-				if (until !== undefined && performance.now() > until) break;
-				try {
+function streamSender(client: Client): Send {
+	let nextTag = 1;
+	return (shapes, until) =>
+		Promise.all(
+			shapes.map(async (sizes) => {
+				const tag = nextTag++;
+				const stream = await withTimeout(
+					client.createBidirectionalStream(),
+					WAIT_MS,
+					"open",
+				);
+				const writer = stream.writable.getWriter();
+				writer.closed.catch(() => {});
+				let bytes = 0;
+				for (const size of sizes) {
+					if (until !== undefined && performance.now() > until) break;
 					await withTimeout(
-						writer.write(new Uint8Array(sizes[i] ?? 0)),
+						writer.write(new Uint8Array(size).fill(tag)),
 						SETTLE_MS,
 						"write",
 					);
-				} catch (error) {
-					failed.push((error as { code?: string }).code ?? null);
-					return;
+					bytes += size;
 				}
-			}
-			await withTimeout(writer.close(), SETTLE_MS, "close").catch(() => {});
-		}),
-	);
-	return failed;
+				await withTimeout(writer.close(), SETTLE_MS, "close");
+				return { tag, bytes };
+			}),
+		);
 }
-
-type Outcome = {
-	failedWrites: (string | null)[];
-	readErrors: (string | null)[];
-};
 
 async function paced(
 	engine: Engine,
 	rate: number,
-	body: (client: Client) => Promise<(string | null)[]>,
+	count: number,
+	body: (send: Send) => Promise<Transfer[]>,
 	limits: { client?: Limits; server?: Limits } = {},
 ): Promise<Outcome> {
 	const pair = await startPair(
@@ -255,13 +252,14 @@ async function paced(
 		limits.client ?? CLIENT,
 		limits.server ?? SERVER,
 	);
-	const reader = pacedReader(pair.session, rate);
 	try {
-		const failedWrites = await body(pair.client);
-		await reader.drained();
-		return { failedWrites, readErrors: [...reader.errors] };
+		const [received, sent] = await Promise.all([
+			pacedReader(pair.session, rate, count),
+			body(streamSender(pair.client)),
+		]);
+		const byTag = (a: Transfer, b: Transfer) => a.tag - b.tag;
+		return { sent: sent.sort(byTag), received: received.sort(byTag) };
 	} finally {
-		await reader.stop();
 		await pair.close();
 	}
 }
@@ -271,8 +269,6 @@ const times = (n: number, size: number) => new Array<number>(n).fill(size);
 type Case = {
 	name: string;
 	run(engine: Engine): Promise<Outcome>;
-	/** Known red on this engine today: the phase expected to fix it. */
-	todo?: Partial<Record<Engine, string>>;
 };
 
 const each = (streams: number, sizes: number[]) =>
@@ -282,55 +278,41 @@ const CASES: Case[] = [
 	{
 		name: "16 streams write one 128 KiB write each",
 		run: (engine) =>
-			paced(engine, RATE, (client) =>
-				writeStreams(client, each(16, [128 * KiB])),
-			),
+			paced(engine, RATE, 16, (send) => send(each(16, [128 * KiB]))),
 	},
 	{
 		name: "16 streams write the same bytes as eight 16 KiB writes each",
 		run: (engine) =>
-			paced(engine, RATE, (client) =>
-				writeStreams(client, each(16, times(8, 16 * KiB))),
-			),
+			paced(engine, RATE, 16, (send) => send(each(16, times(8, 16 * KiB)))),
 	},
 	{
 		name: "4 parked 128 KiB writes complete while 8 streams keep writing 16 KiB",
 		run: (engine) =>
-			paced(engine, RATE, async (client) => {
+			paced(engine, RATE, 12, async (send) => {
 				const until = performance.now() + 2500;
-				const supply = writeStreams(
-					client,
-					each(8, times(1000, 16 * KiB)),
-					until,
-				);
-				await sleep(300);
-				const parked = await writeStreams(client, each(4, [128 * KiB]));
-				return [...parked, ...(await supply)];
+				const [supply, parked] = await Promise.all([
+					send(each(8, times(1000, 16 * KiB)), until),
+					sleep(300).then(() => send(each(4, [128 * KiB]))),
+				]);
+				return [...supply, ...parked];
 			}),
 	},
 	{
 		name: "a lone writer's two back-to-back 128 KiB writes at 64 KiB/s",
 		run: (engine) =>
-			paced(engine, 64 * KiB, (client) =>
-				writeStreams(client, [times(2, 128 * KiB)]),
-			),
+			paced(engine, 64 * KiB, 1, (send) => send([times(2, 128 * KiB)])),
 	},
 	{
 		name: "16 streams write two back-to-back 128 KiB writes each",
 		run: (engine) =>
-			paced(engine, RATE, (client) =>
-				writeStreams(client, each(16, times(2, 128 * KiB))),
-			),
+			paced(engine, RATE, 16, (send) => send(each(16, times(2, 128 * KiB)))),
 	},
 	{
 		name: "a paced receiver stops none of 16 inbound streams",
 		run: (engine) =>
-			paced(
-				engine,
-				RATE,
-				(client) => writeStreams(client, each(16, [128 * KiB])),
-				{ client: { ...CLIENT, backpressureTimeoutMs: SETTLE_MS } },
-			),
+			paced(engine, RATE, 16, (send) => send(each(16, [128 * KiB])), {
+				client: { ...CLIENT, backpressureTimeoutMs: SETTLE_MS },
+			}),
 	},
 ];
 
@@ -343,14 +325,10 @@ describe.skipIf(!wasmAvailable)(
 			for (const engine of ENGINES) {
 				const name = `${engine}: ${c.name}`;
 				const fn = async () => {
-					expect(await c.run(engine)).toEqual({
-						failedWrites: [],
-						readErrors: [],
-					});
+					const { sent, received } = await c.run(engine);
+					expect(received).toEqual(sent);
 				};
-				const why = c.todo?.[engine];
-				if (why) test.todo(`${name} [${why}]`, fn, 30_000);
-				else test(name, fn, 30_000);
+				test(name, fn, 30_000);
 			}
 		}
 	},

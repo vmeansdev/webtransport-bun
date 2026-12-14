@@ -78,14 +78,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 			const decoder = new TextDecoder();
 			trace("session opened");
 			let armedReset: Promise<() => void> | undefined;
-			// Datagram echo, minus the command channel.
-			session.onDatagram((d) => {
-				const text = decoder.decode(d);
-				trace(`datagram ${d.length}B`);
-				if (text === CLOSE_SIGNAL) {
-					session.close({ code: 4001, reason: "interop-close" });
-					return;
-				}
+			const handleReset = (text: string): boolean => {
 				const reset = RESET_SIGNAL.exec(text);
 				if (reset) {
 					const out = session.createUnidirectionalStream();
@@ -94,8 +87,24 @@ const { manager, certHashBase64 } = await serveOverUdp(
 						.writeAll(new Uint8Array([0x01]))
 						.then(() => () => out.reset(code));
 					armedReset.catch(() => {});
+					return true;
+				}
+				if (text === RESET_FIRE_SIGNAL) {
+					armedReset?.then((fire) => fire()).catch(() => {});
+					armedReset = undefined;
+					return true;
+				}
+				return false;
+			};
+			// Datagram echo, minus the command channel.
+			session.onDatagram((d) => {
+				const text = decoder.decode(d);
+				trace(`datagram ${d.length}B`);
+				if (text === CLOSE_SIGNAL) {
+					session.close({ code: 4001, reason: "interop-close" });
 					return;
 				}
+				if (handleReset(text)) return;
 				// Server-side helpers for checks that send more than Safari's
 				// announced 100 streams and 8 MiB: a uni-stream burst and a bulk
 				// push. Neither is an echo, so the client only counts what arrives.
@@ -150,11 +159,6 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					})();
 					return;
 				}
-				if (text === RESET_FIRE_SIGNAL) {
-					armedReset?.then((fire) => fire()).catch(() => {});
-					armedReset = undefined;
-					return;
-				}
 				session.sendDatagram(d);
 			});
 			// Stream echo
@@ -190,6 +194,14 @@ const { manager, certHashBase64 } = await serveOverUdp(
 								buf.set(c, off);
 								off += c.length;
 							}
+							// Installed browsers send reset controls on reliable uni
+							// streams. Interpret only complete, marked commands at FIN.
+							const prefix = "__WT_CONTROL__";
+							if (
+								decoder.decode(buf.subarray(0, prefix.length)) === prefix &&
+								handleReset(decoder.decode(buf.subarray(prefix.length)))
+							)
+								return;
 							// A stream that starts with the marker is only counted:
 							// the past-the-window checks open hundreds of them and
 							// must not need the client to read as many back.

@@ -13,7 +13,7 @@ import { connect, createServer, WebTransport } from "../../src/index.js";
 import { generateCertForNames } from "../helpers/certs.js";
 import { sleep, withTimeout } from "../helpers/harness.js";
 import {
-	block,
+	blockAll,
 	type Loose,
 	settle,
 	type Writer,
@@ -59,13 +59,14 @@ async function startPeer(name: string, body: string) {
 		stderr: "inherit",
 	});
 	const deadline = Date.now() + 10_000;
-	let out = "";
-	while (!(out = readFileSync(log, "utf8")).includes("ready")) {
+	let out = readFileSync(log, "utf8");
+	while (!out.includes("ready")) {
 		if (Date.now() > deadline || proc.exitCode !== null) {
 			proc.kill(9);
 			throw new Error(`${name} did not start: ${out}`);
 		}
 		await sleep(20);
+		out = readFileSync(log, "utf8");
 	}
 	return { proc, out };
 }
@@ -85,11 +86,12 @@ function expectSessionClosed(what: string, err: Loose) {
 		source: "session",
 		sec: null,
 	});
-	expect(String(err?.message)).not.toContain(SESSION_GONE);
+	expect(err?.message).toEqual(expect.stringMatching(/\S/));
+	expect(err?.message).not.toContain(SESSION_GONE);
 }
 
 async function expectWritersFailClosed(writers: Writer[], kill: () => void) {
-	const blocked = (await Promise.all(writers.map(block))).map((b) => b.pending);
+	const blocked = await blockAll(writers);
 	kill();
 	const outcomes = await Promise.all(blocked.map((p) => settle(p, 10_000)));
 	for (const [i, w] of writers.entries()) {

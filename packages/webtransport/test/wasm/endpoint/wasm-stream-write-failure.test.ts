@@ -12,11 +12,11 @@
 import { describe, expect, test } from "bun:test";
 import type { WasmSession, WasmStream } from "../../../src/wasm/api.js";
 import { waitFor } from "../../helpers/harness.js";
+import { wasmAvailable } from "../../helpers/wasm-availability.js";
 import {
 	realManagedPair,
 	trackedStreamCount,
 } from "../../helpers/wasm-limits-setup.js";
-import { wasmAvailable } from "../../helpers/wasm-availability.js";
 
 const WAIT_MS = 3000;
 const CHUNK = 64 * 1024;
@@ -161,7 +161,7 @@ describe.skipIf(!wasmAvailable)("raw wasm stream write failures", () => {
 					const afterFinish = await failureOf(
 						stream.writeAll(Uint8Array.of(5)),
 					);
-					expect(afterFinish).toMatchObject({ code: "E_STREAM_RESET" });
+					expect(afterFinish).toEqual({ code: "E_STREAM_RESET", sec: null });
 					expect(await peerEnd(peerStream)).toBe("fin");
 				} finally {
 					close();

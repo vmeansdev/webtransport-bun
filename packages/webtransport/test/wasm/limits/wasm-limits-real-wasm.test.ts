@@ -8,8 +8,9 @@ import {
 	WasmWebTransport,
 } from "../../../src/wasm/api.js";
 import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
+import { generateCert } from "../../../src/wasm/server/wasm-cert.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
-import { readWithTimeout } from "../../helpers/harness.js";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 import { wasmAvailable } from "../../helpers/wasm-availability.js";
 import {
 	droppableTransportPair,
@@ -20,6 +21,104 @@ import {
 } from "../../helpers/wasm-limits-setup.js";
 
 describe("wasm resource governor (Task 6 RED)", () => {
+	test.skipIf(!wasmAvailable)(
+		"real SNI rejection and certificate selection reach both the engine and manager metrics",
+		async () => {
+			const relay = new InMemoryRelay();
+			const options = normalizeWasmEndpointOptions({});
+			const address = "127.0.0.1";
+			const serverAddr = `${address}:4433`;
+			const fallback = generateCert(wasm, "unknown.example", 14);
+			const known = generateCert(wasm, "known.example", 14);
+			let accepted = 0;
+			const server = WasmTransportManager.create(
+				wasm,
+				relay.endpoint({ address, port: 4433 }),
+				true,
+				serverAddr,
+				"127.0.0.1:5544",
+				() => {
+					accepted++;
+				},
+				options,
+			);
+			const checkCounts = (
+				unknownSniRejectedCount: number,
+				sniCertSelections: number,
+				defaultCertSelections: number,
+			) => {
+				const expected = {
+					unknownSniRejectedCount,
+					sniCertSelections,
+					defaultCertSelections,
+				};
+				expect(JSON.parse(server.endpoint.tlsSnapshot())).toMatchObject(
+					expected,
+				);
+				expect(server.metricsSnapshot()).toMatchObject(expected);
+			};
+			const handshake = async (
+				serverName: string,
+				port: number,
+				pin: string,
+			) => {
+				const client = WasmTransportManager.create(
+					wasm,
+					relay.endpoint({ address, port }),
+					false,
+					`${address}:${port}`,
+					serverAddr,
+					null,
+					options,
+					pin,
+				);
+				try {
+					await withTimeout(
+						client.connectClient(serverName).ready,
+						3000,
+						serverName,
+					);
+				} finally {
+					await client.close();
+				}
+			};
+			try {
+				await server.updateTls({
+					certPem: fallback.certPem,
+					keyPem: fallback.keyPem,
+					sni: [
+						{
+							serverName: "known.example",
+							certPem: known.certPem,
+							keyPem: known.keyPem,
+						},
+					],
+					unknownSniPolicy: "reject",
+				});
+				checkCounts(0, 0, 0);
+				// Pin the actual fallback leaf on both unknown-name attempts. Only
+				// the server's policy changes whether that leaf may be served.
+				await expect(
+					handshake("unknown.example", 5544, fallback.hashBase64),
+				).rejects.toMatchObject({ code: "E_TLS" });
+				expect(accepted).toBe(0);
+				checkCounts(1, 0, 0);
+
+				await handshake("known.example", 5545, known.hashBase64);
+				expect(accepted).toBe(1);
+				checkCounts(1, 1, 0);
+
+				await server.updateTls({ unknownSniPolicy: "default" });
+				await handshake("unknown.example", 5546, fallback.hashBase64);
+				expect(accepted).toBe(2);
+				checkCounts(1, 1, 1);
+			} finally {
+				await server.close();
+			}
+		},
+		15_000,
+	);
+
 	test.skipIf(!wasmAvailable)(
 		"real wasm host tokens keep bytes reserved until the host releases them",
 		async () => {
@@ -36,6 +135,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			const decoder = new TextDecoder();
 			let firstToken: number | undefined;
 			const received: string[] = [];
+			// The endpoint catches callback errors. Check each result in the test body.
+			const serverReleases: boolean[] = [];
+			const serverSends: boolean[] = [];
+			const clientReleases: boolean[] = [];
 			let sessionId = 0n;
 
 			const server = WasmEndpoint.create(
@@ -53,9 +156,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 						// Release first: a send the byte budget cannot fit is
 						// refused, and this one 4-byte datagram fills it.
 						if (token) {
-							expect(server.releaseHostReservation(token)).toBe(true);
+							serverReleases.push(server.releaseHostReservation(token));
 						}
-						expect(server.sendDatagram(conn, sid, data)).toBe(true);
+						serverSends.push(server.sendDatagram(conn, sid, data));
 					},
 				},
 			);
@@ -80,65 +183,81 @@ describe("wasm resource governor (Task 6 RED)", () => {
 							return;
 						}
 						if (token) {
-							expect(client.releaseHostReservation(token)).toBe(true);
+							clientReleases.push(client.releaseHostReservation(token));
 						}
 					},
 				},
 			);
 
-			const conn = client.connect("localhost");
-			const readyDeadline = Date.now() + 3_000;
-			while (!established && Date.now() < readyDeadline) {
-				await Bun.sleep(5);
+			try {
+				const conn = client.connect("localhost");
+				const readyDeadline = Date.now() + 3_000;
+				while (!established && Date.now() < readyDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(established).toBe(true);
+
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("ping")),
+				).toBe(true);
+				const firstDeadline = Date.now() + 3_000;
+				while (received.length < 1 && Date.now() < firstDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(received).toEqual(["ping"]);
+				expect(serverReleases).toEqual([true]);
+				expect(serverSends).toEqual([true]);
+				expect(clientReleases).toEqual([]);
+				expect(firstToken).toBeDefined();
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 4,
+					hostTokensActive: 1,
+				});
+
+				// The retained token fills the budget, so the endpoint refuses the
+				// send itself (the host then waits or fails, as on native).
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("pong")),
+				).toBe(false);
+				expect(client.takeDatagramSendError()).toStartWith("E_WOULD_BLOCK");
+				await Bun.sleep(100);
+				expect(received).toEqual(["ping"]);
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 4,
+					hostTokensActive: 1,
+				});
+
+				const retainedToken = requireValue(firstToken, "first host token");
+				expect(client.releaseHostReservation(retainedToken)).toBe(true);
+				expect(client.releaseHostReservation(retainedToken)).toBe(false);
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("pong")),
+				).toBe(true);
+				const secondDeadline = Date.now() + 3_000;
+				while (received.length < 2 && Date.now() < secondDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(received).toEqual(["ping", "pong"]);
+				expect(serverReleases).toEqual([true, true]);
+				expect(serverSends).toEqual([true, true]);
+				expect(clientReleases).toEqual([true]);
+				expect(JSON.parse(server.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+			} finally {
+				client.close();
+				server.close();
 			}
-			expect(established).toBe(true);
-
-			client.sendDatagram(conn, sessionId, encoder.encode("ping"));
-			const firstDeadline = Date.now() + 3_000;
-			while (received.length < 1 && Date.now() < firstDeadline) {
-				await Bun.sleep(5);
-			}
-			expect(received).toEqual(["ping"]);
-			expect(firstToken).toBeDefined();
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 4,
-				hostTokensActive: 1,
-			});
-
-			// The retained token fills the budget, so the endpoint refuses the
-			// send itself (the host then waits or fails, as on native).
-			expect(client.sendDatagram(conn, sessionId, encoder.encode("pong"))).toBe(
-				false,
-			);
-			expect(client.takeDatagramSendError()).toStartWith("E_WOULD_BLOCK");
-			await Bun.sleep(100);
-			expect(received).toEqual(["ping"]);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 4,
-				hostTokensActive: 1,
-			});
-
-			const retainedToken = requireValue(firstToken, "first host token");
-			expect(client.releaseHostReservation(retainedToken)).toBe(true);
-			expect(client.releaseHostReservation(retainedToken)).toBe(false);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 0,
-				hostTokensActive: 0,
-			});
-
-			client.sendDatagram(conn, sessionId, encoder.encode("pong"));
-			const secondDeadline = Date.now() + 3_000;
-			while (received.length < 2 && Date.now() < secondDeadline) {
-				await Bun.sleep(5);
-			}
-			expect(received).toEqual(["ping", "pong"]);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 0,
-				hostTokensActive: 0,
-			});
-
-			client.close();
-			server.close();
 		},
 	);
 
@@ -500,7 +619,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					"127.0.0.1:4433",
 					{ limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 } },
 				),
-			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
+			).rejects.toMatchObject({ code: "E_HANDSHAKE_TIMEOUT" });
 			expect(Date.now() - handshakeStarted).toBeLessThan(1_000);
 
 			const transport = droppableTransportPair();
@@ -612,10 +731,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 
 				const refusedByRate = sameIp.connectClient("localhost");
 				const refusedByCap = overCap.connectClient("localhost");
-				await within(
+				const rejected = await within(
 					Promise.allSettled([refusedByRate.ready, refusedByCap.ready]),
 					"refused clients settle",
 				);
+				expect(rejected).toMatchObject([
+					{ status: "rejected", reason: { code: "E_RATE_LIMITED" } },
+					{ status: "rejected", reason: { code: "E_LIMIT_EXCEEDED" } },
+				]);
 
 				const deadline = Date.now() + 3_000;
 				let metrics = server.metricsSnapshot();
@@ -646,6 +769,24 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				expect(metrics.unknownSniRejectedCount).toBe(
 					tls.unknownSniRejectedCount,
 				);
+				// Distinct nonzero values catch missing and transposed fields even
+				// though this real handshake used only the default certificate.
+				const original = server.endpoint.tlsSnapshot;
+				try {
+					server.endpoint.tlsSnapshot = () =>
+						JSON.stringify({
+							defaultCertSelections: 2,
+							sniCertSelections: 3,
+							unknownSniRejectedCount: 5,
+						});
+					expect(server.metricsSnapshot()).toMatchObject({
+						defaultCertSelections: 2,
+						sniCertSelections: 3,
+						unknownSniRejectedCount: 5,
+					});
+				} finally {
+					server.endpoint.tlsSnapshot = original;
+				}
 			} finally {
 				admitted.close();
 				sameIp.close();

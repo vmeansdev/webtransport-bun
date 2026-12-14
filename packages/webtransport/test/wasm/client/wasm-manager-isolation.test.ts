@@ -45,7 +45,7 @@ type Harness = {
 		session: WasmSession;
 		manager: WasmTransportManager;
 	}>;
-	cleanup: () => void;
+	cleanup: () => Promise<void>;
 };
 
 async function startServer(
@@ -84,9 +84,14 @@ async function startServer(
 			await withTimeout(session.ready, WAIT_MS, "client session ready");
 			return { session, manager };
 		},
-		cleanup: () => {
-			for (const m of clientManagers) m.close();
-			serverManager.close();
+		cleanup: async () => {
+			try {
+				await Promise.all(
+					[...clientManagers, serverManager].map((m) => m.close()),
+				);
+			} finally {
+				serverUdp.close();
+			}
 		},
 	};
 }
@@ -107,18 +112,19 @@ async function echoRoundTrip(
 	payload: Uint8Array,
 ): Promise<WasmStream> {
 	const stream = session.createBidirectionalStream();
-	let got = 0;
+	const got: number[] = [];
 	stream.onData((data) => {
-		got += data.length;
+		got.push(...data);
 	});
 	await withTimeout(stream.writeAll(payload), WAIT_MS, "client stream write");
 	await waitFor(
-		() => got,
+		() => got.length,
 		(n) => n >= payload.length,
 		WAIT_MS,
 		5,
 		"echo received",
 	);
+	expect(got).toEqual(Array.from(payload));
 	return stream;
 }
 
@@ -174,13 +180,25 @@ describe.skipIf(!wasmAvailable)("wasm manager per-connection state", () => {
 				5,
 				"server B sees two streams",
 			);
-			const queuedBefore = serverB.metricsSnapshot().queuedBytes;
+			// A real unread payload keeps the queue check from passing at zero.
+			await withTimeout(
+				b.session.sendDatagram(payload),
+				WAIT_MS,
+				"queue B payload",
+			);
+			await waitFor(
+				() => serverB.metricsSnapshot().queuedBytes,
+				(n) => n === payload.length,
+				WAIT_MS,
+				5,
+				"B holds the datagram",
+			);
 
 			a.session.close();
 			await withTimeout(serverA.closed, WAIT_MS, "server A session closed");
 
 			expect(serverB.metricsSnapshot().streamsActive).toBe(2);
-			expect(serverB.metricsSnapshot().queuedBytes).toBe(queuedBefore);
+			expect(serverB.metricsSnapshot().queuedBytes).toBe(payload.length);
 
 			await echoRoundTrip(b.session, payload);
 			await waitFor(
@@ -202,7 +220,7 @@ describe.skipIf(!wasmAvailable)("wasm manager per-connection state", () => {
 			);
 			expect(metrics.streamsActive).toBe(0);
 		} finally {
-			h.cleanup();
+			await withTimeout(h.cleanup(), WAIT_MS, "server and client cleanup");
 		}
 	}, 30_000);
 });
@@ -266,11 +284,10 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 				received.push(data.length);
 				reservation?.release();
 			});
-			expect(received.length).toBeGreaterThan(0);
-			expect(received.length).toBeLessThan(count);
+			expect(received).toEqual(Array(16).fill(1000));
 			expect(serverClosed).toBe(false);
 		} finally {
-			h.cleanup();
+			await withTimeout(h.cleanup(), WAIT_MS, "server and client cleanup");
 		}
 	}, 30_000);
 
@@ -294,10 +311,10 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 				serverClosed = true;
 			});
 			const held: WasmPayloadReservation[] = [];
-			let delivered = 0;
+			const delivered: number[] = [];
 			server.onDatagram(
-				(_data, reservation) => {
-					delivered += 1;
+				(data, reservation) => {
+					delivered.push(data[0] ?? -1);
 					if (reservation) held.push(reservation);
 				},
 				{ retainReservation: true },
@@ -307,14 +324,15 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 			await sendPaced(client.session, SENT, 1000);
 			await Bun.sleep(200);
 			// 64 KiB takes 65 of them and then has no room for a 1200-byte one.
-			expect(delivered).toBe(65);
+			expect(delivered).toHaveLength(65);
+			expect(held).toHaveLength(65);
 			expect(h.serverManager.metricsSnapshot().datagramsDropped).toBe(0);
 			expect(serverClosed).toBe(false);
 
 			await waitFor(
 				() => {
 					for (const r of held.splice(0)) r.release();
-					return delivered;
+					return delivered.length;
 				},
 				(n) => n === SENT,
 				WAIT_MS,
@@ -322,9 +340,13 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 				"held datagrams delivered after release",
 			);
 			expect(h.serverManager.metricsSnapshot().datagramsDropped).toBe(0);
+			expect(delivered.toSorted((a, b) => a - b)).toEqual(
+				Array.from({ length: SENT }, (_, i) => i),
+			);
 			for (const r of held.splice(0)) r.release();
+			expect(server.metricsSnapshot().queuedBytes).toBe(0);
 		} finally {
-			h.cleanup();
+			await withTimeout(h.cleanup(), WAIT_MS, "server and client cleanup");
 		}
 	}, 30_000);
 });

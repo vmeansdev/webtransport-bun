@@ -61,7 +61,12 @@ mod tests {
 
     #[test]
     fn endpoints_match_spec() {
-        assert_eq!(remap_application_error(0), WT_APP_ERROR_FIRST);
+        assert_eq!(WT_APP_ERROR_FIRST, 0x52e4_a40f_a8db);
+        assert_eq!(WT_APP_ERROR_LAST, 0x52e5_ac98_3162);
+        assert_eq!(remap_application_error(0), 0x52e4_a40f_a8db);
+        assert_eq!(remap_application_error(29), 0x52e4_a40f_a8f8);
+        assert_eq!(unmap_application_error(0x52e4_a40f_a8f9), None);
+        assert_eq!(remap_application_error(30), 0x52e4_a40f_a8fa);
         assert_eq!(remap_application_error(0xffff_ffff), WT_APP_ERROR_LAST);
     }
 
@@ -117,10 +122,12 @@ mod tests {
     fn exhaustive_property_holds() {
         let mut prev = WT_APP_ERROR_FIRST;
         assert_eq!(remap_application_error(0), prev);
+        assert_eq!(unmap_application_error(prev), Some(0));
         for n in 1u64..=0xffff_ffff {
             let v = remap_application_error(n as u32);
-            debug_assert!(v > prev);
-            debug_assert!(!is_reserved(v));
+            assert!(v > prev);
+            assert!(!is_reserved(v));
+            assert_eq!(unmap_application_error(v), Some(n as u32));
             prev = v;
         }
         assert_eq!(prev, WT_APP_ERROR_LAST);

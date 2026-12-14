@@ -166,37 +166,23 @@ impl WtEndpoint {
             self.close_conn_local(h, 0, b"no active WebTransport session", String::new());
         }
         // Fail secondary client CONNECTs whose deadlines elapsed (session-only).
-        let mut expired_pending: Vec<(ConnectionHandle, u32, u64)> = Vec::new();
+        let mut expired_pending = Vec::new();
         for (&h, s) in &self.sessions {
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
                 continue;
             };
             for (sid, pending) in &s.pending_client_connects {
                 if pending.deadline.is_some_and(|d| d <= now) {
-                    expired_pending.push((h, conn_id, u64::from(*sid)));
+                    expired_pending.push((h, conn_id, *sid));
                 }
             }
         }
-        for (h, conn_id, session_id) in expired_pending {
+        for (h, conn_id, sid) in expired_pending {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
-            let Some(sid) = self
-                .sessions
-                .get(&h)
-                .and_then(|s| s.resolve_closable_session(session_id))
-            else {
-                continue;
-            };
-            if let Some(conn) = self.conns.get_mut(&h) {
-                let _ = conn.send_stream(sid).reset(VarInt::from_u32(0));
-                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
-            }
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.pending_client_connects.remove(&sid);
-                s.extra_sessions.remove(&sid);
-            }
+            self.reset_pending_connect(h, sid, 0);
             self.push_session_closed(
                 conn_id,
-                session_id,
+                u64::from(sid),
                 0,
                 String::new(),
                 "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),

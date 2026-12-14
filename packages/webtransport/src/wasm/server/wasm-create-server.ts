@@ -53,7 +53,6 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	#manager: WasmTransportManager;
 	#host: string;
 	#port: number;
-	#closed = false;
 
 	constructor(manager: WasmTransportManager, host: string, port: number) {
 		this.#manager = manager;
@@ -135,10 +134,8 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		return this.#manager.tlsSnapshot();
 	}
 
-	async close(): Promise<void> {
-		if (this.#closed) return;
-		this.#closed = true;
-		await this.#manager.close();
+	close(): Promise<void> {
+		return this.#manager.close();
 	}
 
 	metricsSnapshot() {
@@ -281,9 +278,8 @@ export async function createServer(
 
 		return new WasmWebTransportServerImpl(manager, host, started.localPort);
 	} catch (err) {
-		// Teardown is synchronous; the ticket-persistence promise reports its
-		// own failures and must not replace the startup error being rethrown.
-		void manager?.close();
+		// Release the bound socket before the caller retries startup.
+		await manager?.close().catch(() => {});
 		throw err;
 	}
 }

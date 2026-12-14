@@ -17,6 +17,7 @@ use crate::stream::OpeningUniStream;
 use crate::zerortt::ZeroRtt;
 use crate::SessionId;
 use crate::VarInt;
+use session_commands::{CloseDeadline, SessionCommand, SessionCommandReceiver, SessionCommands};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -84,19 +85,6 @@ pub enum DriverError {
     NotConnected,
 }
 
-/// Something the application asked the driver to send on the session's behalf.
-#[derive(Debug)]
-pub enum SessionCommand {
-    /// Terminate the session, telling the peer why.
-    Close { error_code: u32, reason: String },
-
-    /// Tell the peer the session is going away soon, without ending it.
-    Drain,
-
-    /// Tell the peer not to open any further session on this connection.
-    GoAway,
-}
-
 #[derive(Debug)]
 pub struct Driver {
     quic_connection: quinn::Connection,
@@ -107,7 +95,7 @@ pub struct Driver {
     ready_uni_wt_streams: Mutex<mpsc::Receiver<StreamUniRemoteWT>>,
     ready_bi_wt_streams: Mutex<mpsc::Receiver<StreamBiRemoteWT>>,
     ready_datagrams: Mutex<mpsc::Receiver<Datagram>>,
-    session_commands: mpsc::Sender<SessionCommand>,
+    session_commands: SessionCommands,
     draining: watch::Receiver<bool>,
     peer_goaway_id: watch::Receiver<Option<VarInt>>,
     driver_result: SharedResultGet<DriverError>,
@@ -125,7 +113,7 @@ impl Driver {
         let ready_uni_wt_streams = mpsc::channel(4);
         let ready_bi_wt_streams = mpsc::channel(1);
         let ready_datagrams = mpsc::channel(1);
-        let session_commands = mpsc::channel(4);
+        let (session_commands, command_receiver, close_deadline) = SessionCommands::channel();
         let draining = Arc::new(watch::channel(false).0);
         let peer_goaway_id = Arc::new(watch::channel(None).0);
         let driver_result = shared_result();
@@ -143,7 +131,7 @@ impl Driver {
                     bi_wt_streams: ready_bi_wt_streams.0,
                     datagrams: ready_datagrams.0,
                 },
-                session_commands.1,
+                command_receiver,
                 worker::Draining {
                     notified: Arc::clone(&draining),
                     goaway_id: Arc::clone(&peer_goaway_id),
@@ -158,7 +146,7 @@ impl Driver {
                     encoder_instructions: qpack_encoder_instructions,
                 },
             )
-            .run()
+            .run(close_deadline)
             .instrument(debug_span!("Driver", quic_id = quic_connection.stable_id())),
         );
 
@@ -171,7 +159,7 @@ impl Driver {
             ready_uni_wt_streams: Mutex::new(ready_uni_wt_streams.1),
             ready_bi_wt_streams: Mutex::new(ready_bi_wt_streams.1),
             ready_datagrams: Mutex::new(ready_datagrams.1),
-            session_commands: session_commands.0,
+            session_commands,
             draining: draining.subscribe(),
             peer_goaway_id: peer_goaway_id.subscribe(),
             driver_result: driver_result.1,
@@ -199,20 +187,17 @@ impl Driver {
     pub fn close_session(&self, error_code: u32, reason: &str) {
         self.terminate_pending_streams();
 
-        let _ = self.session_commands.try_send(SessionCommand::Close {
-            error_code,
-            reason: reason.to_owned(),
-        });
+        self.session_commands.close(error_code, reason);
     }
 
     /// Tells the peer the session is going away soon, leaving it usable.
     pub fn drain_session(&self) {
-        let _ = self.session_commands.try_send(SessionCommand::Drain);
+        self.session_commands.drain();
     }
 
     /// Tells the peer not to open any further session on this connection.
     pub fn send_goaway(&self) {
-        let _ = self.session_commands.try_send(SessionCommand::GoAway);
+        self.session_commands.goaway();
     }
 
     /// The identifier of the last `GOAWAY` the peer sent, if it sent one.
@@ -514,6 +499,12 @@ mod worker {
         }
     }
 
+    enum ConnectionShutdown {
+        LeaveOpen,
+        Close(ErrorCode),
+        WaitForPeer,
+    }
+
     pub struct Worker {
         quic_connection: quinn::Connection,
         ready_settings: mpsc::Sender<Settings>,
@@ -532,7 +523,7 @@ mod worker {
         qpack_decoder_state: QpackDecoderState,
         qpack_encoder_state: QpackEncoderState,
         connect_stream: ConnectStream,
-        session_commands: mpsc::Receiver<SessionCommand>,
+        session_commands: SessionCommandReceiver,
         goaway_sent: bool,
         qpack_max_table_capacity: u64,
     }
@@ -577,7 +568,7 @@ mod worker {
         pub fn new(
             quic_connection: quinn::Connection,
             ready: Ready,
-            session_commands: mpsc::Receiver<SessionCommand>,
+            session_commands: SessionCommandReceiver,
             draining: Draining,
             driver_result: SharedResultSet<DriverError>,
             zero_rtt: ZeroRtt,
@@ -610,62 +601,61 @@ mod worker {
             }
         }
 
-        pub async fn run(mut self) {
+        pub async fn run(mut self, deadline: CloseDeadline) {
             debug!("Started");
 
-            let error = self
+            let code = match deadline.run(self.end_session()).await {
+                Ok(ConnectionShutdown::LeaveOpen) => return,
+                Ok(ConnectionShutdown::Close(code)) => code,
+                Ok(ConnectionShutdown::WaitForPeer) => {
+                    // QUIC acknowledgement does not mean the peer application has read
+                    // the capsule. Give it a chance to process it before CONNECTION_CLOSE.
+                    const PEER_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+                    let _ = timeout(PEER_CLOSE_TIMEOUT, self.quic_connection.closed()).await;
+                    ErrorCode::NoError
+                }
+                Err(_) => {
+                    // The worker may still be writing a previous command. Abandon the
+                    // partial frame with the connection and publish any buffered peer close.
+                    let error = self
+                        .buffered_peer_close()
+                        .await
+                        .unwrap_or(DriverError::LocallyClosed);
+                    self.driver_result.set(error);
+                    ErrorCode::NoError
+                }
+            };
+            self.quic_connection.close(varint_w2q(code.to_code()), b"");
+        }
+
+        async fn end_session(&mut self) -> ConnectionShutdown {
+            let mut error = self
                 .run_impl()
                 .await
                 .expect_err("Worker must return an error");
 
             debug!("Ended with error: {:?}", error);
-
-            let error = self.prefer_buffered_close(error).await;
-
-            let close_code = match &error {
-                // The session is already torn down by the time either of these reaches
-                // here: `close_session` does it for a local close, and a peer's close
-                // capsule means the peer has done its own. All that is left is the
-                // connection itself, which this endpoint no longer has a session for.
-                DriverError::ApplicationClosed(_) | DriverError::LocallyClosed => {
-                    Some(ErrorCode::NoError)
-                }
-                DriverError::Proto(error_code) => Some(*error_code),
-                DriverError::NotConnected => None,
+            if matches!(error, DriverError::NotConnected) {
+                error = self.buffered_peer_close().await.unwrap_or(error);
+            }
+            let shutdown = match &error {
+                DriverError::ApplicationClosed(_) => ConnectionShutdown::Close(ErrorCode::NoError),
+                DriverError::Proto(code) => ConnectionShutdown::Close(*code),
+                DriverError::LocallyClosed => ConnectionShutdown::WaitForPeer,
+                DriverError::NotConnected => ConnectionShutdown::LeaveOpen,
             };
-
-            let locally_closed = matches!(&error, DriverError::LocallyClosed);
-
-            // The application learns the session ended as soon as the reason is
-            // known: the wait below is about the peer's view of the wire, not
-            // this endpoint's.
+            // Session end is visible before the peer grace period begins. The first
+            // result also survives a deadline expiring during the 0-RTT check below.
             self.driver_result.set(error);
 
-            if let Some(error_code) = close_code {
-                // A driver whose 0-RTT data was rejected fails on streams the peer never
-                // saw. The connection itself is healthy and completing an ordinary
-                // handshake, so closing it here would destroy something that only needs
-                // its H3 state rebuilt. `confirmed` returns true for every connection that
-                // did not use early data, leaving the ordinary path untouched. A close the
-                // application asked for is never a failure to explain away.
-                if !locally_closed && self.zero_rtt.explains_failure().await {
-                    debug!("Connection left open: its 0-RTT data was rejected");
-                } else {
-                    // A transport acknowledgement of the close capsule only proves
-                    // the peer's QUIC layer took the bytes, not that its application
-                    // read them. A `CONNECTION_CLOSE` sent right afterwards can still
-                    // be handled first, and the peer then reports a bare connection
-                    // loss with no code or reason (Chromium: "Connection lost."). A
-                    // peer that has processed the capsule tears the connection down
-                    // itself, so wait for that before closing; the bound keeps a
-                    // peer that never answers from holding the connection open.
-                    if locally_closed {
-                        const PEER_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-                        let _ = timeout(PEER_CLOSE_TIMEOUT, self.quic_connection.closed()).await;
-                    }
-                    self.quic_connection
-                        .close(varint_w2q(error_code.to_code()), b"");
-                }
+            // Rejected early data can explain an H3 failure on a healthy QUIC connection.
+            if matches!(shutdown, ConnectionShutdown::Close(_))
+                && self.zero_rtt.explains_failure().await
+            {
+                debug!("Connection left open: its 0-RTT data was rejected");
+                ConnectionShutdown::LeaveOpen
+            } else {
+                shutdown
             }
         }
 
@@ -678,14 +668,12 @@ mod worker {
         ///
         /// Never waits: with nothing buffered the read fails at once on the lost
         /// connection, and the zero timeout covers a session that has no CONNECT stream.
-        async fn prefer_buffered_close(&mut self, error: DriverError) -> DriverError {
-            if !matches!(error, DriverError::NotConnected) {
-                return error;
-            }
-
+        async fn buffered_peer_close(&mut self) -> Option<DriverError> {
+            // Registration may be queued when another branch observes the transport close.
+            self.collect_registered_session();
             match timeout(Duration::ZERO, self.connect_stream.run()).await {
-                Ok(close @ DriverError::ApplicationClosed(_)) => close,
-                _ => error,
+                Ok(close @ DriverError::ApplicationClosed(_)) => Some(close),
+                _ => None,
             }
         }
 
@@ -708,6 +696,9 @@ mod worker {
                 .then(|| DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
 
             loop {
+                // Registration hands CONNECT to the worker before exposing Connection.
+                // Leave early commands queued until this worker installs the stream.
+                let session_registered = !self.connect_stream.is_empty();
                 let step: Result<(), DriverError> = tokio::select! {
                     result = Self::accept_uni(&self.quic_connection,
                                               &ready_uni_h3_streams.0,
@@ -777,7 +768,7 @@ mod worker {
                         Err(error)
                     }
 
-                    session_command = self.session_commands.recv() => {
+                    session_command = self.session_commands.recv(), if session_registered => {
                         match session_command {
                             Some(session_command) => self.run_session_command(session_command).await,
                             None => Err(DriverError::NotConnected),
@@ -811,9 +802,7 @@ mod worker {
             session_command: SessionCommand,
         ) -> Result<(), DriverError> {
             match session_command {
-                SessionCommand::Close { error_code, reason } => {
-                    self.close_session(error_code, &reason).await
-                }
+                SessionCommand::Close(close) => self.close_session(close).await,
                 SessionCommand::Drain => {
                     self.write_capsule(DrainWebTransportSession::new().to_capsule().into_frame())
                         .await;
@@ -835,17 +824,11 @@ mod worker {
         /// lower the identifier, and there is nothing lower to say here, so a repeat is
         /// silently nothing rather than a protocol violation.
         async fn send_goaway(&mut self) -> Result<(), DriverError> {
-            if self.goaway_sent {
-                return Ok(());
-            }
-
-            self.collect_registered_session();
-
-            let next_request = self
+            let stream = self
                 .connect_stream
                 .stream_mut()
-                .map(|stream| stream.session_id().into_varint().into_inner() + 4)
-                .unwrap_or(0);
+                .ok_or(DriverError::NotConnected)?;
+            let next_request = stream.session_id().into_varint().into_inner() + 4;
 
             let id = VarInt::try_from_u64(next_request).unwrap_or(VarInt::MAX);
 
@@ -880,18 +863,13 @@ mod worker {
 
         async fn close_session(
             &mut self,
-            error_code: u32,
-            reason: &str,
+            close: CloseWebTransportSession,
         ) -> Result<(), DriverError> {
-            const FLUSH_TIMEOUT: Duration = Duration::from_secs(3);
-
-            let capsule = CloseWebTransportSession::new(error_code, reason)
-                .to_capsule()
-                .into_frame();
+            let capsule = close.to_capsule().into_frame();
 
             if self.write_capsule(capsule).await {
                 if let Some(stream) = self.connect_stream.stream_mut() {
-                    let _ = timeout(FLUSH_TIMEOUT, stream.finish()).await;
+                    stream.finish().await;
                 }
             }
 
@@ -1293,6 +1271,7 @@ mod worker {
 }
 
 pub(crate) mod qpack;
+mod session_commands;
 pub(crate) mod streams;
 pub(crate) mod utils;
 

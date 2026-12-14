@@ -13,7 +13,12 @@ import {
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { childResult, runChild } from "../../helpers/child.js";
-import { readWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
+import {
+	readWithTimeout,
+	sleep,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 
 const WAIT_MS = 5000;
 
@@ -47,11 +52,11 @@ describe("handled facade stream errors", () => {
 			tls: { insecureSkipVerify: true },
 		});
 		await withTimeout(wt.ready, WAIT_MS, "client ready");
-		await withTimeout(
-			(async () => {
-				while (sessions.length === 0) await sleep(5);
-			})(),
+		await waitFor(
+			() => sessions.length,
+			(count) => count > 0,
 			WAIT_MS,
+			5,
 			"server session",
 		);
 		const session = sessions.shift()!;
@@ -78,7 +83,8 @@ describe("handled facade stream errors", () => {
 							"incoming",
 						)
 					).value;
-		await incoming?.cancel(41);
+		if (!incoming) throw new Error("incoming stream missing");
+		await withTimeout(incoming.cancel(41), WAIT_MS, "cancel incoming");
 		let failure: unknown;
 		for (let i = 0; i < 200 && failure === undefined; i++) {
 			failure = await writer.write(new Uint8Array(1024)).then(
@@ -97,7 +103,11 @@ describe("handled facade stream errors", () => {
 			const warn = spyOn(console, "warn");
 			try {
 				const { failure, writable } = await stopsSending(kind);
-				expect(failure).toBeDefined();
+				expect(failure).toMatchObject({
+					code: "E_STOP_SENDING",
+					source: "stream",
+					streamErrorCode: 41,
+				});
 				expect(writable).toBeDefined();
 				const unhandled = warn.mock.calls.filter((args) =>
 					String(args[0]).includes("unhandled"),
@@ -111,6 +121,7 @@ describe("handled facade stream errors", () => {
 });
 
 const strictBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 const { generateCertForNames } = await import(${JSON.stringify(new URL("../../helpers/certs.ts", import.meta.url).href)});
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
@@ -124,13 +135,12 @@ const { writable } = await wt.createBidirectionalStream();
 const writer = writable.getWriter();
 writer.closed.catch(() => {});
 await writer.write(new Uint8Array([1]));
-const bounded = (p, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what)), 5000))]);
-while (sessions.length === 0) await bounded(Bun.sleep(5), "session");
-const { value } = await bounded(sessions[0].incomingBidirectionalStreams.getReader().read(), "incoming");
+await childWait.waitFor(() => sessions.length, (count) => count > 0, 5000, 5, "session");
+const { value } = await childWait.readWithTimeout(sessions[0].incomingBidirectionalStreams.getReader(), 5000, "incoming");
 await value.readable.cancel(41);
 let failure;
 for (let i = 0; i < 200 && failure === undefined; i++) {
-	failure = await writer.write(new Uint8Array(1024)).then(() => undefined, (e) => String(e?.code ?? e));
+	failure = await writer.write(new Uint8Array(1024)).then(() => undefined, (e) => ({ code: e?.code, source: e?.source, streamErrorCode: e?.streamErrorCode }));
 	if (failure === undefined) await Bun.sleep(5);
 }
 await Bun.sleep(200);
@@ -145,7 +155,12 @@ describe("handled facade stream errors under strict stream errors", () => {
 		const result = childResult(
 			await runChild(strictBody, { WEBTRANSPORT_STRICT_STREAM_ERRORS: "1" }),
 		);
-		expect(result.failure).toBeDefined();
+		expect(result.failure).toEqual({
+			code: "E_STOP_SENDING",
+			source: "stream",
+			streamErrorCode: 41,
+		});
+		expect(result.held).toBe(true);
 		expect(result.uncaught).toEqual([]);
 	}, 30_000);
 });

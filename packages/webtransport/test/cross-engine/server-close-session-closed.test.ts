@@ -7,15 +7,16 @@
  * closed, keeps its own pair on both sides: shutdown waits for the
  * application's close to go out rather than overwrite it.
  */
-import { describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
 } from "../../src/index.js";
+import { createServerCloseContract } from "../../src/native/server/server-close.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmRootServer } from "../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
@@ -229,7 +230,7 @@ const SHUTDOWN_BOUND_MS = 500;
 describe.skipIf(!wasmAvailable)(
 	"native server.close() after the application closed a session",
 	() => {
-		for (const peer of ["live", "gone"] as const) {
+		for (const peer of ["live", "gone", "no ACK"] as const) {
 			test(`stays prompt with a ${peer} wasm client`, async () => {
 				if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 				const sessions: ServerSession[] = [];
@@ -257,18 +258,27 @@ describe.skipIf(!wasmAvailable)(
 					await withTimeout(client.ready, WAIT_MS, "wasm client ready");
 					await waitForSessions(sessions, 1);
 					if (peer === "gone") udp.close?.();
+					// Keep the receive side open but cut the return path before
+					// requesting close. Even a generated ACK cannot reach native.
+					let suppressed = 0;
+					if (peer === "no ACK") {
+						udp.send = () => {
+							suppressed++;
+						};
+					}
 					sessions[0]!.close({ code: 7, reason: "bye" });
 					const started = performance.now();
 					await withTimeout(server.close(), WAIT_MS, "server close");
 					serverClosed = true;
 					expect(performance.now() - started).toBeLessThan(SHUTDOWN_BOUND_MS);
-					if (peer === "live") {
+					if (peer !== "gone") {
 						const info = await withTimeout(
 							client.closed,
 							WAIT_MS,
 							"client closed",
 						);
 						expect(info).toEqual({ closeCode: 7, reason: "bye" });
+						if (peer === "no ACK") expect(suppressed).toBeGreaterThan(0);
 					}
 				} finally {
 					try {
@@ -284,3 +294,35 @@ describe.skipIf(!wasmAvailable)(
 		}
 	},
 );
+
+test("native shutdown schedules only a necessary callback deadline", async () => {
+	const schedule = spyOn(globalThis, "setTimeout");
+	const cancel = spyOn(globalThis, "clearTimeout");
+	const budget = 1234;
+	try {
+		for (const phase of ["idle", "during registration", "pending"]) {
+			let pending = phase === "idle" ? 0 : 1;
+			const close = createServerCloseContract({
+				closeNative: async () => {},
+				resolveOwnedSessions: () => {},
+				pendingOnSessionCallbacks: () => pending,
+				awaitOnSessionDrain() {
+					if (phase === "during registration") pending = 0;
+					return Promise.resolve().then(() => {
+						pending = 0;
+					});
+				},
+				drainTimeoutMs: budget,
+			});
+			await withTimeout(close(), WAIT_MS, "callback drain");
+			const timers = schedule.mock.calls.flatMap((args, index) =>
+				args[1] === budget ? [schedule.mock.results[index]?.value] : [],
+			);
+			expect(timers).toHaveLength(phase === "pending" ? 1 : 0);
+			if (phase === "pending") expect(cancel).toHaveBeenCalledWith(timers[0]);
+		}
+	} finally {
+		cancel.mockRestore();
+		schedule.mockRestore();
+	}
+});

@@ -1,18 +1,16 @@
 /**
  * Acceptance tests for Task.md gates.
- * - P0-2: Sustained multi-stream traffic; streams opened/accepted repeatedly with limits enforced
+ * - P0-2: Sustained multi-stream traffic; verify stream payloads and datagram echoes
  */
 
 import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../../../src/index.js";
 import {
+	collectWithTimeout,
 	forEachWithTimeout,
 	nextWithTimeout,
 	waitFor,
 } from "../../helpers/harness.js";
-import { nextPort as allocatePort } from "../../helpers/network.js";
-
-const BASE_PORT = 14600;
 
 async function connectWithRetry(
 	url: string,
@@ -34,12 +32,11 @@ async function connectWithRetry(
 
 describe("acceptance (Task gates)", () => {
 	it("P0-2: sustained multi-stream and datagram traffic", async () => {
-		const port = allocatePort(BASE_PORT, 500);
-		let streamsAccepted = 0;
+		const streamPayloads: string[] = [];
 		let datagramsEchoed = 0;
 
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -58,16 +55,24 @@ describe("acceptance (Task gates)", () => {
 						s.incomingBidirectionalStreams,
 						5000,
 						"acceptance sustained traffic incoming bidi",
-						async () => {
-							streamsAccepted++;
+						async (stream) => {
+							const chunks = await collectWithTimeout(
+								stream.readable,
+								2000,
+								"accepted ping bytes",
+							);
+							streamPayloads.push(Buffer.concat(chunks).toString());
 						},
 					);
 				})().catch(() => {});
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			// Open multiple bidi streams (write-only; server accepts but doesn't echo)
 			const streamPromises = Array.from({ length: 5 }, async () => {
@@ -81,20 +86,23 @@ describe("acceptance (Task gates)", () => {
 			for (let i = 0; i < 10; i++) {
 				await client.sendDatagram(new Uint8Array([i]));
 			}
-			let received = 0;
+			const received: number[] = [];
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
-			while (received < 10) {
+			while (received.length < 10) {
 				const next = await nextWithTimeout(
 					iter,
 					1200,
 					"acceptance sustained traffic echoed datagram",
 				);
 				if (next.done) break;
-				received++;
+				expect(next.value).toHaveLength(1);
+				received.push(next.value[0]!);
 			}
-			expect(received).toBe(10);
+			expect(received.sort((a, b) => a - b)).toEqual([
+				0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+			]);
 			await waitFor(
-				() => streamsAccepted,
+				() => streamPayloads.length,
 				(count) => count >= 5,
 				3000,
 				25,
@@ -107,8 +115,8 @@ describe("acceptance (Task gates)", () => {
 				25,
 				"acceptance sustained traffic datagrams echoed",
 			);
-			expect(streamsAccepted).toBe(5);
-			expect(datagramsEchoed).toBeGreaterThanOrEqual(10);
+			expect(streamPayloads).toEqual(Array(5).fill("ping"));
+			expect(datagramsEchoed).toBe(10);
 		} finally {
 			client.close();
 			await server.close();
@@ -116,9 +124,8 @@ describe("acceptance (Task gates)", () => {
 	}, 15000);
 
 	it("P1-4: metricsSnapshot reflects activity", async () => {
-		const port = allocatePort(BASE_PORT, 500);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -135,24 +142,25 @@ describe("acceptance (Task gates)", () => {
 		});
 		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
-			client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 
-			await waitFor(
-				() => server.metricsSnapshot().datagramsIn,
-				(count) => count >= 1,
+			const echoed = await nextWithTimeout(
+				client.incomingDatagrams()[Symbol.asyncIterator](),
 				3000,
-				25,
-				"acceptance metrics datagrams in",
+				"metrics echo",
 			);
-
+			expect(echoed.done).toBe(false);
+			expect(echoed.value).toEqual(new Uint8Array([1, 2, 3]));
 			const metrics = server.metricsSnapshot();
-			expect(metrics).toBeDefined();
-			expect(typeof metrics.sessionsActive).toBe("number");
-			expect(typeof metrics.datagramsIn).toBe("number");
-			expect(typeof metrics.datagramsOut).toBe("number");
+			expect(metrics.sessionsActive).toBe(1);
+			expect(metrics.datagramsIn).toBe(1);
+			expect(metrics.datagramsOut).toBe(1);
 		} finally {
 			client?.close();
 			await server.close();
@@ -161,17 +169,19 @@ describe("acceptance (Task gates)", () => {
 
 	it("P1-6: repeated open/close cycles do not hang", async () => {
 		for (let i = 0; i < 3; i++) {
-			const port = allocatePort(BASE_PORT, 500);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: () => {},
 			});
 			let client: Awaited<ReturnType<typeof connect>> | undefined;
 			try {
-				client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true },
-				});
+				client = await connectWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
 			} finally {
 				client?.close();
 				await server.close();
@@ -180,21 +190,24 @@ describe("acceptance (Task gates)", () => {
 	}, 25000);
 
 	it("P3-10: moderate load completes without panic", async () => {
-		const port = allocatePort(BASE_PORT, 500);
+		const echoes: Promise<void>[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				void (async () => {
-					await forEachWithTimeout(
-						s.incomingDatagrams(),
+			onSession: (session) => {
+				const echo = async () => {
+					const first = await nextWithTimeout(
+						session.incomingDatagrams()[Symbol.asyncIterator](),
 						5000,
-						"acceptance moderate load incoming datagram",
-						async (d) => {
-							await s.sendDatagram(d);
-						},
+						"moderate load server receive",
 					);
-				})().catch(() => {});
+					if (first.done)
+						throw new Error("session ended before the first datagram");
+					await session.sendDatagram(first.value);
+				};
+				const task = echo();
+				echoes.push(task);
+				return task;
 			},
 		});
 		const clients: Awaited<ReturnType<typeof connect>>[] = [];
@@ -202,7 +215,7 @@ describe("acceptance (Task gates)", () => {
 			for (let i = 0; i < 4; i++) {
 				clients.push(
 					await connectWithRetry(
-						`https://127.0.0.1:${port}`,
+						`https://127.0.0.1:${server.address.port}`,
 						{ tls: { insecureSkipVerify: true } },
 						10_000,
 					),
@@ -216,12 +229,28 @@ describe("acceptance (Task gates)", () => {
 				"acceptance moderate load sessions visible",
 			);
 
+			const payloads = clients.map((_, i) => new Uint8Array(100).fill(i + 1));
 			await Promise.all(
-				clients.flatMap((c) =>
-					Array.from({ length: 20 }, () =>
-						c.sendDatagram(new Uint8Array(100)).catch(() => {}),
-					),
+				clients.flatMap((client, i) =>
+					Array.from({ length: 20 }, () => client.sendDatagram(payloads[i]!)),
 				),
+			);
+			await waitFor(
+				() => echoes.length,
+				(count) => count === clients.length,
+				3000,
+			);
+			await Promise.all(echoes);
+			await Promise.all(
+				clients.map(async (client, i) => {
+					const reply = await nextWithTimeout(
+						client.incomingDatagrams()[Symbol.asyncIterator](),
+						3000,
+						"moderate load echo",
+					);
+					expect(reply.done).toBe(false);
+					expect(reply.value).toEqual(payloads[i]);
+				}),
 			);
 		} finally {
 			for (const c of clients) c.close();
@@ -230,9 +259,9 @@ describe("acceptance (Task gates)", () => {
 	}, 40000);
 
 	it("P3-1: latency histograms populated and metricsToPrometheus emits them", async () => {
-		const port = allocatePort(BASE_PORT, 500);
+		let reply: Promise<Uint8Array[]> | undefined;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -245,18 +274,24 @@ describe("acceptance (Task gates)", () => {
 						},
 					);
 				})().catch(() => {});
-				void (async () => {
-					const stream = await s.createBidirectionalStream();
-					stream.write(Buffer.from("hi"));
-					stream.end();
-				})().catch(() => {});
+				const stream = await s.createBidirectionalStream();
+				reply = collectWithTimeout<Uint8Array>(
+					stream,
+					4000,
+					"server histogram response",
+				);
+				stream.end(Buffer.from("hi"));
+				await reply;
 			},
 		});
 		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
-			client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 			const dgIter = client.incomingDatagrams()[Symbol.asyncIterator]();
 			const dgNext = await nextWithTimeout(
@@ -265,6 +300,7 @@ describe("acceptance (Task gates)", () => {
 				"acceptance histogram echoed datagram",
 			);
 			expect(dgNext.done).toBe(false);
+			expect(dgNext.value).toEqual(new Uint8Array([1, 2, 3]));
 			const iter = client
 				.incomingBidirectionalStreams()
 				[Symbol.asyncIterator]();
@@ -274,22 +310,40 @@ describe("acceptance (Task gates)", () => {
 				"acceptance histogram incoming bidi",
 			);
 			expect(streamNext.done).toBe(false);
-			await Bun.sleep(500);
-
-			const m = server.metricsSnapshot() as Record<string, any>;
-			const handshake = m.handshakeLatency ?? m.handshake_latency;
-			const datagram = m.datagramEnqueueLatency ?? m.datagram_enqueue_latency;
-			const streamOpen = m.streamOpenLatency ?? m.stream_open_latency;
-			expect(handshake).toBeDefined();
-			expect(handshake.count).toBeGreaterThanOrEqual(1);
-			expect(datagram.count).toBeGreaterThanOrEqual(1);
-			expect(streamOpen.count).toBeGreaterThanOrEqual(1);
-
+			if (streamNext.done) throw new Error("expected histogram stream");
+			streamNext.value.end(Buffer.from("ack"));
+			const chunks = await collectWithTimeout<Uint8Array>(
+				streamNext.value,
+				2000,
+				"histogram stream bytes",
+			);
+			expect(Buffer.concat(chunks).toString()).toBe("hi");
+			if (!reply) throw new Error("missing stream reply");
+			expect(Buffer.concat(await reply).toString()).toBe("ack");
+			const m = await waitFor(
+				() => server.metricsSnapshot(),
+				(snapshot) => snapshot.streamsActive === 0,
+				3000,
+				10,
+				"histogram stream FIN acknowledgement",
+			);
+			expect(m.handshakeLatency?.count).toBe(1);
+			expect(m.datagramEnqueueLatency?.count).toBe(1);
+			expect(m.streamOpenLatency?.count).toBe(1);
 			const { metricsToPrometheus } = await import("../../../src/index.js");
-			const prom = metricsToPrometheus(m as any);
-			expect(prom).toContain("handshake_latency_seconds_bucket");
-			expect(prom).toContain("datagram_enqueue_latency_seconds_bucket");
-			expect(prom).toContain("stream_open_latency_seconds_bucket");
+			const lines = metricsToPrometheus(m).split("\n");
+			for (const kind of ["handshake", "datagram_enqueue", "stream_open"]) {
+				const metric = `webtransport_${kind}_latency_seconds`;
+				expect(lines).toContain(`${metric}_count 1`);
+				expect(
+					lines.some(
+						(line) =>
+							line.startsWith(`${metric}_bucket{`) &&
+							line.includes('le="+Inf"') &&
+							line.endsWith(" 1"),
+					),
+				).toBe(true);
+			}
 		} finally {
 			client?.close();
 			await server.close();

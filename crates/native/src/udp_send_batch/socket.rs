@@ -17,50 +17,57 @@ impl std::fmt::Debug for BatchedUdpSocket {
     }
 }
 
+#[cfg(test)]
+static PANIC_ON_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl BatchedUdpSocket {
     pub(crate) fn spawn(
         inner: Arc<dyn AsyncUdpSocket>,
         flusher_socket: std::net::UdpSocket,
         batch: usize,
         wait: Duration,
-    ) -> Self {
-        assert!((MIN_BATCH..=MAX_BATCH).contains(&batch));
-        let direct_socket = flusher_socket
-            .try_clone()
-            .expect("clone UDP socket for reflector ring bypass");
+    ) -> io::Result<Self> {
+        if !(MIN_BATCH..=MAX_BATCH).contains(&batch) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid UDP batch size",
+            ));
+        }
+        if configured_eagain_mode() != SendEagainMode::Wait {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDP batch output requires EAGAIN wait mode",
+            ));
+        }
+        let direct_socket = flusher_socket.try_clone()?;
         let (tx, rx) = sync_channel::<QueuedTransmit>(batch);
         let backpressure = Arc::new(Backpressure {
             diagnostics: crate::send_path_diagnostics::register("udp-socket"),
             ..Backpressure::default()
         });
-        // Historical drop-mode parsing remains for archived campaign receipts,
-        // but it cannot enter the retaining-output path used by the new arms.
-        if configured_eagain_mode() != SendEagainMode::Wait {
-            backpressure.fail(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "UDP batch output requires EAGAIN wait mode",
-            ));
-        }
         let flusher_backpressure = Arc::clone(&backpressure);
         let flusher = std::thread::Builder::new()
             .name("wt-udp-send-batch".to_string())
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    if PANIC_ON_START.swap(false, Ordering::SeqCst) {
+                        panic!("flusher failure probe");
+                    }
                     flusher_loop(rx, flusher_socket, batch, wait, &flusher_backpressure)
                 }));
                 if outcome.is_err() {
                     flusher_backpressure.fail(io::Error::other("UDP flusher panicked"));
                 }
-            })
-            .expect("spawn wt-udp-send-batch thread");
-        Self {
+            })?;
+        Ok(Self {
             inner,
             direct_socket,
             tx,
             backpressure,
             budget: OutputBudget::new(batch),
             flusher: Some(flusher),
-        }
+        })
     }
 }
 
@@ -156,7 +163,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
             .backpressure
             .recv_waker
             .lock()
-            .expect("receive waker")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(waker);
         drop(previous);
         let result = self.inner.poll_recv(cx, bufs, meta);
@@ -167,7 +174,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 .backpressure
                 .recv_waker
                 .lock()
-                .expect("receive waker")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             drop(removed);
             return Poll::Ready(Err(error));
@@ -177,7 +184,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 .backpressure
                 .recv_waker
                 .lock()
-                .expect("receive waker")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             drop(removed);
         }
@@ -199,4 +206,27 @@ impl AsyncUdpSocket for BatchedUdpSocket {
     fn may_fragment(&self) -> bool {
         self.inner.may_fragment()
     }
+}
+
+#[tokio::test]
+async fn flusher_panic_closes_the_socket_instead_of_leaving_a_stalled_driver() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let worker = sender.try_clone().unwrap();
+    let inner =
+        wtransport::quinn::Runtime::wrap_udp_socket(&wtransport::quinn::TokioRuntime, sender)
+            .unwrap();
+    PANIC_ON_START.store(true, Ordering::SeqCst);
+    let mut socket = BatchedUdpSocket::spawn(inner, worker, 16, Duration::ZERO).unwrap();
+    socket.flusher.take().unwrap().join().unwrap();
+    let error = socket.backpressure.check().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert!(
+        error.to_string().contains("UDP batch output terminated"),
+        "{error}"
+    );
 }

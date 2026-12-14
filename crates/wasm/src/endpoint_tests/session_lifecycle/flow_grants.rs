@@ -302,7 +302,7 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
             client.handle_timeout(now);
         }
     }
-    assert_eq!(seen, vec![4, 7], "one capsule, with the newest value");
+    assert_eq!(seen, vec![4, 7], "only the newest grant becomes visible");
     assert_eq!(recv_of(&server, sid).advertised(true), 7);
 }
 
@@ -355,7 +355,7 @@ fn a_peer_that_ignores_our_limit_keeps_working_unless_it_runs_flow_control() {
 }
 
 #[test]
-fn the_per_connection_cap_still_rejects_only_the_excess_stream() {
+fn the_per_session_cap_still_rejects_only_the_excess_stream() {
     let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 1);
     let sid = primary_id(&client);
     drain(&mut server);
@@ -405,6 +405,9 @@ fn a_stream_rejected_by_the_rate_limiter_gives_its_credit_back_at_once() {
     pump(&mut client, &mut server, 40);
     let sev = drain(&mut server);
     assert_eq!(opened_streams(&sev).len(), 2, "{sev:?}");
+    assert!(server
+        .take_last_error()
+        .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
     let rec = recv_of(&server, sid);
     assert_eq!((rec.opened(false), rec.released(false)), (3, 1));
 }

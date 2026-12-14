@@ -4,10 +4,28 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 
 ## Required suites and pass criteria
 
+### Dashboard rendering
+
+Exercise the compose dashboard with peer-controlled strings in session and
+event fields. Await rendering of the actual strings, verify that they create
+no executable elements or handlers and confirm that no payload runs.
+Access-control probes alone cannot establish rendering safety.
+
 ### Rust quality gates
 - `cargo fmt --check`
 - `cargo clippy --workspace -- -D clippy::all`
 - `cargo test --workspace`
+
+### Test requirements
+
+Run `bun scripts/check-test-contracts.ts` to validate the [test register](TEST_CONTRACTS.md).
+The tooling suite runs this check on Linux. For review, use `--json` to locate
+static test and assertion sites. Check expectations against the listed source
+and review generated inputs separately.
+
+Child-process tests drain both output streams concurrently. The deadline covers
+exit and output collection. A child still running at the deadline must be
+terminated before fixture cleanup. A timed-out child cannot supply a passing result.
 
 ### Unit tests
 - `bun test packages/` — must pass
@@ -18,7 +36,7 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - `bun run test:overload-addon` — shedding verified: `limitExceededCount > 0`, `sessionsActive <= maxSessions + 2`
 - `bun run test:load-scale-addon` — 200 sessions, 30s; no panics, FD stable
 - `bun run test:load-profiles-addon` — P2.1: handshake flood, stream-open flood, datagram flood, mixed workload. P2.3-A: contention profile (rate-limited handshakes, compliant clients progress).
-- `bun run test:soak-addon` — `SOAK_DURATION` env (CI uses 120s); task gauges + queuedBytes return to baseline; trend-based leak gate when duration >= 3600s; writes segment-scoped `tools/load/soak-artifacts-seg-*.json` + `.csv`. The final hosted segment also writes `.release-evidence/soak-aggregate-<duration>h.json` after validating the complete hash chain.
+- `bun run test:soak-addon` — `SOAK_DURATION` env (45s main load on PRs, 120s on integration pushes and manual dispatches); task gauges + queuedBytes return to baseline; trend-based leak gate when duration >= 3600s; writes segment-scoped `tools/load/soak-artifacts-seg-*.json` + `.csv`. The final hosted segment also writes `.release-evidence/soak-aggregate-<duration>h.json` after validating the complete hash chain.
 - `bun run test:soak-addon:1h` / `:24h` / `:72h` — P2.2 staged long soak; use `workflow_dispatch` soak-long.yml for 24h/72h
 
 ### Benchmarks
@@ -27,13 +45,13 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - `bun run bench:regress` — Task 14 regression gate: warmup + repeated runs for handshake p50/p95/p99, close-latency p99, stream throughput, and datagram throughput/loss plus event-loop delay, CPU user time, and peak RSS; writes `.release-evidence/bench/bench-regress-artifact.json`; uses Student-t 95% confidence intervals and fails on missing/non-finite/semantically invalid metrics, a baseline whose exact candidate SHA/machine/Bun/Rust identity differs from the current measurement, or a statistically significant regression.
 
 ### Task 14 evidence gates
-- **Coverage**: `.github/workflows/coverage.yml` runs Rust coverage for native + wasm plus Bun lcov coverage for packages (`scripts/test-parallel.ts --coverage-dir`: one process per test file, the wasm suite in one process, the per-process reports merged by `scripts/lcov-merge.ts`), uploads raw artifacts, and enforces `native_floors`, `wasm_floors`, and `bun_floors` with `>=90%` line / `>=90%` function / `>=80%` branch coverage on the risk modules named in Task 14. Native floors target logic modules (`limits.rs`, `server.rs` TLS/drain, `session.rs` capacity/datagram/stream helpers, `spawn_tracked.rs`); bind/retry spawn in `server_spawn.rs` and NAPI wrappers in `*_napi.rs` are unit-tested but intentionally outside floors. The workflow preserves `coverage/native-coverage.json` and `coverage/wasm-coverage.json`, directs Bun at `coverage/bun`, and records the observed Bun 1.3.14 LCOV source in `coverage/bun/path-proof.txt` before normalizing the report to `coverage/bun/lcov.info`. Local runs should report missing `cargo-llvm-cov` / LLVM tooling as blockers rather than fabricating coverage numbers.
+- **Coverage**: `.github/workflows/coverage.yml` runs Rust coverage for native + wasm plus Bun lcov coverage for packages (`scripts/test-parallel.ts --coverage-dir`: one process per test file, the wasm suite in one process, the per-process reports merged by `scripts/lcov-merge.ts`), uploads raw artifacts, and enforces `native_floors`, `wasm_floors`, and `bun_floors` with `>=90%` line / `>=90%` function / `>=80%` branch coverage on the risk modules named in Task 14. Native floors target logic modules (`limits.rs`, `server.rs` TLS/drain, `session.rs` capacity/datagram/stream helpers, `spawn_tracked.rs`); bind/retry spawn in `server_spawn.rs` and NAPI wrappers in `*_napi.rs` are unit-tested but intentionally outside floors. The workflow preserves `coverage/native-coverage.json` and `coverage/wasm-coverage.json`, directs Bun at `coverage/bun`, and records the observed Bun 1.4.5 LCOV source in `coverage/bun/path-proof.txt` before normalizing the report to `coverage/bun/lcov.info`. Local runs should report missing `cargo-llvm-cov` / LLVM tooling as blockers rather than fabricating coverage numbers.
 - **Fuzz / property release smoke**: `bun tools/fuzz/release-smoke.ts` verifies the checked-in fixed corpus under `tools/fuzz/corpora/**`, runs the stable always-on parser/property tests, runs the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm/limits/wasm-limits.test.ts`, and writes `.release-evidence/fuzz/release-smoke.json`. Missing `cargo-fuzz` / `llvm-symbolizer` is a release blocker unless you are intentionally recording a tooling-blocked artifact. Every external command in the smoke runner carries an outer watchdog and artifacts timeout state in `commandResults`.
 - **Distributed scale proof**: `bun tools/load/distributed-scale.ts` runs a multi-process, multi-port campaign and writes `.release-evidence/load/distributed-scale-artifact.json`. `sourceIdentityCount` is derived only from server-observed `session.peer.ip` values; the artifact includes normalized peer identities and `/24` or `/64` prefixes. A loopback-only run cannot satisfy a multi-source requirement and fails with an external-environment marker instead of inferring diversity from child-process count. After the steady live set reaches the exact configured session cap, a separate excess-admission phase must produce nonzero limit/rate shedding and recover to its pre-overload session/task gauge baseline. The gate then requires final active/task/queue gauges to reach zero and records `peakLiveSessions`, `sourceIdentityCount`, `sourcePrefixCount`, `liveSetHeldMs`, `admissionShedCount`, `overloadEvidence`, `p99HandshakeMs`, `p99DatagramEnqueueMs`, `p99StreamOpenMs`, `peakQueuedBytesGlobal`, `peakRssMb`, `closeDurationMs`, and `finalGauges`. Missing p99 evidence or missing RSS caps is a hard failure.
 
-  Memory recovery is judged on **charged memory** — what the OS bills the process (macOS `phys_footprint` via `proc_pid_rusage`, the ledger/jetsam metric; Linux `smaps_rollup` Rss minus LazyFree, recorded as `smaps-lazyfree`; any other platform, or a sample either source fails to read, falls back to `rss`, which is strictly conservative). `resident_size` additionally counts MADV_FREE'd reusable pages of the runtime's own allocators and clean shared library pages, which the OS reclaims on demand and never charges to the process; both rss ratios are still computed and disclosed in every artifact (`coldStartRecoveryRatioRss`, `serviceReadyRecoveryRatioRss`), and each artifact states its metric provenance (`chargedMetric`). The native dylib routes its Rust allocations through mimalloc (the macOS system malloc never returns freed small-zone pages; `malloc_zone_pressure_relief` is a measured no-op — see `crates/native/src/native_memory.rs`; caveat: vmmap labels mimalloc arenas "IOAccelerator" via an OS-tag collision), and `releaseNativeMemory()` purges freed pages across the runtime threads as a best-effort, bounded, delivery-safe product API.
+  The recovery gate uses the charged-memory metric recorded in each artifact. On macOS it reads `phys_footprint` via `proc_pid_rusage`. On Linux it reads `Rss - LazyFree` from `smaps_rollup`, which includes clean, resident executable pages. Other platforms and failed samples use RSS. Each artifact identifies its source in `chargedMetric` and records both raw RSS ratios in `coldStartRecoveryRatioRss` and `serviceReadyRecoveryRatioRss`. On glibc Linux arm64 the addon uses the system allocator and requests relief with `malloc_trim(0)`. Other targets route Rust allocations through mimalloc (the macOS system malloc never returns freed small-zone pages; `malloc_zone_pressure_relief` is a measured no-op — see `crates/native/src/native_memory.rs`; caveat: vmmap labels mimalloc arenas "IOAccelerator" via an OS-tag collision), and `releaseNativeMemory()` purges freed pages across the runtime threads as a best-effort, bounded, delivery-safe product API.
 
-  Sampling is symmetric by contract: every comparator sample (cold-start, service-ready, pre-close, post-close) is taken after one identical purge+GC settle as the median of three readings by charged memory; the peak sample is a raw high-water mark and is never purged, and the `maxRssMb` peak cap stays enforced on rss. Before the measured workload the same Bun process performs one bounded warmup pass with a fixed workload-independent shape — exactly 1 session, 1 stream/sec, 1 datagram/sec per server slot — so `serviceReady` excludes one-time initialization only and can never absorb load-proportional residual (an earlier revision warmed at the campaign session count; that was a loaded baseline and its passes are not comparable). The authoritative comparator is `chargedMb(postClose) <= chargedMb(serviceReady) * maxRecoveryRssRatio` (default `1.25`, unchanged). The cold-start diagnostic is an absolute residency delta — `chargedMb(postClose) - chargedMb(coldStart)` at most **6.1 MB on macOS** and **13.1 MB on Linux**, caps pre-registered from platform-floor accounting (macOS: page tables, pool-thread stacks, allocator metadata, JSC steady growth, one-time init; Linux additionally charges demand-paged executable and addon text, which its metric counts; derivations in `COLD_RESIDENCY_DELTA_CAP_MB_DARWIN` / `_LINUX` in `tools/load/distributed-scale.ts`; other platforms get the smaller cap) — because the previous ratio's ~20 MB denominator flipped its verdict on cold-sample noise; the ratio stays recorded as informational. A `review-required` diagnostic blocks promotion (`promotable: false`, non-zero exit; `LOAD_SCALE_ACK_REVIEW=1` acknowledges diagnostics-only runs and is refused for `.release-evidence/` paths) and is never hidden or converted into a pass; `tools/load/sign-cold-disposition.ts` records an auditable human disposition in a separate file that never mutates the artifact, never flips `promotable`, and reconciles to the distinct status "promotable-with-reviewed-cold-diagnostic". Evidence acceptance additionally requires `coldToServiceReadyDeltaMb` to agree within 1.0 MB (median) across 4-session and 200-session lanes (un-loaded-warmup proof), the 3-cycle in-process repeat (`tools/load/rss-cycle-repeat.ts`, cycle-3 ≤ cycle-1 × 1.05) plus one purge-disabled repeat arm (`WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1`) as the leak falsifier, three fresh strict smoke repetitions, the 20-session localization controls, and the release-shaped scale run plus matching `drain-all` control. Cross-platform status: the charged metric and mimalloc purge behavior are load-proven on macOS only; Linux measures with the `smaps-lazyfree` analog but its purge behavior is not load-proven, and it carries an open ELF symbol-interposition risk (Bun embeds its own mimalloc). `bun tools/load/load-scale-addon.ts` is the loopback rehearsal wrapper over the same assertions and artifact shape and writes `.release-evidence/load/load-scale-artifact.json`.
+  Sampling is symmetric by contract: every comparator sample (cold-start, service-ready, pre-close, post-close) is taken after one identical purge+GC settle as the median of three readings by charged memory; the peak sample is a raw high-water mark and is never purged, and the `maxRssMb` peak cap stays enforced on rss. Before the measured workload the same Bun process performs one bounded warmup pass with a fixed workload-independent shape — exactly 1 session, 1 stream/sec, 1 datagram/sec per server slot — so `serviceReady` excludes one-time initialization only and can never absorb load-proportional residual (an earlier revision warmed at the campaign session count; that was a loaded baseline and its passes are not comparable). The authoritative comparator is `chargedMb(postClose) <= chargedMb(serviceReady) * maxRecoveryRssRatio` (default `1.25`, unchanged). The cold-start diagnostic is an absolute residency delta — `chargedMb(postClose) - chargedMb(coldStart)` at most **6.1 MB on macOS** and **13.1 MB on Linux**, caps pre-registered from platform-floor accounting (macOS: page tables, pool-thread stacks, allocator metadata, JSC steady growth, one-time init; Linux additionally charges demand-paged executable and addon text, which its metric counts; derivations in `COLD_RESIDENCY_DELTA_CAP_MB_DARWIN` / `_LINUX` in `tools/load/distributed-scale.ts`; other platforms get the smaller cap) — because the previous ratio's ~20 MB denominator flipped its verdict on cold-sample noise; the ratio stays recorded as informational. A `review-required` diagnostic blocks promotion (`promotable: false`, non-zero exit; `LOAD_SCALE_ACK_REVIEW=1` acknowledges diagnostics-only runs and is refused for `.release-evidence/` paths) and is never hidden or converted into a pass; `tools/load/sign-cold-disposition.ts` records an auditable human disposition in a separate file that never mutates the artifact, never flips `promotable`, and reconciles to the distinct status "promotable-with-reviewed-cold-diagnostic". Evidence acceptance additionally requires `coldToServiceReadyDeltaMb` to agree within 1.0 MB (median) across 4-session and 200-session lanes (un-loaded-warmup proof), the 3-cycle in-process repeat (`tools/load/rss-cycle-repeat.ts`, cycle-3 ≤ cycle-1 × 1.05) plus one purge-disabled repeat arm (`WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1`) as the leak falsifier, three fresh strict smoke repetitions, the 20-session localization controls, and the release-shaped scale run plus matching `drain-all` control. On macOS, load testing verified the charged metric and allocator purge. Linux uses `smaps-lazyfree`. The audited Ubuntu x64 prebuild binds `mi_collect` locally. Its cold-start results have crossed the cap, and the Linux measurements have yet to establish how much memory the purge reclaims. [Measured Linux results](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) `bun tools/load/load-scale-addon.ts` is the loopback rehearsal wrapper over the same assertions and artifact shape and writes `.release-evidence/load/load-scale-artifact.json`.
 
 ### Interop
 - `cd tools/interop && bun run playwright test` — Chromium WebTransport client connects to addon server: session establishment with cert hash pinning, datagram round-trip, bidi stream echo. P3.3: reconnect storms, mixed stream/datagram concurrency, close/reset semantics; `INTEROP_EVIDENCE=1` produces `interop-evidence.json` for per-release artifacts.
@@ -55,7 +73,7 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - All Rust quality gates pass
 - All unit tests pass
 - load-addon, overload-addon, load-scale-addon pass
-- Short soak (120s) passes
+- Short soak passes with its event-specific duration
 - Handshake benchmark completes (no latency threshold; see Benchmarks)
 - No panics in load-client stderr
 - Interop passes (connect, datagram echo, bidi stream echo)
@@ -268,16 +286,104 @@ diagnostics, and a shorter soak do not substitute for it.
 
 ## Known load-sensitive flakes
 
-These pass in isolation and fail only intermittently under a loaded machine
-(e.g. concurrent cargo builds during a full-suite run). Re-run in isolation to
-confirm before treating a failure as a regression; none is a correctness defect
-in the code under test.
+These cases have failed intermittently under load. Preserve the failing
+trace and compare with isolated runs before assigning a cause.
 
-- **`runtime-portability` › `withDeadline` timeout/clear** — global timer-spy
-  counts get polluted by concurrently-running test files.
+- **`runtime-portability` › `withDeadline` timeout/clear** — the spy previously
+  counted unrelated timers. It now restores setTimeout synchronously and
+  records clears only for timers created inside the probe.
 - **`tools/load` › descendant-held pipes / timeout+drain metadata** — passes
   30/30 in isolation; full-suite-only.
 - **`hardening-regressions` › "Closed events survive a churn burst (>512
   sessions)"** — opens >512 sessions and asserts closed-event delivery within a
   handshake-timeout window; misses the window under CPU contention. No GOAWAY or
   capsule path is involved. Observed intermittently 2026-07-30.
+
+## Focused mutation suite
+
+Run `bun run test:mutations` from a clean checkout after installing repository
+dependencies. The portable tests require Linux or macOS, Python 3.12+, Bun, OpenSSL and the
+repository Rust toolchain. Pass space-separated IDs for a subset, for example
+`bun run test:mutations 150 295 794`. The command runs classification controls,
+archives HEAD into temporary storage, verifies source matches, and builds
+instrumented Rust unit binaries and a native addon there. It never replaces
+the installed addon. Allow up to 20 minutes per build and 45 seconds per
+test process. Each run prints a new evidence directory under
+`.release-evidence/`. Use `--output PATH` to choose a new directory.
+
+The manifest in `scripts/mutations/targets.py` selects 55 probes from the
+release audit. The JSON Lines ledger records the commit, ID, test, source
+file, three phase results and disposition. The adjacent logs and activation
+traces include subprocess results. Each phase runs one selected test in a
+fresh process. The original and restored phases use unchanged behavior or source.
+The inverted phase flips a condition or selects a changed source snapshot. A kill
+requires the intended assertion diagnostic, a recorded activation and both
+passing controls. A crash, timeout, missing test, missing trace or different
+failure fails the suite.
+
+| IDs | Required observation |
+| --- | --- |
+| 40 | Register one cleanup hook per environment. Roll back failed registration so another attempt can succeed. |
+| 82, 91 | A successful sink handoff arms the idle-send watch. Reset signals a parked writer even with a full queue. |
+| 161 | Retain the sink pin until producer exit, even after stop. |
+| 231 | An idle worker retires only on timeout with the queue empty. |
+| 252, 393 | On Windows report the correct allocator platform and refuse unsupported port sharing only on opt-in. |
+| 260–262 | A null finalizer hint releases nothing. External creation transfers ownership on success, copies only on explicit refusal and otherwise rejects. |
+| 275, 722 | Key reuse requires both owners to release. Removing a drained queue preserves its successor in the rotation. |
+| 389, 390 | Linux steering requires both port sharing and QUIC-LB configuration. |
+| 482–488 | Validate backing alignment, capacity and extent. Distinguish exact fit, short tail padding and wrap in both cost and placement. |
+| 489–498 | Check payload copy, high water, oversize refusal, gap admission, reserve, terminal uniqueness and first-loss accounting. |
+| 535 | After the scripted interruption, writable readiness must end the poll loop within the allowed call count. |
+| 12, 65 | A trusted CA or matching certificate pin permits the real handshake. |
+| 142, 150 | Removing an ineligible front wakes its successor. A stale ticket cannot affect the current waiter. |
+| 166, 356, 369 | Teardown releases receive handles. Delivered close and acceptance events produce no drop warnings. |
+| 286, 295 | Accepted entries wake a parked consumer. The feeder reads only with credit and wakes on restoration or cancellation. |
+| 357, 360 | A matched packet takes the native reflector path. A full session parks before ingesting another datagram. |
+| 367, 368 | With handshake replies withheld, default resumed dispatch waits for confirmation. |
+| 520 | A terminal socket failure prevents even a queued batch from being flushed. |
+| 678 | An incomplete session ID preserves the prefix and allocates no stream, handle or credit, with or without FIN. A later byte can complete the unfinished case. |
+| 792, 794 | Token wrap avoids live reservations. Partial release retains the balance and final release removes only its owner. |
+| 1501, 1502 | Geometry accepts only a numeric address, length and capacity. Reject inserted memory access in validation and any operation before validation in ring initialization. |
+| 1503, 1506 | Reject added destructor effects on an empty guard. An armed guard releases one slot. A transferred callback releases its slot only when invoked. |
+| 1504, 1505 | Reject nested client runtime dispatch independently in the single-send and batch-send helpers. |
+
+IDs 1501–1505 have `structural: true`. The runner changes the production
+source text presented to the Rust syntax inspector in the inverted phase.
+It never executes the injected memory operations. The byte comparisons
+on allocated fixtures check for persistent writes only. The numeric
+validator forbids unsafe code, and the inspector restricts its predicates
+and failure paths and checks that validation comes first in `init`.
+Probe 1506 exercises the compiled destructor with callback invocation suppressed.
+
+**Equivalence of 678.** The branch in `stream_dispatch_wt.rs` is reached
+only when `sid_read` is false and decoding the session ID failed. Its body
+returns `None`. Falling through reaches the next `!st.sid_read` check with
+no intervening write and returns the same value. Inverting `!finished`
+therefore changes neither state nor result. The runner requires both inputs
+in each phase and invalidates this proof when the source file changes.
+The combined expected result is 54 detected mutations and this one equivalent case.
+This focused suite supplements the broader audit inventory.
+
+### Platform reconciliation
+
+The default run executes all supported IDs and lists the others. Explicit
+requests for an unsupported ID fail. Linux covers 53 IDs, including 389,
+390 and 535. macOS covers 50. Windows runs the two Windows-specific Rust
+tests with `python -B scripts/mutations/run.py` and needs no JavaScript
+installation. The same-repository PR workflow builds from the head SHA
+with read-only access. It retains separate Linux and Windows artifacts.
+
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows` on downloaded artifacts.
+Each directory must contain a nonempty, single-host results.jsonl. Exactly
+one result per required integer ID must match the full revision, supported
+host, source, test, containment and structural flags, three phase outcomes and verdict.
+Reject duplicate fields, duplicate or missing IDs, mixed hosts, changed
+test identities and inconsistent outcomes. The combined ledger is sorted
+by ID. Only 678 may pass in the inverted phase.
+
+IDs 40, 161, 260–262 and 482–498 are contained decision probes. They
+run only on the named Rust unit-test thread. They use local registries,
+recorded effects, pure decisions or checked backing storage. The runner
+builds the addon from a separate snapshot without these substitutions.
+The evidence covers the decision and its tested observable effects.
+It does not require allowing an invalid memory access or double release.

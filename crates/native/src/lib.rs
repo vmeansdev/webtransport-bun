@@ -4,23 +4,20 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-/// Route this dylib's Rust allocations through mimalloc. The macOS system
-/// malloc keeps freed small-zone pages resident forever (pressure relief is a
-/// measured no-op on macOS 26), so transport/session churn left
-/// load-proportional RSS behind after fully drained closes. mimalloc purges
-/// freed pages back to the OS within its purge delay, letting post-close RSS
-/// actually recover. See crates/native/src/native_memory.rs for the recorded
-/// diagnosis.
+// Use glibc's heap on Linux arm64 to avoid retaining a separate native arena
+// alongside the runtime's heap. Other targets use mimalloc for page reclamation.
+#[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
+use mimalloc::MiMalloc as NativeAllocator;
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+use std::alloc::System as NativeAllocator;
+
 #[cfg(not(test))]
 #[global_allocator]
-static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL_ALLOCATOR: NativeAllocator = NativeAllocator;
 
-/// Test builds interpose a counting delegate over the same mimalloc so
-/// allocation-freedom claims are assertions, not narrative. Delegation keeps
-/// `native_memory.rs`'s "mimalloc is the global allocator" premise true.
 #[cfg(test)]
 #[global_allocator]
-static GLOBAL_ALLOCATOR: alloc_counter::CountingMiMalloc = alloc_counter::CountingMiMalloc;
+static GLOBAL_ALLOCATOR: alloc_counter::CountingAllocator = alloc_counter::CountingAllocator;
 
 #[cfg(test)]
 pub(crate) mod alloc_counter {
@@ -32,32 +29,32 @@ pub(crate) mod alloc_counter {
         static COUNT: Cell<u64> = const { Cell::new(0) };
     }
 
-    pub struct CountingMiMalloc;
+    pub struct CountingAllocator;
 
-    unsafe impl GlobalAlloc for CountingMiMalloc {
+    unsafe impl GlobalAlloc for CountingAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
-            unsafe { mimalloc::MiMalloc.alloc(layout) }
+            unsafe { super::NativeAllocator.alloc(layout) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            unsafe { mimalloc::MiMalloc.dealloc(ptr, layout) }
+            unsafe { super::NativeAllocator.dealloc(ptr, layout) }
         }
 
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
-            unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) }
+            unsafe { super::NativeAllocator.alloc_zeroed(layout) }
         }
 
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
-            unsafe { mimalloc::MiMalloc.realloc(ptr, layout, new_size) }
+            unsafe { super::NativeAllocator.realloc(ptr, layout, new_size) }
         }
     }
 

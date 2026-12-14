@@ -5,6 +5,7 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ as INTERNAL_TESTING } from "../../../src/internal.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 describe("internal connect race handling", () => {
 	it("times out and closes late session handle from native callback", async () => {
@@ -47,21 +48,31 @@ describe("internal connect race handling", () => {
 	it("clears timeout timer on successful connect", async () => {
 		let cleared = false;
 		let timerFired = false;
+		const taken: string[] = [];
+		const closes: unknown[][] = [];
 		const fakeNative = {
 			connect: (
 				_url: string,
 				_optsJson: string,
-				_onClosed: (events: any[]) => void,
+				onClosed: (events: any[]) => void,
 				cb: (err: any, handleId?: string) => void,
 			) => {
 				cb(null, "ok");
+				onClosed([
+					{ name: "session_closed", id: "ok", code: 9, reason: "peer" },
+				]);
 			},
-			takeClientSession: (_id: string) => ({
-				id: "ok",
-				peerIp: "127.0.0.1",
-				peerPort: 4433,
-				close: () => {},
-			}),
+			takeClientSession: (id: string) => {
+				taken.push(id);
+				return {
+					id: "ok",
+					peerIp: "127.0.0.1",
+					peerPort: 4433,
+					close: (...args: unknown[]) => {
+						closes.push(args);
+					},
+				};
+			},
 		};
 
 		const setTimer = (cb: () => void, ms: number) => {
@@ -89,7 +100,16 @@ describe("internal connect race handling", () => {
 			setTimer,
 			clearTimer,
 		);
-		expect(session).toBeDefined();
+		expect(taken).toEqual(["ok"]);
+		expect(session.id).toBe("ok");
+		expect(session.peer).toEqual({ ip: "127.0.0.1", port: 4433 });
+		expect(
+			await withTimeout(session.closed, 1000, "native close event"),
+		).toEqual({
+			code: 9,
+			reason: "peer",
+		});
+		expect(closes).toEqual([]);
 		expect(cleared).toBe(true);
 
 		await Bun.sleep(40);
@@ -197,4 +217,36 @@ describe("internal connect race handling", () => {
 		});
 		expect(err.code).toBe(E_INTERNAL);
 	});
+});
+
+it("the first connect error settles once even if the native callback repeats", async () => {
+	const cleared: number[] = [];
+	const native = {
+		connect: (
+			_url: string,
+			_opts: string,
+			_closed: unknown,
+			cb: (err: Error) => void,
+		) => {
+			cb(new Error("E_INTERNAL: original"));
+			cb(new Error("E_TLS: late"));
+		},
+		takeClientSession: () => {
+			throw new Error("failed connect must not take a session");
+		},
+	};
+	const pending = INTERNAL_TESTING.connectWithNativeForTests(
+		native,
+		"https://127.0.0.1:1",
+		"{}",
+		40,
+		false,
+		5000,
+		() => 17,
+		(id: number) => cleared.push(id),
+	);
+	await expect(
+		withTimeout(pending, 500, "first failure"),
+	).rejects.toMatchObject({ code: E_INTERNAL });
+	expect(cleared).toEqual([17]);
 });

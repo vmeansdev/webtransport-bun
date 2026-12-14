@@ -62,11 +62,9 @@ pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;
 /// [`MAX_QPACK_TABLE_CAPACITY`]. `qpackBlockedStreams` is intentionally not a
 /// settable option: the fork always advertises zero.
 ///
-/// A `qpackMaxTableCapacity` that is present but not a non-negative integer is
-/// an error rather than an absent value. The facade already rejects one, so
-/// reaching here means an internal caller bypassed it, and falling through to
-/// the preset would answer a malformed request with a dynamic table nobody
-/// asked for.
+/// The public facade rejects null. At the internal JSON boundary null
+/// means omitted. Any other supplied value must be a nonnegative integer
+/// so a malformed request cannot silently select the dynamic preset.
 pub(crate) fn parse_qpack_max_table_capacity(
     opts: &serde_json::Value,
 ) -> std::result::Result<u64, String> {
@@ -153,7 +151,7 @@ pub(super) fn build_quic_transport_config(
 
     // Liveness: bound how long a silent (possibly dead) connection lingers, and
     // send keep-alive pings so a live-but-quiet connection is not idle-killed.
-    // `idle_timeout_ms == 0` opts out (unbounded), matching quinn's raw default.
+    // `idle_timeout_ms == 0` is below the public floor and leaves quinn's 30s default intact.
     if idle_timeout_ms > 0 {
         match wtransport::quinn::IdleTimeout::try_from(std::time::Duration::from_millis(
             idle_timeout_ms,

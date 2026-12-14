@@ -33,7 +33,7 @@ import {
 import {
 	cleanupTemp,
 	FAKE_TOKEN,
-	iwaEvidence,
+	iwaEvidencePair,
 	nativeGates,
 	PROJECT_ROOT,
 	playwrightReport,
@@ -336,6 +336,10 @@ describe("release evidence bundles", () => {
 		expect(Buffer.from(first).equals(Buffer.from(second))).toBe(true);
 		const read = readTarGz(first);
 		expect(read.map((m) => m.name)).toEqual(["a/first.json", "b/second.txt"]);
+		expect(read.map((m) => Array.from(m.data))).toEqual([
+			[123, 125, 10],
+			[116, 119, 111, 10],
+		]);
 		expect(() =>
 			createTarGz([{ name: "../escape", data: new Uint8Array() }]),
 		).toThrow();
@@ -396,7 +400,8 @@ describe("release evidence bundles", () => {
 	];
 	for (const [label, build] of crafted) {
 		it(`rejects a bundle with ${label}`, () => {
-			expect(() => readTarGz(build())).toThrow();
+			const malformed = build();
+			expect(() => readTarGz(malformed)).toThrow();
 		});
 	}
 });
@@ -433,7 +438,22 @@ describe("manifest and claim registry contract", () => {
 			"files",
 		]);
 		// The schema expresses the bound/unbound coupling.
-		expect(JSON.stringify(schema.allOf)).toContain("claimRegistrySha256");
+		const [binding] = schema.allOf;
+		expect(binding.if.properties.candidate.properties.commit).toEqual({
+			type: "null",
+		});
+		expect(binding.then.properties).toEqual({
+			candidate: { properties: { tag: { type: "null" } } },
+			packageVersion: { type: "null" },
+			claimRegistrySha256: { type: "null" },
+			promotion: { type: "null" },
+			entries: { maxItems: 0 },
+		});
+		expect(binding.else.properties).toEqual({
+			candidate: { properties: { tag: { type: "string" } } },
+			packageVersion: { type: "string" },
+			claimRegistrySha256: { type: "string" },
+		});
 		const committed = JSON.parse(
 			readFileSync(
 				join(PROJECT_ROOT, "docs", "release-evidence-manifest.json"),
@@ -447,6 +467,7 @@ describe("manifest and claim registry contract", () => {
 		expect(
 			validateManifest({
 				...committed,
+				packageVersion: null,
 				candidate: { commit: "a".repeat(40), tag: TAG },
 			}).join("\n"),
 		).toContain("packageVersion");
@@ -537,6 +558,10 @@ describe("manifest and claim registry contract", () => {
 		});
 		const native = registered("native-local-gates");
 		const iwa = registered("iwa-direct-sockets");
+		const iwaMembers = (sha: string) =>
+			Object.entries(iwaEvidencePair(sha)).map(([name, value]) =>
+				json(name, value),
+			);
 		const interop = registered("chromium-native-interop");
 		expect(
 			validateClaimProof(native, ctx([json("x.json", {})])).length,
@@ -559,24 +584,15 @@ describe("manifest and claim registry contract", () => {
 		expect(
 			validateClaimProof(
 				iwa,
-				ctx(
-					[json("evidence.json", iwaEvidence("f".repeat(40)))],
-					"github-actions",
-				),
+				ctx(iwaMembers("f".repeat(40)), "github-actions"),
 			).join("\n"),
 		).toContain("sourceCommit");
 		// IWA proof is tool output: only a fetched iwa.yml artifact counts.
 		expect(
-			validateClaimProof(
-				iwa,
-				ctx([json("evidence.json", iwaEvidence(commit))]),
-			).join("\n"),
+			validateClaimProof(iwa, ctx(iwaMembers(commit))).join("\n"),
 		).toContain("GitHub Actions run");
 		expect(
-			validateClaimProof(
-				iwa,
-				ctx([json("evidence.json", iwaEvidence(commit))], "github-actions"),
-			),
+			validateClaimProof(iwa, ctx(iwaMembers(commit), "github-actions")),
 		).toEqual([]);
 		// A Playwright report carries no commit: only an Actions run binds it.
 		expect(
@@ -608,7 +624,7 @@ describe("manifest and claim registry contract", () => {
 		];
 		expect(
 			validateClaimProof(native, ctx(partial, "github-actions")).join("\n"),
-		).toContain("bun test");
+		).toContain("scripts/test-parallel.ts");
 		// ...and command records are tool output: never accepted from --local.
 		expect(validateClaimProof(native, ctx(partial)).join("\n")).toContain(
 			"GitHub Actions run",

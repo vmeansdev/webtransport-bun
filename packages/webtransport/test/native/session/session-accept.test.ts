@@ -169,13 +169,15 @@ describe("session accept (P0-A)", () => {
 				expect(accepted).toBe(true);
 				const session = sessions[i];
 				const closedInfoPromise = session.closed;
-				client.close({ code: 4999, reason: "Done streaming." });
+				const code = 4999 + i;
+				const reason = `Done streaming session ${i}.`;
+				client.close({ code, reason });
 				const closeInfo = await Promise.race([
 					closedInfoPromise,
 					Bun.sleep(5000).then(() => ({ code: -1, reason: "timeout" })),
 				]);
-				expect((closeInfo as any).code).toBe(4999);
-				expect((closeInfo as any).reason).toBe("Done streaming.");
+				expect((closeInfo as any).code).toBe(code);
+				expect((closeInfo as any).reason).toBe(reason);
 			}
 		} finally {
 			await server.close();

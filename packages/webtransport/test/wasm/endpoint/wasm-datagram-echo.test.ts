@@ -108,8 +108,8 @@ describe("wasm WebTransport backend (P1)", () => {
 				},
 			);
 
-			let aEcho: Uint8Array | null = null;
-			let bEcho: Uint8Array | null = null;
+			const aEcho: Uint8Array[] = [];
+			const bEcho: Uint8Array[] = [];
 			let aEst = false;
 			let bEst = false;
 			let aSessionId = 0n;
@@ -126,7 +126,7 @@ describe("wasm WebTransport backend (P1)", () => {
 						aSessionId = sessionId;
 					},
 					onDatagram: (_c, _sid, d) => {
-						aEcho = d.slice();
+						aEcho.push(d.slice());
 					},
 				},
 			);
@@ -142,7 +142,7 @@ describe("wasm WebTransport backend (P1)", () => {
 						bSessionId = sessionId;
 					},
 					onDatagram: (_c, _sid, d) => {
-						bEcho = d.slice();
+						bEcho.push(d.slice());
 					},
 				},
 			);
@@ -167,21 +167,12 @@ describe("wasm WebTransport backend (P1)", () => {
 			);
 
 			dl = Date.now() + 3000;
-			while ((aEcho === null || bEcho === null) && Date.now() < dl)
+			while ((aEcho.length === 0 || bEcho.length === 0) && Date.now() < dl)
 				await Bun.sleep(5);
 
-			const dec = new TextDecoder();
-			expect(aEcho).not.toBeNull();
-			expect(bEcho).not.toBeNull();
-			expect(dec.decode(aEcho as unknown as Uint8Array)).toBe("alpha-payload");
-			expect(dec.decode(bEcho as unknown as Uint8Array)).toBe("bravo-payload");
-			// Isolation: neither client ever saw the other's payload.
-			expect(dec.decode(aEcho as unknown as Uint8Array)).not.toBe(
-				"bravo-payload",
-			);
-			expect(dec.decode(bEcho as unknown as Uint8Array)).not.toBe(
-				"alpha-payload",
-			);
+			// Keep every delivery so a correctly routed echo cannot mask a leak.
+			expect(aEcho).toEqual([new TextEncoder().encode("alpha-payload")]);
+			expect(bEcho).toEqual([new TextEncoder().encode("bravo-payload")]);
 
 			clientA.close();
 			clientB.close();

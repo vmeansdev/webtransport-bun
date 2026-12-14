@@ -23,9 +23,10 @@ describe("scenario example: bulk transfer", () => {
 			expect(report.connectFailures).toBe(0);
 			expect(report.errors).toEqual({});
 			expect(report.streamsCompleted).toBe(12);
-			expect(report.bytesReceived).toBe(report.bytesExpected);
+			expect(report.bytesExpected).toBe(12 * 1024 * 1024);
+			expect(report.bytesReceived).toBe(12 * 1024 * 1024);
 			expect(report.patternMismatches).toBe(0);
-			expect(report.serverBytesSent).toBe(report.bytesExpected);
+			expect(report.serverBytesSent).toBe(12 * 1024 * 1024);
 			expect(report.serverStreamErrors).toEqual({});
 			// 1 MiB per stream in 64 KiB writes overruns the 256 KiB writable
 			// buffer, so the server must have parked on 'drain'.
@@ -49,9 +50,7 @@ describe("scenario example: bulk transfer", () => {
 				timeoutMs: 10_000,
 			});
 			expect(report.streamsCompleted).toBe(0);
-			expect(Object.keys(report.errors)).toEqual([
-				"chunkBytes must be 1..262144",
-			]);
+			expect(report.errors).toEqual({ "chunkBytes must be 1..262144": 1 });
 			expect(bulk.transfers).toBe(0);
 		} finally {
 			await bulk.close();

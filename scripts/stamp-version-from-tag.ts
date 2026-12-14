@@ -26,19 +26,29 @@ const PACKAGE_JSON = resolve(
 	"package.json",
 );
 
-const BASE_VERSION = /^\d+\.\d+\.\d+$/;
-const PRE_RELEASE = /^[0-9A-Za-z][0-9A-Za-z.-]*$/;
+/** A SemVer core has three decimal components without leading zeroes. */
+export function isBaseVersion(version: string): boolean {
+	return /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version);
+}
+
+function isPrerelease(value: string): boolean {
+	// Preserve the release policy that the first character is alphanumeric.
+	return (
+		/^[0-9A-Za-z][0-9A-Za-z.-]*$/.test(value) &&
+		value.split(".").every((part) => part.length > 0 && !/^0\d+$/.test(part))
+	);
+}
 
 /** The version `tag` stamps onto a package whose committed version is
  * `committed`; throws when the tag does not belong to that base version. */
 export function stampedVersion(tag: string, committed: string): string {
-	if (!BASE_VERSION.test(committed))
+	if (!isBaseVersion(committed))
 		throw new Error(
 			`committed package version ${committed} must be a base version X.Y.Z; pre-release versions come from tags`,
 		);
 	if (tag === `v${committed}`) return committed;
 	const prefix = `v${committed}-`;
-	if (tag.startsWith(prefix) && PRE_RELEASE.test(tag.slice(prefix.length)))
+	if (tag.startsWith(prefix) && isPrerelease(tag.slice(prefix.length)))
 		return tag.slice(1);
 	throw new Error(
 		`tag ${tag} is neither v${committed} nor a pre-release v${committed}-<pre> of the committed version`,

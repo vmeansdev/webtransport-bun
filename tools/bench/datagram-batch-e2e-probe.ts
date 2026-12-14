@@ -445,19 +445,33 @@ export function summarizeProbe(runs: ArmRun[], mechanism?: MechanismContext) {
 	});
 	const legacy = byArm[0];
 	const batched = byArm[1];
-	const ratio =
-		legacy && batched && legacy.medianReceivedPerSec > 0
+	const complete =
+		runs.length === ARMS.length * REPS &&
+		byArm.every(
+			({ runs: samples }) =>
+				samples.length === REPS &&
+				new Set(samples.map((r) => r.round)).size === REPS &&
+				samples.every(
+					(r) =>
+						Number.isInteger(r.round) &&
+						r.round >= 1 &&
+						r.round <= REPS &&
+						[r.receivedPerSec, r.offeredPerSec, r.saturationRatio].every(
+							(n) => Number.isFinite(n) && n > 0,
+						),
+				),
+		);
+	const speedup =
+		complete && legacy && batched
 			? batched.medianReceivedPerSec / legacy.medianReceivedPerSec
-			: null;
-	const nonFinite = runs.some(
-		(r) => !Number.isFinite(r.receivedPerSec) || r.receivedPerSec <= 0,
-	);
+			: Number.NaN;
+	const ratio = Number.isFinite(speedup) && speedup > 0 ? speedup : null;
 
 	let verdict: "proceed" | "stop" | "inconclusive";
 	let rationale: string;
-	if (nonFinite || ratio === null || runs.length !== ARMS.length * REPS) {
+	if (ratio === null) {
 		verdict = "inconclusive";
-		rationale = "a run produced no usable rate";
+		rationale = "missing, duplicate or invalid samples or unusable speedup";
 	} else if ((legacy?.maxSaturationRatio ?? 1) >= SATURATION_CEILING) {
 		verdict = "inconclusive";
 		rationale =

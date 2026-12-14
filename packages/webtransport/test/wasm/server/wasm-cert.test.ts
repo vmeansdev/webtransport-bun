@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+	createPrivateKey,
+	createPublicKey,
+	X509Certificate,
+} from "node:crypto";
+import {
 	generateCert,
 	serverCertificateHashes,
 	type WasmCertModule,
@@ -79,17 +84,83 @@ function bytesToB64(bytes: Uint8Array): string {
 }
 
 describe("wasm cert generation (P4)", () => {
+	test("generateCert reports stable argument, certificate and module errors", () => {
+		const module = (generate: () => string): WasmCertModule => ({
+			wt_generate_cert: generate,
+		});
+		const invalid = expect.objectContaining({ code: "E_INVALID_ARGUMENT" });
+		for (const [name, days, start] of [
+			[null, 14, 0],
+			["", 14, 0],
+			["host", Number.NaN, 0],
+			["host", 14, 1.5],
+		] as const) {
+			expect(() =>
+				generateCert(
+					module(() => {
+						throw new Error("unexpected call");
+					}),
+					name as string,
+					days,
+					start,
+				),
+			).toThrow(invalid);
+		}
+		expect(() =>
+			generateCert(
+				module(() => JSON.stringify({ error: "could not generate key" })),
+			),
+		).toThrow(
+			expect.objectContaining({
+				code: "E_TLS",
+				message: expect.stringContaining("could not generate key"),
+			}),
+		);
+		expect(() =>
+			generateCert(
+				module(() => JSON.stringify({ error: "E_INTERNAL: no clock" })),
+			),
+		).toThrow(
+			expect.objectContaining({
+				code: "E_INTERNAL",
+				message: expect.stringContaining("no clock"),
+			}),
+		);
+		for (const generate of [
+			() => "{",
+			() => "{}",
+			() => {
+				throw new Error("module failed");
+			},
+		]) {
+			expect(() => generateCert(module(generate))).toThrow(
+				expect.objectContaining({ code: "E_INTERNAL" }),
+			);
+		}
+	});
+
 	test.skipIf(!wasmAvailable)(
 		"generates a P-256 cert whose advertised hash matches SHA-256 of the DER",
 		async () => {
-			const cert = generateCert(wasm, "localhost", 14);
+			const cert = generateCert(wasm, "localhost", 30);
+			const issued = new X509Certificate(cert.certPem);
+			expect(Date.parse(issued.validTo) - Date.parse(issued.validFrom)).toBe(
+				14 * 24 * 60 * 60 * 1000,
+			);
 			expect(cert.certPem).toContain("BEGIN CERTIFICATE");
 			expect(cert.keyPem).toContain("BEGIN PRIVATE KEY");
-			expect(cert.hashBase64.length).toBeGreaterThan(0);
+			const publicKey = issued.publicKey.export({ format: "jwk" });
+			expect(publicKey).toMatchObject({ kty: "EC", crv: "P-256" });
+			expect(
+				createPublicKey(createPrivateKey(cert.keyPem)).export({
+					format: "jwk",
+				}),
+			).toEqual(publicKey);
 
 			// Recompute SHA-256 over the cert DER with the platform crypto and
 			// confirm it equals the hash the wasm backend advertised.
 			const der = b64ToBytes(cert.certDerBase64);
+			expect(Buffer.from(der)).toEqual(issued.raw);
 			const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
 			expect(bytesToB64(digest)).toBe(cert.hashBase64);
 
@@ -97,7 +168,7 @@ describe("wasm cert generation (P4)", () => {
 			const hashes = serverCertificateHashes(cert);
 			expect(hashes).toHaveLength(1);
 			expect(hashes[0]?.algorithm).toBe("sha-256");
-			expect(hashes[0]?.value.length).toBe(32);
+			expect(hashes[0]?.value).toEqual(digest);
 		},
 	);
 

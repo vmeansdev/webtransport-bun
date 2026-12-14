@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { StreamActivity } from "../../../src/shared/stream-idle.js";
 import {
 	normalizeWasmEndpointOptions,
 	WasmSession,
@@ -6,7 +7,6 @@ import {
 	WasmTransportManager,
 	WasmWebTransport,
 } from "../../../src/wasm/api.js";
-import { StreamActivity } from "../../../src/shared/stream-idle.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 import {
@@ -17,7 +17,7 @@ import {
 	testReservation,
 } from "../../helpers/wasm-limits-setup.js";
 
-describe("wasm resource governor (Task 6 RED)", () => {
+describe("wasm resource governor", () => {
 	test("pre-subscribe datagram bytes retain one reservation through exact limit and release on delivery", () => {
 		const { manager, errors } = fakeManager({
 			maxQueuedBytesGlobal: 4,
@@ -32,7 +32,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(exact.released).toBe(false);
 		session._pushDatagram(new Uint8Array(1), excess);
 		expect(excess.released).toBe(true);
-		expect(String(errors[0])).toContain("E_QUEUE_FULL");
+		expect(errors[0]).toMatchObject({
+			message: "E_QUEUE_FULL: maxQueuedBytesPerSession reached",
+		});
 
 		let delivered = 0;
 		session.onDatagram((data) => {
@@ -55,8 +57,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				bidi,
 				handle: id,
 				_activity: new StreamActivity(),
-				stop: () => calls.push(`stop:${id}`),
-				reset: () => calls.push(`reset:${id}`),
+				stop: (code: number) => calls.push(`stop:${id}:${code}`),
+				reset: (code: number) => calls.push(`reset:${id}:${code}`),
 				resume: () => calls.push(`resume:${id}`),
 			}) as unknown as WasmStream;
 
@@ -64,7 +66,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		session._pushIncomingStream(stream(false, 2));
 		session._pushIncomingStream(stream(true, 3));
 		session._pushIncomingStream(stream(false, 4));
-		expect(calls).toEqual(["stop:3", "reset:3", "stop:4"]);
+		expect(calls).toEqual(["stop:3:0", "reset:3:0", "stop:4:0"]);
 
 		const accepted: number[] = [];
 		session.onIncomingStream((value) => accepted.push(value.handle));
@@ -87,7 +89,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(exact.released).toBe(false);
 		stream._pushData(new Uint8Array(1), false, excess);
 		expect(excess.released).toBe(true);
-		expect(String(errors[0])).toContain("E_QUEUE_FULL");
+		expect(errors[0]).toMatchObject({
+			message: "E_QUEUE_FULL: maxQueuedBytesPerStream reached",
+		});
 
 		let delivered = 0;
 		stream.onData((data) => {
@@ -106,7 +110,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		const stream = new WasmStream(manager, 1, 9, false, true);
 		stream._pushData(new Uint8Array(4), false, testReservation(4));
 		stream._pushData(new Uint8Array(1), false, testReservation(1));
-		expect(String(errors[0])).toContain("E_QUEUE_FULL");
+		expect(errors[0]).toMatchObject({
+			message: "E_QUEUE_FULL: maxQueuedBytesPerStream reached",
+		});
 
 		// Buffered bytes are still delivered first, then the parked reset fires
 		// for the late subscriber (previously it hung until peer reset/idle).
@@ -221,7 +227,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			"wasm limits zero-byte fin pending pull",
 		);
 
-		incoming._pushData(new Uint8Array(), true, testReservation(0));
+		const fin = testReservation(0);
+		incoming._pushData(new Uint8Array(), true, fin);
 		const result = await Promise.race([
 			pendingRead,
 			Bun.sleep(100).then(() => {
@@ -229,6 +236,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			}),
 		]);
 		expect(result).toEqual({ value: undefined, done: true });
+		expect(fin.released).toBe(true);
 	});
 
 	test("zero-byte datagrams and stream chunks consume one logical queue unit", () => {
@@ -245,7 +253,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(firstDatagram.released).toBe(false);
 		session._pushDatagram(new Uint8Array(), secondDatagram);
 		expect(secondDatagram.released).toBe(true);
-		expect(String(errors[0])).toContain("E_QUEUE_FULL");
+		expect(errors[0]).toMatchObject({
+			message: "E_QUEUE_FULL: maxQueuedBytesPerSession reached",
+		});
 
 		const stream = new WasmStream(manager, 1, 33, true, true);
 		const firstChunk = testReservation(0);
@@ -254,8 +264,12 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(firstChunk.released).toBe(false);
 		stream._pushData(new Uint8Array(), false, secondChunk);
 		expect(secondChunk.released).toBe(true);
-		expect(String(errors[1])).toContain("E_QUEUE_FULL");
+		expect(errors[1]).toMatchObject({
+			message: "E_QUEUE_FULL: maxQueuedBytesPerStream reached",
+		});
 
+		session._dropRetained();
+		expect(firstDatagram.released).toBe(true);
 		stream._dropRetained();
 		expect(firstChunk.released).toBe(true);
 	});
@@ -306,7 +320,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		// The refused datagram's token is released at once; the delivered one
 		// stays retained until the consumer releases it.
 		expect(retained?.released).toBe(false);
-		expect(tokens.size).toBe(1);
+		expect(tokens).toEqual(new Set([1]));
 		retained?.release();
 		expect(tokens.size).toBe(0);
 		expect(manager.resourceSnapshot()).toMatchObject({
@@ -314,14 +328,17 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			hostQueuedBytesGlobal: 0,
 			rustHostTokensActive: 0,
 		});
-		manager.close();
+		await manager.close();
 	});
 
 	test("configured backpressure timeout rejects a stalled write with a stable code", async () => {
 		const { manager } = fakeManager({ backpressureTimeoutMs: 100 });
 		const stream = new WasmStream(manager, 1, 31, false, false);
-		await expect(stream.writeAll(new Uint8Array([1]))).rejects.toThrow(
-			/E_BACKPRESSURE_TIMEOUT/,
-		);
+		const startedAt = performance.now();
+		await expect(stream.writeAll(new Uint8Array([1]))).rejects.toMatchObject({
+			code: "E_BACKPRESSURE_TIMEOUT",
+		});
+		// One millisecond for timer quantization.
+		expect(performance.now() - startedAt).toBeGreaterThanOrEqual(99);
 	});
 });

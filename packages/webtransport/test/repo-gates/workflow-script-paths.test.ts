@@ -6,7 +6,7 @@ import { join } from "node:path";
 const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 const WORKFLOWS = join(PROJECT_ROOT, ".github", "workflows");
 const SCRIPT_PATH =
-	/(?:^|[\s"'=])((?:scripts|tools|packages|crates|examples)\/[\w./-]+\.(?:ts|mts|js|mjs|cjs|sh|py))\b/g;
+	/(?:^|[\s"'=])(?:\.\/)?((?:scripts|tools|packages|crates|examples)\/[\w./-]+\.(?:ts|mts|js|mjs|cjs|sh|py))\b/g;
 
 describe("workflow script paths", () => {
 	it("every repository script a workflow names is tracked", () => {
@@ -56,7 +56,9 @@ describe("pull-request gates", () => {
 		}
 		expect(
 			runsOnPullRequests.some((run) =>
-				/cargo check\b.*--manifest-path tools\/fuzz\/Cargo\.toml/.test(run),
+				/^\s*cargo check --locked --manifest-path tools\/fuzz\/Cargo\.toml --bins\s*$/m.test(
+					run,
+				),
 			),
 		).toBe(true);
 	});

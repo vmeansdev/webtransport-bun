@@ -58,50 +58,68 @@ describe("backpressure (P0-C)", () => {
 		});
 		try {
 			const big = new Uint8Array(1500);
-			await expect(client.sendDatagram(big)).rejects.toThrow(/E_QUEUE_FULL/);
+			await expect(client.sendDatagram(big)).rejects.toMatchObject({
+				code: E_QUEUE_FULL,
+			});
 		} finally {
 			client.close();
 			await server.close();
 		}
 	}, 10000);
 
-	it("rapid datagram sends eventually apply backpressure", async () => {
-		const port = nextPort(24460, 2000);
+	it("rapid datagram sends refuse a full client budget and recover after draining", async () => {
+		const payload = new Uint8Array(512).fill(0x61);
+		let peer!: ServerSessionForBackpressure;
 		const server = createServer({
-			port,
+			port: 0,
+			host: "127.0.0.1",
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"backpressure rapid send incoming datagram",
-					async () => undefined,
-				);
+			onSession: (session) => {
+				peer = session;
+				return session.sendDatagram(payload);
 			},
 		});
-
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: { maxQueuedBytesGlobal: 512, maxQueuedBytesPerSession: 512 },
+			},
+		);
 		try {
-			const dgram = new Uint8Array(100);
-			const sends = Array.from({ length: 400 }, () =>
-				client.sendDatagram(dgram).catch((e: Error) => e),
+			// The unread incoming datagram holds the client's shared byte budget.
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 512,
 			);
-			const results = await Promise.all(sends);
-			const timeouts = results.filter(
-				(r) =>
-					r instanceof Error && r.message?.includes("E_BACKPRESSURE_TIMEOUT"),
+			const burst = await Promise.allSettled(
+				Array.from({ length: 16 }, () => client.sendDatagram(payload)),
 			);
-			const successes = results.filter((r) => !(r instanceof Error));
-
-			expect(successes.length).toBeGreaterThan(0);
-			if (timeouts.length > 0) {
-				expect(timeouts[0]).toBeInstanceOf(Error);
-				expect((timeouts[0] as Error).message).toContain(
-					E_BACKPRESSURE_TIMEOUT,
-				);
+			for (const result of burst) {
+				expect(result).toMatchObject({
+					status: "rejected",
+					reason: { code: E_QUEUE_FULL },
+				});
 			}
+			const incoming = client.incomingDatagrams()[Symbol.asyncIterator]();
+			const held = await nextWithTimeout(
+				incoming,
+				3000,
+				"client budget holder",
+			);
+			expect(held.value).toEqual(payload);
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 0,
+			);
+			const recovery = new Uint8Array([0x42]);
+			await client.sendDatagram(recovery);
+			const received = await nextWithTimeout(
+				peer.incomingDatagrams()[Symbol.asyncIterator](),
+				3000,
+				"client send recovery",
+			);
+			expect(received.value).toEqual(recovery);
 		} finally {
 			client.close();
 			await server.close();
@@ -138,6 +156,7 @@ describe("backpressure (P0-C)", () => {
 				"backpressure echoed datagram read",
 			);
 			expect(first.done).toBe(false);
+			expect(first.value).toEqual(dgram);
 		} finally {
 			client.close();
 			await server.close();
@@ -162,22 +181,23 @@ describe("backpressure (P0-C)", () => {
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
 			limits: {
-				maxQueuedBytesGlobal: 1200,
-				maxQueuedBytesPerSession: 1200,
+				maxQueuedBytesGlobal: 511,
+				maxQueuedBytesPerSession: 511,
 			},
 		});
 		try {
-			const payload = new Uint8Array(1200);
-			const results = await Promise.all(
-				Array.from({ length: 16 }, () =>
-					client.sendDatagram(payload).then(
-						() => "ok",
-						(err: Error & { code?: string }) => err.code ?? err.message,
-					),
-				),
+			// Keep both payloads below the transport limit and straddle the byte cap.
+			await expect(
+				client.sendDatagram(new Uint8Array(512)),
+			).rejects.toMatchObject({ code: E_QUEUE_FULL });
+			expect(client.metricsSnapshot().queuedBytes).toBe(0);
+			await expect(
+				client.sendDatagram(new Uint8Array(511)),
+			).resolves.toBeUndefined();
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 0,
 			);
-			expect(results).toContain(E_QUEUE_FULL);
-			expect(client.metricsSnapshot().queuedBytes).toBeLessThanOrEqual(1200);
 		} finally {
 			client.close();
 			await server.close();
@@ -207,13 +227,16 @@ describe("backpressure (P0-C)", () => {
 		try {
 			const queued = await waitFor(
 				() => client.metricsSnapshot().queuedBytes,
-				(value) => value > 0,
+				(value) => value >= 512,
 				3000,
-				50,
+				10,
 				"backpressure client receive queued bytes",
 			);
-			expect(queued).toBeGreaterThan(0);
-			expect(queued).toBeLessThanOrEqual(512);
+			expect(queued).toBe(512);
+			for (let i = 0; i < 10; i++) {
+				await Bun.sleep(10);
+				expect(client.metricsSnapshot().queuedBytes).toBe(512);
+			}
 		} finally {
 			client.close();
 			await server.close();
@@ -235,6 +258,7 @@ describe("backpressure (P0-C)", () => {
 			port,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
+				maxDatagramSize: inbound.byteLength,
 				maxQueuedBytesGlobal: inbound.byteLength,
 				maxQueuedBytesPerSession: inbound.byteLength,
 				backpressureTimeoutMs: 1000,
@@ -256,6 +280,22 @@ describe("backpressure (P0-C)", () => {
 				(queued) => queued === inbound.byteLength,
 			);
 
+			// Exact per-session capacity leaves no slack for another receive.
+			// A second packet distinguishes parking from a receiver that pulls
+			// again and drops the packet when the reservation fails.
+			await client.sendDatagram(new Uint8Array([0x65]));
+			const full = await waitFor(
+				() => server.metricsSnapshot(),
+				(m) => (m.datagramsSkippedQueueFull ?? 0) >= 1 || m.datagramsIn > 1,
+				3_000,
+				5,
+				"full session receive decision",
+			);
+			expect(
+				full.datagramsSkippedQueueFull,
+				"full session must park before a second receive",
+			).toBeGreaterThanOrEqual(1);
+			expect(full.datagramsIn).toBe(1);
 			const serverSend = serverSession.sendDatagram(outbound);
 			expect(await expectPending(serverSend, 150)).toBe("pending");
 
@@ -322,20 +362,20 @@ describe("backpressure (P0-C)", () => {
 			);
 
 			const before = server.metricsSnapshot();
-			const startedAt = Date.now();
+			const startedAt = performance.now();
 			await expect(
 				serverSession.sendDatagram(new Uint8Array([0x99])),
 			).rejects.toMatchObject({
 				code: E_BACKPRESSURE_TIMEOUT,
 			});
-			expect(Date.now() - startedAt).toBeGreaterThanOrEqual(75);
+			expect(performance.now() - startedAt).toBeGreaterThanOrEqual(99);
 
 			const after = server.metricsSnapshot();
-			expect(after.backpressureWaitCount).toBeGreaterThan(
-				before.backpressureWaitCount,
+			expect(after.backpressureWaitCount).toBe(
+				before.backpressureWaitCount + 1,
 			);
-			expect(after.backpressureTimeoutCount).toBeGreaterThan(
-				before.backpressureTimeoutCount,
+			expect(after.backpressureTimeoutCount).toBe(
+				before.backpressureTimeoutCount + 1,
 			);
 		} finally {
 			client.close();
@@ -416,61 +456,21 @@ describe("backpressure observability (P1.2)", () => {
 				);
 			},
 		});
-		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
-			await client.sendDatagram(new Uint8Array([1, 2, 3]));
-			// Counters are shape checks only; avoid blocking on echoed datagram delivery.
-			await Bun.sleep(50);
-
-			const m = server.metricsSnapshot();
-			expect(typeof m.backpressureWaitCount).toBe("number");
-			expect(typeof m.backpressureTimeoutCount).toBe("number");
-			expect(m.backpressureWaitCount).toBeGreaterThanOrEqual(0);
-			expect(m.backpressureTimeoutCount).toBeGreaterThanOrEqual(0);
-		} finally {
-			await server.close();
-		}
-	}, 10000);
-
-	it("backpressureTimeoutCount increments when server send times out (best-effort)", async () => {
-		const port = nextPort(24460, 2000);
-		const server = createServer({
-			port,
-			tls: { certPem: "", keyPem: "" },
-			limits: { backpressureTimeoutMs: 100 },
-			onSession: async (s) => {
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"backpressure timeout counter incoming datagram",
-					async (d) => {
-						void s.sendDatagram(d).catch(() => {});
-					},
-				);
-			},
-		});
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
-			const buf = new Uint8Array(800);
-			const sends = Array.from({ length: 600 }, () =>
-				client.sendDatagram(buf).catch(() => {}),
-			);
-			await Promise.all(sends);
-			await Bun.sleep(2000);
-
+			const data = new Uint8Array([1, 2, 3]);
+			await client.sendDatagram(data);
+			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
+			const echoed = await nextWithTimeout(iter, 3000, "observability echo");
+			expect(echoed.value).toEqual(data);
 			const m = server.metricsSnapshot();
-			if (m.backpressureTimeoutCount > 0) {
-				expect(m.backpressureWaitCount).toBeGreaterThanOrEqual(
-					m.backpressureTimeoutCount,
-				);
-			}
+			expect(m.backpressureWaitCount).toBe(0);
+			expect(m.backpressureTimeoutCount).toBe(0);
 		} finally {
 			client.close();
 			await server.close();
 		}
-	}, 25000);
+	}, 10000);
 });

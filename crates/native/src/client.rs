@@ -30,8 +30,6 @@ pub(crate) use config::{
     apply_congestion_controller, build_client_tls_parts, effective_keep_alive_ms,
     parse_congestion_control, parse_qpack_max_table_capacity, CongestionControlMode,
 };
-#[cfg(test)]
-use config::{MAX_QPACK_TABLE_CAPACITY, QPACK_DYNAMIC_PRESET_CAPACITY};
 pub use connect::RunConnectResult;
 pub use connect_napi::{connect, take_client_session};
 pub(crate) use datagram_read::ClientDatagramReadState;

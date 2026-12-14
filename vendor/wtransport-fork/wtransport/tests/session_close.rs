@@ -129,62 +129,86 @@ async fn unaccepted_streams_are_reset_with_session_gone() -> Result<()> {
     Ok(())
 }
 
-/// Firefox ends a session by writing the close capsule and closing the QUIC connection
-/// about a hundred microseconds later. Both then reach this endpoint before its driver
-/// has run, and the code and reason must still come from the capsule rather than from
-/// the connection close that overtook it.
+/// A peer can close QUIC immediately after delivering the session capsule. Park the
+/// receiving WebTransport driver until QUIC has received both, then ask for the reason.
 #[cfg(feature = "quinn")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_connection_close_right_behind_the_capsule_does_not_hide_its_code() -> Result<()> {
-    const ROUNDS: usize = 40;
-    const H3_NO_ERROR: u32 = 0x100;
+#[test]
+fn a_connection_close_right_behind_the_capsule_does_not_hide_its_code() -> Result<()> {
+    use std::future::Future;
+    use std::sync::Arc;
+    use tokio::runtime::{Builder, Runtime};
+    use wtransport::endpoint::IncomingSessionFuture;
+    use wtransport::{Identity, ServerConfig};
 
-    let mut lost = Vec::new();
-
-    for round in 0..ROUNDS {
-        let (_server, client, session) = connected().await?;
-        let quic = client.quic_connection().clone();
-
-        // Wait out the handshake's own stream traffic, so that the next stream frame
-        // this client sends is the capsule.
-        let mut stream_frames_before = quic.stats().frame_tx.stream;
-        let mut quiet_checks = 0;
-        while quiet_checks < 3 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            let now = quic.stats().frame_tx.stream;
-            quiet_checks = if now == stream_frames_before {
-                quiet_checks + 1
-            } else {
-                0
-            };
-            stream_frames_before = now;
-        }
-
-        client.close_session(7, "done");
-
-        // Close the connection as soon as the capsule has been put on the wire.
-        let sent = tokio::time::timeout(Duration::from_secs(5), async {
-            while quic.stats().frame_tx.stream == stream_frames_before {
-                tokio::task::yield_now().await;
-            }
+    fn bounded<F: Future>(runtime: &Runtime, future: F) -> F::Output {
+        runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), future)
+                .await
+                .expect("loopback operation exceeded five seconds")
         })
-        .await;
-        assert!(sent.is_ok(), "round {round}: the capsule was never sent");
-        quic.close(H3_NO_ERROR.into(), b"");
-
-        match peer_close(&session).await {
-            ConnectionError::ApplicationClosed(close)
-                if close.code().into_inner() == 7 && close.reason() == b"done" => {}
-            other => lost.push(format!("round {round}: {other:?}")),
-        }
     }
 
-    assert!(
-        lost.is_empty(),
-        "{} of {ROUNDS} closes lost the capsule's code: {:?}",
-        lost.len(),
-        &lost[..lost.len().min(3)]
-    );
+    const H3_NO_ERROR: u32 = 0x100;
+    let transport = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let receiver = Builder::new_current_thread().enable_all().build()?;
+    let (server, clients) = {
+        let _entered = transport.enter();
+        let config = ServerConfig::builder()
+            .with_bind_default(0)
+            .with_identity(Identity::self_signed(["localhost"])?)
+            .build();
+        let server = quinn::Endpoint::server(config.quic_config().clone(), "127.0.0.1:0".parse()?)?;
+        (server, Arc::new(session_server::client_endpoint()?))
+    };
+    let url = format!("https://{}", server.local_addr()?);
+
+    for round in 0..40 {
+        let client = transport.spawn({
+            let endpoint = Arc::clone(&clients);
+            let url = url.clone();
+            async move { endpoint.connect(url).await }
+        });
+        // Accept QUIC on the transport runtime so it can acknowledge bytes while
+        // the receiving WebTransport driver is parked on its own runtime.
+        let connecting = bounded(&transport, async {
+            server.accept().await.unwrap().accept()
+        })?;
+        let session = bounded(&receiver, async {
+            IncomingSessionFuture::with_quic_connecting(connecting)
+                .await?
+                .accept()
+                .await
+        })?;
+        let client = bounded(&transport, client)??;
+
+        let raw_close = bounded(&transport, async {
+            // Complete the CONNECT-stream flush before its three-second fallback.
+            tokio::time::timeout(Duration::from_secs(2), async {
+                client.close_session(7, "done");
+                client.session_ended().await;
+            })
+            .await
+            .expect("the receiving QUIC stack must acknowledge the capsule");
+            client.quic_connection().close(H3_NO_ERROR.into(), b"");
+            session.quic_connection().closed().await
+        });
+        assert!(
+            matches!(&raw_close, quinn::ConnectionError::ApplicationClosed(close)
+                if close.error_code == H3_NO_ERROR.into() && close.reason.is_empty()),
+            "round {round}: expected an empty H3_NO_ERROR from QUIC, got {raw_close:?}"
+        );
+
+        match receiver.block_on(peer_close(&session)) {
+            ConnectionError::ApplicationClosed(close) => {
+                assert_eq!(close.code().into_inner(), 7, "round {round}");
+                assert_eq!(close.reason(), b"done", "round {round}");
+            }
+            other => panic!("round {round}: expected the session close, got {other:?}"),
+        }
+    }
 
     Ok(())
 }

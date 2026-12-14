@@ -108,6 +108,8 @@ fn parse_tls_resolver_config_accepts_default_only_and_rejects_bad_shapes() {
     )
     .unwrap();
     assert_eq!(with_sni.sni_certs.len(), 1);
+    assert_eq!(with_sni.sni_certs[0].cert_pem, "C2");
+    assert_eq!(with_sni.sni_certs[0].key_pem, "K2");
     assert_eq!(with_sni.sni_certs[0].server_name, "a.example");
     assert!(matches!(
         with_sni.unknown_sni_policy,
@@ -160,6 +162,10 @@ fn parse_sni_entries_json_round_trips_entries() {
     .unwrap();
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].server_name, "one.example");
+    assert_eq!(entries[0].cert_pem, "C1");
+    assert_eq!(entries[0].key_pem, "K1");
+    assert_eq!(entries[1].server_name, "two.example");
+    assert_eq!(entries[1].cert_pem, "C2");
     assert_eq!(entries[1].key_pem, "K2");
 
     let err = parse_sni_entries_json("null").unwrap_err();
@@ -218,10 +224,13 @@ fn tls_rotation_helpers_manage_sni_and_reject_closed_server() {
     upsert_sni_cert_state(&state, "c.example", &cert_pem, &key_pem).expect("upsert");
     set_unknown_sni_policy_state(&state, "reject").expect("policy");
     let snap = tls_snapshot_from_state(&state).expect("snapshot");
-    assert!(snap.sni_server_names.contains(&"a.example".to_string()));
-    assert!(snap.sni_server_names.contains(&"c.example".to_string()));
+    assert_eq!(
+        snap.sni_server_names,
+        ["a.example", "b.example", "c.example"]
+    );
     assert_eq!(snap.unknown_sni_policy, "reject");
     remove_sni_cert_state(&state, "a.example").expect("remove");
+    assert_eq!(sni_names(&state), ["b.example", "c.example"]);
     let err = remove_sni_cert_state(&state, "missing.example").unwrap_err();
     assert!(err
         .reason
@@ -229,7 +238,7 @@ fn tls_rotation_helpers_manage_sni_and_reject_closed_server() {
 
     state.closed = true;
     let closed = rotate_default_cert(&mut state, &cert_pem, &key_pem).unwrap_err();
-    assert!(closed.reason.contains("E_SESSION_CLOSED"));
+    assert!(closed.reason.starts_with("E_SESSION_CLOSED"));
 }
 
 #[test]
@@ -242,7 +251,9 @@ fn replace_sni_without_explicit_default_is_rejected() {
         serde_json::to_string(&key_pem).unwrap()
     );
     let err = replace_sni_certs_state(&state, &sni_json).unwrap_err();
-    assert!(err.reason.contains("SNI management requires"));
+    assert!(err
+        .reason
+        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"));
 }
 
 #[test]
@@ -393,10 +404,20 @@ fn rotation_material_errors_match_create_server_classification() {
     // createServer builds its resolver with the same parser and reports
     // any failure as E_TLS; rotation must agree for the same input.
     let create = crate::server_tls::build_live_resolver_from_pem("nope", "nope");
-    assert!(create.is_err());
+    let parse_error = create.expect_err("bad PEM");
+    let refusal =
+        crate::server_tls::build_live_resolver_from_config(&crate::server_tls::ResolverConfig {
+            default_cert_pem: "nope".into(),
+            default_key_pem: "nope".into(),
+            sni_certs: vec![],
+            unknown_sni_policy: UnknownSniPolicy::Default,
+        })
+        .expect_err("create must reject bad PEM");
+    assert_eq!(refusal.code, "E_TLS");
+    assert_eq!(refusal.detail, parse_error);
     let mut state = open_state(true);
     let rotate = rotate_default_cert(&mut state, "nope", "nope").unwrap_err();
-    assert!(rotate.reason.starts_with("E_TLS:"));
+    assert_eq!(rotate.reason.split_once(':').unwrap().0, refusal.code);
 }
 
 #[test]
@@ -530,19 +551,15 @@ fn sni_map_over_the_entry_cap_is_refused_as_limit_exceeded() {
 
     // Exactly at the cap is accepted; a new name then overflows it, while
     // replacing an existing name or swapping via remove stays allowed.
+    assert_eq!(MAX_SNI_ENTRIES, 1024);
     let full: Vec<_> = (0..MAX_SNI_ENTRIES).map(entry).collect();
     replace_sni_certs_state(&state, &serde_json::to_string(&full).unwrap())
         .expect("fill to the cap");
+    let before = sni_names(&state);
     let overflow =
         upsert_sni_cert_state(&state, "overflow.example", &cert_pem, &key_pem).unwrap_err();
     assert!(overflow.reason.starts_with(limit));
-    assert_eq!(
-        tls_snapshot_from_state(&state)
-            .unwrap()
-            .sni_server_names
-            .len(),
-        MAX_SNI_ENTRIES
-    );
+    assert_eq!(sni_names(&state), before);
     upsert_sni_cert_state(&state, "HOST0.example", &cert_pem, &key_pem)
         .expect("replacing an existing name stays at the cap");
     remove_sni_cert_state(&state, "host1.example").expect("remove");
@@ -599,21 +616,21 @@ fn sni_helpers_reject_closed_server() {
     assert!(replace_sni_certs_state(&state, "[]")
         .unwrap_err()
         .reason
-        .contains("E_SESSION_CLOSED"));
+        .starts_with("E_SESSION_CLOSED"));
     assert!(
         upsert_sni_cert_state(&state, "a.example", &cert_pem, &key_pem)
             .unwrap_err()
             .reason
-            .contains("E_SESSION_CLOSED")
+            .starts_with("E_SESSION_CLOSED")
     );
     assert!(remove_sni_cert_state(&state, "a.example")
         .unwrap_err()
         .reason
-        .contains("E_SESSION_CLOSED"));
+        .starts_with("E_SESSION_CLOSED"));
     assert!(set_unknown_sni_policy_state(&state, "reject")
         .unwrap_err()
         .reason
-        .contains("E_SESSION_CLOSED"));
+        .starts_with("E_SESSION_CLOSED"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -630,9 +647,7 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
             tokio::time::sleep(Duration::from_secs(30)).await;
         },
     );
-    // Give the tracked task a moment to register.
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(crate::spawn_tracked::server_task_count(server_id) >= 1);
+    assert_eq!(crate::spawn_tracked::server_task_count(server_id), 1);
     // Keep a stale sessions gauge so abort alone cannot clear idle.
     metrics.sessions_active.store(1, Ordering::SeqCst);
     let result = wait_for_server_drain(
@@ -646,8 +661,21 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
     )
     .await
     .expect("stale gauge after abort must time out");
-    assert!(result.contains("abortedTasks="));
-    assert!(result.contains("sessionsActive=1"));
+    assert!(result.starts_with("E_BACKPRESSURE_TIMEOUT:"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "abortedTasks=1"));
+    assert_eq!(crate::spawn_tracked::server_task_count(server_id), 0);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while metrics.session_tasks_active.load(Ordering::Acquire) != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("aborted session task releases its gauge");
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "sessionsActive=1"));
 }
 
 #[test]
@@ -658,8 +686,9 @@ fn close_drain_timing_production_values_are_stable() {
     assert_eq!(timing.poll_interval, Duration::from_millis(50));
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn wait_for_server_drain_returns_immediately_when_already_idle() {
+    let started = tokio::time::Instant::now();
     let server_id = u64::MAX - 2;
     let metrics = ServerMetrics::default();
     let result = wait_for_server_drain(
@@ -672,11 +701,13 @@ async fn wait_for_server_drain_returns_immediately_when_already_idle() {
         },
     )
     .await;
+    assert_eq!(started.elapsed(), Duration::ZERO);
     assert!(result.is_none());
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
+    let started = tokio::time::Instant::now();
     let server_id = u64::MAX - 3;
     let metrics = Arc::new(ServerMetrics::default());
     metrics.sessions_active.store(1, Ordering::SeqCst);
@@ -695,6 +726,7 @@ async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
         },
     )
     .await;
+    assert!((Duration::from_millis(15)..Duration::from_millis(200)).contains(&started.elapsed()));
     assert!(result.is_none());
 }
 
@@ -724,11 +756,21 @@ async fn stale_gauges_without_tracked_tasks_time_out_after_abort_phase() {
     .expect("stale gauges must return a stable timeout diagnostic");
 
     assert!(result.starts_with("E_BACKPRESSURE_TIMEOUT:"));
-    assert!(result.contains("sessionsActive=3"));
-    assert!(result.contains("sessionTasksActive=1"));
-    assert!(result.contains("streamTasksActive=2"));
-    assert!(result.contains("trackedTasksActive=0"));
-    assert!(result.contains("abortedTasks=0"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "sessionsActive=3"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "sessionTasksActive=1"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "streamTasksActive=2"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "trackedTasksActive=0"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "abortedTasks=0"));
 }
 
 struct SlotGuard(Arc<ServerMetrics>);
@@ -890,6 +932,10 @@ fn tls_patch_empty_object_changes_nothing() {
     let (mut state, _, _) = seeded_state();
     let before = state.tls_resolver.default_cert_for_test();
     patch(&mut state, serde_json::json!({})).expect("empty patch");
+    assert_eq!(
+        tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+        "default"
+    );
     assert_eq!(sni_names(&state), ["a.example", "b.example"]);
     assert!(Arc::ptr_eq(
         &before,
@@ -959,7 +1005,9 @@ fn tls_patch_unknown_removal_is_refused_and_applies_nothing() {
         serde_json::json!({ "sni": [], "sniRemove": ["a.example"] }),
     )
     .unwrap_err();
-    assert!(err.reason.contains("unknown serverName entry"));
+    assert!(err.reason.starts_with(
+        "E_INVALID_ARGUMENT: tls rotation failed: unknown serverName entry: a.example"
+    ));
     assert_eq!(sni_names(&state), ["a.example", "b.example"]);
 }
 
@@ -972,6 +1020,8 @@ fn tls_patch_cap_applies_to_the_resulting_map() {
         .map(|i| entry_json(&format!("host{i}.example"), &cert, &key))
         .collect();
     patch(&mut state, serde_json::json!({ "sni": full })).expect("fill to the cap");
+    let mut expected = sni_names(&state);
+    assert_eq!(expected.len(), 1024);
     let limit = "E_LIMIT_EXCEEDED: tls rotation failed:";
     let err = patch(
         &mut state,
@@ -979,7 +1029,7 @@ fn tls_patch_cap_applies_to_the_resulting_map() {
     )
     .unwrap_err();
     assert!(err.reason.starts_with(limit), "{}", err.reason);
-    assert_eq!(sni_names(&state).len(), MAX_SNI_ENTRIES);
+    assert_eq!(sni_names(&state), expected);
     // Replacing an existing name, or removing one while adding one, fits.
     patch(
         &mut state,
@@ -994,13 +1044,16 @@ fn tls_patch_cap_applies_to_the_resulting_map() {
         }),
     )
     .expect("swap at the cap");
+    expected.retain(|name| name != "host1.example");
+    expected.push("over.example".to_owned());
+    assert_eq!(sni_names(&state), expected);
     // A replacement map over the cap is refused too.
     let over: Vec<_> = (0..MAX_SNI_ENTRIES + 1)
         .map(|i| entry_json(&format!("n{i}.example"), &cert, &key))
         .collect();
     let err = patch(&mut state, serde_json::json!({ "sni": over })).unwrap_err();
     assert!(err.reason.starts_with(limit), "{}", err.reason);
-    assert_eq!(sni_names(&state).len(), MAX_SNI_ENTRIES);
+    assert_eq!(sni_names(&state), expected);
 }
 
 #[test]
@@ -1115,7 +1168,7 @@ fn tls_patch_rejects_malformed_fields_and_closed_server() {
     assert!(patch(&mut state, serde_json::json!({}))
         .unwrap_err()
         .reason
-        .contains("E_SESSION_CLOSED"));
+        .starts_with("E_SESSION_CLOSED"));
 }
 
 #[tokio::test]

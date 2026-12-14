@@ -83,13 +83,7 @@ impl WtEndpoint {
                 }
                 ConnectStatusKind::Interim => {}
                 ConnectStatusKind::Failure => {
-                    self.sessions
-                        .get_mut(&h)
-                        .map(|s| s.pending_client_connects.remove(&stream_id));
-                    if let Some(conn) = self.conns.get_mut(&h) {
-                        let _ = conn.send_stream(stream_id).reset(VarInt::from_u32(0));
-                        let _ = conn.recv_stream(stream_id).stop(VarInt::from_u32(0));
-                    }
+                    self.reset_pending_connect(h, stream_id, 0);
                     let detail = connect_rejected_detail(status);
                     self.push_session_closed(
                         conn_id,

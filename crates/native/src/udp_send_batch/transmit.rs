@@ -79,6 +79,8 @@ impl QueuedTransmit {
 pub(super) struct OutputBudget {
     pub(super) max_count: usize,
     pub(super) max_bytes: usize,
+    // Updated as one bounded pair, without callbacks while locked. A poison
+    // flag cannot leave a partial credit to recover or release.
     pub(super) usage: Mutex<(usize, usize)>,
 }
 
@@ -95,12 +97,14 @@ impl OutputBudget {
         if bytes > MAX_TRANSMIT_BYTES {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let mut usage = self.usage.lock().expect("output credits");
+        let mut usage = self
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if usage.0 >= self.max_count || bytes > self.max_bytes - usage.1 {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        usage.0 += 1;
-        usage.1 += bytes;
+        *usage = (usage.0 + 1, usage.1 + bytes);
         Ok(OutputCredit {
             budget: Arc::clone(self),
             bytes,
@@ -115,9 +119,12 @@ pub(super) struct OutputCredit {
 
 impl Drop for OutputCredit {
     fn drop(&mut self) {
-        let mut usage = self.budget.usage.lock().expect("output credits");
-        usage.0 -= 1;
-        usage.1 -= self.bytes;
+        let mut usage = self
+            .budget
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *usage = (usage.0 - 1, usage.1 - self.bytes);
     }
 }
 impl std::ops::Deref for QueuedTransmit {
@@ -132,14 +139,14 @@ impl std::ops::Deref for QueuedTransmit {
 pub(crate) fn wrap(
     inner: Arc<dyn AsyncUdpSocket>,
     flusher_socket: std::net::UdpSocket,
-) -> Arc<dyn AsyncUdpSocket> {
+) -> io::Result<Arc<dyn AsyncUdpSocket>> {
     let batch = configured_batch().unwrap_or(MIN_BATCH);
-    Arc::new(BatchedUdpSocket::spawn(
+    Ok(Arc::new(BatchedUdpSocket::spawn(
         inner,
         flusher_socket,
         batch,
         configured_wait(),
-    ))
+    )?))
 }
 
 /// A quinn runtime that batches the sockets it wraps; everything else is
@@ -182,10 +189,10 @@ impl<R: wtransport::quinn::Runtime> wtransport::quinn::Runtime for BatchedRuntim
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
-        Ok(match flusher_socket {
+        match flusher_socket {
             Some(raw) => wrap(inner, raw),
-            None => inner,
-        })
+            None => Ok(inner),
+        }
     }
 
     fn now(&self) -> std::time::Instant {

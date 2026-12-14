@@ -89,7 +89,7 @@ fn a_full_session_drops_its_own_datagrams_and_not_its_siblings() {
     let delivered = |s: &WtEndpoint| {
         s.events
             .iter()
-            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == second))
+            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, data, .. } if *session_id == second && data == b"to-the-sibling"))
     };
     assert!(
         relay_until(&mut server, &mut client, delivered),
@@ -118,7 +118,7 @@ fn a_full_session_drops_its_own_datagrams_and_not_its_siblings() {
     let first_delivered = |s: &WtEndpoint| {
         s.events
             .iter()
-            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == first))
+            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, data, .. } if *session_id == first && data == b"room-again"))
     };
     assert!(relay_until(&mut server, &mut client, first_delivered));
 }
@@ -135,14 +135,14 @@ fn a_full_session_blocks_its_own_datagram_sends_and_not_its_siblings() {
     assert!(!server.send_datagram(sconn, first, &[0u8; 1]));
     assert_eq!(
         server.take_last_error().as_deref(),
-        Some(crate::endpoint::DATAGRAM_BUDGET_FULL)
+        Some("E_WOULD_BLOCK: datagram byte budget full")
     );
     // The sibling sends up to what is left globally, never past it.
     assert!(server.send_datagram(sconn, second, &[0u8; 50]));
     assert!(!server.send_datagram(sconn, second, &[0u8; 51]));
     assert_eq!(
         server.take_last_error().as_deref(),
-        Some(crate::endpoint::DATAGRAM_BUDGET_FULL)
+        Some("E_WOULD_BLOCK: datagram byte budget full")
     );
     assert_eq!(server.governor.session_queued_bytes(sconn, second), 0);
 
@@ -170,7 +170,10 @@ fn a_full_session_parks_its_own_streams_and_not_its_siblings() {
         s.events
             .iter()
             .filter_map(|ev| match ev {
-                WtEvent::StreamData { data, .. } if data.first() == Some(&byte) => Some(data.len()),
+                WtEvent::StreamData { data, .. } if data.first() == Some(&byte) => {
+                    assert!(data.iter().all(|&b| b == byte));
+                    Some(data.len())
+                }
                 _ => None,
             })
             .sum::<usize>()
@@ -335,6 +338,7 @@ fn a_full_session_leaves_datagrams_in_quinn_until_the_app_reads() {
     for _ in 0..400 {
         while let Some(ev) = server.poll_event() {
             if let WtEvent::Datagram { data, .. } = ev {
+                assert_eq!(data, vec![delivered.len() as u8; 1000]);
                 delivered.push(data[0]);
             }
         }
@@ -387,7 +391,7 @@ fn a_pooled_connection_stops_pulling_only_when_every_session_is_full() {
             .and_then(|sess| sess.datagrams_dropped.get(&session).copied())
             .unwrap_or(0)
     };
-    let _first_held = hold(&server, first);
+    let first_held = hold(&server, first);
 
     assert!(client.send_datagram(cid, first, &[1u8; 1100]));
     assert!(client.send_datagram(cid, second, b"sib"));
@@ -407,6 +411,7 @@ fn a_pooled_connection_stops_pulling_only_when_every_session_is_full() {
         queued_datagrams(s).contains(&b"parked".to_vec())
     }));
     assert_eq!(dropped(&server, second), 0);
+    assert!(server.release_host_token(first_held));
 }
 
 // A client keeps pulling and drops what does not fit, as a native client does.
@@ -430,7 +435,10 @@ fn a_full_client_session_keeps_pulling_and_drops_what_does_not_fit() {
             | relay_client_to_server(&mut client, &mut server);
         while server.poll_event().is_some() {}
     }
-    assert_eq!(queued_datagrams(&client).len(), 4);
+    assert_eq!(
+        queued_datagrams(&client),
+        (0..4u8).map(|i| vec![i; 1000]).collect::<Vec<_>>()
+    );
     assert_eq!(
         client.governor.snapshot(0, None).datagrams_dropped_count,
         26
@@ -438,10 +446,9 @@ fn a_full_client_session_keeps_pulling_and_drops_what_does_not_fit() {
 }
 
 // Past the budget and quinn's receive buffer quinn evicts the oldest. A
-// snapshot reports them while the session is open and nobody reads; once the
-// session has ended every datagram sent was delivered or counted dropped (the
-// ones still buffered then arrive for no live session), and neither the end
-// nor the teardown counts an eviction twice.
+// snapshot reports them while the session is open and nobody reads. Drain
+// before closing so no transport-buffer discard is mistaken for a counted
+// drop. Neither session end nor teardown may count an eviction twice.
 #[test]
 fn datagrams_quinn_evicts_are_counted_while_the_session_is_open() {
     let (mut server, mut client, cid) = establish_pair_with(1, small_budget(64 * 1024, 1 << 20));
@@ -467,6 +474,7 @@ fn datagrams_quinn_evicts_are_counted_while_the_session_is_open() {
     while let Some(ev) = server.poll_event() {
         delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
     }
+    assert_eq!(delivered + evicted, SENT, "drain live session before close");
     assert!(client.close_wt_session(cid, 0, 0, b""));
     for _ in 0..200 {
         let _ = relay_client_to_server(&mut client, &mut server)

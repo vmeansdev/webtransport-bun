@@ -47,15 +47,17 @@ type IdleSessionHandle = {
 	metricsSnapshot(): { streamsActive: number };
 };
 
+type WatchedOwner = { activity: StreamActivity; ref: WeakRef<object> };
+
 /**
  * A native session's streams as the application holds them, for
- * `streamsIdle` and the idle-stream warning. Streams a session holds weakly
- * (its Node streams) count while they are alive, so one the garbage
- * collector took is no longer active (it is counted in `streamsAbandoned`
- * instead); the W3C server forms are held until they end.
+ * `streamsIdle` and the idle-stream warning. Node streams and server-opened
+ * W3C streams count while alive. The server holds accepted W3C streams
+ * until they or their session end.
  */
 export class SessionIdleStreams {
 	readonly #entries = new Map<StreamActivity, WeakRef<object> | null>();
+	#collected?: FinalizationRegistry<WatchedOwner>;
 	readonly #thresholdMs: number;
 	readonly #streamCap: number;
 	readonly #warning: IdleStreamWarning | null = null;
@@ -87,7 +89,13 @@ export class SessionIdleStreams {
 	add(activity: StreamActivity, owner?: object): void {
 		activity.touch();
 		if (this.#ended || this.#thresholdMs === 0) return;
-		this.#entries.set(activity, owner ? new WeakRef(owner) : null);
+		this.delete(activity);
+		let ref: WeakRef<object> | null = null;
+		if (owner) {
+			ref = new WeakRef(owner);
+			this.#ownerFinalizer.register(owner, { activity, ref }, ref);
+		}
+		this.#entries.set(activity, ref);
 		if (
 			this.#warning?.armed &&
 			this.handle.metricsSnapshot().streamsActive >= this.#streamCap
@@ -98,6 +106,8 @@ export class SessionIdleStreams {
 
 	/** The stream ended. */
 	delete(activity: StreamActivity): void {
+		const ref = this.#entries.get(activity);
+		if (ref) this.#collected?.unregister(ref);
 		this.#entries.delete(activity);
 	}
 
@@ -120,7 +130,7 @@ export class SessionIdleStreams {
 		let idle = 0;
 		for (const [activity, owner] of this.#entries) {
 			if (owner && owner.deref() === undefined) {
-				this.#entries.delete(activity);
+				this.delete(activity);
 			} else if (activity.idle(now, this.#thresholdMs)) {
 				idle += 1;
 			}
@@ -131,7 +141,16 @@ export class SessionIdleStreams {
 	/** The session ended: nothing is active any more. */
 	end(): void {
 		this.#ended = true;
-		this.#entries.clear();
+		for (const activity of this.#entries.keys()) this.delete(activity);
+	}
+
+	get #ownerFinalizer(): FinalizationRegistry<WatchedOwner> {
+		const entries = this.#entries;
+		this.#collected ??= new FinalizationRegistry(({ activity, ref }) => {
+			// A later registration of the same activity has its own token.
+			if (entries.get(activity) === ref) entries.delete(activity);
+		});
+		return this.#collected;
 	}
 
 	#fields(debug: boolean): Partial<LogEvent> {

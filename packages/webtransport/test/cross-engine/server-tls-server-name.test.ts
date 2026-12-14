@@ -7,7 +7,6 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import {
 	connect,
 	createServer,
@@ -17,12 +16,13 @@ import {
 	WebTransportError,
 } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateCertForNames } from "../helpers/certs.js";
 import { withTimeout } from "../helpers/harness.js";
 
-const cert = generateCertForNames(["localhost", "127.0.0.1"]);
+const cert = generateCertForNames(["localhost"]);
 if (!cert) throw new Error("failed to generate the test certificate");
 afterAll(() => cert.cleanup());
 const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
@@ -66,6 +66,7 @@ describe("server tls.serverName", () => {
 			onSession: () => {},
 		});
 		try {
+			const before = server.tlsSnapshot();
 			const error = await caught(() =>
 				server.updateTls(loose({ ...tls, serverName: "localhost" })),
 			);
@@ -73,7 +74,7 @@ describe("server tls.serverName", () => {
 			expect(error.message).toBe(
 				"E_UNSUPPORTED_ARGUMENT: serverName is client-only (the SNI a client sends); a server selects certificates by SNI through sni",
 			);
-			expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+			expect(server.tlsSnapshot()).toEqual(before);
 		} finally {
 			await server.close();
 		}
@@ -149,12 +150,8 @@ describe("server tls.serverName", () => {
 	});
 });
 
-describe("LogEvent", () => {
-	test("has no data field: no producer ever set one", () => {
-		const event: LogEvent = { level: "info", msg: "x" };
-		// @ts-expect-error LogEvent.data was removed.
-		const withData: LogEvent = { level: "info", msg: "x", data: {} };
-		expect(Object.keys(event)).toEqual(["level", "msg"]);
-		expect(withData.msg).toBe("x");
-	});
-});
+// Type-level regression. Runtime producer shape is checked against the
+// actual insecureSkipVerify warning in native/client/client.test.ts.
+const checkLogEvent = (_event: LogEvent): void => {};
+// @ts-expect-error LogEvent.data was removed.
+checkLogEvent({ level: "info", msg: "x", data: {} });

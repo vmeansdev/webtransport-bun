@@ -11,7 +11,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-	block,
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../helpers/harness.js";
+import {
+	blockAll,
 	type Engine,
 	type Loose,
 	openClient,
@@ -20,12 +26,6 @@ import {
 	WAIT_MS,
 	writerOf,
 } from "../helpers/session-end-writers.js";
-import {
-	nextWithTimeout,
-	readWithTimeout,
-	waitFor,
-	withTimeout,
-} from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
@@ -102,7 +102,12 @@ async function open(owner: Loose, kind: "uni" | "bidi") {
 	return withTimeout(p, WAIT_MS, `open ${kind}`);
 }
 
-async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
+async function oneCase(
+	receiver: Receiver,
+	peer: Engine,
+	ending: Ending,
+	nativeWriterSessionBytes?: number,
+) {
 	const cleanups: (() => unknown)[] = [];
 	try {
 		const byClient = receiver.side === "client";
@@ -111,6 +116,7 @@ async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
 			cleanups,
 			false,
 			!byClient && receiver.portable,
+			byClient ? nativeWriterSessionBytes : undefined,
 		);
 		const client = await openClient(
 			byClient ? receiver.engine : peer,
@@ -118,6 +124,7 @@ async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
 			rig.port,
 			cleanups,
 			false,
+			byClient ? undefined : nativeWriterSessionBytes,
 		);
 		await waitFor(
 			() => rig.sessions.length,
@@ -151,16 +158,24 @@ async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
 				writers.push(w);
 			}
 		}
-		const blocked = await Promise.all(writers.map(block));
+		// A 256 KiB write sometimes completed during teardown with native
+		// peers in either direction. Admission and remote close can race.
+		// Keep the write larger than the queue, receive window and read-ahead.
+		const largeWrite =
+			nativeWriterSessionBytes === undefined &&
+			receiver.engine === "native" &&
+			peer === "native";
+		const blocked = await blockAll(
+			writers,
+			largeWrite ? 2 * 1024 * 1024 : undefined,
+		);
 
 		if (ending === "client close") client.close();
 		else if (ending === "session close")
 			session.close({ code: 7, reason: "bye" });
 		else void Promise.resolve(rig.srv.close()).catch(() => {});
 
-		const outcomes = await Promise.all(
-			blocked.map((b) => settle(b.pending, WAIT_MS)),
-		);
+		const outcomes = await Promise.all(blocked.map((p) => settle(p, WAIT_MS)));
 		expect(held.every((h) => h !== undefined)).toBe(true);
 		return writers.map((w, i) => {
 			const e = outcomes[i] as Loose;
@@ -179,6 +194,31 @@ async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
 describe.skipIf(!wasmAvailable)(
 	"a session ended over streams it holds unread or never accepted",
 	() => {
+		const expectedEnds = ["uni", "bidi"].flatMap((kind) =>
+			["buffered", "never accepted 1", "never accepted 2"].map(
+				(what) => `${kind} ${what}: E_SESSION_CLOSED`,
+			),
+		);
+		test("native Node client close rejects six independent 256 KiB writes", async () => {
+			// Half the session budget is available for sends. Fit all six stream
+			// caps so a stopped sibling cannot free shared capacity for another write.
+			const ends = await oneCase(
+				{ side: "client", engine: "native", api: "node" },
+				"native",
+				"client close",
+				4 * 1024 * 1024,
+			);
+			expect(ends).toEqual(expectedEnds);
+		}, 60_000);
+		test("native portable session close rejects six independent 256 KiB writes", async () => {
+			const ends = await oneCase(
+				{ side: "server", engine: "native", portable: true },
+				"native",
+				"session close",
+				4 * 1024 * 1024,
+			);
+			expect(ends).toEqual(expectedEnds);
+		}, 60_000);
 		for (const receiver of RECEIVERS)
 			for (const peer of ENGINES)
 				for (const ending of (receiver.side === "client"
@@ -186,13 +226,7 @@ describe.skipIf(!wasmAvailable)(
 					: ["session close", "server close"]) as Ending[])
 					test(`${describeReceiver(receiver)}, ${peer} writer, ${ending}: the peer's blocked writes end with E_SESSION_CLOSED`, async () => {
 						const ends = await oneCase(receiver, peer, ending);
-						expect(ends).toEqual(
-							["uni", "bidi"].flatMap((kind) =>
-								["buffered", "never accepted 1", "never accepted 2"].map(
-									(what) => `${kind} ${what}: E_SESSION_CLOSED`,
-								),
-							),
-						);
+						expect(ends).toEqual(expectedEnds);
 					}, 60_000);
 	},
 );

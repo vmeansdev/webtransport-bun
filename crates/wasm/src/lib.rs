@@ -79,6 +79,6 @@ mod spike_tests {
             crate::verify::client_crypto_ca_roots(&foreign.ca_pem).expect("foreign ca client");
         let err = crate::spike::run_handshake_with(server_config(), untrusting)
             .expect_err("a foreign CA must not complete the handshake");
-        assert!(err.contains("connection lost"), "unexpected: {err}");
+        assert!(err.contains("UnknownIssuer"), "unexpected: {err}");
     }
 }

@@ -209,11 +209,32 @@ async fn panic_scopes_are_contained() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn panic_verbose_env_path_is_contained() {
-    let _guard = lock_env().await;
+async fn panic_diagnostics_include_details_only_when_enabled() {
+    let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
+        for verbose in [false, true] {
+            let stderr = crate::lib_tests::diagnostic_child(verbose);
+            let reports: Vec<_> = stderr
+                .lines()
+                .filter(|line| line.starts_with("webtransport-native: QUIC task panicked"))
+                .collect();
+            assert_eq!(reports.len(), 1, "{stderr}");
+            if verbose {
+                assert!(
+                    reports[0].starts_with("webtransport-native: QUIC task panicked (contained): ")
+                );
+                assert!(reports[0].contains("tracked boom"));
+            } else {
+                assert_eq!(
+                    reports[0],
+                    "webtransport-native: QUIC task panicked (contained)"
+                );
+            }
+        }
+        return;
+    };
     clear_stall_env();
+    std::env::set_var("WEBTRANSPORT_VERBOSE_PANICS", flag);
     let metrics = Arc::new(ServerMetrics::default());
-    std::env::set_var("WEBTRANSPORT_VERBOSE_PANICS", "1");
     spawn_tracked(
         Arc::clone(&metrics),
         96,
@@ -221,9 +242,7 @@ async fn panic_verbose_env_path_is_contained() {
         PanicScope::LogOnly,
         panic_task(),
     );
-
     wait_for(|| tracked_idle(&metrics, &[96])).await;
-    std::env::remove_var("WEBTRANSPORT_VERBOSE_PANICS");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -293,9 +312,50 @@ fn abort_unknown_server_returns_zero() {
 }
 
 #[test]
-fn drop_guard_none_is_noop() {
-    let guard = DropGuard { f: None };
-    drop(guard);
+fn drop_guard_releases_exactly_one_slot_unless_the_callback_was_taken() {
+    use std::sync::atomic::AtomicUsize;
+    let slots = Arc::new(AtomicUsize::new(2));
+    let make = || {
+        let slots = Arc::clone(&slots);
+        DropGuard::new(move || {
+            slots.fetch_sub(1, Ordering::SeqCst);
+        })
+    };
+    let armed = make();
+    let mut transferred = make();
+    assert_eq!(slots.load(Ordering::SeqCst), 2);
+    drop(armed);
+    assert_eq!(
+        slots.load(Ordering::SeqCst),
+        1,
+        "armed guard must release once"
+    );
+    let release = transferred.f.take().expect("installed callback");
+    drop(transferred);
+    assert_eq!(
+        slots.load(Ordering::SeqCst),
+        1,
+        "empty guard cannot release the transferred slot"
+    );
+    release();
+    assert_eq!(slots.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn drop_guard_only_calls_the_installed_callback() {
+    let source = include_str!("spawn_tracked.rs");
+    let file = syn::parse_file(source).unwrap();
+    let expected: syn::ItemImpl = syn::parse_quote! {
+        impl Drop for DropGuard {
+            fn drop(&mut self) {
+                if let Some(f) = self.f.take() { f(); }
+            }
+        }
+    };
+    assert!(
+        file.items.contains(&syn::Item::Impl(expected)),
+        "DropGuard must have no other drop effects"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

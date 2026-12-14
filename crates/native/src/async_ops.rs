@@ -169,7 +169,15 @@ mod tests {
         assert_eq!(owner_pending(owner), 0);
         assert_eq!(owner_breakdown(owner), "none");
         forget_owner(owner);
+        assert!(!OWNERS.contains_key(&owner));
         assert_eq!(owner_pending(owner), 0);
+    }
+
+    #[test]
+    fn orphan_counter_identity_survives_forget() {
+        let orphan = orphan_ops();
+        forget_owner(ORPHAN_OWNER);
+        assert!(Arc::ptr_eq(&orphan, &orphan_ops()));
     }
 
     #[test]

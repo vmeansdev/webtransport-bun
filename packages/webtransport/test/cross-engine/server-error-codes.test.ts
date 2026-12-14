@@ -181,7 +181,10 @@ await first.close();
 			],
 			{ stdout: "pipe", stderr: "pipe", timeout: 20_000 },
 		);
-		expect(child.stdout.toString()).toContain("result=true:E_INVALID_ARGUMENT");
+		expect(child.exitCode).toBe(0);
+		expect(child.stdout.toString().trim()).toBe(
+			"result=true:E_INVALID_ARGUMENT",
+		);
 	});
 });
 
@@ -269,6 +272,7 @@ describe("server TLS methods reject with their code", () => {
 		);
 		const s = server();
 		try {
+			await s.upsertSniCert({ serverName: "retained.test", ...tls });
 			for (const op of [
 				() => s.replaceSniCerts(entries),
 				() => s.updateTls({ ...tls, sni: entries }),
@@ -276,8 +280,8 @@ describe("server TLS methods reject with their code", () => {
 				const err = await op().catch((e: unknown) => e);
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_LIMIT_EXCEEDED);
+				expect(s.tlsSnapshot().sniServerNames).toEqual(["retained.test"]);
 			}
-			expect(s.tlsSnapshot().sniServerNames).toEqual([]);
 		} finally {
 			await s.close();
 		}

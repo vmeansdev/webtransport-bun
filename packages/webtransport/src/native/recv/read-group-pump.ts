@@ -1,3 +1,4 @@
+import { WeakRefSet } from "../streams/weak-ref-set.js";
 import {
 	type ByteController,
 	createNativeByteReadable,
@@ -10,6 +11,7 @@ import {
 	MAX_KEY,
 	type NativeReadGroup,
 	pullAnswered,
+	readGroupKeyAvailable,
 	type Sink,
 	settlePull,
 	startDrain,
@@ -22,7 +24,7 @@ export class ReadGroupPump {
 	/** Readables not read yet, held weakly: until its first read the pump
 	 * keeps nothing of a stream, so one the application drops is collected
 	 * and its native half finished as for any dropped stream. */
-	readonly #unstarted = new Set<WeakRef<Sink>>();
+	readonly #unstarted = new WeakRefSet<Sink>();
 	/** Keys whose native feeder has not resolved yet (it may outlive its
 	 * sink): never reused, and the only keys a cancel is sent for. */
 	readonly #feeding = new Set<number>();
@@ -46,7 +48,7 @@ export class ReadGroupPump {
 		for (;;) {
 			const key = this.#nextKey;
 			this.#nextKey = key >= MAX_KEY ? 1 : key + 1;
-			if (!this.#sinks.has(key) && !this.#feeding.has(key)) return key;
+			if (readGroupKeyAvailable(key, this.#sinks, this.#feeding)) return key;
 		}
 	}
 
@@ -130,8 +132,7 @@ export class ReadGroupPump {
 			delivered: 0,
 			wake: null,
 		};
-		const unstarted = new WeakRef(sink);
-		this.#unstarted.add(unstarted);
+		const unstarted = this.#unstarted.add(sink);
 		// Released or cancelled before its first read.
 		let gone = false;
 		owner.released = () => {

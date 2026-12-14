@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RegisteredClaim } from "../../../../scripts/release-claims.ts";
+import { cargoFuzzTargets } from "../../../../tools/fuzz/targets.ts";
 
 export const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 export const CLI = join(PROJECT_ROOT, "scripts", "release-evidence.ts");
@@ -193,7 +194,16 @@ export const REGISTRY: { schemaVersion: 1; claims: RegisteredClaim[] } = {
 			gaRequired: true,
 			proof: {
 				kind: "command-records",
-				commandPatterns: ["cargo test", "bun test"],
+				requiredCommands: [
+					["cargo", "test", "--workspace"],
+					[
+						"bun",
+						"scripts/test-parallel.ts",
+						"packages",
+						"--ignore",
+						"**/test/wasm/**",
+					],
+				],
 				files: [
 					{ match: "commands/*.json", schema: "command-record" },
 					{ match: "summary.json", schema: "command-summary" },
@@ -452,13 +462,14 @@ export function nativeGates(commit: string) {
 		"commands/cargo-test.json": commandRecord(commit, "cargo-test", [
 			"cargo",
 			"test",
-			"-p",
-			"native",
+			"--workspace",
 		]),
 		"commands/bun-test.json": commandRecord(commit, "bun-test", [
 			"bun",
-			"test",
-			"packages/",
+			"scripts/test-parallel.ts",
+			"packages",
+			"--ignore",
+			"**/test/wasm/**",
 		]),
 		"summary.json": {
 			schemaVersion: 1,
@@ -471,9 +482,12 @@ export function nativeGates(commit: string) {
 	};
 }
 
-export function iwaEvidence(commit: string) {
+export function iwaEvidence(
+	commit: string,
+	browserChannel = "playwright-chromium",
+) {
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		status: "passed",
 		executionIdentity: "browser-iwa-direct-sockets",
 		protocol: "isolated-app:",
@@ -493,44 +507,141 @@ export function iwaEvidence(commit: string) {
 		})),
 		certificateRotation: {
 			oldPinRejected: true,
-			oldHash: "p3Lq8Wc0zZ1Hn5uR2o7yJx4tKbV9mA6sGdEfIhUjNkM=",
-			newHash: "Qw9Er7Ty5Ui3Op1As2Df4Gh6Jk8Lz0Xc+Vb/Nm1Qa2W=",
+			oldHash: createHash("sha256")
+				.update(`old pin ${browserChannel}`)
+				.digest("hex"),
+			newHash: createHash("sha256")
+				.update(`new pin ${browserChannel}`)
+				.digest("hex"),
 			payload: "iwa-rotated-cert",
 		},
 		sourceCommit: commit,
 		signedBundleSha256: createHash("sha256").update("bundle").digest("hex"),
 		browserVersion: "142.0.7444.0",
-		browserChannel: "chrome-beta",
+		browserChannel,
+		browserExecutable: null,
 		localNetworkPermission: "pregranted-for-automated-proof",
 		playwrightVersion: "1.58.2",
 	};
 }
 
+export function iwaEvidencePair(commit: string) {
+	return {
+		"evidence.json": iwaEvidence(commit, "playwright-chromium"),
+		"evidence-chrome-beta.json": iwaEvidence(commit, "chrome-beta"),
+	};
+}
+
+/** Test-only report for the fake GitHub Actions run and proof mutations. */
 export function fuzzSmoke() {
+	const cargo = ["rustup", "run", "1.95.0", "cargo"];
+	const crashRoot = ".release-evidence/fuzz/crashes";
+	const result = (
+		command: string[],
+		stdout: string,
+		stderr: string,
+		durationMs: number,
+		timeoutMs: number,
+	) => ({
+		command,
+		exitCode: 0,
+		stdout,
+		stderr,
+		stdoutBytes: Buffer.byteLength(stdout),
+		stderrBytes: Buffer.byteLength(stderr),
+		durationMs,
+		timeoutMs,
+		timedOut: false,
+		timeoutSignal: null as string | null,
+		drainTimeoutMs: 2000,
+		drainDurationMs: 0.1,
+		drainTimedOut: false,
+	});
 	return {
 		createdAt: "2026-10-29T10:00:00.000Z",
-		fixedDurationSecs: 60,
+		fixedDurationSecs: 30,
 		toolchain: {
 			rust: "1.95.0",
-			cargo: "cargo 1.95.0 (a1b2c3d4e 2026-07-01)",
+			cargo: "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
 			cargoFuzz: "cargo-fuzz 0.13.1",
 			llvmSymbolizer: "[redacted-host-path]",
 		},
-		corpora: [
-			{
-				target: "h3_frame",
-				files: [{ path: "tools/fuzz/corpora/h3/a", bytes: 12 }],
-			},
-		],
+		corpora: cargoFuzzTargets.map(({ name, corpus, seeds }) => ({
+			target: String(name),
+			files: seeds.map((seed) => ({
+				path: `tools/fuzz/corpora/${corpus}/${seed}`,
+				bytes: 12,
+			})),
+		})),
 		commandResults: [
-			{
-				command: ["cargo", "fuzz", "run", "h3_frame"],
-				exitCode: 0,
-				timedOut: false,
-			},
+			...cargoFuzzTargets.map(({ name, corpus }) =>
+				result(
+					[
+						...cargo,
+						"fuzz",
+						"run",
+						name,
+						"--fuzz-dir",
+						".",
+						"--sanitizer",
+						"none",
+						`<repo>/tools/fuzz/corpora/${corpus}`,
+						"--",
+						"-max_total_time=30",
+						`-artifact_prefix=<repo>/${crashRoot}/${name}/`,
+						"-timeout=10",
+						"-rss_limit_mb=4096",
+						"-print_final_stats=1",
+					],
+					"",
+					"Done 31000 runs in 31 second(s)\nstat::number_of_executed_units: 31000",
+					31_150,
+					60_000,
+				),
+			),
+			result(
+				[
+					...cargo,
+					"test",
+					"--manifest-path",
+					"crates/wasm/Cargo.toml",
+					"parsers_never_panic",
+					"--",
+					"--nocapture",
+				],
+				[
+					"running 2 tests",
+					"test h3::tests::parsers_never_panic_on_random_input ... ok",
+					"test h3::tests::parsers_never_panic_on_structured_adversarial_input ... ok",
+					"test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 517 filtered out; finished in 0.22s",
+				].join("\n"),
+				"",
+				400,
+				60_000,
+			),
+			result(
+				[
+					"bun",
+					"test",
+					"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+					"--test-name-pattern",
+					"WASM event decoder property harness",
+				],
+				"bun test v1.4.5 (a7733435c)",
+				[
+					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
+					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness preserves host-token release on dropped malformed events [0.09ms]",
+					" 2 pass",
+					" 6 filtered out",
+					" 0 fail",
+					"Ran 2 tests across 1 file. [21.00ms]",
+				].join("\n"),
+				25,
+				30_000,
+			),
 		],
-		crashRoot: ".release-evidence/fuzz/crashes",
-		failures: [],
+		crashRoot,
+		failures: [] as string[],
 	};
 }
 
@@ -774,6 +885,7 @@ export function runView(
 	if (!workflow) throw new Error(`no fixture workflow ${workflowName}`);
 	return {
 		databaseId: id,
+		event: "push",
 		headSha: fixture.commit,
 		status: "completed",
 		conclusion: "success",
@@ -788,14 +900,11 @@ export function runView(
 }
 
 /** IWA evidence the way iwa.yml uploads it, fetched from that run. */
-export function fetchIwa(
-	fixture: Fixture,
-	runId = 42,
-	evidence: unknown = iwaEvidence(fixture.commit),
-) {
-	const artifact = writeTree(temp("wt-evidence-iwa-"), {
-		".release-evidence/iwa/evidence.json": evidence,
-		".release-evidence/iwa/origin.txt": "isolated-app://fixture\n",
+export function fetchIwa(fixture: Fixture, runId = 42) {
+	const artifact = temp("wt-evidence-iwa-");
+	writeTree(join(artifact, ".release-evidence", "iwa"), {
+		...iwaEvidencePair(fixture.commit),
+		"origin.txt": "isolated-app://fixture\n",
 	});
 	const name = `iwa-proof-${fixture.commit}`;
 	writeState(fixture, (state) => {
@@ -816,6 +925,9 @@ export function fetchIwa(
 		name,
 		"--select",
 		".release-evidence/iwa/evidence.json",
+		"--select",
+		".release-evidence/iwa/evidence-chrome-beta.json",
+		"--redact-host-paths",
 		"--claim",
 		"iwa-direct-sockets",
 		"--id",

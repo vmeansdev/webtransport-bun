@@ -107,7 +107,11 @@ test("datagram echo via native WebTransport -> wasm server", async ({
 						wt.datagrams as unknown as DatagramsWithCreateWritable
 					).createWritable()
 				).getWriter();
-				await writer.write(new TextEncoder().encode(text));
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5000,
+					"echo write",
+				);
 				writer.releaseLock();
 
 				const reader = wt.datagrams.readable.getReader();
@@ -117,7 +121,7 @@ test("datagram echo via native WebTransport -> wasm server", async ({
 					"wasm interop datagram read",
 				);
 				await wt.close();
-				return value ? new TextDecoder().decode(value as Uint8Array) : null;
+				return value ? Array.from(value as Uint8Array) : null;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -125,7 +129,9 @@ test("datagram echo via native WebTransport -> wasm server", async ({
 		{ url: QUIC_URL, h: hashBase64 },
 	);
 
-	expect(result).toBe("Datagram echo test!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Datagram echo test!")),
+	);
 });
 
 test("bidi stream echo via native WebTransport -> wasm server", async ({
@@ -176,13 +182,12 @@ test("bidi stream echo via native WebTransport -> wasm server", async ({
 				);
 				await withTimeout(writer.close(), 5_000, "wasm bidi close");
 
-				const { value } = await readWithTimeout(
+				const bytes = await globalThis.__wtReadEchoBytes(
 					reader,
-					5000,
-					"wasm interop bidi echo read",
+					new TextEncoder().encode(text).length,
 				);
-				await wt.close();
-				return value ? new TextDecoder().decode(value) : null;
+				wt.close();
+				return bytes;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -190,7 +195,9 @@ test("bidi stream echo via native WebTransport -> wasm server", async ({
 		{ url: QUIC_URL, h: hashBase64 },
 	);
 
-	expect(result).toBe("Hello WebTransport from Bun!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Hello WebTransport from Bun!")),
+	);
 });
 
 test("unidirectional stream echo via native WebTransport -> wasm server", async ({
@@ -248,13 +255,12 @@ test("unidirectional stream echo via native WebTransport -> wasm server", async 
 				if (!stream) throw new Error("No incoming uni stream");
 
 				const streamReader = stream.getReader();
-				const { value } = await readWithTimeout(
+				const bytes = await globalThis.__wtReadEchoBytes(
 					streamReader,
-					5000,
-					"wasm interop incoming uni payload read",
+					new TextEncoder().encode(text).length,
 				);
-				await wt.close();
-				return value ? new TextDecoder().decode(value) : null;
+				wt.close();
+				return bytes;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -262,7 +268,9 @@ test("unidirectional stream echo via native WebTransport -> wasm server", async 
 		{ url: QUIC_URL, h: hashBase64 },
 	);
 
-	expect(result).toBe("Uni stream echo test!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Uni stream echo test!")),
+	);
 });
 
 test("eight consecutive Chromium reconnects complete against the WASM server", async ({
@@ -385,7 +393,7 @@ test("more client streams than the server's session window all open", async ({
 	// limited by QUIC alone.
 	const WANT = 450;
 	const result = await page.evaluate(
-		async ({ url, h, want }) => {
+		async ({ url, h, want, allowCreditRetry }) => {
 			const withTimeout = (
 				globalThis as typeof globalThis & {
 					__wtWithTimeout?: <T>(
@@ -418,7 +426,13 @@ test("more client streams than the server's session window all open", async ({
 							`${label} open`,
 						);
 					} catch (e) {
-						if (attempt === 2) throw e;
+						if (
+							!allowCreditRetry ||
+							attempt === 2 ||
+							!(e instanceof Error) ||
+							e.message !== `timeout after 2000ms: ${label} open`
+						)
+							throw e;
 						reopened += 1;
 					}
 				}
@@ -443,7 +457,12 @@ test("more client streams than the server's session window all open", async ({
 			wt.close();
 			return { opened, reopened, note };
 		},
-		{ url: QUIC_URL, h: hashBase64, want: WANT },
+		{
+			url: QUIC_URL,
+			h: hashBase64,
+			want: WANT,
+			allowCreditRetry: browserName === "firefox",
+		},
 	);
 
 	// Abandoned opens are only expected from Firefox; anywhere else one would

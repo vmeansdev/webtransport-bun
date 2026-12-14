@@ -7,6 +7,44 @@ The addon is implemented in Rust using napi-rs. QUIC/HTTP3/WebTransport is imple
 - error normalization
 - tests
 
+## Native resumption storage
+
+Each client TLS identity remembers key exchange hints for up to 256 server
+names. At capacity, existing hints can change and new names are ignored.
+The ticket map separately retains up to 256 server names with at most eight
+tickets each. Importing a vault skips new names when the map is full.
+A newly issued ticket for a new name can evict an existing server and its
+early-take counter. Both paths discard the oldest ticket on overflow.
+Taking a ticket removes the newest one. Exporting a server queue clears its
+early-take counter, and exporting all queues clears all counters.
+
+The WASM client also retains at most eight TLS 1.3 tickets per server name
+and takes the newest first. The WASM store has its own server-name capacity.
+With 0-RTT disabled the endpoint allocates no resumption store. Enabled
+endpoints own separate stores unless process sharing is explicitly enabled.
+On connection, an enabled endpoint schedules 64 extra drive opportunities
+during transmit polls to flush session tickets and retires the entry on the
+last poll or when the connection disappears.
+
+## WASM host reservations and close
+
+The JavaScript host mirrors retained bytes globally, per connection and session
+pair, and per stream for stream payloads. Refused tokens return immediately.
+Release subtracts only the retained balance of its owner, removes empty keys
+and returns each token once. A successful engine release can drive progress.
+Each progress pass wakes one writer, prioritizing the oldest outstanding need.
+Closing connections precedes returning held reservations. The endpoint flushes
+close frames before freeing the engine and wakes all remaining writers.
+
+## UDP send-ring diagnostics
+
+With diagnostics armed, only a successful transition to full begins an episode.
+Repeated marks and marks for a stale generation count as rejected attempts.
+Draining completes one open episode. Repolling replaces a registration without
+incrementing the waiter count. Removal decrements the count exactly once.
+A disconnected flusher reports a broken pipe and clears a restored priority
+mark without waiting for capacity.
+
 ## Threading model
 - Two dedicated Tokio runtimes, each with an exact constructor contract:
   - **RUNTIME** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:
@@ -60,12 +98,23 @@ always present; the others exist only when their feature is in use:
 - **`wt-reflect-sender`**: one OS thread per process that sends the internal
   datagram reflector's replies, started on the reflector's first use. The
   reflector is reachable only through `__TESTING__.serverInternals`.
+  Its queue drains in submission order. Optional ring bypass hints are
+  single-use and keyed by peer address. A repeat mark refreshes the hint.
+  At 50,000 peers, admission first removes hints older than one second.
+  A hint exactly one second old remains valid. If no slot opens, admission
+  refuses the new peer. Cancellation removes the address's shared hint.
+  Overlapping copies read the original bytes. A failed sender startup
+  publishes no rule and permits retry. A full or disconnected queue retains
+  no rejected charge. Peak occupancy includes pending reservations. Queue
+  residence is attributed to the admission phase, with crossings and
+  rejections recorded separately. Dequeue releases occupancy before the
+  job runs. A panic in a job must leave the drain available for later work.
 
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
   `Env::spawn_future` provides. They must not be wrapped in `RUNTIME.spawn`,
-  and `scripts/check-doc-truth.ts` pins that.
+  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
 - Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
   **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
   called from the N-API runtime is a spawn from *outside* the server runtime, so
@@ -97,6 +146,11 @@ always present; the others exist only when their feature is in use:
   dropped). Stream open/accept and the bulk `discard_datagrams` loop **keep**
   their hops: opens never bound the cadence (~1,530/s either way), and the bulk
   drain is one spawn then a native loop that must not monopolise the JS thread.
+- For native stream discard, the accept loop records direct completions in
+  the session's cumulative counter without waking the wrapper on every
+  stream. Direct consumers observe the count at their bounded deadline.
+  A wrapper that drains an already queued handle records completion and
+  wakes its waiter immediately.
 - `scripts/check-doc-truth.ts` source-policies both runtime declarations, their
   individual worker counts, and their dedicated thread names. It rejects a
   worker count derived from `available_parallelism()`, and pins the server
@@ -198,9 +252,10 @@ remove or read; no session's line is locked while another session's line is
 held, and wake-front holds at most one.
 
 Below the line, the vendored quinn-proto shares the peer's connection
-flow-control credit among the streams blocked on it: woken oldest first,
-each capped to an equal share of an increase before it queues behind the
-others (`vendor/quinn-proto-fork/VENDORED.md`). A share lasts one round, and
+flow-control credit among waiting streams. Streams that received zero
+bytes in their last round go first, FIFO within each group. Each gets
+a share of at least 1,200 bytes when dividing available credit. The
+connection window still caps total bytes sent (`vendor/quinn-proto-fork/VENDORED.md`). A share lasts one round, and
 a spent share holds a stream back only while unacknowledged data guarantees
 the acknowledgement that runs quinn's driver again: quinn does not wake its
 driver for a blocked write, so a stream queued with nothing in flight would
@@ -222,7 +277,10 @@ consumer is backpressure by construction.
 - **Server stream reads:** one process-level read group serves every
   server-accepted stream. JS grants each stream read credit, and one
   `next(maxEntries)` crossing returns the queued chunks of every stream that
-  has credit (at most 4096 entries and 1 MiB). Client streams, and every
+  has credit. A crossing takes at most 4096 entries. Its byte target is
+  1 MiB, but the first entry can exceed it to ensure progress. Terminal
+  entries cost no bytes. The feeder counts each data read in `data_entries`
+  and its batched subset in `batched_entries`. Client streams, and every
   stream with `WEBTRANSPORT_STREAM_READ_GROUP=0`, pull per stream instead. See
   `docs/SPEC.md`, "Incoming stream chunk delivery".
 - Nothing is read from QUIC for a queue that is full: the byte budgets below

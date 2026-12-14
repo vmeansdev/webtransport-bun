@@ -50,7 +50,7 @@ fn reason_truncated_at_utf8_boundary() {
     // 400 x 3-byte char = 1200 bytes > 1024. Truncation must not split a
     // char; 1024 / 3 = 341 full chars = 1023 bytes.
     let s = "√".repeat(400); // U+221A is 3 bytes in UTF-8
-    assert!(s.len() > MAX_REASON_LEN);
+    assert_eq!(s.len(), 1200);
     let bytes = encode_close(7, s.as_bytes());
     match parse_capsule(&bytes) {
         CapsuleParse::Parsed {
@@ -58,7 +58,7 @@ fn reason_truncated_at_utf8_boundary() {
             ..
         } => {
             assert_eq!(code, 7);
-            assert!(reason.len() <= MAX_REASON_LEN);
+            assert_eq!(reason, "√".repeat(341));
             assert_eq!(reason.len(), 1023);
             assert!(reason.chars().all(|c| c == '√'));
         }
@@ -68,13 +68,13 @@ fn reason_truncated_at_utf8_boundary() {
 
 #[test]
 fn max_length_reason_is_accepted() {
-    let reason = vec![b'a'; MAX_REASON_LEN];
+    let reason = vec![b'a'; 1024];
     let bytes = encode_close(1, &reason);
     match parse_capsule(&bytes) {
         CapsuleParse::Parsed {
             capsule: Capsule::Close { reason, .. },
             ..
-        } => assert_eq!(reason.len(), MAX_REASON_LEN),
+        } => assert_eq!(reason, "a".repeat(1024)),
         other => panic!("{other:?}"),
     }
 }
@@ -84,8 +84,8 @@ fn over_length_close_value_rejected() {
     // Hand-craft a close capsule whose declared value length exceeds the cap.
     let mut bytes = Vec::new();
     varint::encode(CAPSULE_CLOSE_WT_SESSION, &mut bytes);
-    varint::encode((4 + MAX_REASON_LEN + 1) as u64, &mut bytes);
-    bytes.extend(std::iter::repeat_n(0u8, 4 + MAX_REASON_LEN + 1));
+    varint::encode(1029, &mut bytes);
+    bytes.extend(std::iter::repeat_n(0u8, 1029));
     assert_eq!(
         parse_capsule(&bytes),
         CapsuleParse::Error(CapsuleError::TooLarge)
@@ -205,7 +205,8 @@ fn partial_capsule_is_compacted_once_per_feed_not_once_per_capsule() {
         })
     );
     assert_eq!(asm.buffered(), 0);
-    assert!(asm.bytes_moved <= 3, "moved {}", asm.bytes_moved);
+    // The consumed prefix must be reclaimed on push, leaving only the three partial bytes to move.
+    assert_eq!(asm.bytes_moved, 3);
 }
 
 #[test]
@@ -214,20 +215,20 @@ fn capsule_count_per_push_is_capped_and_resets_on_the_next_push() {
     let close = encode_close(1, b"x");
     let mut asm = CapsuleAssembler::new();
     // The cap-th capsule is still handled.
-    let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH - 1);
+    let mut feed = unknown.repeat(1023);
     feed.extend_from_slice(&close);
     asm.push(&feed);
     assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
 
     let mut asm = CapsuleAssembler::new();
-    let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH);
+    let mut feed = unknown.repeat(1024);
     feed.extend_from_slice(&close);
     asm.push(&feed);
     assert_eq!(asm.next(), Err(CapsuleError::TooMany));
 
     // A fresh push starts a fresh budget.
     let mut asm = CapsuleAssembler::new();
-    asm.push(&unknown.repeat(MAX_CAPSULES_PER_PUSH - 1));
+    asm.push(&unknown.repeat(1024));
     assert_eq!(asm.next().unwrap(), None);
     asm.push(&close);
     assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
@@ -255,7 +256,7 @@ fn data_frame_wrapping_round_trips() {
     let frame = close_data_frame(0x11, b"hi");
     // DATA frame: type(0x00) + len + capsule bytes.
     let (ftype, n1) = varint::decode(&frame).unwrap();
-    assert_eq!(ftype, H3_DATA_FRAME);
+    assert_eq!(ftype, 0x00);
     let (flen, n2) = varint::decode(&frame[n1..]).unwrap();
     let payload = &frame[n1 + n2..n1 + n2 + flen as usize];
     assert_eq!(
@@ -298,7 +299,18 @@ fn parser_never_panics_on_arbitrary_bytes() {
         asm.push(&buf[..mid]);
         let _ = asm.next();
         asm.push(&buf[mid..]);
-        while let Ok(Some(_)) = asm.next() {}
+        loop {
+            match asm.next() {
+                Ok(Some(_)) => continue,
+                Ok(None) => {
+                    // Two QUIC varints of at most eight bytes and a 1028-byte
+                    // value, missing at least one byte if still incomplete.
+                    assert!(asm.buffered() < 8 + 8 + 1028);
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
         assert!(asm.buffered() <= buf.len());
     }
 }
@@ -325,7 +337,7 @@ fn raw_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
 /// The capsule bytes inside a DATA frame produced by an encoder.
 fn unwrap_data_frame(frame: &[u8]) -> &[u8] {
     let (ty, n1) = varint::decode(frame).unwrap();
-    assert_eq!(ty, H3_DATA_FRAME);
+    assert_eq!(ty, 0x00);
     let (len, n2) = varint::decode(&frame[n1..]).unwrap();
     assert_eq!(frame.len(), n1 + n2 + len as usize);
     &frame[n1 + n2..]

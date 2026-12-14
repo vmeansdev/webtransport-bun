@@ -631,12 +631,18 @@ export async function viaRace(reader: { next(ms: number): Promise<unknown> }) {
 export function viaThen(reader: { next(ms: number): Promise<unknown> }) {
 	return reader.next(50).then((value) => value);
 }
+export async function viaAssertion(reader: { next(ms: number): Promise<unknown> }) {
+ await expect(reader.next(50)).resolves.toBeDefined();
+}
+export async function viaRejection(reader: { next(ms: number): Promise<unknown> }) {
+ await expect(reader.next(50)).rejects.toThrow();
+}
 `,
 		);
 
 		const result = runScanner(root);
 		expect(result.status).toBe(1);
-		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(3);
+		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(5);
 	});
 
 	it("still rejects an awaited read()", () => {
@@ -833,3 +839,40 @@ export const x = readWithTimeout;
 		});
 	});
 });
+
+it("rejects child waits inside plain and interpolated templates", () => {
+	const root = makeTempRoot();
+	writeFixture(
+		root,
+		"packages/webtransport/test/child.test.ts",
+		[
+			"const plain = `await it.next();`;",
+			"const body = `const port = ${port}; await reader.read(); for await (const x of stream) consume(x);`;",
+		].join("\n"),
+	);
+	const result = runScanner(root);
+	expect(result.status).toBe(1);
+	for (const message of [
+		"next() outside",
+		"read() outside",
+		"for await loop without deadline",
+	])
+		expect(result.stderr).toContain(message);
+});
+
+for (const body of [
+	"const next=iter.next.bind(iter);await next();",
+	"const {read}=reader;await read();",
+	"const childWait={boundedChildItems:x=>x};for await(const x of childWait.boundedChildItems(items)) use(x);",
+])
+	it(`detects unbounded child script: ${body}`, () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/alias.test.ts",
+			`const child = \`${body}\`;`,
+		);
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("alias.test.ts:1:");
+	});

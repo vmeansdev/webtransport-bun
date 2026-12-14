@@ -35,6 +35,64 @@ describe("seeded UDP fault engine", () => {
 		);
 		expect(secondPlans).toEqual(firstPlans);
 		expect(second.evidence()).toEqual(first.evidence());
+		const dropped = firstPlans.filter((p) => p.drop);
+		const sent = firstPlans.filter((p) => !p.drop);
+		const duplicates = sent.filter((p) => p.delaysMs.length === 2);
+		// 10 +/- 7 ms jitter, with a further 25 ms for reordering.
+		const reordered = sent.filter((p) => (p.delaysMs[0] ?? 0) >= 28);
+		expect(dropped.length).toBeGreaterThan(0);
+		expect(duplicates.length).toBeGreaterThan(0);
+		expect(reordered.length).toBeGreaterThan(0);
+		expect(new Set(sent.map((p) => p.delaysMs[0])).size).toBeGreaterThan(2);
+		expect(first.evidence().stats).toEqual({
+			seen: 100,
+			forwarded: sent.length + duplicates.length,
+			dropped: dropped.length,
+			duplicated: duplicates.length,
+			delayed: sent.length,
+			reordered: reordered.length,
+			blackHoled: 0,
+			burstDropped: 0,
+		});
+		const changed = new SeededUdpFaultEngine(
+			{ ...profile, seed: profile.seed + 1 },
+			1_000,
+		);
+		expect(firstPlans).not.toEqual(
+			firstPlans.map((_, i) =>
+				changed.plan(
+					i % 2 === 0 ? "client-to-server" : "server-to-client",
+					1_000 + i,
+				),
+			),
+		);
+	});
+
+	test("forced impairments preserve delay arithmetic and exact copy counts", () => {
+		const engine = new SeededUdpFaultEngine(
+			{
+				name: "forced",
+				seed: 777,
+				delayMs: 17,
+				reorderRate: 1,
+				reorderExtraMs: 22,
+				duplicateRate: 1,
+			},
+			0,
+		);
+		expect(engine.plan("client-to-server", 0)).toEqual({
+			drop: false,
+			delaysMs: [39, 40],
+		});
+		const lost = new SeededUdpFaultEngine(
+			{ name: "lost", seed: 888, lossRate: 1, duplicateRate: 1 },
+			0,
+		);
+		expect(lost.plan("server-to-client", 0)).toEqual({
+			drop: true,
+			reason: "seeded-loss",
+			delaysMs: [],
+		});
 	});
 
 	test("burst loss is directional and recovery is deterministic", () => {
@@ -54,7 +112,12 @@ describe("seeded UDP fault engine", () => {
 		expect(engine.plan("client-to-server", 2).drop).toBe(true);
 		expect(engine.plan("client-to-server", 3).drop).toBe(false);
 		expect(engine.plan("server-to-client", 4).drop).toBe(false);
-		expect(engine.evidence().stats.burstDropped).toBe(2);
+		expect(engine.plan("server-to-client", 5)).toEqual({
+			drop: true,
+			reason: "burst-loss",
+			delaysMs: [],
+		});
+		expect(engine.evidence().stats.burstDropped).toBe(3);
 	});
 
 	test("black-hole drops only inside its bounded window and then recovers", () => {
@@ -67,28 +130,34 @@ describe("seeded UDP fault engine", () => {
 			1_000,
 		);
 		expect(engine.plan("client-to-server", 1_099).drop).toBe(false);
-		expect(engine.plan("client-to-server", 1_100).reason).toBe("black-hole");
-		expect(engine.plan("server-to-client", 1_149).reason).toBe("black-hole");
+		expect(engine.plan("client-to-server", 1_100)).toEqual({
+			drop: true,
+			reason: "black-hole",
+			delaysMs: [],
+		});
+		expect(engine.plan("server-to-client", 1_149)).toEqual({
+			drop: true,
+			reason: "black-hole",
+			delaysMs: [],
+		});
 		expect(engine.plan("server-to-client", 1_150).drop).toBe(false);
 		expect(engine.evidence().stats.blackHoled).toBe(2);
 	});
 
 	test("release matrix names every required impairment with immutable seeds", () => {
-		const encoded = JSON.stringify(RELEASE_FAULT_PROFILES);
-		for (const required of [
-			"seeded-loss",
-			"seeded-duplication",
-			"seeded-reordering",
-			"fixed-delay",
-			"seeded-jitter",
-			"burst-loss",
-			"black-hole-recovery",
-		]) {
-			expect(encoded).toContain(required);
-		}
+		expect(
+			RELEASE_FAULT_PROFILES.map(({ name, seed }) => [name, seed]),
+		).toEqual([
+			["seeded-loss", 0x1a2b3c4d],
+			["seeded-duplication", 0x2a3b4c5d],
+			["seeded-reordering", 0x3a4b5c6d],
+			["fixed-delay", 0x4a5b6c7d],
+			["seeded-jitter", 0x5a6b7c8d],
+			["burst-loss", 0x6a7b8c9d],
+			["black-hole-recovery", 0x7a8b9cad],
+		]);
 		for (const profile of RELEASE_FAULT_PROFILES) {
 			expect(() => assertFaultProfile(profile)).not.toThrow();
-			expect(Number.isSafeInteger(profile.seed)).toBe(true);
 		}
 	});
 

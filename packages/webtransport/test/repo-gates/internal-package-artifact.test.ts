@@ -154,6 +154,7 @@ async function expectProcessExit(pidFile: string): Promise<void> {
 }
 
 async function expectPidExit(pid: number): Promise<void> {
+	expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
 	const deadline = Date.now() + 1_000;
 	while (processIsAlive(pid) && Date.now() < deadline) {
 		await Bun.sleep(25);
@@ -181,7 +182,7 @@ function spawnHangingProcessTree(descendantPidFile: string) {
 
 function hangingProcessTreeSource(
 	descendantPidFile: string,
-	emitDiagnostics = false,
+	commandPidFile?: string,
 ): string {
 	const descendantSource = "setInterval(() => {}, 1_000);";
 	return [
@@ -189,8 +190,9 @@ function hangingProcessTreeSource(
 		'const { writeFileSync } = require("node:fs");',
 		`const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendantSource)}], { stdio: "ignore" });`,
 		`writeFileSync(${JSON.stringify(descendantPidFile)}, String(child.pid));`,
-		...(emitDiagnostics
+		...(commandPidFile
 			? [
+					`writeFileSync(${JSON.stringify(commandPidFile)}, String(process.pid));`,
 					'console.log("fixture command stdout");',
 					'console.error("fixture command stderr");',
 				]
@@ -512,11 +514,12 @@ test.serial.skipIf(process.platform === "win32")(
 		);
 		tempRoots.push(root);
 		const descendantPidFile = join(root, "descendant.pid");
-		trackedPidFiles.push(descendantPidFile);
+		const commandPidFile = join(root, "command.pid");
+		trackedPidFiles.push(descendantPidFile, commandPidFile);
 		const cleanupError = await capturedError(
 			runPackageCommand(
 				process.execPath,
-				["-e", hangingProcessTreeSource(descendantPidFile, true)],
+				["-e", hangingProcessTreeSource(descendantPidFile, commandPidFile)],
 				{
 					cwd: root,
 					label: "fixture windows command",
@@ -537,6 +540,7 @@ test.serial.skipIf(process.platform === "win32")(
 		);
 		expect(cleanupError?.message).toContain("fixture command stdout");
 		expect(cleanupError?.message).toContain("fixture command stderr");
+		await expectProcessExit(commandPidFile);
 		expect(processIsAlive(descendantPid)).toBe(true);
 	},
 );

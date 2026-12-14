@@ -10,7 +10,6 @@ use super::{
     settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
     ClientDatagramReadState, ClientMetrics, ClientSessionHandle, CongestionControlMode,
     ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
-    MAX_QPACK_TABLE_CAPACITY, QPACK_DYNAMIC_PRESET_CAPACITY,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -99,11 +98,14 @@ fn non_tls_connect_failures_keep_their_codes() {
     assert!(rejected.starts_with("E_RATE_LIMITED: "), "{rejected}");
     // A protocol violation is not a TLS failure and stays codeless (the
     // TypeScript layer reports codeless errors as E_INTERNAL).
-    let proto = connecting_error_message(transport_failure(
+    let failure = transport_failure(
         quinn_proto::TransportErrorCode::PROTOCOL_VIOLATION,
         "bad frame",
-    ));
-    assert!(!proto.starts_with("E_"), "{proto}");
+    );
+    let original = failure.to_string();
+    let proto = super::map_connecting_error(failure);
+    assert!(proto.is::<wtransport::error::ConnectingError>(), "{proto}");
+    assert_eq!(proto.to_string(), original);
 }
 
 #[test]
@@ -130,7 +132,9 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     let started = std::time::Instant::now();
     let left = super::wait_until_drained(|| 3, std::time::Duration::from_millis(30));
     assert_eq!(left, 3);
-    assert!(started.elapsed() >= std::time::Duration::from_millis(30));
+    let elapsed = started.elapsed();
+    assert!(elapsed >= std::time::Duration::from_millis(30));
+    assert!(elapsed < std::time::Duration::from_secs(2));
 }
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
@@ -264,27 +268,72 @@ fn pinned_hash_tls_config_builds_without_default_provider() {
     let root_store = std::sync::Arc::new(rustls::RootCertStore::empty());
     let cfg = build_client_tls_config(root_store, false, &[[0u8; 32]])
         .expect("pinned-hash TLS config must build without a provider panic");
-    assert!(!cfg.alpn_protocols.is_empty());
+    assert_eq!(
+        cfg.alpn_protocols,
+        [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+    );
 }
 
-// Liveness config must be panic-safe across the full input range, including
-// the out-of-range fallback (an idle timeout larger than the varint bound).
+// The public idle floor is 1000 ms. Exercise defensive internal inputs
+// separately and observe the actual values passed to the pinned transport.
 #[test]
-fn build_quic_transport_config_is_panic_safe() {
+fn client_transport_keeps_the_configured_idle_timeout_and_clamps_pings() {
     let limits = crate::limits::Limits::default();
-    // Normal: 30s idle, 10s keep-alive.
-    let _ = build_quic_transport_config(CongestionControlMode::Default, 30_000, 10_000, &limits);
-    // Opt-out: unbounded idle, no keep-alive.
-    let _ = build_quic_transport_config(CongestionControlMode::Throughput, 0, 0, &limits);
-    // Out-of-range idle must fall back to no timeout, not panic.
-    let _ = build_quic_transport_config(
+    for (idle, keep, timeout, ping) in [
+        (30_000, 10_000, "Some(30000)", "Some(10s)"),
+        (24_000, 9_000, "Some(24000)", "Some(9s)"),
+        (12_000, 10_000, "Some(12000)", "Some(6s)"),
+        (12_000, 0, "Some(12000)", "None"),
+        (0, 5_000, "Some(30000)", "None"),
+        (u64::MAX, 0, "None", "None"),
+    ] {
+        let config =
+            build_quic_transport_config(CongestionControlMode::Default, idle, keep, &limits);
+        let wire = format!("{config:?}");
+        assert!(
+            wire.contains(&format!("max_idle_timeout: {timeout},")),
+            "{wire}"
+        );
+        assert!(
+            wire.contains(&format!("keep_alive_interval: {ping},")),
+            "{wire}"
+        );
+    }
+    let zero = build_quic_transport_config(CongestionControlMode::Throughput, 0, 0, &limits);
+    assert!(format!("{zero:?}").contains("max_idle_timeout: Some(30000),"));
+    // Preserve the extreme-value construction check across congestion modes.
+    for mode in [
+        CongestionControlMode::Throughput,
         CongestionControlMode::LowLatency,
-        u64::MAX,
-        u64::MAX,
-        &limits,
+    ] {
+        let config = build_quic_transport_config(mode, u64::MAX, u64::MAX, &limits);
+        assert!(format!("{config:?}").contains("max_idle_timeout: None,"));
+    }
+}
+
+#[test]
+fn abandoned_client_streams_warn_on_the_first_release_and_count_every_release() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let channel = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let metrics = ClientMetrics {
+        log: Some(channel.for_session("s", "127.0.0.1", 443)),
+        ..Default::default()
+    };
+    metrics.record_stream_abandoned();
+    let warning = rx.try_recv().expect("first release");
+    assert_eq!(warning.level, "warn");
+    assert!(warning.msg.contains("garbage collection"));
+    assert!(warning.msg.contains("streamsAbandoned"));
+    assert!(
+        warning.session_id.is_none() && warning.peer_ip.is_none() && warning.peer_port.is_none()
     );
-    // Keep-alive with no idle bound is ignored (guarded).
-    let _ = build_quic_transport_config(CongestionControlMode::Default, 0, 5_000, &limits);
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 1);
+    metrics.record_stream_abandoned();
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
@@ -324,6 +373,10 @@ async fn a_client_endpoint_for_an_unnamed_destination_keeps_the_dual_stack_bind(
     .expect("client config");
     let endpoint = wtransport::Endpoint::client(config).expect("endpoint");
     assert!(endpoint.local_addr().expect("local addr").is_ipv6());
+    assert!(matches!(
+        client_bind_config(None),
+        wtransport::config::IpBindConfig::InAddrAnyDual
+    ));
 }
 
 #[test]
@@ -378,19 +431,27 @@ fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from
 #[test]
 fn stream_caps_admit_up_to_the_cap_per_direction_and_release_on_drop() {
     let m = Arc::new(super::ClientMetrics::default());
+    assert!(!m.try_admit_stream(true, 0));
     assert!(m.try_admit_stream(true, 2));
     let held = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(m.try_admit_stream(true, 2));
-    let _second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
+    let second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(!m.try_admit_stream(true, 2), "third bidi must be refused");
     assert!(m.try_admit_stream(false, 1), "uni has its own cap");
-    let _uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
+    let uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
     assert!(!m.try_admit_stream(false, 1));
     assert_eq!(m.streams_active.load(Ordering::Relaxed), 3);
     drop(held);
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 1);
     assert!(m.try_admit_stream(true, 2), "a released slot is reusable");
+    let replacement = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(!m.try_admit_stream(true, 0), "a zero cap admits nothing");
+    assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 2);
+    assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 1);
+    drop((second, uni, replacement));
+    assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 0);
+    assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 0);
+    assert_eq!(m.streams_active.load(Ordering::Relaxed), 0);
 }
 
 #[test]
@@ -453,7 +514,17 @@ fn client_quic_concurrency_follows_the_stream_caps() {
         max_streams_per_session_uni: u64::MAX,
         ..Default::default()
     };
-    let _ = super::build_quic_transport_config(CongestionControlMode::Default, 60_000, 0, &limits);
+    let config =
+        super::build_quic_transport_config(CongestionControlMode::Default, 60_000, 0, &limits);
+    let actual = format!("{config:?}");
+    assert!(
+        actual.contains("max_concurrent_bidi_streams: 17,"),
+        "{actual}"
+    );
+    assert!(
+        actual.contains("max_concurrent_uni_streams: 65552,"),
+        "{actual}"
+    );
 }
 
 #[test]
@@ -576,9 +647,11 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
     let first = platform_root_certs();
     let second = platform_root_certs();
     assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
+    let mut accepted = rustls::RootCertStore::empty();
+    accepted.add_parsable_certificates(first.iter().cloned());
     assert_eq!(
-        build_root_cert_store(None).expect("platform store").len(),
-        first.len()
+        build_root_cert_store(None).expect("platform store").roots,
+        accepted.roots
     );
     // A custom CA is added beside the platform roots, not instead of them.
     let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
@@ -590,7 +663,8 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
         .collect::<Vec<_>>()
         .join("");
     let with_ca = build_root_cert_store(Some(&ca_pem)).expect("store with a custom CA");
-    assert_eq!(with_ca.len(), first.len() + 1);
+    assert_eq!(with_ca.len(), accepted.len() + 1);
+    assert!(with_ca.roots.starts_with(&accepted.roots));
 }
 
 #[test]
@@ -618,7 +692,8 @@ fn build_root_cert_store_rejects_malformed_cert_pem() {
 #[test]
 fn parse_client_limits_rejects_invalid_json() {
     let err = parse_client_limits("{").expect_err("expected invalid JSON");
-    assert!(err.contains("E_INTERNAL: invalid client options JSON"));
+    assert!(err.starts_with("E_INTERNAL:"), "{err}");
+    assert!(err.contains("client options JSON"), "{err}");
 }
 
 #[test]
@@ -650,10 +725,7 @@ fn parse_qpack_capacity_defaults_to_static_only() {
 
 #[test]
 fn parse_qpack_capacity_preset_expands_to_4096() {
-    assert_eq!(
-        qpack_capacity(json!({ "enableDynamicQpack": true })),
-        QPACK_DYNAMIC_PRESET_CAPACITY
-    );
+    assert_eq!(qpack_capacity(json!({ "enableDynamicQpack": true })), 4096);
 }
 
 #[test]
@@ -673,7 +745,7 @@ fn parse_qpack_capacity_explicit_wins_over_preset() {
 fn parse_qpack_capacity_clamps_to_max() {
     assert_eq!(
         qpack_capacity(json!({ "qpackMaxTableCapacity": 1_000_000 })),
-        MAX_QPACK_TABLE_CAPACITY
+        65536
     );
 }
 
@@ -696,13 +768,12 @@ fn parse_qpack_capacity_rejects_a_value_that_is_not_a_count() {
     // An explicit null is absence, not a malformed value.
     assert_eq!(
         qpack_capacity(json!({ "qpackMaxTableCapacity": null, "enableDynamicQpack": true })),
-        QPACK_DYNAMIC_PRESET_CAPACITY
+        4096
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn delivery_failure_removes_registry_entry_and_signals_close() {
-    let handle_id = "delivery-failure-client".to_string();
+async fn failed_callback_close(status: napi::Status) -> (u32, String) {
+    let handle_id = format!("delivery-failure-client-{status:?}");
     let (dgram_send_tx, _dgram_send_rx) = mpsc::channel::<Vec<u8>>(1);
     let (_dgram_recv_tx, dgram_recv_rx) = mpsc::channel::<bytes::Bytes>(1);
     let (open_bi_tx, _open_bi_rx) = mpsc::channel(1);
@@ -735,7 +806,7 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
     assert!(!insertion.poison_recovered);
 
-    handle_connect_callback_status(Some(&handle_id), napi::Status::Closing);
+    handle_connect_callback_status(Some(&handle_id), status);
 
     assert!(closed_flag.load(Ordering::Relaxed));
     assert!(CLIENT_HANDLE_REGISTRY
@@ -743,23 +814,29 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         .expect("registry lock")
         .get(&handle_id)
         .is_none());
-    close_rx.changed().await.expect("close signal");
-    let (code, reason) = close_rx.borrow().clone();
+    timeout(BOUND, close_rx.changed())
+        .await
+        .expect("close signal deadline")
+        .expect("close signal");
+    let pair = close_rx.borrow().clone();
+    pair
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn delivery_failure_removes_registry_entry_and_signals_close() {
+    let (code, reason) = failed_callback_close(napi::Status::Closing).await;
     // The environment is going away, as on the cleanup-hook path: a quiet
     // close, not an internal error sent to the peer.
     assert_eq!((code, reason.as_str()), (0, ""));
 }
 
-#[test]
-fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
-    assert_eq!(
-        super::registry::connect_callback_close_reason(napi::Status::QueueFull),
-        "E_INTERNAL: connect callback delivery failed: QueueFull"
-    );
-    assert_eq!(
-        super::registry::connect_callback_close_reason(napi::Status::Closing),
-        ""
-    );
+#[tokio::test(flavor = "current_thread")]
+async fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
+    let (code, reason) = failed_callback_close(napi::Status::QueueFull).await;
+    assert_eq!(code, 0);
+    assert!(reason.starts_with("E_INTERNAL:"), "{reason}");
+    assert!(reason.contains("connect callback"), "{reason}");
+    assert!(reason.contains("QueueFull"), "{reason}");
 }
 
 #[test]
@@ -849,13 +926,40 @@ async fn a_batch_drains_in_order_up_to_its_cap_and_leaves_the_rest_queued() {
     assert_eq!(h.queued_bytes(), 0);
 }
 
+// A scheduler yield alone cannot prove the read was ever polled. Keep
+// the same task and waker across enqueue and close to exercise wake-ups.
+async fn park_read<F>(read: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let (observed, pending) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        tokio::pin!(read);
+        let mut observed = Some(observed);
+        std::future::poll_fn(|cx| {
+            let state = read.as_mut().poll(cx);
+            if let Some(tx) = observed.take() {
+                tx.send(state.is_pending()).expect("receiver");
+            }
+            state
+        })
+        .await
+    });
+    assert!(timeout(BOUND, pending)
+        .await
+        .expect("first poll")
+        .expect("read task"));
+    task
+}
+
 /// A batch never resolves empty: with nothing queued it parks for the first
 /// item and returns it alone.
 #[tokio::test(flavor = "current_thread")]
 async fn a_batch_parks_for_its_first_item_and_never_resolves_empty() {
     let h = DatagramTestHarness::new("batch-first-item", 8, 1 << 20);
     let state = h.read_state();
-    let parked = tokio::spawn(async move { state.read_batch(16).await });
+    let parked = park_read(async move { state.read_batch(16).await }).await;
 
     tokio::task::yield_now().await;
     assert!(
@@ -933,7 +1037,7 @@ async fn each_drained_item_decrements_queued_bytes_exactly_once() {
 
     // A second read on an empty-but-open queue parks; it must not refund.
     let state = h.read_state();
-    let parked = tokio::spawn(async move { state.read_batch(4).await });
+    let parked = park_read(async move { state.read_batch(4).await }).await;
     tokio::task::yield_now().await;
     assert_eq!(h.queued_bytes(), 0);
     mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
@@ -956,7 +1060,10 @@ async fn a_held_batch_releases_exactly_its_own_slots() {
         h.charge_and_enqueue(payload(1));
     }
     assert!(
-        h.sender().try_send(payload(2)).is_err(),
+        matches!(
+            h.sender().try_send(payload(2)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ),
         "the channel is full at its named capacity"
     );
 
@@ -971,7 +1078,10 @@ async fn a_held_batch_releases_exactly_its_own_slots() {
         h.charge_and_enqueue(payload(3));
     }
     assert!(
-        h.sender().try_send(payload(4)).is_err(),
+        matches!(
+            h.sender().try_send(payload(4)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ),
         "a held batch releases its own slots and not one more"
     );
 
@@ -999,10 +1109,13 @@ async fn a_close_drops_queued_datagrams_instead_of_draining_them() {
         for origin in ["local", "terminal"] {
             let h = DatagramTestHarness::new("batch-drop-not-drain", 16, 1 << 20);
             let state = h.read_state();
-            let parked = match lane {
-                "batch" => tokio::spawn(async move { state.read_batch(8).await }),
-                _ => tokio::spawn(async move { state.read_one().await.map(|one| vec![one]) }),
-            };
+            let parked = park_read(async move {
+                match lane {
+                    "batch" => state.read_batch(8).await,
+                    _ => state.read_one().await.map(|one| vec![one]),
+                }
+            })
+            .await;
             tokio::task::yield_now().await;
             assert!(
                 !parked.is_finished(),
@@ -1092,6 +1205,17 @@ async fn the_terminal_sequence_settles_a_queue_no_reader_will_ever_take() {
 /// expires, the final drain still runs, and the callback already fired.
 #[tokio::test(flavor = "current_thread")]
 async fn a_forwarder_that_never_signals_cannot_wedge_teardown() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let stderr = crate::lib_tests::diagnostic_child(false);
+        assert_eq!(
+            stderr
+                .matches("client receive forwarder did not signal exit within")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
     let h = DatagramTestHarness::new("batch-terminal-timeout", 16, 1 << 20);
     h.charge_and_enqueue(payload(1));
     // Held for the whole test: this stands in for a forwarder that panicked
@@ -1610,7 +1734,7 @@ async fn the_forwarder_done_signal_fires_on_panic_unwind() {
         panic!("forwarder body panicked");
     });
     assert!(timeout(BOUND, exited).await.expect("bounded").is_ok());
-    assert!(panicked.await.is_err());
+    assert!(panicked.await.expect_err("panic expected").is_panic());
 }
 
 /// The napi read lanes both go through one routine, so `read_one` is the
@@ -1801,7 +1925,11 @@ async fn the_client_send_line_serves_places_in_join_order() {
     assert!(first.wait_turn(later).await);
     // A place leaving from the middle gives nobody a turn.
     drop(second);
-    assert!(!third.wait_turn(soon).await);
+    assert!(
+        !third
+            .wait_turn(tokio::time::Instant::now() + Duration::from_millis(30))
+            .await
+    );
     let waiting = tokio::spawn(async move { third.wait_turn(later).await });
     tokio::task::yield_now().await;
     drop(first);
@@ -1993,4 +2121,184 @@ fn an_environment_teardown_closes_the_handles_it_never_took() {
     assert!(untaken_closed.load(Ordering::Relaxed));
     assert!(registry.get("teardown-taken").is_some());
     assert!(!taken_closed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn callback_cleanup_reports_only_recovered_registry_poison() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        handle_connect_callback_status(Some("healthy-control"), napi::Status::Closing);
+        let poisoned = std::panic::catch_unwind(|| {
+            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
+            panic!("isolated registry poison");
+        });
+        assert!(poisoned.is_err());
+        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
+        handle_connect_callback_status(Some("poisoned-control"), napi::Status::Closing);
+        return;
+    }
+    let stderr = crate::lib_tests::diagnostic_child(false);
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("client handle registry mutex was poisoned"))
+        .collect();
+    assert_eq!(diagnostics, ["webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"]);
+}
+
+#[test]
+fn disconnected_client_close_reports_the_lost_signal() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let diagnostic = crate::lib_tests::diagnostic_child(true);
+        assert_eq!(
+            diagnostic
+                .matches("client close signal channel closed (expected)")
+                .count(),
+            1,
+            "{diagnostic}"
+        );
+        return;
+    }
+    let (tx, rx) = watch::channel((0u32, String::new()));
+    drop(rx);
+    let handle = ClientSessionHandle {
+        id: "detached".into(),
+        peer_ip: "127.0.0.1".into(),
+        peer_port: 4433,
+        dgram_send_tx: None,
+        dgram_recv_rx: Arc::new(TokioMutex::new(mpsc::channel(1).1)),
+        datagram_budget_bytes: 1024,
+        backpressure_timeout_ms: 50,
+        max_datagram_size: 1200,
+        stream_open_bi_tx: None,
+        stream_open_uni_tx: None,
+        stream_accept_bi_tx: None,
+        stream_accept_uni_tx: None,
+        close_tx: Some(Arc::new(tx)),
+        client_metrics: Arc::default(),
+        closed: Arc::default(),
+        datagram_lifecycle_notify: Arc::default(),
+        transport: Arc::default(),
+        send_line: Arc::default(),
+        zero_rtt: None,
+    };
+    handle.initiate_close(5, "bye".into());
+    assert!(handle.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
+    // Pool metrics and ticket state are global. Never perturb concurrent tests.
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    use wtransport::{Endpoint, Identity, ServerConfig};
+    for (pooled, early) in [(true, false), (false, true), (false, false)] {
+        let server = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_address(([127, 0, 0, 1], 0).into())
+                .with_identity(Identity::self_signed(["localhost", "127.0.0.1"]).unwrap())
+                .build(),
+        )
+        .unwrap();
+        let addr = server.local_addr().unwrap();
+        let accept = async { server.accept().await.await.unwrap().accept().await.unwrap() };
+        let opts =
+            json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
+        let url = format!("https://{addr}/");
+        let dial = super::run_connect(&url, opts.to_string());
+        let (_peer, result) =
+            tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
+                .await
+                .expect("loopback handshake");
+        let (_, _, _, _conn, endpoint, guard, ticket) = result.unwrap();
+        assert_eq!(guard.is_some(), pooled);
+        assert_eq!(endpoint.is_some(), !pooled);
+        assert_eq!(ticket.is_some(), early);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
+    let (client, _client_endpoint, _, accepted) = loopback_client_connection().await;
+    let timeout = std::time::Duration::from_secs(5);
+    let (_server_endpoint, server) = tokio::time::timeout(timeout, accepted)
+        .await
+        .unwrap()
+        .unwrap();
+    let enabled = std::env::var("WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN").as_deref() != Ok("0");
+    for (len, depth, retained) in [(749, 63, false), (750, 63, enabled), (750, 64, false)] {
+        let bytes = vec![0x42; len];
+        server.send_datagram(&bytes).unwrap();
+        let packet = tokio::time::timeout(timeout, client.receive_datagram())
+            .await
+            .unwrap()
+            .unwrap();
+        // Keep a clone alive so an allocator cannot recycle the old address.
+        let original = packet.payload();
+        let output = super::datagrams::client_recv_payload(packet, depth);
+        assert_eq!(output.as_ref(), bytes.as_slice());
+        assert_eq!(
+            output.as_ptr() == original.as_ptr(),
+            retained,
+            "length={len} depth={depth}"
+        );
+    }
+}
+
+#[test]
+fn teardown_reports_only_recovered_registry_poison() {
+    use super::env_teardown::{note_untaken, release_env};
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        note_untaken("healthy-teardown", 1);
+        release_env(1);
+        let poisoned = std::panic::catch_unwind(|| {
+            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
+            panic!("isolated teardown poison");
+        });
+        assert!(poisoned.is_err());
+        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
+        note_untaken("poisoned-teardown", 2);
+        release_env(2);
+        release_env(2);
+        return;
+    }
+    let stderr = crate::lib_tests::diagnostic_child(false);
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("client handle registry mutex was poisoned"))
+        .collect();
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let recovery = diagnostics[0];
+    assert!(recovery.contains("environment teardown"), "{recovery}");
+    assert!(
+        recovery
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .any(|token| token == "poisoned-teardown"),
+        "{recovery}"
+    );
+}
+
+#[test]
+fn environment_registration_installs_once_and_retries_failed_hooks() {
+    use super::env_teardown::register_once;
+
+    let hooked = std::sync::Mutex::new(std::collections::HashSet::new());
+    let mut installed = Vec::new();
+    let mut install = |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    };
+    for key in [7, 7, 8] {
+        assert_eq!(register_once(&hooked, key, &mut install), Ok(key));
+    }
+    assert_eq!(installed, [7, 8], "install once per distinct environment");
+
+    let failed = register_once(&hooked, 9, |_| Err::<(), _>("hook refused"));
+    assert_eq!(failed, Err("hook refused"));
+    register_once(&hooked, 9, |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    })
+    .unwrap();
+    assert_eq!(installed, [7, 8, 9], "retry a failed hook installation");
 }

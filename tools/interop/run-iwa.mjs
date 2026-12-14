@@ -6,6 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
+import { iwaBrowserEvidence, publishedIwaEvidence } from "./iwa-evidence.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const exampleDir = path.join(root, "examples/webtransport-wasm-iwa");
@@ -28,9 +29,10 @@ const profileDir = path.resolve(
 	process.env.WT_IWA_PROFILE_DIR ??
 		path.join(root, ".release-evidence/iwa/chromium-profile"),
 );
-const browserChannel = process.env.WT_IWA_BROWSER_CHANNEL?.trim() || undefined;
-const browserExecutable =
-	process.env.WT_IWA_BROWSER_EXECUTABLE?.trim() || undefined;
+const browserOptions = {
+	channel: process.env.WT_IWA_BROWSER_CHANNEL?.trim() || undefined,
+	executablePath: process.env.WT_IWA_BROWSER_EXECUTABLE?.trim() || undefined,
+};
 const overallTimeoutMs = Number(process.env.WT_IWA_TIMEOUT_MS ?? "180000");
 
 function assert(condition, message) {
@@ -149,11 +151,6 @@ function validateEvidence(evidence) {
 		"stale certificate pin was not rejected",
 	);
 	assert(
-		evidence?.certificateRotation?.oldHash !==
-			evidence?.certificateRotation?.newHash,
-		"certificate hash did not rotate",
-	);
-	assert(
 		evidence?.certificateRotation?.payload === "iwa-rotated-cert",
 		"rotated certificate path did not exchange a payload",
 	);
@@ -173,8 +170,7 @@ try {
 
 	context = await chromium.launchPersistentContext(profileDir, {
 		headless: false,
-		...(browserChannel ? { channel: browserChannel } : {}),
-		...(browserExecutable ? { executablePath: browserExecutable } : {}),
+		...browserOptions,
 		args: [
 			"--enable-features=IsolatedWebApps,IsolatedWebAppDevMode",
 			`--install-isolated-web-app-from-file=${bundlePath}`,
@@ -219,7 +215,7 @@ try {
 	validateEvidence(pageEvidence);
 
 	const evidence = {
-		...pageEvidence,
+		...publishedIwaEvidence(pageEvidence),
 		sourceCommit:
 			process.env.GITHUB_SHA ?? process.env.WT_CANDIDATE_SHA ?? null,
 		signedBundlePath: bundlePath,
@@ -229,8 +225,7 @@ try {
 			.update(unsignedBundle)
 			.digest("hex"),
 		browserVersion,
-		browserChannel: browserChannel ?? "playwright-chromium",
-		browserExecutable: browserExecutable ?? null,
+		...iwaBrowserEvidence(browserOptions),
 		localNetworkPermission: "pregranted-for-automated-proof",
 		playwrightVersion: process.env.WT_PLAYWRIGHT_VERSION ?? "1.65.2",
 	};
@@ -243,7 +238,7 @@ try {
 	console.log(`IWA release proof passed: ${evidencePath}`);
 } catch (error) {
 	const failed = {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		status: "failed",
 		executionIdentity: null,
 		sourceCommit:

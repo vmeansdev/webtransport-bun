@@ -64,6 +64,8 @@ pub(super) struct Session {
     /// Protocol bytes waiting for send credit, per QUIC send stream.
     pub(super) pending_out: HashMap<StreamId, PendingOut>,
     pub(super) authority: String,
+    /// A complete SETTINGS frame arrived, even when its payload failed decoding.
+    pub(super) settings_received: bool,
     pub(super) peer_settings: Option<h3::PeerSettings>,
     pub(super) control_send_stream: Option<StreamId>,
     /// Primary CONNECT bidi stream id (client: self-opened; server: first
@@ -109,8 +111,6 @@ pub(super) struct Session {
     /// Header streams currently waiting on QPACK inserts (Blocked). Counted
     /// against SETTINGS_QPACK_BLOCKED_STREAMS.
     pub(super) qpack_blocked_streams: HashSet<StreamId>,
-    /// Stream id → Required Insert Count for sections we emitted (section-ack → KRC).
-    pub(super) pending_section_ric: HashMap<u64, u64>,
     /// Peer-accepted streams (uni + bidi) being classified/read.
     pub(super) in_streams: HashMap<StreamId, InStream>,
     /// Session capsules (§6) arriving on an established CONNECT stream, keyed by

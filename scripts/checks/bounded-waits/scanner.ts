@@ -26,7 +26,13 @@ import { isSyncBoundedNextCall } from "./sync-next.ts";
 export const annotatedSites = new Map<string, number>();
 
 export function findRawWaits(filePath: string): WaitHit[] {
-	const sourceText = readFileSync(filePath, "utf8");
+	return scanSource(filePath, readFileSync(filePath, "utf8"));
+}
+function scanSource(
+	filePath: string,
+	sourceText: string,
+	embedded = false,
+): WaitHit[] {
 	const sourceFile = ts.createSourceFile(
 		filePath,
 		sourceText,
@@ -99,6 +105,35 @@ export function findRawWaits(filePath: string): WaitHit[] {
 	}
 
 	function visit(node: ts.Node): void {
+		// Child scripts are source code inside a template. Preserve newlines when
+		// substituting opaque host expressions so diagnostics refer to the parent.
+		if (
+			!embedded &&
+			normalizeRelativePath(filePath) !==
+				"packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts" &&
+			(ts.isTemplateExpression(node) ||
+				ts.isNoSubstitutionTemplateLiteral(node))
+		) {
+			const body = ts.isTemplateExpression(node)
+				? node.head.text +
+					node.templateSpans
+						.map(
+							(span) =>
+								"placeholder" +
+								span.expression.getText().replace(/[^\n]/g, "") +
+								span.literal.text,
+						)
+						.join("")
+				: node.text;
+			const start = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+			for (const hit of scanSource(filePath, body, true))
+				hits.push({
+					...hit,
+					line: start.line + hit.line,
+					column: hit.column + (hit.line === 1 ? start.character + 1 : 0),
+				});
+		}
+
 		const createsScope =
 			ts.isBlock(node) ||
 			ts.isCaseBlock(node) ||

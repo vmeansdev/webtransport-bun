@@ -4,9 +4,14 @@ import {
 	createWasmServer,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
-import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { toWasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
-import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
+import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -74,7 +79,25 @@ describe("WasmServerSession native-shaped surface", () => {
 		} as unknown as WasmSession;
 		const ss = toWasmServerSession(fake);
 		expect(ss.id).toBe("7");
+		expect(ss.sessionId).toBe(7n);
 		expect(ss.peer).toEqual({ ip: "127.0.0.1", port: 4433 });
+	});
+
+	test("stream callback receives the original stream and claims the callback surface", () => {
+		const stream = {};
+		let delivered: unknown;
+		const facade = toWasmServerSession({
+			onIncomingStream(cb: (value: unknown) => void) {
+				cb(stream);
+			},
+		} as unknown as WasmSession);
+		facade.onIncomingStream((value) => {
+			delivered = value;
+		});
+		expect(delivered).toBe(stream);
+		expect(() => facade.incomingBidirectionalStreams).toThrow(
+			expect.objectContaining({ code: "E_INVALID_ARGUMENT" }),
+		);
 	});
 
 	test.skipIf(!wasmAvailable)(
@@ -173,20 +196,128 @@ describe("WasmServerSession native-shaped surface", () => {
 		},
 	);
 
+	for (const kind of ["bidi", "uni"] as const) {
+		test.skipIf(!wasmAvailable)(
+			`cancelling incoming ${kind} before the first read releases queued and later streams and keeps the other kind readable`,
+			async () => {
+				const { serverSession, clientSession, cleanup } = await connectedPair();
+				try {
+					const facade = toWasmServerSession(serverSession);
+					const open = () =>
+						kind === "bidi"
+							? clientSession.createBidirectionalStream()
+							: clientSession.createUnidirectionalStream();
+					const openCount = () => serverSession.metricsSnapshot().streamsActive;
+					const sendAndObserveStop = async () => {
+						const stream = open();
+						const stopped = new Promise<number>((resolve) =>
+							stream.onStopped(resolve),
+						);
+						await withTimeout(
+							stream.writeAll(Uint8Array.of(1)),
+							2000,
+							"announce incoming stream",
+						);
+						return { stopped };
+					};
+					const queued = await sendAndObserveStop();
+					await waitFor(
+						openCount,
+						(n) => n === 1,
+						2000,
+						5,
+						"stream queued before cancel",
+					);
+					const cancelled =
+						kind === "bidi"
+							? facade.incomingBidirectionalStreams
+							: facade.incomingUnidirectionalStreams;
+					await cancelled.cancel();
+					expect(
+						await withTimeout(queued.stopped, 2000, "queued stream stopped"),
+					).toBe(0);
+					const late = await sendAndObserveStop();
+					expect(
+						await withTimeout(late.stopped, 2000, "later stream stopped"),
+					).toBe(0);
+					await waitFor(
+						openCount,
+						(n) => n === 0,
+						2000,
+						5,
+						"cancelled stream slots released",
+					);
+
+					const sibling =
+						kind === "bidi"
+							? clientSession.createUnidirectionalStream()
+							: clientSession.createBidirectionalStream();
+					await withTimeout(
+						sibling.writeAll(Uint8Array.of(42)),
+						2000,
+						"sibling write",
+					);
+					const readable =
+						kind === "bidi"
+							? (
+									await readWithTimeout(
+										facade.incomingUnidirectionalStreams.getReader(),
+										2000,
+										"incoming uni",
+									)
+								).value
+							: (
+									await readWithTimeout(
+										facade.incomingBidirectionalStreams.getReader(),
+										2000,
+										"incoming bidi",
+									)
+								).value?.readable;
+					if (!readable)
+						throw new Error("sibling stream ended before delivery");
+					expect(
+						(await readWithTimeout(readable.getReader(), 2000, "sibling bytes"))
+							.value,
+					).toEqual(Uint8Array.of(42));
+				} finally {
+					cleanup();
+				}
+			},
+		);
+	}
+
 	test.skipIf(!wasmAvailable)(
-		"mixing the deprecated callbacks with the W3C surface fails loudly",
+		"mixing the deprecated callbacks with the W3C surface reports E_INVALID_ARGUMENT",
 		async () => {
 			const { serverSession, cleanup } = await connectedPair();
 			try {
 				const viaCallback = toWasmServerSession(serverSession);
 				viaCallback.onDatagram(() => {});
 				expect(() => viaCallback.incomingDatagrams()).toThrow(
-					/mutually exclusive/,
+					expect.objectContaining({
+						code: "E_INVALID_ARGUMENT",
+						name: "WebTransportError",
+						message: expect.stringMatching(/mutually exclusive/),
+					}),
 				);
 
-				const viaWeb = toWasmServerSession(serverSession);
+				const viaWeb = toWasmServerSession(serverSession, {
+					strictW3CErrors: true,
+				});
 				viaWeb.incomingDatagrams();
-				expect(() => viaWeb.onDatagram(() => {})).toThrow(/already in use/);
+				expect(() => viaWeb.onIncomingStream(() => {})).toThrow(
+					expect.objectContaining({
+						code: "E_INVALID_ARGUMENT",
+						name: "TypeError",
+					}),
+				);
+				expect(() => viaWeb.onDatagram(() => {})).toThrow(
+					expect.objectContaining({
+						code: "E_INVALID_ARGUMENT",
+						name: "TypeError",
+						message: expect.stringMatching(/already in use/),
+					}),
+				);
 			} finally {
 				cleanup();
 			}

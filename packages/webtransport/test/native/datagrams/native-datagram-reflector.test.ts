@@ -20,11 +20,12 @@ import {
 	INTERNAL_METRIC_KEYS,
 	type ServerInternals,
 } from "../../../src/native/server/server-internals.js";
-import { nextWithTimeout } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 25_900;
-const PORT_SPREAD = 200;
+import {
+	nextWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
 const G6_RULE = {
 	minLength: 48,
@@ -94,10 +95,9 @@ async function next(
 }
 
 async function withSession(body: (f: Fixture) => Promise<void>): Promise<void> {
-	const port = nextPort(BASE_PORT, PORT_SPREAD);
 	const accepted = Promise.withResolvers<ServerSession>();
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: (s) => accepted.resolve(s),
 	});
@@ -105,10 +105,17 @@ async function withSession(body: (f: Fixture) => Promise<void>): Promise<void> {
 	let fromClient: AsyncIterator<Uint8Array> | undefined;
 	let toClient: AsyncIterator<Uint8Array> | undefined;
 	try {
-		client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
-		const session = await accepted.promise;
+		client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
+		const session = await withTimeout(
+			accepted.promise,
+			3000,
+			"reflector accepted session",
+		);
 		fromClient = session.incomingDatagrams()[Symbol.asyncIterator]();
 		toClient = client.incomingDatagrams()[Symbol.asyncIterator]();
 		await body({
@@ -129,18 +136,31 @@ async function withSession(body: (f: Fixture) => Promise<void>): Promise<void> {
 
 describe("native datagram reflector", () => {
 	it("answers a matched datagram in native and never delivers it to JS", async () => {
-		await withSession(async ({ server, client, fromClient, toClient }) => {
+		await withSession(async (fixture) => {
+			const { server, session, client, fromClient, toClient } = fixture;
 			server.setDatagramReflector(G6_RULE);
 			await client.sendDatagram(actionStamp(123_456n, 9n));
+			// Observe either routing decision before waiting for a reply. A bypass
+			// queues the matched payload on the server instead of reflecting it.
+			const hits = await waitFor(
+				() => server.metricsSnapshot().datagramReflectHits,
+				(count) => count === 1 || session.metricsSnapshot().queuedBytes > 0,
+				2_000,
+				5,
+				"matched datagram routing",
+			);
+			expect(hits, "matched datagram must take the native reflector path").toBe(
+				1,
+			);
 			const reply = await next(toClient, "reflected ack");
 			expect(reply.byteLength).toBe(48);
 			expect(readU16(reply, 0)).toBe(0x4c54);
 			expect(readU16(reply, 2)).toBe(3);
 			expect(readU64(reply, 4)).toBe(0n); // intended zeroed
-			expect(readU64(reply, 12)).toBeGreaterThan(0n); // server send instant
+			const firstTimestamp = readU64(reply, 12); // The first sample may be the clock origin.
 			expect(readU64(reply, 20)).toBe(9n); // sequence kept
 			expect(readU64(reply, 28)).toBe(123_456n); // client actual echoed
-			expect(readU64(reply, 36)).toBeGreaterThanOrEqual(0n); // hold
+			const holdNs = readU64(reply, 36);
 			expect(reply[44]).toBe(2); // CLASS_ACK
 
 			// A non-matching datagram still reaches JS.
@@ -148,13 +168,29 @@ describe("native datagram reflector", () => {
 			const delivered = await next(fromClient, "unmatched passthrough");
 			expect(Array.from(delivered)).toEqual([9, 9, 9]);
 
-			const m = server.metricsSnapshot();
+			// The peer can receive the reply before the sending worker
+			// increments its completion counter. Inspect one settled snapshot.
+			const m = await waitFor(
+				() => server.metricsSnapshot(),
+				(metrics) =>
+					(metrics.datagramReflectSent ?? 0) > 0 ||
+					(metrics.datagramReflectSendErrors ?? 0) > 0,
+				2_000,
+				5,
+				"reflector send accounting",
+			);
 			expect(m.datagramReflectHits).toBe(1);
 			expect(m.datagramReflectSent).toBe(1);
 			expect(m.datagramReflectSendErrors).toBe(0);
 			expect(m.datagramReflectQueueFull).toBe(0);
 			expect(m.datagramReflectHold?.count).toBe(1);
 			expect(m.datagramsIn).toBe(2);
+			expect(m.datagramReflectHold?.sumSecs).toBe(Number(holdNs) / 1e9);
+			await Bun.sleep(5);
+			await client.sendDatagram(actionStamp(1n, 10n));
+			const later = await next(toClient, "later reflected ack");
+			expect(readU64(later, 12)).toBeGreaterThan(firstTimestamp);
+			expect(readU64(later, 20)).toBe(10n);
 		});
 	});
 
@@ -182,8 +218,7 @@ describe("native datagram reflector", () => {
 			server.setDatagramReflector(null);
 			await client.sendDatagram(actionStamp(1n, 2n));
 			const delivered = await next(fromClient, "cleared passthrough");
-			expect(delivered.byteLength).toBe(64);
-			expect(delivered[44]).toBe(1);
+			expect(Array.from(delivered)).toEqual(Array.from(actionStamp(1n, 2n)));
 			expect(server.metricsSnapshot().datagramReflectHits).toBe(0);
 		});
 	});
@@ -218,6 +253,11 @@ describe("native datagram reflector", () => {
 			await client.sendDatagram(actionStamp(5n, 1n));
 			await next(toClient, "reflected ack for the strip check");
 			const internal = server.metricsSnapshot() as Record<string, unknown>;
+			const internalNames = Object.keys(internal).filter((key) =>
+				/^(datagramReflect|udpSendBatch|datagramPumps|quic)/.test(key),
+			);
+			expect(internalNames.sort()).toEqual([...INTERNAL_METRIC_KEYS].sort());
+			expect(new Set(internalNames).size).toBe(14 + 8 + 2 + 7);
 			const missing = INTERNAL_METRIC_KEYS.filter((key) => !(key in internal));
 			expect(missing).toEqual([]);
 			const publicSnapshot = publicServer.metricsSnapshot();
@@ -230,14 +270,14 @@ describe("native datagram reflector", () => {
 
 	it("is absent from the public server and from its public snapshot", async () => {
 		const server = createServer({
-			port: nextPort(BASE_PORT, PORT_SPREAD),
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 		try {
 			const bag = server as unknown as Record<string, unknown>;
-			expect(bag.setDatagramReflector).toBeUndefined();
-			expect(bag.serverReflectRingBypass).toBeUndefined();
+			expect("setDatagramReflector" in bag).toBe(false);
+			expect("serverReflectRingBypass" in bag).toBe(false);
 			const internals = __TESTING__.serverInternals(server);
 			internals.setDatagramReflector(G6_RULE);
 			expect(internals.metricsSnapshot().datagramReflectHits).toBe(0);

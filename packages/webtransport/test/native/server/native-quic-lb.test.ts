@@ -19,6 +19,7 @@ import {
 	decodeQuicLbServerId,
 	quicLbCidLength,
 } from "../../../src/index.js";
+import { withTimeout } from "../../helpers/harness.js";
 import { nextPort } from "../../helpers/network.js";
 
 const TLS = { certPem: "", keyPem: "" };
@@ -53,9 +54,9 @@ describe("native quicLb option", () => {
 			const client = await connect(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true, serverName: "quiclb.test" },
 			});
-			await seen.promise;
+			await withTimeout(seen.promise, 3000, "QUIC-LB accept");
 			client.close();
-			await client.closed;
+			await withTimeout(client.closed, 3000, "QUIC-LB close");
 		} finally {
 			await server.close();
 		}
@@ -202,12 +203,10 @@ describe("QUIC-LB connection-ID decoders", () => {
 	it("ignores the five random low bits of the first octet", () => {
 		const a = Uint8Array.from([0b011_00000, 7, 0, 0, 0, 0]);
 		const b = Uint8Array.from([0b011_11111, 7, 0, 0, 0, 0]);
-		expect(decodeQuicLbConfigRotation(a)).toBe(
-			decodeQuicLbConfigRotation(b) as number,
-		);
-		expect(decodeQuicLbServerId(a, 1)).toEqual(
-			decodeQuicLbServerId(b, 1) as Uint8Array,
-		);
+		for (const cid of [a, b]) {
+			expect(decodeQuicLbConfigRotation(cid)).toBe(3);
+			expect(decodeQuicLbServerId(cid, 1)).toEqual(Uint8Array.of(7));
+		}
 	});
 
 	it("refuses input too short to hold the server ID", () => {
@@ -223,12 +222,21 @@ describe("QUIC-LB connection-ID decoders", () => {
 		expect(decodeQuicLbServerId(cid, 1.5)).toBeNull();
 	});
 
-	it("copies rather than viewing the source connection ID", () => {
-		const cid = buildCid(0, [1, 2], [0, 0, 0, 0]);
-		const id = decodeQuicLbServerId(cid, 2) as Uint8Array;
-		id[0] = 0xff;
-		expect(cid[1]).toBe(1);
-	});
+	for (const kind of ["Buffer", "Uint8Array"]) {
+		it(`copies the server ID from an offset ${kind} view`, () => {
+			const bytes = [99, 0x40, 1, 2, 3, 4, 5, 6, 98];
+			const storage =
+				kind === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes);
+			const cid = storage.subarray(1, 8);
+			const id = decodeQuicLbServerId(cid, 2) as Uint8Array;
+			expect(Array.from(id)).toEqual([1, 2]);
+			id[0] = 0xff;
+			expect(cid[1]).toBe(1);
+			cid[2] = 0xfe;
+			expect(id[1]).toBe(2);
+			expect(Object.getPrototypeOf(id)).toBe(Uint8Array.prototype);
+		});
+	}
 
 	it("agrees with the length of a connection ID built from the same layout", () => {
 		expect(quicLbCidLength(2, 8)).toBe(

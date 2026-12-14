@@ -13,9 +13,9 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
-import { toWasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
 import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { toWasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import {
 	readWithTimeout,
 	waitFor,
@@ -126,11 +126,12 @@ async function sendPaced(
 async function readAllFromStream(
 	stream: ReadableStream<Uint8Array>,
 	expected: number,
+	byte: number,
 ): Promise<number> {
 	const reader = stream.getReader();
 	let total = 0;
 	try {
-		while (total < expected) {
+		for (;;) {
 			const { done, value } = await readWithTimeout(
 				reader,
 				WAIT_MS,
@@ -138,6 +139,8 @@ async function readAllFromStream(
 			);
 			if (done) break;
 			total += value.byteLength;
+			if (total > expected || !value.every((b) => b === byte))
+				throw new Error("unexpected stream data");
 		}
 	} finally {
 		reader.releaseLock();
@@ -184,6 +187,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			const received = await readAllFromStream(
 				bidi?.readable as ReadableStream<Uint8Array>,
 				total,
+				7,
 			);
 			expect(received).toBe(total);
 			expect(serverClosed).toBe(false);
@@ -270,6 +274,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			const got = await readAllFromStream(
 				bidi?.readable as ReadableStream<Uint8Array>,
 				10 * 1024,
+				3,
 			);
 			expect(got).toBe(10 * 1024);
 		} finally {
@@ -420,7 +425,9 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				10,
 				"all datagrams echoed",
 			);
-			expect(echoed.size).toBe(count);
+			expect([...echoed].sort((a, b) => a - b)).toEqual(
+				Array.from({ length: count }, (_, i) => i),
+			);
 		} finally {
 			pair.cleanup();
 		}

@@ -151,10 +151,19 @@ mod tests {
     #[test]
     fn snapshot_datagram_layout_matches_registered_shape() {
         let datagram = encode_snapshot_datagram(10, 20, 30);
-        assert_eq!(datagram.len(), SNAPSHOT_PAYLOAD_BYTES);
+        // Registered payload and v3 wire fields from docs/scenarios/realtime-games.md
+        // and tools/load/latency-stamp.ts, independent of the Rust encoder and decoder.
+        assert_eq!(datagram.len(), 1150);
+        let mut header = [0u8; 48];
+        header[0..4].copy_from_slice(&[0x54, 0x4c, 3, 0]);
+        header[4] = 10;
+        header[12] = 20;
+        header[20] = 30;
+        header[44] = 3;
+        assert_eq!(&datagram[..48], &header);
         let stamp = read_stamp(&datagram[..STAMP_BYTES_V3]).expect("stamp");
         assert_eq!(stamp.version, 3);
-        assert_eq!(stamp.class, CLASS_SNAPSHOT);
+        assert_eq!(stamp.class, 3);
         assert_eq!(stamp.intended_ns, 10);
         assert_eq!(stamp.actual_ns, 20);
         assert_eq!(stamp.sequence, 30);
@@ -163,8 +172,16 @@ mod tests {
     #[test]
     fn reflected_ack_carries_echo_and_hold_fields() {
         let datagram = encode_reflected_ack(90, 125, 35, 7);
+        let mut header = [0u8; 48];
+        header[0..4].copy_from_slice(&[0x54, 0x4c, 3, 0]);
+        header[12] = 125;
+        header[20] = 7;
+        header[28] = 90;
+        header[36] = 35;
+        header[44] = 2;
+        assert_eq!(datagram, header);
         let stamp = read_stamp(&datagram).expect("stamp");
-        assert_eq!(stamp.class, CLASS_ACK);
+        assert_eq!(stamp.class, 2);
         assert_eq!(stamp.actual_ns, 125);
         assert_eq!(stamp.echo_actual_ns, 90);
         assert_eq!(stamp.hold_ns, 35);

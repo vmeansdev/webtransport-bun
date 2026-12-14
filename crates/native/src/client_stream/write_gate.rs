@@ -2,9 +2,8 @@
 //! piece to its last, what its exit does to the half, and when a FIN may be
 //! queued.
 
-use super::state::session_closed_error;
+use super::state::{session_closed_error, SendAbort};
 use super::write_admit::WriteTarget;
-use super::{send_ctrl_lossless, StreamCmd};
 use crate::stream_fault::{StreamFault, E_SESSION_CLOSED};
 use napi::Result;
 use std::future::Future;
@@ -37,6 +36,17 @@ struct FinState {
     fin_queued: bool,
 }
 
+impl FinState {
+    /// A writer woken by finish() can reset and exit before finish() claims
+    /// the FIN. Both claimants must check the reset while holding this lock.
+    fn claim_if_idle(&mut self, abort: &SendAbort) -> bool {
+        let queue =
+            self.fin_wanted && !self.writer_active && !self.fin_queued && abort.code().is_none();
+        self.fin_queued |= queue;
+        queue
+    }
+}
+
 /// A write holding its half's gate. Dropped, on success, on failure or with
 /// the write's future, it gives the gate up; a write that leaves part of
 /// itself queued first ends the half, so nothing can follow truncated data.
@@ -62,13 +72,12 @@ impl WriteGate {
 
     /// A sync `finish()`: the FIN is wanted from now on. True when the caller
     /// queues it now; false when a write is active (its exit queues it, or
-    /// resets the half if it leaves a prefix) or a FIN is already queued.
-    pub(super) fn finish(&self) -> bool {
+    /// resets the half if it leaves a prefix), a reset fired, or a FIN is
+    /// already queued.
+    pub(super) fn finish(&self, abort: &SendAbort) -> bool {
         let mut fin = self.fin();
         fin.fin_wanted = true;
-        let queue = !fin.writer_active && !fin.fin_queued;
-        fin.fin_queued |= queue;
-        queue
+        fin.claim_if_idle(abort)
     }
 
     /// `finishWait`: wait for the write in flight, if any, to end, then claim
@@ -167,12 +176,10 @@ impl Drop for WriteTurn<'_> {
         let queue_fin = {
             let mut fin = state.gate.fin();
             fin.writer_active = false;
-            let queue = fin.fin_wanted && !fin.fin_queued && state.abort.code().is_none();
-            fin.fin_queued |= queue;
-            queue
+            fin.claim_if_idle(&state.abort)
         };
         if queue_fin {
-            send_ctrl_lossless(&Some(self.target.tx.clone()), StreamCmd::Finish);
+            state.send_finish(self.target.tx);
         }
     }
 }
@@ -246,7 +253,7 @@ async fn wait_for<'a>(
 }
 
 /// `fut`, or a future that never resolves.
-async fn optional<F: Future>(fut: Option<F>) -> F::Output {
+pub(super) async fn optional<F: Future>(fut: Option<F>) -> F::Output {
     match fut {
         Some(fut) => fut.await,
         None => std::future::pending().await,

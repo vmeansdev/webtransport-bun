@@ -151,8 +151,9 @@ static PRIORITY_DIRECT_BLOCKED: AtomicU64 = AtomicU64::new(0);
 static PRIORITY_DIRECT_ERRORS: AtomicU64 = AtomicU64::new(0);
 static PRIORITY_GSO_FALLBACK: AtomicU64 = AtomicU64::new(0);
 
+static REGISTRY: OnceLock<Mutex<PriorityRegistry>> = OnceLock::new();
+
 fn priority_registry() -> &'static Mutex<PriorityRegistry> {
-    static REGISTRY: OnceLock<Mutex<PriorityRegistry>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(PriorityRegistry::new(PRIORITY_CAPACITY, PRIORITY_TTL)))
 }
 
@@ -213,10 +214,12 @@ pub(crate) fn record_ring_gso_fallback() {
 }
 
 pub(crate) fn ring_bypass_stats() -> RingBypassStats {
-    let expired = priority_registry()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .expired;
+    let expired = REGISTRY.get().map_or(0, |registry| {
+        registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expired
+    });
     RingBypassStats {
         marked: PRIORITY_MARKED.load(Ordering::Relaxed),
         refreshed: PRIORITY_REFRESHED.load(Ordering::Relaxed),

@@ -68,6 +68,22 @@ export function validateRegistry(value: unknown): string[] {
 		if (!isObject(claim.proof) || !PROOF_KINDS.has(claim.proof.kind as string))
 			errors.push(`${at}.proof: unknown proof kind`);
 		else {
+			const commands = claim.proof.requiredCommands;
+			if (
+				commands !== undefined &&
+				(claim.proof.kind !== "command-records" ||
+					!Array.isArray(commands) ||
+					commands.length === 0 ||
+					!commands.every(
+						(argv) =>
+							Array.isArray(argv) &&
+							argv.length > 0 &&
+							argv.every((arg) => typeof arg === "string" && arg.length > 0),
+					))
+			)
+				errors.push(
+					`${at}.proof.requiredCommands: must declare nonempty command argument vectors for command-records`,
+				);
 			const profiles = claim.proof.profiles;
 			if (
 				claim.proof.kind === "fault-matrix" &&

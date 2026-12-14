@@ -25,6 +25,15 @@ being rewritten.
 
 ## Channels
 
+Use three decimal base components without leading zeros. Prerelease text
+starts with a letter or digit and consists of nonempty dot-separated
+identifiers containing ASCII letters, digits or hyphens. Numeric identifiers
+cannot have leading zeros. The tag stamper does not accept build metadata.
+
+Canary counts must be positive safe integers. Nightly dates must be real UTC
+calendar dates with a year from 1000 through 9999. Both channel stamps end
+in a lowercase `g` followed by seven lowercase hexadecimal commit digits.
+
 | Channel | Version | npm dist-tag | GitHub pre-release |
 |---|---|---|---|
 | canary | `<base>-canary.<commit count>.g<sha7>` | `canary` | `channel-canary` (rolling) |
@@ -107,7 +116,12 @@ No other tags are created.
 
 ## Protection
 
-The rulesets in `.github/rulesets/` are applied to the repository:
+The checked-in rulesets describe the target protection. On 2026-12-12 the
+live integration ruleset required 14 named checks and the tracked definition
+listed 25. The 11 additional names cover nine package-consumer jobs, Debian
+12 smoke and i686 WASM. The matrix collector in this branch requires those
+jobs to succeed. Applying the tracked names directly remains an admin
+operation. [Live integration ruleset](https://github.com/vmeansdev/webtransport-bun/rules/27714051)
 
 - `development`, `main`: no direct pushes. Changes land through pull requests
   (no approval count, since there is one maintainer; review threads must be

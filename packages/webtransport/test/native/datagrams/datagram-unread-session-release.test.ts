@@ -69,11 +69,21 @@ describe("unread datagrams do not pin the session", () => {
 	it("releases the session after 500 unread datagrams (control)", async () => {
 		const m = await runUnreadSession(500);
 		expect(m.sessionsActive).toBe(0);
+		expect(m.datagramsDroppedQueueSession).toBe(0);
 	}, 30_000);
 
 	it("releases the session after 2300 unread datagrams and counts the drops", async () => {
 		const m = await runUnreadSession(2300);
 		expect(m.sessionsActive).toBe(0);
-		expect(m.datagramsDropped).toBeGreaterThan(0);
+		// An unrelated drop (e.g. the ingress rate limit) must not be
+		// mistaken for an overflow of the unread JS-facing channel.
+		expect(m.datagramsDroppedQueueSession).toBeGreaterThan(0);
+		expect(m.datagramsDroppedRateLimited).toBe(0);
+		expect(m.datagramsDroppedTooLarge).toBe(0);
+		expect(m.datagramsDroppedQueueGlobal).toBe(0);
+		expect(m.datagramsDropped).toBe(
+			(m.datagramsDroppedQueueSession as number) +
+				(m.datagramsDroppedTransportBuffer as number),
+		);
 	}, 40_000);
 });

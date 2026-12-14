@@ -2,11 +2,10 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Reporter } from "@playwright/test/reporter";
-import {
-	findPrivacyViolations,
-	pruneReportMetadata,
-	sanitizeEvidenceDocument,
-} from "./evidence-privacy.ts";
+import { findPrivacyViolations } from "./evidence-privacy.ts";
+import { sanitizeReport } from "./evidence-report.ts";
+
+export { sanitizeReport };
 
 const interopDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(interopDir, "..", "..");
@@ -32,9 +31,8 @@ export default class EvidenceSanitizer implements Reporter {
 
 	async onExit(): Promise<void> {
 		if (!existsSync(this.outputFile)) return;
-		const sanitized = sanitizeEvidenceDocument(
-			pruneReportMetadata(JSON.parse(readFileSync(this.outputFile, "utf8"))),
-			repoRoot,
+		const sanitized = sanitizeReport(
+			JSON.parse(readFileSync(this.outputFile, "utf8")),
 		);
 		writeFileSync(this.outputFile, `${JSON.stringify(sanitized, null, 2)}\n`);
 
@@ -56,8 +54,8 @@ export default class EvidenceSanitizer implements Reporter {
  * different checkout (a git worktree, another machine) than the current one.
  */
 export function sanitizeEvidenceFile(path: string, root = repoRoot): number {
-	const sanitized = sanitizeEvidenceDocument(
-		pruneReportMetadata(JSON.parse(readFileSync(path, "utf8"))),
+	const sanitized = sanitizeReport(
+		JSON.parse(readFileSync(path, "utf8")),
 		root,
 	);
 	writeFileSync(path, `${JSON.stringify(sanitized, null, 2)}\n`);

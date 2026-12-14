@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { connectWasm } from "../../src/wasm/api.js";
 import {
 	createServer as createRootServer,
 	E_TLS,
@@ -9,12 +8,13 @@ import {
 	type ServerSession,
 	WebTransportError,
 } from "../../src/index.js";
-import type { PortableServerSession } from "../../src/portable.js";
-import { createServer } from "../../src/portable.js";
 import {
 	type SessionWebStreams,
 	sessionWebStreams,
 } from "../../src/native/server/server-internals.js";
+import type { PortableServerSession } from "../../src/portable.js";
+import { createServer } from "../../src/portable.js";
+import { connectWasm } from "../../src/wasm/api.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import {
@@ -59,18 +59,24 @@ describe("portable createServer", () => {
 		// would blow up at parse time. The native adapter is behind a dynamic
 		// import precisely so this stays true.
 		const source = readFileSync(`${srcDir}portable.ts`, "utf8");
-		const staticNodeImports = source.match(
-			/^import[^;]*from\s+"node:[^"]+";/gm,
-		);
-		expect(staticNodeImports).toBeNull();
+		const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(source);
+		expect(
+			imports.filter(
+				({ kind, path }) =>
+					kind !== "dynamic-import" && path.startsWith("node:"),
+			),
+		).toEqual([]);
 	});
 
 	test("the native adapter is reached only through a dynamic import", () => {
 		const source = readFileSync(`${srcDir}portable.ts`, "utf8");
-		expect(source).not.toMatch(/^import .*portable-native/m);
-		expect(source).toMatch(
-			/await import\(\s*"\.\/portable\/portable-native\.js",?\s*\)/,
+		const imports = new Bun.Transpiler({ loader: "ts" }).scanImports(source);
+		const native = imports.filter(({ path }) =>
+			path.includes("portable-native"),
 		);
+		expect(native).toEqual([
+			{ kind: "dynamic-import", path: "./portable/portable-native.js" },
+		]);
 	});
 
 	test("echoes datagrams through the portable session surface on native", async () => {
@@ -95,6 +101,7 @@ describe("portable createServer", () => {
 		try {
 			expect(server.backend).toBe("native");
 			expect(server.address.port).toBe(port);
+			expect(server.certHashBase64).toBeUndefined();
 
 			const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
@@ -141,7 +148,11 @@ describe("portable createServer", () => {
 			const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
 			});
-			const stream = await opened.promise;
+			const stream = await withTimeout(
+				opened.promise,
+				5000,
+				"portable stream open",
+			);
 			// The raw native Duplex exposes booleans on these two properties.
 			expect(stream.readable).toBeInstanceOf(ReadableStream);
 			expect(stream.writable).toBeInstanceOf(WritableStream);
@@ -264,7 +275,7 @@ describe("portable createServer", () => {
 
 			try {
 				expect(server.backend).toBe("wasm");
-				expect(server.certHashBase64).toBeTruthy();
+				expect(server.certHashBase64).toMatch(/^[a-zA-Z0-9+/]{43}=$/);
 
 				const { session, manager } = await connectWasm(
 					wasm,
@@ -274,7 +285,7 @@ describe("portable createServer", () => {
 					`${serverAddr.address}:${serverAddr.port}`,
 					{ certHashBase64: server.certHashBase64 },
 				);
-				await session.ready;
+				await withTimeout(session.ready, 5000, "portable ready");
 
 				const echoed = Promise.withResolvers<Uint8Array>();
 				session.onDatagram((d) => echoed.resolve(d.slice()));
@@ -284,7 +295,7 @@ describe("portable createServer", () => {
 					withTimeout(echoed.promise, 5000, "wasm portable datagram echo"),
 				).resolves.toEqual(Uint8Array.of(7, 7, 7));
 
-				manager.close();
+				await manager.close();
 			} finally {
 				await server.close();
 			}
@@ -329,7 +340,7 @@ describe("portable createServer", () => {
 					`${serverAddr.address}:${serverAddr.port}`,
 					{ certHashBase64: server.certHashBase64 },
 				);
-				await session.ready;
+				await withTimeout(session.ready, 5000, "portable ready");
 				const err = await withTimeout(
 					seen.promise,
 					5000,
@@ -340,7 +351,7 @@ describe("portable createServer", () => {
 					code: "E_INVALID_ARGUMENT",
 					name: "TypeError",
 				});
-				manager.close();
+				await manager.close();
 			} finally {
 				await server.close();
 			}
@@ -370,8 +381,12 @@ describe("portable createServer", () => {
 	// The portable log contract: one event shape on both backends.
 	const expectPortableLogShape = (event: Record<string, unknown>) => {
 		expect(typeof event.type).toBe("string");
-		expect(["debug", "info", "warn", "error"]).toContain(String(event.level));
+		expect(event.type).not.toBe("");
+		expect(
+			["debug", "info", "warn", "error"].some((level) => level === event.level),
+		).toBe(true);
 		expect(typeof event.msg).toBe("string");
+		expect(event.msg).not.toBe("");
 	};
 
 	test("log events carry type, level and msg on native", async () => {
@@ -430,7 +445,7 @@ describe("portable createServer", () => {
 					`${serverAddr.address}:${serverAddr.port}`,
 					{ certHashBase64: server.certHashBase64 },
 				);
-				await session.ready;
+				await withTimeout(session.ready, 5000, "portable ready");
 				const deadline = Date.now() + 5000;
 				while (
 					!events.some((e) => e.type === "session_established") &&
@@ -438,11 +453,12 @@ describe("portable createServer", () => {
 				) {
 					await Bun.sleep(25);
 				}
-				manager.close();
+				await manager.close();
 				const established = events.find(
 					(e) => e.type === "session_established",
 				);
-				expect(established).toMatchObject({ level: "info" });
+				expect(established?.level).toBe("info");
+				expect(established?.msg).toContain("session_established");
 				for (const event of events) expectPortableLogShape(event);
 			} finally {
 				await server.close();

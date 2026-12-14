@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { MemoryTicketStoreHost } from "../../../src/wasm/endpoint/endpoint-types.js";
 import * as fs from "node:fs";
 import {
 	mkdirSync,
@@ -32,23 +33,37 @@ async function settle<T>(
 	]);
 }
 
-type Behavior = "commit" | "abort";
+type Behavior = "commit" | "abort" | "error" | "throw";
 
 /** Scriptable IndexedDB: open outcomes and per-transaction outcomes. */
 function installScriptedIndexedDB(script: {
 	opens: Array<"fail" | "blocked" | "ok">;
 	tx: Behavior;
+	available?: boolean;
 }) {
 	const data = new Map<string, Uint8Array>();
-	const state = { openCalls: 0, closed: 0 };
+	const state = {
+		openCalls: 0,
+		closed: 0,
+		abandonedCloses: 0,
+		abandonedTransactions: 0,
+		created: [] as string[],
+	};
+	const failure = new Error("transaction rejected");
+	let completeBlocked: () => void = () => {
+		throw new Error("no blocked request");
+	};
 	const db = {
-		objectStoreNames: { contains: () => true },
-		createObjectStore() {},
+		objectStoreNames: { contains: () => script.available ?? true },
+		createObjectStore(name: string) {
+			state.created.push(name);
+		},
 		onversionchange: null as (() => void) | null,
 		close() {
 			state.closed++;
 		},
 		transaction() {
+			if (script.tx === "throw") throw failure;
 			const tx = {
 				error: null as Error | null,
 				oncomplete: null as (() => void) | null,
@@ -83,8 +98,11 @@ function installScriptedIndexedDB(script: {
 			};
 			setTimeout(() => {
 				if (script.tx === "abort") {
-					tx.error = new Error("QuotaExceededError");
+					tx.error = failure;
 					tx.onabort?.();
+				} else if (script.tx === "error") {
+					tx.error = failure;
+					tx.onerror?.();
 				} else {
 					tx.oncomplete?.();
 				}
@@ -108,19 +126,33 @@ function installScriptedIndexedDB(script: {
 					req.error = new Error("open failed");
 					req.onerror?.();
 				} else if (outcome === "blocked") {
+					req.result = {
+						...db,
+						close() {
+							state.abandonedCloses++;
+						},
+						transaction() {
+							state.abandonedTransactions++;
+							return db.transaction();
+						},
+					};
+					completeBlocked = () => req.onsuccess?.();
 					req.onblocked?.();
 				} else {
+					if (script.available !== undefined) req.onupgradeneeded?.();
 					req.onsuccess?.();
 				}
 			});
 			return req;
 		},
 	};
-	return { data, state, db };
+	return { data, state, db, failure, completeBlocked: () => completeBlocked() };
 }
 
+const original = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
 afterEach(() => {
-	delete (globalThis as { indexedDB?: unknown }).indexedDB;
+	if (original) Object.defineProperty(globalThis, "indexedDB", original);
+	else delete (globalThis as { indexedDB?: unknown }).indexedDB;
 });
 
 describe("IndexedDBTicketStoreHost", () => {
@@ -132,33 +164,83 @@ describe("IndexedDBTicketStoreHost", () => {
 		const host = new IndexedDBTicketStoreHost("t-open-retry");
 		const first = await settle(host.get("k"));
 		expect(first.ok).toBe(false);
+		if (!first.ok) expect((first.error as Error).message).toBe("open failed");
 		const second = await settle(host.get("k"));
-		expect(second.ok).toBe(true);
+		expect(second).toEqual({ ok: true, value: null });
 		expect(state.openCalls).toBe(2);
 	});
 
-	test("an aborted transaction rejects put/get/take instead of hanging", async () => {
-		installScriptedIndexedDB({ opens: ["ok"], tx: "abort" });
-		const host = new IndexedDBTicketStoreHost("t-abort");
-		for (const op of <Array<() => Promise<unknown>>>[
-			() => host.put("k", new Uint8Array([1])),
-			() => host.get("k"),
-			() => host.take("k"),
-		]) {
-			const r = await settle(op());
-			expect(r.ok).toBe(false);
+	test("transaction errors, aborts and synchronous failures preserve the cause", async () => {
+		for (const tx of ["abort", "error", "throw"] as const) {
+			const { failure } = installScriptedIndexedDB({ opens: ["ok"], tx });
+			const host = new IndexedDBTicketStoreHost();
+			for (const op of [
+				() => host.put("k", new Uint8Array([1])),
+				() => host.get("k"),
+				() => host.take("k"),
+			]) {
+				const result = await settle<unknown>(op());
+				expect(result.ok).toBe(false);
+				if (!result.ok) expect(result.error).toBe(failure);
+			}
 		}
 	});
 
-	test("onblocked rejects the open and a later call retries", async () => {
-		const { state } = installScriptedIndexedDB({
+	test("a late success after blocked closes only the abandoned connection", async () => {
+		const { state, completeBlocked, data } = installScriptedIndexedDB({
 			opens: ["blocked", "ok"],
 			tx: "commit",
 		});
-		const host = new IndexedDBTicketStoreHost("t-blocked");
-		expect((await settle(host.get("k"))).ok).toBe(false);
-		expect((await settle(host.get("k"))).ok).toBe(true);
+		data.set("k", Uint8Array.of(7));
+		const host = new IndexedDBTicketStoreHost();
+		const first = await settle(host.get("k"));
+		expect(first.ok).toBe(false);
+		if (!first.ok)
+			expect((first.error as Error).message).toBe("indexedDB open blocked");
+		const retry = host.get("k");
 		expect(state.openCalls).toBe(2);
+		completeBlocked();
+		expect(state.abandonedCloses).toBe(1);
+		expect(await settle(retry)).toEqual({ ok: true, value: Uint8Array.of(7) });
+		expect(await settle(host.get("k"))).toEqual({
+			ok: true,
+			value: Uint8Array.of(7),
+		});
+		expect(state).toEqual({
+			openCalls: 2,
+			closed: 0,
+			abandonedCloses: 1,
+			abandonedTransactions: 0,
+			created: [],
+		});
+	});
+
+	test("upgrade creates only missing stores and take evicts corrupt rows", async () => {
+		for (const available of [false, true]) {
+			const { data, state } = installScriptedIndexedDB({
+				opens: ["ok"],
+				tx: "commit",
+				available,
+			});
+			const host = new IndexedDBTicketStoreHost("tickets", "authority");
+			data.set("key", "legacy" as unknown as Uint8Array);
+			expect(await settle(host.take("key"))).toEqual({ ok: true, value: null });
+			expect(data.has("key")).toBe(false);
+			expect(state.created).toEqual(available ? [] : ["authority"]);
+		}
+	});
+
+	test("missing IndexedDB rejects without caching an unavailable factory", async () => {
+		delete (globalThis as { indexedDB?: unknown }).indexedDB;
+		const host = new IndexedDBTicketStoreHost();
+		const absent = await settle(host.get("k"));
+		expect(absent.ok).toBe(false);
+		if (!absent.ok)
+			expect((absent.error as Error).message).toBe(
+				"indexedDB is not available",
+			);
+		installScriptedIndexedDB({ opens: ["ok"], tx: "commit" });
+		expect(await settle(host.get("k"))).toEqual({ ok: true, value: null });
 	});
 
 	test("onversionchange closes the connection and the next call reopens", async () => {
@@ -247,12 +329,15 @@ describe("FileTicketStoreHost", () => {
 	);
 
 	test.skipIf(process.platform === "win32")(
-		"put: a cleanup failure does not replace the original rename error",
+		"put preserves the rename error through cleanup and failed take claims own no file",
 		async () => {
 			const dir = join(tempDir(), "tickets");
 			const host = new FileTicketStoreHost(dir);
+			const originalError = Object.assign(new Error("rename failed"), {
+				code: "EXDEV",
+			});
 			const rename = spyOn(fs, "renameSync").mockImplementation(() => {
-				throw Object.assign(new Error("rename failed"), { code: "EXDEV" });
+				throw originalError;
 			});
 			const unlink = spyOn(fs, "unlinkSync").mockImplementation(() => {
 				throw Object.assign(new Error("unlink failed"), { code: "EPERM" });
@@ -260,7 +345,15 @@ describe("FileTicketStoreHost", () => {
 			try {
 				const r = await settle(host.put("a", new Uint8Array([1])));
 				expect(r.ok).toBe(false);
-				if (!r.ok) expect((r.error as Error).message).toBe("rename failed");
+				if (!r.ok) expect(r.error).toBe(originalError);
+				expect(rename).toHaveBeenCalledTimes(1);
+				expect(unlink).toHaveBeenCalledTimes(1);
+				expect(unlink.mock.calls[0]?.[0]).toBe(rename.mock.calls[0]?.[0]);
+				const take = await settle(host.take("a"));
+				expect(take.ok).toBe(false);
+				if (!take.ok) expect(take.error).toBe(originalError);
+				expect(rename).toHaveBeenCalledTimes(2);
+				expect(unlink).toHaveBeenCalledTimes(1);
 			} finally {
 				rename.mockRestore();
 				unlink.mockRestore();
@@ -268,3 +361,36 @@ describe("FileTicketStoreHost", () => {
 		},
 	);
 });
+for (const backend of ["memory", "indexedDB"] as const) {
+	for (const type of ["Buffer", "Uint8Array"] as const) {
+		test(`${backend} snapshots offset ${type} tickets before opening storage`, async () => {
+			if (backend === "indexedDB")
+				installScriptedIndexedDB({ opens: ["ok"], tx: "commit" });
+			const host =
+				backend === "indexedDB"
+					? new IndexedDBTicketStoreHost()
+					: new MemoryTicketStoreHost();
+			const bytes = [99, 1, 2, 98];
+			const input = (
+				type === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes)
+			).subarray(1, 3);
+			const write = host.put("origin", input);
+			input[0] = 77;
+			expect(await settle(write)).toEqual({ ok: true, value: undefined });
+			input[1] = 66;
+			const read = await settle(host.get("origin"));
+			if (!read.ok || !read.value) throw new Error("stored ticket missing");
+			expect([...read.value]).toEqual([1, 2]);
+			read.value[1] = 88;
+			expect(input[1]).toBe(66);
+			const taken = await settle(host.take("origin"));
+			if (!taken.ok || !taken.value)
+				throw new Error("ticket missing on first take");
+			expect([...taken.value]).toEqual([1, 2]);
+			expect(await settle(host.take("origin"))).toEqual({
+				ok: true,
+				value: null,
+			});
+		});
+	}
+}

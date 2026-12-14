@@ -10,7 +10,7 @@ import {
 	createServer,
 	E_INVALID_ARGUMENT,
 } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
+import { withTimeout as within } from "../../helpers/harness.js";
 
 const STREAM_KEYS = [
 	"maxStreamsPerSessionBidi",
@@ -26,15 +26,14 @@ const MS_KEYS = [
 const STREAM_CEILING = 65_536;
 const MS_CEILING = 2 ** 31 - 1;
 
-const within = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
-	Promise.race([
-		p,
-		Bun.sleep(ms).then(() => {
-			throw new Error(`${what} did not settle within ${ms} ms`);
-		}),
-	]);
-
-const rejectsInvalid = async (key: string, bad: number): Promise<void> => {
+async function rejectsAboveCeiling(key: string, bad: number, ceiling: number) {
+	const refusal = {
+		code: E_INVALID_ARGUMENT,
+		message: `${E_INVALID_ARGUMENT}: limits.${key} must be <= ${ceiling}, got ${bad}`,
+	};
+	expect(() => server({ [key]: bad })).toThrow(
+		expect.objectContaining(refusal),
+	);
 	const err = await within(
 		connect("https://127.0.0.1:1", {
 			tls: { insecureSkipVerify: true },
@@ -46,13 +45,13 @@ const rejectsInvalid = async (key: string, bad: number): Promise<void> => {
 		3000,
 		`connect with ${key}=${bad}`,
 	);
-	expect(err).toMatchObject({ code: E_INVALID_ARGUMENT });
-};
+	expect(err).toMatchObject(refusal);
+}
 
-const server = (limits: Record<string, unknown>, port = 0) =>
+const server = (limits: Record<string, unknown>) =>
 	createServer({
 		host: "127.0.0.1",
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: () => {},
 		limits,
@@ -67,10 +66,7 @@ describe("maxStreamsPerSession ceiling", () => {
 				2 ** 32,
 				Number.MAX_SAFE_INTEGER,
 			]) {
-				expect(() => server({ [key]: bad })).toThrow(
-					new RegExp(`^${E_INVALID_ARGUMENT}: limits\\.${key} must be <=`),
-				);
-				await rejectsInvalid(key, bad);
+				await rejectsAboveCeiling(key, bad, STREAM_CEILING);
 			}
 		});
 
@@ -81,15 +77,14 @@ describe("maxStreamsPerSession ceiling", () => {
 	}
 
 	it("a server at the ceiling accepts a connection and closes promptly", async () => {
-		const port = nextPort(26480, 3000);
 		const limits = {
 			maxStreamsPerSessionBidi: STREAM_CEILING,
 			maxStreamsPerSessionUni: STREAM_CEILING,
 		};
-		const srv = server(limits, port);
+		const srv = server(limits);
 		try {
 			const session = await within(
-				connect(`https://127.0.0.1:${port}`, {
+				connect(`https://127.0.0.1:${srv.address.port}`, {
 					tls: { insecureSkipVerify: true },
 					limits,
 				}),
@@ -109,10 +104,7 @@ describe("millisecond option bound", () => {
 			const ok = server({ [key]: MS_CEILING });
 			await within(ok.close(), 5000, "close");
 			for (const bad of [2 ** 31, 2 ** 32, Number.MAX_SAFE_INTEGER]) {
-				expect(() => server({ [key]: bad })).toThrow(
-					new RegExp(`^${E_INVALID_ARGUMENT}: limits\\.${key} must be <=`),
-				);
-				await rejectsInvalid(key, bad);
+				await rejectsAboveCeiling(key, bad, MS_CEILING);
 			}
 		});
 	}
@@ -121,11 +113,10 @@ describe("millisecond option bound", () => {
 		const warnings: string[] = [];
 		const onWarning = (w: Error) => warnings.push(w.name);
 		process.on("warning", onWarning);
-		const port = nextPort(26480, 3000);
-		const srv = server({}, port);
+		const srv = server({});
 		try {
 			const session = await within(
-				connect(`https://127.0.0.1:${port}`, {
+				connect(`https://127.0.0.1:${srv.address.port}`, {
 					tls: { insecureSkipVerify: true },
 					limits: { handshakeTimeoutMs: MS_CEILING },
 				}),

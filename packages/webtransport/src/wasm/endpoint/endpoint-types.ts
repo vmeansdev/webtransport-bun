@@ -56,8 +56,9 @@ export function clientConstructionError(
 }
 
 /**
- * Host-facing ticket persistence for wasm 0-RTT (Bun-first; IndexedDB IWA
- * adapter can implement the same contract later). `take` is single-use.
+ * Host-facing ticket persistence for WASM 0-RTT. Snapshot the input view
+ * when put is called. Each read returns independent bytes. Only one take
+ * may consume a stored ticket.
  */
 export interface TicketStoreHost {
 	get(key: string): Promise<Uint8Array | null>;
@@ -72,18 +73,18 @@ export class MemoryTicketStoreHost implements TicketStoreHost {
 
 	async get(key: string): Promise<Uint8Array | null> {
 		const value = this.map.get(key);
-		return value ? value.slice() : null;
+		return value ? new Uint8Array(value) : null;
 	}
 
 	async put(key: string, ticket: Uint8Array): Promise<void> {
-		this.map.set(key, ticket.slice());
+		this.map.set(key, new Uint8Array(ticket));
 	}
 
 	async take(key: string): Promise<Uint8Array | null> {
 		const value = this.map.get(key);
 		if (!value) return null;
 		this.map.delete(key);
-		return value.slice();
+		return new Uint8Array(value);
 	}
 }
 

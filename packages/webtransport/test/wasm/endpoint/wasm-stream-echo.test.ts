@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
 	WasmEndpoint,
-	type WasmModule,
 	type WasmSessionEvents,
 } from "../../../src/wasm/endpoint/endpoint.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
@@ -50,7 +49,8 @@ async function pair(
 
 describe("wasm WebTransport streams (P2)", () => {
 	test.skipIf(!wasmAvailable)("bidi stream echo", async () => {
-		let echo: Uint8Array | null = null;
+		const echo: Uint8Array[] = [];
+		let fin = false;
 		let serverRef: WasmEndpoint | null = null;
 		let clientRef: WasmEndpoint | null = null;
 		const { server, client, conn } = await pair(
@@ -58,33 +58,39 @@ describe("wasm WebTransport streams (P2)", () => {
 				// A peer stream opens paused until the host takes it.
 				onStreamOpened: (_conn, _session, stream) =>
 					serverRef?.streamResume(stream),
-				onStreamData: (_conn, stream, data) => {
+				onStreamData: (_conn, stream, data, isFin) => {
 					if (data.length > 0) serverRef?.streamWrite(stream, data);
+					if (isFin) serverRef?.streamFinish(stream);
 				},
 			},
 			{
 				onStreamOpened: (_conn, _session, stream) =>
 					clientRef?.streamResume(stream),
-				onStreamData: (_conn, _stream, data) => {
-					if (data.length > 0) echo = data.slice();
+				onStreamData: (_conn, _stream, data, isFin) => {
+					if (data.length > 0) echo.push(data.slice());
+					if (isFin) fin = true;
 				},
 			},
 		);
 		serverRef = server;
 		clientRef = client;
 
-		const stream = client.openStream(conn, 0n, true);
-		expect(stream).toBeGreaterThanOrEqual(0);
-		client.streamWrite(stream, new TextEncoder().encode("hello-bidi"));
-
-		const deadline = Date.now() + 3000;
-		while (echo === null && Date.now() < deadline) await Bun.sleep(5);
-		expect(echo).not.toBeNull();
-		expect(new TextDecoder().decode(echo as unknown as Uint8Array)).toBe(
-			"hello-bidi",
-		);
-		client.close();
-		server.close();
+		try {
+			const stream = client.openStream(conn, 0n, true);
+			expect(stream).toBeGreaterThan(0);
+			for (const text of ["hello-", "bidi"]) {
+				const chunk = new TextEncoder().encode(text);
+				expect(client.streamWrite(stream, chunk)).toBe(chunk.byteLength);
+			}
+			client.streamFinish(stream);
+			const deadline = Date.now() + 3000;
+			while (!fin && Date.now() < deadline) await Bun.sleep(5);
+			expect(fin).toBe(true);
+			expect(Buffer.concat(echo)).toEqual(Buffer.from("hello-bidi"));
+		} finally {
+			client.close();
+			server.close();
+		}
 	});
 
 	test.skipIf(!wasmAvailable)("uni stream one-way with FIN", async () => {
@@ -104,17 +110,22 @@ describe("wasm WebTransport streams (P2)", () => {
 		);
 		serverRef = server;
 
-		const stream = client.openStream(conn, 0n, false);
-		expect(stream).toBeGreaterThanOrEqual(0);
-		client.streamWrite(stream, new TextEncoder().encode("uni-msg"));
-		client.streamFinish(stream);
+		try {
+			const stream = client.openStream(conn, 0n, false);
+			expect(stream).toBeGreaterThan(0);
+			expect(
+				client.streamWrite(stream, new TextEncoder().encode("uni-msg")),
+			).toBe(7);
+			client.streamFinish(stream);
 
-		const deadline = Date.now() + 3000;
-		while (!fin && Date.now() < deadline) await Bun.sleep(5);
-		expect(fin).toBe(true);
-		const joined = Buffer.concat(chunks.map((c) => Buffer.from(c)));
-		expect(joined.toString()).toBe("uni-msg");
-		client.close();
-		server.close();
+			const deadline = Date.now() + 3000;
+			while (!fin && Date.now() < deadline) await Bun.sleep(5);
+			expect(fin).toBe(true);
+			const joined = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+			expect(joined).toEqual(Buffer.from("uni-msg"));
+		} finally {
+			client.close();
+			server.close();
+		}
 	});
 });

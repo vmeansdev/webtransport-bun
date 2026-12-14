@@ -20,17 +20,23 @@
  */
 import {
 	committedVersion,
+	isBaseVersion,
 	writePackageVersion,
 } from "./stamp-version-from-tag.ts";
 
 export const CHANNELS = ["canary", "nightly"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
-const BASE_VERSION = /^\d+\.\d+\.\d+$/;
 const SHA = /^[0-9a-f]{40}$/;
 
 export function isChannel(value: string): value is Channel {
 	return (CHANNELS as readonly string[]).includes(value);
+}
+
+function nightlyDay(date: Date): string | undefined {
+	const year = date.getUTCFullYear();
+	if (!Number.isFinite(year) || year < 1000 || year > 9999) return undefined;
+	return date.toISOString().slice(0, 10).replaceAll("-", "");
 }
 
 export function channelVersion(input: {
@@ -41,7 +47,7 @@ export function channelVersion(input: {
 	date: Date;
 }): string {
 	const { base, channel, commit, commitCount, date } = input;
-	if (!BASE_VERSION.test(base))
+	if (!isBaseVersion(base))
 		throw new Error(
 			`committed package version ${base} must be a base version X.Y.Z`,
 		);
@@ -51,19 +57,31 @@ export function channelVersion(input: {
 	if (!Number.isSafeInteger(commitCount) || commitCount < 1)
 		throw new Error(`commit count ${commitCount} must be a positive integer`);
 	if (Number.isNaN(date.getTime())) throw new Error("invalid build date");
-	const order =
-		channel === "canary"
-			? String(commitCount)
-			: date.toISOString().slice(0, 10).replaceAll("-", "");
+	const order = channel === "canary" ? String(commitCount) : nightlyDay(date);
+	if (!order) throw new Error("invalid nightly build date");
 	return `${base}-${channel}.${order}.g${commit.slice(0, 7)}`;
 }
 
 /** The channel a version was stamped for, or undefined for any other version. */
 export function channelOf(version: string): Channel | undefined {
-	const match = /^\d+\.\d+\.\d+-(canary|nightly)\.\d+\.g[0-9a-f]{7}$/.exec(
+	const match = /^([0-9.]+)-(canary|nightly)\.([1-9]\d*)\.g[0-9a-f]{7}$/.exec(
 		version,
 	);
-	return match ? (match[1] as Channel) : undefined;
+	if (!match) return undefined;
+	const [, base, channel, order] = match;
+	if (!base || !isBaseVersion(base) || !order) return undefined;
+	if (channel === "canary")
+		return Number.isSafeInteger(Number(order)) ? "canary" : undefined;
+	if (order.length !== 8) return undefined;
+	// Date normalizes out-of-range days, so compare with the canonical UTC stamp.
+	const date = new Date(
+		Date.UTC(
+			Number(order.slice(0, 4)),
+			Number(order.slice(4, 6)) - 1,
+			Number(order.slice(6)),
+		),
+	);
+	return nightlyDay(date) === order ? "nightly" : undefined;
 }
 
 function commitCount(commit: string): number {

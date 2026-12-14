@@ -403,10 +403,17 @@ const cases: CrossCase[] = [
 				async (rig) => {
 					const client = await rig.open();
 					const session = await rig.session();
-					await session.createBidirectionalStream();
-					await session.createBidirectionalStream();
+					// Keep both owners reachable until the refusal has been observed.
+					const held = [
+						await session.createBidirectionalStream(),
+						await session.createBidirectionalStream(),
+					];
+					expect(session.metricsSnapshot().streamsActive).toBe(held.length);
 					const stream = await client.createBidirectionalStream();
-					return writeUntilRefused(stream.writable.getWriter());
+					const refused = await writeUntilRefused(stream.writable.getWriter());
+					expect(held.every((s) => !s.writable.locked)).toBe(true);
+					expect(session.metricsSnapshot().streamsActive).toBe(held.length);
+					return refused;
 				},
 			),
 	},
@@ -517,20 +524,27 @@ const cases: CrossCase[] = [
 				pair,
 				{ limits: { maxStreamsPerSessionBidi: 1 } },
 				async (rig) => {
-					const { client } = await streamPair(rig);
+					const first = await streamPair(rig);
 					const second = await outcome(() =>
 						withTimeout(
-							client.createBidirectionalStream(),
+							first.client.createBidirectionalStream(),
 							WAIT_MS,
 							"second open",
 						),
 					);
-					if ("error" in second) return { open: second.error.code };
-					const stream = second.ok as { writable: WritableStream<Uint8Array> };
-					return {
-						open: "opened",
-						write: await writeUntilRefused(stream.writable.getWriter()),
-					};
+					try {
+						if ("error" in second) return { open: second.error.code };
+						const stream = second.ok as {
+							writable: WritableStream<Uint8Array>;
+						};
+						return {
+							open: "opened",
+							write: await writeUntilRefused(stream.writable.getWriter()),
+						};
+					} finally {
+						first.writer.releaseLock();
+						first.server.writer.releaseLock();
+					}
 				},
 			),
 	},

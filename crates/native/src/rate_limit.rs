@@ -22,8 +22,7 @@ pub(super) type BucketEntry = (std::sync::Mutex<(f64, Instant)>, f64, f64);
 
 /// Backstop for each token-bucket table, on top of the idle sweep. A table at
 /// this size sends new keys to the per-server overflow bucket instead of
-/// growing. The check is not atomic with the insert, so concurrent first
-/// arrivals can overshoot by about the number of racing threads.
+/// growing. A per-table lock orders first admissions at the boundary.
 pub(super) const MAX_BUCKETS_PER_TABLE: usize = 65_536;
 
 /// One token-bucket table: per-key buckets plus one shared overflow bucket per
@@ -32,6 +31,7 @@ pub(super) struct BucketTable {
     pub(super) map: DashMap<ScopedKey, BucketEntry>,
     pub(super) overflow: DashMap<u64, BucketEntry>,
     pub(super) cap: usize,
+    insertion: std::sync::Mutex<()>,
     #[cfg(test)]
     pub(super) overflow_hits: AtomicU64,
 }
@@ -42,6 +42,7 @@ impl BucketTable {
             map: DashMap::new(),
             overflow: DashMap::new(),
             cap,
+            insertion: std::sync::Mutex::new(()),
             #[cfg(test)]
             overflow_hits: AtomicU64::new(0),
         }
@@ -69,13 +70,23 @@ impl BucketTable {
         if let Some(entry) = self.map.get(&key) {
             return take_token(&entry);
         }
+        // Hits never take this lock. Serialize misses only, with no shard
+        // guard held on entry or while reading the table length. Another
+        // worker may have assigned this exact key the last primary slot.
+        let insertion = self.insertion.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = self.map.get(&key) {
+            drop(insertion);
+            return take_token(&entry);
+        }
         if self.map.len() >= self.cap {
             #[cfg(test)]
             self.overflow_hits.fetch_add(1, Ordering::Relaxed);
             let entry = self.overflow.entry(server_id).or_insert_with(new_bucket);
+            drop(insertion);
             return take_token(&entry);
         }
         let entry = self.map.entry(key).or_insert_with(new_bucket);
+        drop(insertion);
         take_token(&entry)
     }
 

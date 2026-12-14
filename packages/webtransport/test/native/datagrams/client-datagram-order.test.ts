@@ -16,7 +16,6 @@ const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
 describe("native client datagram sends", () => {
 	it("leave in call order when they go through the parking path", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const received: number[] = [];
 		const server = createServer({
 			port: 0,
@@ -71,10 +70,11 @@ process.exit(0);
 				.at(-1);
 			expect(JSON.parse(line ?? "{}")).toEqual({ failed: 0 });
 			const outOfOrder = received.filter(
-				(tag, i) => i > 0 && tag < (received[i - 1] as number),
+				(tag, i) => i > 0 && tag <= (received[i - 1] as number),
 			).length;
 			expect(received.length).toBeGreaterThan(100);
 			expect(outOfOrder).toBe(0);
+			expect(received.every((tag) => tag < 3000)).toBe(true);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 			await server.close();

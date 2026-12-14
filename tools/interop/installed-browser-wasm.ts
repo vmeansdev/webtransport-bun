@@ -170,47 +170,60 @@ async function runInPage(
 		},
 		async streamReset() {
 			const wt = await connect("reset");
-			const incoming = wt.incomingUnidirectionalStreams.getReader();
-			const writer = datagramWriter(wt);
-			await bounded(
-				writer.write(encode(`__WT_RESET_${resetCode}__`)),
-				"reset signal write",
-			);
-			const { value: stream } = await bounded(incoming.read(), "reset uni");
-			if (!stream) return { ok: false, got: "no incoming uni stream" };
-			// The server fires the reset once the client holds the stream.
-			await bounded(
-				writer.write(encode("__WT_RESET_FIRE__")),
-				"reset fire write",
-			);
-			writer.releaseLock();
-			const reader = (stream as ReadableStream<Uint8Array>).getReader();
-			let got: { errorName: unknown; streamErrorCode: unknown };
 			try {
-				for (;;) {
-					const { done } = await bounded(reader.read(), "reset read");
-					if (done) {
-						got = { errorName: "closed", streamErrorCode: null };
-						break;
+				// A lost control datagram would test delivery instead of RESET_STREAM.
+				const signal = async (command: string) => {
+					const out = await bounded<WritableStream<Uint8Array>>(
+						wt.createUnidirectionalStream(),
+						"reset signal open",
+					);
+					const writer = out.getWriter();
+					try {
+						await bounded(
+							writer.write(encode(`__WT_CONTROL__${command}`)),
+							"reset signal write",
+						);
+						await bounded(writer.close(), "reset signal FIN");
+					} finally {
+						writer.releaseLock();
 					}
-				}
-			} catch (e) {
-				const err = e as { name?: string; streamErrorCode?: number };
-				got = {
-					errorName: err?.name ?? null,
-					streamErrorCode: err?.streamErrorCode ?? null,
 				};
+				const incoming = wt.incomingUnidirectionalStreams.getReader();
+				await signal(`__WT_RESET_${resetCode}__`);
+				const { value: stream } = await bounded(incoming.read(), "reset uni");
+				if (!stream) return { ok: false, got: "no incoming uni stream" };
+				// Fire only once the browser owns the stream.
+				await signal("__WT_RESET_FIRE__");
+				const reader = (stream as ReadableStream<Uint8Array>).getReader();
+				let got: { errorName: unknown; streamErrorCode: unknown };
+				try {
+					for (;;) {
+						const { done } = await bounded(reader.read(), "reset read");
+						if (done) {
+							got = { errorName: "closed", streamErrorCode: null };
+							break;
+						}
+					}
+				} catch (e) {
+					const err = e as { name?: string; streamErrorCode?: number };
+					got = {
+						errorName: err?.name ?? null,
+						streamErrorCode: err?.streamErrorCode ?? null,
+					};
+				}
+
+				// WebKit reports 0 for the code Chromium and Firefox read as sent; the
+				// Playwright WebKit spec pins the same thing.
+				return {
+					ok:
+						got.errorName === "WebTransportError" &&
+						(got.streamErrorCode === resetCode ||
+							(resetCodeMayBeZero && got.streamErrorCode === 0)),
+					got,
+				};
+			} finally {
+				wt.close();
 			}
-			wt.close();
-			// WebKit reports 0 for the code Chromium and Firefox read as sent; the
-			// Playwright WebKit spec pins the same thing.
-			return {
-				ok:
-					got.errorName === "WebTransportError" &&
-					(got.streamErrorCode === resetCode ||
-						(resetCodeMayBeZero && got.streamErrorCode === 0)),
-				got,
-			};
 		},
 
 		// More client-opened streams than the server's per-session window (200):

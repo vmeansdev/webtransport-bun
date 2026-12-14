@@ -18,7 +18,21 @@ fn kx_hints_are_stored_and_bounded() {
         store.kx_hint(&name("a.example")),
         Some(rustls::NamedGroup::X25519)
     );
+    for i in 1..256 {
+        store.set_kx_hint(
+            name(&format!("host{i}.example")),
+            rustls::NamedGroup::X25519,
+        );
+    }
+    assert_eq!(store.lock().kx_hints.len(), 256);
+    store.set_kx_hint(name("b.example"), rustls::NamedGroup::X25519);
     assert_eq!(store.kx_hint(&name("b.example")), None);
+    store.set_kx_hint(name("a.example"), rustls::NamedGroup::secp256r1);
+    assert_eq!(
+        store.kx_hint(&name("a.example")),
+        Some(rustls::NamedGroup::secp256r1)
+    );
+    assert_eq!(store.lock().kx_hints.len(), 256);
 }
 
 #[test]
@@ -34,10 +48,13 @@ fn identity_cache_returns_same_store_for_equal_keys() {
     let (cfg1, store1) = shared_tls_for_identity(&key, None, &[]).expect("build shared tls");
     let (cfg2, store2) = shared_tls_for_identity(&key, None, &[]).expect("cached shared tls");
     assert!(Arc::ptr_eq(&store1, &store2));
-    // The cloned configs must share the SAME verifier Arc — that pointer
-    // identity is what rustls' compatible_config checks.
-    assert!(!cfg1.alpn_protocols.is_empty());
-    assert!(!cfg2.alpn_protocols.is_empty());
+    // rustls keeps verifier identity private. Resumption is exercised by native-0rtt.
+    for cfg in [cfg1, cfg2] {
+        assert_eq!(
+            cfg.alpn_protocols,
+            [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+        );
+    }
 }
 
 #[test]
@@ -66,11 +83,11 @@ fn export_returns_none_for_unknown_identity_or_empty_store() {
     // build anything for a cache miss — it returns None first.
     assert_eq!(export_vault_inner(opts, None).expect("export"), None);
 
-    // Known identity, empty store.
-    let key = TlsIdentityKey::new(true, None, &[]);
-    let _ = shared_tls_for_identity(&key, None, &[]).expect("build");
-    let opts = r#"{"tls":{"insecureSkipVerify":true}}"#;
-    assert_eq!(export_vault_inner(opts, None).expect("export"), None);
+    // Do not drain a parallel test's shared insecure TLS identity.
+    let opts = serde_json::json!({"serverCertificateHashes":[{"algorithm":"sha-256","value":vec![91u8;32]}]}).to_string();
+    let (key, _, pins) = identity_from_opts_json(&opts).expect("unique pin");
+    let _ = shared_tls_for_identity(&key, None, &pins).expect("build");
+    assert_eq!(export_vault_inner(&opts, None).expect("export"), None);
 }
 
 #[test]
@@ -82,9 +99,10 @@ fn import_unknown_token_returns_false() {
 #[test]
 fn vault_server_name_validation() {
     assert!(parse_vault_server_name(Some("not a hostname !!".to_string())).is_err());
-    assert!(parse_vault_server_name(Some("localhost".to_string()))
-        .expect("valid")
-        .is_some());
+    assert_eq!(
+        parse_vault_server_name(Some("localhost".to_string())).expect("valid"),
+        Some(name("localhost"))
+    );
     assert!(parse_vault_server_name(None).expect("absent").is_none());
     assert!(parse_vault_server_name(Some(String::new()))
         .expect("empty treated as absent")
@@ -106,8 +124,17 @@ fn identity_from_opts_json_rejects_bad_json_and_bad_pins() {
 #[test]
 fn absorb_respects_caps_with_empty_queues() {
     let store = ZeroRttTicketStore::default();
-    store.absorb(vec![(name("x.example"), TicketQueue::new())]);
-    assert_eq!(store.ticket_count(&name("x.example")), 0);
+    store.absorb(
+        (0..257)
+            .map(|i| (name(&format!("host{i}.example")), TicketQueue::new()))
+            .collect(),
+    );
+    let inner = store.lock();
+    assert_eq!(inner.tickets.len(), 256);
+    for i in 0..256 {
+        assert!(inner.tickets[&name(&format!("host{i}.example"))].is_empty());
+    }
+    assert!(!inner.tickets.contains_key(&name("host256.example")));
 }
 
 // -----------------------------------------------------------------------
@@ -188,7 +215,10 @@ fn evicted_identity_gets_a_fresh_empty_entry_and_old_arc_still_works() {
         Some(rustls::NamedGroup::X25519)
     );
     store_a.set_kx_hint(name("a2.example"), rustls::NamedGroup::X25519);
-    assert!(!cfg_a.alpn_protocols.is_empty());
+    assert_eq!(
+        cfg_a.alpn_protocols,
+        [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+    );
 
     // Next use of the evicted identity builds a new, empty entry.
     let (_, store_a2) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a again");
@@ -219,10 +249,16 @@ fn drain_trims_early_takes_with_the_tickets() {
         inner.tickets.insert(name("a.example"), TicketQueue::new());
         inner.tickets.insert(name("b.example"), TicketQueue::new());
     }
-    let _ = store.drain_tickets(Some(&name("a.example")));
+    let first = store.drain_tickets(Some(&name("a.example")));
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, name("a.example"));
+    assert!(store.drain_tickets(Some(&name("a.example"))).is_empty());
     assert_eq!(store.early_take_count(&name("a.example")), 0);
     assert_eq!(store.early_take_count(&name("b.example")), 1);
-    let _ = store.drain_tickets(None);
+    let rest = store.drain_tickets(None);
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].0, name("b.example"));
+    assert!(store.drain_tickets(None).is_empty());
     assert_eq!(store.early_take_entries(), 0);
 }
 
@@ -233,9 +269,11 @@ fn drain_trims_early_takes_with_the_tickets() {
 // -----------------------------------------------------------------------
 
 fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
+    // Concurrent loopback endpoints must own separate task and admission state.
+    static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 60);
     let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
     let (shutdown_tx, port) = crate::server_spawn::spawn_server_instance(
-        u64::MAX - 50,
+        NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         metrics,
         &crate::limits::Limits::default(),
         &crate::rate_limit::RateLimits::default(),
@@ -283,7 +321,7 @@ async fn shared_config_resumes_with_early_data() {
     let server = name("127.0.0.1");
 
     let key = TlsIdentityKey::new(true, None, &[]);
-    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+    let (tls, store) = shared_tls_in(&small_cache(1), &key, None, &[]).expect("shared tls");
 
     // First connect: full handshake, mints resumption tickets.
     let endpoint1 = wtransport::Endpoint::client(client_config_with_tls(tls.clone())).expect("ep1");
@@ -370,8 +408,8 @@ async fn connect_and_hold(tls: &rustls::ClientConfig, url: &str) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replaced_server_resumes_on_the_second_connect() {
     let server = name("127.0.0.1");
-    let key = TlsIdentityKey::new(true, None, &[[0x5a; 32]]);
-    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let (tls, store) = shared_tls_in(&small_cache(1), &key, None, &[]).expect("shared tls");
 
     let (old_shutdown, old_port) = start_0rtt_server();
     let old_url = format!("https://127.0.0.1:{}/", old_port);
@@ -398,4 +436,39 @@ async fn a_replaced_server_resumes_on_the_second_connect() {
         second,
         "the second connect must resume with the new server's ticket"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn imported_tickets_stay_at_eight_and_drain_to_empty() {
+    let (_shutdown, port) = start_0rtt_server();
+    let url = format!("https://127.0.0.1:{port}/");
+    let server = name("127.0.0.1");
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let mut tickets = TicketQueue::new();
+    // Use real rustls values from independent handshakes. A single
+    // source store already enforces the cap before export.
+    for _ in 0..9 {
+        let (tls, source) = shared_tls_in(&small_cache(1), &key, None, &[]).unwrap();
+        let ep = wtransport::Endpoint::client(client_config_with_tls(tls)).unwrap();
+        let conn = ep.connect_0rtt(&url).await.unwrap();
+        assert!(conn.handshake_confirmed().await);
+        assert!(wait_for_ticket(&source, &server).await);
+        tickets.extend(source.drain_tickets(Some(&server)).pop().unwrap().1);
+        conn.close(wtransport::VarInt::from_u32(0), b"done");
+        if tickets.len() >= 9 {
+            break;
+        }
+    }
+    assert!(tickets.len() >= 9);
+    let target = ZeroRttTicketStore::default();
+    let overflow = tickets.split_off(8);
+    target.absorb(vec![(server.clone(), tickets)]);
+    assert_eq!(target.ticket_count(&server), 8);
+    target.absorb(vec![(server.clone(), overflow)]);
+    assert_eq!(target.ticket_count(&server), 8);
+    for remaining in (0..8).rev() {
+        assert!(target.take_tls13_ticket(&server).is_some());
+        assert_eq!(target.ticket_count(&server), remaining);
+    }
+    assert!(target.take_tls13_ticket(&server).is_none());
 }

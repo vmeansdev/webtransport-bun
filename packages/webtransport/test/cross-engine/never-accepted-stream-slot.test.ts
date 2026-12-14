@@ -20,7 +20,12 @@ import {
 } from "../../src/portable.js";
 import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
-import { readWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
+import {
+	readWithTimeout,
+	sleep,
+	waitFor,
+	withTimeout,
+} from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 type Engine = "native" | "wasm";
@@ -46,12 +51,13 @@ async function acceptAndDrain(session: PortableServerSession) {
 	const incoming = session.incomingBidirectionalStreams.getReader();
 	const next = await readWithTimeout(incoming, WAIT_MS, "accept");
 	incoming.releaseLock();
-	if (next.done) return;
+	if (next.done) throw new Error("session ended before stream acceptance");
 	const reader = next.value.readable.getReader();
 	for (let i = 0; i < 100; i++) {
 		const r = await readWithTimeout(reader, WAIT_MS, "server read");
 		if (r.done) return;
 	}
+	throw new Error("first stream did not finish");
 }
 
 async function openClient(
@@ -102,7 +108,7 @@ async function run(
 	const cleanups: (() => unknown)[] = [];
 	// Kept referenced for the whole case: a collected session would end it.
 	const sessions: PortableServerSession[] = [];
-	const drained: Promise<unknown>[] = [];
+
 	try {
 		const udp =
 			server === "wasm" ? await BunUdpTransport.bind("127.0.0.1", 0) : null;
@@ -116,7 +122,6 @@ async function run(
 			},
 			onSession: (s) => {
 				sessions.push(s);
-				if (accept) drained.push(acceptAndDrain(s).catch(() => undefined));
 			},
 			...(udp
 				? {
@@ -135,14 +140,32 @@ async function run(
 		);
 		const writer = first.writable.getWriter();
 		await withTimeout(writer.write(Uint8Array.of(1)), WAIT_MS, "first write");
+		// A resolved write only proves local admission. A reset can otherwise
+		// overtake the stream header before the server allocates the slot.
+		const session = await waitFor(
+			() => sessions[0],
+			(s) => s?.metricsSnapshot().streamsActive === 1,
+			WAIT_MS,
+			10,
+			"first stream occupies the server slot",
+		);
+		if (!session) throw new Error("missing server session");
 		await withTimeout(
 			ending === "finish+stop" ? writer.close() : writer.abort(5),
 			WAIT_MS,
 			"first end",
 		);
 		await withTimeout(first.readable.cancel(), WAIT_MS, "first cancel");
-		await withTimeout(Promise.all(drained), WAIT_MS, "server drain");
-		await sleep(200);
+		if (accept) {
+			await withTimeout(acceptAndDrain(session), WAIT_MS, "server drain");
+			await waitFor(
+				() => session.metricsSnapshot().streamsActive,
+				(n) => n === 0,
+				WAIT_MS,
+				10,
+				"first slot released",
+			);
+		}
 		let second: Awaited<ReturnType<typeof wt.createBidirectionalStream>>;
 		try {
 			second = await withTimeout(
@@ -154,6 +177,24 @@ async function run(
 			return `open ${(error as { code?: string }).code ?? String(error)}`;
 		}
 		const w2 = second.writable.getWriter();
+		if (accept) {
+			await withTimeout(w2.write(Uint8Array.of(2)), WAIT_MS, "second write");
+			const incoming = session.incomingBidirectionalStreams.getReader();
+			const accepted = await readWithTimeout(
+				incoming,
+				WAIT_MS,
+				"second accept",
+			);
+			incoming.releaseLock();
+			if (accepted.done) throw new Error("session ended before second accept");
+			const data = await readWithTimeout(
+				accepted.value.readable.getReader(),
+				WAIT_MS,
+				"second payload",
+			);
+			expect(data.value).toEqual(Uint8Array.of(2));
+			return "taken";
+		}
 		try {
 			for (let i = 0; i < 25; i++) {
 				await withTimeout(w2.write(Uint8Array.of(i)), WAIT_MS, "second write");
@@ -163,7 +204,7 @@ async function run(
 			const e = error as { code?: string; streamErrorCode?: unknown };
 			return `write ${e.code ?? String(error)} ${String(e.streamErrorCode)}`;
 		}
-		return "taken";
+		return "no refusal observed";
 	} finally {
 		for (const fn of cleanups.reverse()) {
 			try {

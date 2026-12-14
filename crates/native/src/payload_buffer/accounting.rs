@@ -116,12 +116,36 @@ pub(crate) unsafe fn empty_payload_value(env: sys::napi_env) -> Result<sys::napi
 }
 
 unsafe extern "C" fn finalize_payload(env: sys::napi_env, _data: *mut c_void, hint: *mut c_void) {
+    with_finalize_hint(hint, |owned| {
+        let bytes = unsafe { Box::from_raw(owned.cast::<Vec<u8>>()) };
+        unsafe { adjust_external_memory(env, -(bytes.len() as i64)) };
+        drop(bytes);
+    });
+}
+
+pub(super) fn with_finalize_hint(hint: *mut c_void, release: impl FnOnce(*mut c_void)) {
     if hint.is_null() {
         return;
     }
-    let bytes = unsafe { Box::from_raw(hint.cast::<Vec<u8>>()) };
-    unsafe { adjust_external_memory(env, -(bytes.len() as i64)) };
-    drop(bytes);
+    release(hint);
+}
+
+// Classify ownership before any raw allocation can be reclaimed.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ExternalDisposition {
+    Copy,
+    Reject,
+    Transfer,
+}
+
+pub(super) fn external_disposition(status: sys::napi_status) -> ExternalDisposition {
+    if status == sys::Status::napi_no_external_buffers_allowed {
+        ExternalDisposition::Copy
+    } else if status != sys::Status::napi_ok {
+        ExternalDisposition::Reject
+    } else {
+        ExternalDisposition::Transfer
+    }
 }
 
 /// Hand our own allocation to the engine, with the one explicit charge held by
@@ -149,30 +173,29 @@ pub(crate) unsafe fn external_payload_to_napi_value(
         )
     };
 
-    if status == sys::Status::napi_no_external_buffers_allowed {
-        // Engine copied-buffer fallback: it owns and accounts the copy, so
-        // release ours and let the guard undo our adjustment.
-        let bytes = unsafe { Box::from_raw(hint) };
-        let copy_status = unsafe {
-            sys::napi_create_buffer_copy(
-                env,
-                len,
-                bytes.as_ptr().cast::<c_void>(),
-                ptr::null_mut(),
-                &mut ret,
-            )
-        };
-        drop(bytes);
-        napi::check_status!(copy_status, "Failed to copy payload buffer")?;
-        return Ok(ret);
+    match external_disposition(status) {
+        ExternalDisposition::Copy => {
+            // Engine copied-buffer fallback: it owns and accounts the copy, so
+            // release ours and let the guard undo our adjustment.
+            let bytes = unsafe { Box::from_raw(hint) };
+            let copy_status = unsafe {
+                sys::napi_create_buffer_copy(
+                    env,
+                    len,
+                    bytes.as_ptr().cast::<c_void>(),
+                    ptr::null_mut(),
+                    &mut ret,
+                )
+            };
+            drop(bytes);
+            napi::check_status!(copy_status, "Failed to copy payload buffer")?;
+        }
+        ExternalDisposition::Reject => {
+            drop(unsafe { Box::from_raw(hint) });
+            napi::check_status!(status, "Failed to create payload buffer")?;
+        }
+        // The finalizer now owns the bytes and their decrement.
+        ExternalDisposition::Transfer => accounting.disarm(),
     }
-
-    if status != sys::Status::napi_ok {
-        drop(unsafe { Box::from_raw(hint) });
-        napi::check_status!(status, "Failed to create payload buffer")?;
-    }
-
-    // The finalizer now owns the bytes and their decrement.
-    accounting.disarm();
     Ok(ret)
 }

@@ -39,6 +39,7 @@ fn late_component_reports_creation_phase_without_fabricated_earlier_cuts() {
     assert_eq!(snap.created_phase, "steady");
     assert_eq!(snap.phase, "steady");
     assert!(snap.cuts.is_empty());
+    assert_eq!(snap.gauges.len(), 4);
     assert!(snap.gauges.iter().all(|entry| entry.gauge.phase == 2));
     component.advance(3, now_ns()).unwrap();
     let snap = component.snapshot();
@@ -144,8 +145,25 @@ fn exclusive_nanosecond_buckets_cover_sub_microsecond_and_long_waits() {
     assert_eq!(snapshot.buckets[0], 3);
     assert_eq!(snapshot.buckets[1], 1);
     assert_eq!(snapshot.buckets[3], 1);
+    assert_eq!(snapshot.buckets[21], 1);
     assert_eq!(snapshot.crossed_phase, 0);
     assert_eq!(snapshot.overflow, 0);
+}
+
+#[test]
+fn histogram_boundaries_are_inclusive_with_one_overflow_bucket() {
+    for index in 0..31 {
+        let upper = 1000_u64 << index;
+        let bank = PhaseHistogram::default();
+        bank.observe(upper, false);
+        bank.observe(upper + 1, false);
+        let snap = bank.snapshot();
+        assert_eq!(snap.buckets.len(), 32);
+        assert_eq!(snap.buckets[index], 1);
+        assert_eq!(snap.buckets[index + 1], 1);
+        assert_eq!(snap.count, 2);
+        assert_eq!(snap.overflow, u64::from(index == 30));
+    }
 }
 
 #[test]
@@ -190,7 +208,10 @@ fn gauge_rejects_underflow_overflow_and_invalid_phase_without_mutation() {
     gauge.advance(1).unwrap();
     assert!(gauge.advance(0).is_err());
     assert!(gauge.advance(9).is_err());
-    assert_eq!(gauge.snapshot().current, 0);
+    let snap = gauge.snapshot();
+    assert_eq!(snap.current, 0);
+    assert_eq!(snap.phase, 1);
+    assert_eq!(snap.phase_high_water, [0; 5]);
 }
 
 #[test]
@@ -198,7 +219,18 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     let gauge = Arc::new(PhaseGauge::default());
     gauge.advance(1).unwrap();
     let mut threads = Vec::new();
-    for _ in 0..4 {
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let held = Arc::clone(&gauge);
+    let deadline = std::time::Duration::from_secs(5);
+    threads.push(std::thread::spawn(move || {
+        held.change(1).unwrap();
+        held_tx.send(()).unwrap();
+        release_rx.recv_timeout(deadline).unwrap();
+        held.change(-1).unwrap();
+    }));
+    held_rx.recv_timeout(deadline).unwrap();
+    for _ in 0..3 {
         let gauge = Arc::clone(&gauge);
         threads.push(std::thread::spawn(move || {
             for _ in 0..10_000 {
@@ -210,11 +242,65 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     gauge.advance(2).unwrap();
     gauge.advance(3).unwrap();
     gauge.advance(4).unwrap();
+    release_tx.send(()).unwrap();
     for thread in threads {
         thread.join().unwrap();
     }
     let snapshot = gauge.snapshot();
     assert_eq!(snapshot.current, 0);
     assert!(snapshot.phase_high_water.iter().all(|&value| value <= 4));
-    assert!(snapshot.phase_high_water.iter().any(|&value| value > 0));
+    assert!(snapshot.phase_high_water[1..]
+        .iter()
+        .all(|&value| value > 0));
+}
+
+#[test]
+fn diagnostic_registry_controls_order_capacity_and_terminal_state() {
+    let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
+        for enabled in [false, true] {
+            crate::lib_tests::diagnostic_child(enabled);
+        }
+        return;
+    };
+    let active = flag == "1";
+    let snapshot =
+        |phase| serde_json::from_str::<serde_json::Value>(&control(phase).unwrap()).unwrap();
+    assert_eq!(snapshot(None)["enabled"], active);
+    assert!(control(Some("unknown")).is_err());
+    if !active {
+        assert!(register("reflector").is_none());
+        assert_eq!(snapshot(Some("connect"))["phase"], "unarmed");
+        return;
+    }
+    let first = register("reflector").unwrap();
+    assert!(control(Some("steady")).is_err());
+    assert_eq!(snapshot(Some("connect"))["phase"], "connect");
+    let held = first.mutation().unwrap();
+    assert_eq!(snapshot(Some("connect"))["phase"], "connect");
+    drop(held);
+    for phase in ["steady", "drain", "idle"] {
+        assert_eq!(snapshot(Some(phase))["phase"], phase);
+    }
+    assert!(control(Some("connect")).is_err());
+    for _ in 1..64 {
+        assert!(register("reflector").is_some());
+    }
+    assert!(register("reflector").is_none());
+    assert_eq!(snapshot(None)["errors"], 1);
+    assert_eq!(snapshot(Some("closed"))["finalized"], true);
+    assert!(control(Some("idle")).is_err());
+    assert!(register("reflector").is_none());
+}
+
+#[test]
+fn finalized_registry_refuses_registration_even_below_capacity() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(true);
+        return;
+    }
+    assert!(register("reflector").is_some());
+    for name in ["connect", "steady", "drain", "idle", "closed"] {
+        control(Some(name)).expect("phase transition");
+    }
+    assert!(register("reflector").is_none());
 }

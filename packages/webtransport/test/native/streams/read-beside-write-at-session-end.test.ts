@@ -110,7 +110,8 @@ async function nodeRound(url: string): Promise<Outcome> {
 			),
 		);
 		const done = new Promise<string>((resolve) => {
-			stream.once("end", () => resolve("clean"));
+			// The readable may emit FIN before the pending write errors the shared Duplex.
+			stream.once("close", () => resolve("closed without error"));
 			stream.once("error", (e) =>
 				resolve((e as { code?: string }).code ?? "error"),
 			);
@@ -142,7 +143,7 @@ for (const backend of ["native", "wasm"] as const) {
 						});
 						const node = await nodeRound(url);
 						expect(node.bytes).toBe(REPLY);
-						expect(["clean", "E_SESSION_CLOSED"]).toContain(node.end);
+						expect(node.end).toBe("E_SESSION_CLOSED");
 						expect(node.write).toBe("E_SESSION_CLOSED");
 					}
 				} finally {

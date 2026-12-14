@@ -73,7 +73,7 @@ fn client_connect_deadline_fails_unanswered_handshake() {
     assert!(client
         .events
         .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 4, .. })));
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 4, detail, .. } if detail.starts_with("E_HANDSHAKE_TIMEOUT"))));
 }
 
 /// A malformed :status (non-numeric, e.g. "1") is a bad response, not an
@@ -176,8 +176,11 @@ fn pinned_cert_client_accepts_matching_and_rejects_wrong_hash() {
         while server2.poll_event().is_some() {}
         while let Some(ev) = client2.poll_event() {
             match ev {
-                WtEvent::Connected { .. } => connected = true,
-                WtEvent::ConnectionClosed { .. } => closed = true,
+                WtEvent::Connected { .. } | WtEvent::SessionEstablished { .. } => connected = true,
+                WtEvent::ConnectionClosed { detail, .. } => {
+                    assert!(detail.starts_with("E_TLS"), "{detail}");
+                    closed = true;
+                }
                 _ => {}
             }
         }
@@ -217,8 +220,13 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
         .contains("maxSessions"));
 
     let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
-    client2.next_id = u32::MAX;
+    client2.next_id = u32::MAX - 1;
+    assert_eq!(client2.connect("localhost"), i64::from(u32::MAX - 1));
     assert_eq!(client2.connect("localhost"), -1);
+    assert_eq!(client2.inner.open_connections(), 1);
+    assert_eq!(client2.conns.len(), 1);
+    assert_eq!(client2.handshake_reservations.len(), 1);
+    assert_eq!(client2.session_reservations.len(), 1);
     assert!(client2
         .take_last_error()
         .unwrap_or_default()
@@ -257,7 +265,9 @@ fn open_wt_session_error_arms_without_quic() {
         .contains("primary session not established"));
 
     let (mut client, h, conn_id) = client_with_established_peer(2);
-    client.sessions.get_mut(&h).unwrap().peer_settings = None;
+    let session = client.sessions.get_mut(&h).unwrap();
+    session.peer_settings = None;
+    session.settings_received = false;
     assert_eq!(client.open_wt_session(conn_id), -1);
     assert!(client
         .take_last_error()
@@ -481,39 +491,67 @@ fn parse_client_connect_blocked_fail_closed() {
 
 #[test]
 fn pending_connect_peer_fin_before_200_emits_session_closed() {
-    let (mut server, mut client, cid) = establish_pair(2);
-    let secondary = client.open_wt_session(cid);
-    assert!(
-        secondary >= 0,
-        "open secondary: {:?}",
-        client.take_last_error()
-    );
-    let secondary = secondary as u64;
+    check_pending_connect_fin(false);
+}
 
-    // Deliver the client's CONNECT bidi to the server, then FIN the server
-    // send half with no HEADERS so the client sees Finished while still pending.
+#[test]
+fn pending_connect_200_and_fin_in_one_delivery_establishes_then_closes() {
+    check_pending_connect_fin(true);
+}
+
+fn check_pending_connect_fin(with_response: bool) {
+    let (mut server, mut client, cid) = establish_pair(2);
+    // Send only the HEADERS frame type. A complete CONNECT would make our
+    // loopback server automatically send 200 before the injected FIN.
+    let h = client.id_to_handle[&cid];
+    let conn = client.conns.get_mut(&h).expect("live connection");
+    let stream = conn
+        .streams()
+        .open(quinn_proto::Dir::Bi)
+        .expect("secondary");
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            stream,
+            PendingClientConnect {
+                rx: Vec::new(),
+                deadline: None,
+            },
+        );
+    assert_eq!(
+        conn.send_stream(stream).write(&[1]).expect("HEADERS type"),
+        1
+    );
+    let secondary = u64::from(stream);
     let mut finished_peer = false;
     for _ in 0..400 {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
         while server.poll_event().is_some() {}
-        while client.poll_event().is_some() {}
+        while let Some(event) = client.poll_event() {
+            assert!(
+                !matches!(event, WtEvent::SessionEstablished { session_id, .. } if session_id == secondary),
+                "peer already accepted secondary CONNECT before FIN"
+            );
+        }
 
-        if !finished_peer {
-            for (&h, sess) in server.sessions.iter() {
-                let primary = sess.connect_stream;
-                let targets: Vec<_> = sess
-                    .in_streams
-                    .iter()
-                    .filter(|(sid, st)| st.is_bidi && Some(**sid) != primary)
-                    .map(|(sid, _)| *sid)
-                    .collect();
-                if let Some(conn) = server.conns.get_mut(&h) {
-                    for sid in targets {
-                        let _ = conn.send_stream(sid).finish();
-                        finished_peer = true;
-                    }
+        for (&handle, session) in &server.sessions {
+            if session.in_streams.contains_key(&stream) {
+                let peer = server.conns.get_mut(&handle).expect("live peer");
+                if with_response {
+                    let response = h3::encode_status_response("200");
+                    assert_eq!(
+                        peer.send_stream(stream).write(&response).unwrap(),
+                        response.len()
+                    );
                 }
+                peer.send_stream(stream)
+                    .finish()
+                    .expect("FIN secondary CONNECT");
+                finished_peer = true;
             }
         }
         if finished_peer {
@@ -525,29 +563,80 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
         "server must observe and FIN the secondary CONNECT"
     );
 
+    if with_response {
+        // Queue the complete response flight in QUIC without running the usual
+        // repeated application pumps. One pending read must process both the
+        // status and FIN. A later pump would conceal a stale promoted session.
+        let now = Instant::now();
+        let mut packets = Vec::new();
+        server.poll_transmits(now, &mut packets);
+        let mut response = Vec::new();
+        for (packet, _) in packets {
+            if let Some(DatagramEvent::ConnectionEvent(handle, event)) = client.inner.handle(
+                now,
+                SADDR.parse().unwrap(),
+                None,
+                None,
+                BytesMut::from(packet.as_slice()),
+                &mut response,
+            ) {
+                assert_eq!(handle, h);
+                client.conns.get_mut(&handle).unwrap().handle_event(event);
+            }
+        }
+        stream_read_one::PROTOCOL_READS.set(0);
+        client.read_one(h, stream, now);
+        assert_eq!(
+            stream_read_one::PROTOCOL_READS.get(),
+            1,
+            "stop immediately after FIN"
+        );
+    }
+    let mut established = false;
     let mut closed = false;
     for _ in 0..400 {
-        let _ = relay_client_to_server(&mut client, &mut server);
-        let _ = relay_server_to_client(&mut server, &mut client);
+        if !with_response {
+            let _ = relay_client_to_server(&mut client, &mut server);
+            let _ = relay_server_to_client(&mut server, &mut client);
+        }
         while let Some(ev) = client.poll_event() {
-            if let WtEvent::SessionClosed { session_id, .. } = ev {
+            if matches!(ev,WtEvent::SessionEstablished {session_id,..} if session_id==secondary) {
+                assert!(
+                    with_response && !closed && !established,
+                    "unexpected secondary establishment"
+                );
+                established = true;
+            }
+            if let WtEvent::SessionClosed {
+                conn,
+                session_id,
+                detail,
+                ..
+            } = ev
+            {
                 if session_id == secondary {
+                    assert_eq!(conn, cid);
+                    assert_eq!(established, with_response);
+                    assert!(!closed);
+                    if with_response {
+                        assert_eq!(detail, "");
+                    } else {
+                        assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
+                    }
                     closed = true;
                 }
             }
         }
         while server.poll_event().is_some() {}
-        if closed {
+        if closed || with_response {
             break;
         }
         let now = Instant::now();
         server.handle_timeout(now);
         client.handle_timeout(now);
     }
-    assert!(
-        closed,
-        "Finished pending CONNECT must emit SessionClosed (read_one 1656 path)"
-    );
+    assert!(!client.sessions[&h].extra_sessions.contains(&stream));
+    assert!(closed, "FIN must close the secondary CONNECT");
 }
 
 #[test]
@@ -573,7 +662,12 @@ fn parse_pending_failure_resets_live_quic_stream() {
         .get_mut(&pending_sid)
         .unwrap()
         .rx = h3::encode_status_response("404");
+    let before = client.conns[&h].stats().frame_tx;
     client.parse_pending_client_connect(h, pending_sid);
+    client.poll_transmits(Instant::now(), &mut Vec::new());
+    let after = client.conns[&h].stats().frame_tx;
+    assert_eq!(after.reset_stream, before.reset_stream + 1);
+    assert_eq!(after.stop_sending, before.stop_sending + 1);
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(pending_sid)
@@ -659,4 +753,72 @@ fn open_wt_session_stream_capacity_unavailable_arm() {
             .contains("stream capacity unavailable"),
         "expected stream capacity arm"
     );
+}
+
+#[test]
+fn closing_or_expiring_a_blocked_secondary_connect_retires_its_parser_and_output() {
+    for expire in [true, false] {
+        let (mut client, h, cid) = client_with_established_peer(2);
+        let sid = StreamId::new(Side::Client, Dir::Bi, 1);
+        let now = Instant::now();
+        let reply = h3::encode_status_response_with(
+            &mut h3::QpackEncoder::new(1024),
+            u64::from(sid),
+            "200",
+        )
+        .unwrap();
+        let s = client.sessions.get_mut(&h).unwrap();
+        s.qpack_decoder = h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 1024,
+            max_blocked_streams: 1,
+        });
+        s.pending_client_connects.insert(
+            sid,
+            PendingClientConnect {
+                rx: reply.headers_frame,
+                deadline: Some(now),
+            },
+        );
+        s.pending_out.insert(
+            sid,
+            PendingOut {
+                buf: h3::encode_connect_request("localhost", "/"),
+                fin: false,
+            },
+        );
+        client.parse_pending_client_connect(h, sid);
+        assert!(client.qpack_read_blocked(h, sid));
+
+        if expire {
+            client.handle_timeout(now);
+        } else {
+            assert!(client.close_wt_session(cid, u64::from(sid), 0, b""));
+        }
+        let s = client.sessions.get_mut(&h).unwrap();
+        assert_eq!(s.active_wt_count(), 1);
+        assert!(s.qpack_blocked_streams.is_empty());
+        assert!(s.pending_out.is_empty());
+        assert!(s.pending_client_connects.is_empty());
+        h3::feed_encoder_stream(&mut s.qpack_decoder, &reply.encoder_stream).unwrap();
+        client.retry_blocked_connects(h);
+        assert!(client.sessions[&h].extra_sessions.is_empty());
+        assert!(!client.close_wt_session(cid, u64::from(sid), 0, b""));
+        assert_eq!(client.events.iter().filter(|e| matches!(e, WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(sid))).count(), 1);
+        assert!(client.sessions[&h].resolve_wt_session(0).is_some());
+    }
+}
+
+#[test]
+fn rejecting_blocked_request_releases_its_qpack_slot() {
+    let (mut server, h, sid) = server_with_request(Vec::new());
+    server
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .qpack_blocked_streams
+        .insert(sid);
+    assert!(server.qpack_read_blocked(h, sid));
+    server.reject_in_stream(h, sid, true, quinn_proto::VarInt::from_u32(0));
+    assert!(!server.qpack_read_blocked(h, sid));
+    assert!(!server.sessions[&h].in_streams.contains_key(&sid));
 }

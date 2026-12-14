@@ -55,7 +55,13 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - maxQueuedBytes global/per-session/per-stream
 - maxDatagramSize cap
 3. Rate limits per peer IP and per prefix
-- RateLimitOptions: per-IP handshakesBurst, per-prefix handshakesBurstPerPrefix (/24 IPv4, /64 IPv6). Both also cap the sessions open at once from that IP or prefix (defaults 40 and 100); the per-prefix limit is native-only
+- Both engines limit handshake rates by address and prefix (/24 IPv4,
+  /64 IPv6). Native also uses `handshakesBurst` and
+  `handshakesBurstPerPrefix` to cap simultaneous sessions by address and
+  prefix (defaults 40 and 100). Only native exposes that configurable
+  prefix cap. WASM derives its prefix burst and refill rate by multiplying
+  the per-address settings by eight. WASM rate-limit diagnostics and
+  aggregate counters omit peer addresses and ports.
 - Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate, or one that does not fit the queued-byte budget, is dropped and counted in `datagramsDropped` (the rate case also in `rateLimitedCount`). The session survives, on both the native and wasm engines.
 - The handshake token bucket and the per-IP / per-prefix session caps are
   charged once the QUIC and TLS handshake has finished and the CONNECT
@@ -128,14 +134,19 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   time commitment; the advisory thread is the channel.
 
 ## CI scan triage and suppressions
-- CodeQL and Trivy findings are triaged in PRs; `CRITICAL`/`HIGH` are blocking by default.
-- **P3.2**: Release workflow runs security gates (cargo audit, Trivy fs + lib, CodeQL) before build; release is blocked on any CRITICAL/HIGH finding.
-- Any suppression must include:
-  - clear justification,
-  - scope (exact package/path/CVE),
-  - expiration/revisit date.
-- Suppressions should be minimal and temporary; broad/global ignores are not allowed.
-- When a finding is accepted temporarily, track it in an issue with owner + target fix release.
+
+Pull requests, integration pushes and release analyses must pass the CodeQL severity gate for both Rust and JavaScript/TypeScript. The jobs scan the complete checkout, including the maintained forks and fuzz targets. After CodeQL uploads its findings, the job reads its own local SARIF and fails on every security result scoring 7.0 or above unless it matches a current, source-specific false-positive review. Missing, malformed, incomplete or incremental analysis also fails. The release workflow separately requires successful Cargo audit and Trivy jobs. [CI workflow](.github/workflows/codeql.yml) · [Release workflow](.github/workflows/release.yml) · [GitHub severity definitions](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+
+Each reviewed result is bound to its rule, numerical severity, path, source range, source file digest and data-flow locations. The N-API findings also depend on the exact native Cargo lockfile. A changed or additional finding requires review. GitHub alert dismissals do not grant an exception in CI. The release maintainer owns the following reviews, which expire at 00:00 UTC on **12 January 2027**. The freeze review must still disposition the findings for the exact release candidate. [Machine-readable dispositions](.github/codeql/reviewed-findings.json)
+
+| Alert | Reviewed expression and justification |
+|---|---|
+| 49, 64–69 | The seven named `#[napi]` handle declarations use the pinned napi-rs implementation to recover their wrapped native object. The reported null value initializes an out-parameter. The generated wrapper checks the status of `napi_unwrap` before using the pointer returned for the heap-backed object. Each declaration has its own entry. |
+| 63 | The native diagnostic stderr hook includes a generated session correlation ID when `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`. Its default is off. This review covers the recorded flow from that identifier. |
+| 70, 71 | The two Quinn debug assertions interpolate a minimum MTU and the numeric packet length required for a header protection sample. Both assertions format integers. |
+| 72 | The local test runner applies a developer-supplied `--ignore` glob with `Bun.Glob.match` to an enumerated test filename. The reported call implements the advertised CLI file selection. |
+
+Any suppression needs a justification, exact scope and a revisit date. Track temporarily accepted risk in an issue with an owner and target fix release. Broad rule or directory exclusions are prohibited.
 
 ## Environment variables affecting security posture
 - `NODE_ENV=production`: the root `createServer()` rejects an empty `tls.certPem`/`tls.keyPem` with `E_TLS` instead of serving a generated self-signed certificate (see "Safe defaults"); `tls.allowSelfSigned: true` overrides it. This is the only place the library reads `NODE_ENV`.

@@ -140,32 +140,61 @@ describe("release evidence lifecycle", () => {
 				"refusing to publish evidence that fails verification",
 			);
 			expect(upload.stderr).not.toContain(FAKE_TOKEN);
+			expect(upload.stdout).not.toContain(FAKE_TOKEN);
 			expect(upload.stderr, what).toContain(reasons[what] as string);
 			const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 			expect(calls, what).not.toContain("release upload");
 			expect(calls, what).not.toContain("release create");
 		}
-		// A fragment that itself carries a credential is refused the same way.
+		// A schema-valid producer string exercises the fragment privacy scan independently of asset validation.
 		const fixture = makeFixture();
 		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const interop = writeTree(temp("wt-evidence-artifact-"), {
+			"interop-evidence.json": playwrightReport(),
+		});
+		writeState(fixture, (state) => {
+			state.runs["77"] = runView(
+				fixture,
+				77,
+				{ workflowName: "release" },
+				interop,
+				"interop-evidence",
+			);
+		});
 		const outDir = join(fixture.root, ".release-evidence", "ci");
-		mkdirSync(outDir, { recursive: true });
 		const fragmentPath = join(
 			outDir,
-			"release-evidence-fragment-release-78-1.json",
+			"release-evidence-fragment-release-77-1.json",
 		);
-		writeFileSync(
+		const packaged = cli(
+			fixture,
+			"fetch",
+			"--claim",
+			"chromium-native-interop",
+			"--id",
+			"chromium-native-interop-release-77-1",
+			"--run",
+			"77",
+			"--artifact",
+			"interop-evidence",
+			"--fragment",
 			fragmentPath,
-			JSON.stringify({
-				schemaVersion: 1,
-				kind: "release-evidence-fragment",
-				repository: REPO,
-				commit: fixture.commit,
-				tag: `${TAG}`,
-				entries: [],
-				pad: Buffer.from(`LOKALISE_API_TOKEN=${FAKE_TOKEN}`).toString("base64"),
-			}),
+			"--commit",
+			fixture.commit,
+			"--tag",
+			TAG,
+			"--out-dir",
+			outDir,
 		);
+		expect(packaged.status, packaged.stderr).toBe(0);
+
+		const fragment = JSON.parse(readFileSync(fragmentPath, "utf8")) as {
+			entries: [{ producer: { workflow: string } }];
+		};
+		fragment.entries[0].producer.workflow = Buffer.from(
+			`LOKALISE_API_TOKEN=${FAKE_TOKEN}`,
+		).toString("base64");
+		writeFileSync(fragmentPath, JSON.stringify(fragment));
 		const refused = cli(
 			fixture,
 			"upload",
@@ -177,6 +206,12 @@ describe("release evidence lifecycle", () => {
 			"--execute",
 		);
 		expect(refused.status).toBe(1);
+		expect(refused.stderr).toContain("privacy scan:");
+		expect(refused.stderr).toContain(
+			"encoded payload hides credential-shaped value",
+		);
+		expect(refused.stderr).not.toContain(FAKE_TOKEN);
+		expect(refused.stdout).not.toContain(FAKE_TOKEN);
 		const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 		expect(calls).not.toContain("release upload");
 		expect(calls).not.toContain("release create");
@@ -272,7 +307,7 @@ describe("release evidence lifecycle", () => {
 			);
 			expect(upload.stderr, what).toContain(message);
 			expect(upload.stderr, what).toContain(
-				"withdrawn: evidence-iwa-direct-sockets-iwa-42-1.json",
+				"withdrawn: evidence-iwa-direct-sockets-iwa-42-1.tar.gz",
 			);
 			const state = readState(fixture);
 			expect(
@@ -372,8 +407,13 @@ describe("release evidence lifecycle", () => {
 		for (const name of stranded.names)
 			expect(stranded.upload.stderr).toContain(name);
 		// Each delete was retried.
-		expect(stranded.deletes.length).toBeGreaterThan(stranded.names.length);
-		expect(stranded.state.releases[TAG]?.assets).toHaveLength(2);
+		for (const name of stranded.names)
+			expect(
+				stranded.deletes.filter((target) => target === name).length,
+			).toBeGreaterThan(1);
+		expect(
+			stranded.state.releases[TAG]?.assets.map((a) => a.name).sort(),
+		).toEqual([...stranded.names].sort());
 	});
 
 	it("upload deletes an attached asset whose read-back digest differs and fails", () => {
@@ -554,9 +594,11 @@ describe("release evidence lifecycle", () => {
 		expect(manifest(fixture).entries.map((e) => e.id)).toEqual([
 			"chromium-native-interop-release-77-1",
 		]);
-		expect(cli(fixture, "import", "--from-release").stdout).toContain(
-			"imported 0 new entries",
-		);
+		const before = manifest(fixture);
+		const repeated = cli(fixture, "import", "--from-release");
+		expect(repeated.status, repeated.stderr).toBe(0);
+		expect(manifest(fixture)).toEqual(before);
+		expect(repeated.stdout).toContain("imported 0 new entries");
 	});
 
 	it("promote accepts an evidence-record-only descendant and refuses other drift", () => {

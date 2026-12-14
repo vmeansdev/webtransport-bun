@@ -19,6 +19,10 @@ import {
 	withTimeout,
 } from "../../helpers/harness.js";
 
+// Use the absolute offset so reordered or repeated chunks are observable.
+function payloadByte(i: number) {
+	return (5 + i * 31 + (i >>> 8) * 17 + (i >>> 16)) & 255;
+}
 const BYTES = 256 * 1024;
 /** Unread, a native client uni stream holding 256 KiB gets stopped, which
  * fails the server's write before it can close the session. */
@@ -52,15 +56,25 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 		onSession: async (session: ServerSession) => {
 			const uni =
 				kind === "uni" ? await session.createUnidirectionalStream() : null;
-			if (uni) await nodeWrite(uni, Uint8Array.of(5));
+			if (uni) await nodeWrite(uni, Uint8Array.of(payloadByte(0)));
 			const accepted = await readWithTimeout(
 				session.incomingBidirectionalStreams.getReader(),
 				WAIT_MS,
 				"accept",
 			);
 			if (accepted.done) return;
+			// Accepting the WT stream header does not mean the client has
+			// received the uni stream. Wait for its application-level signal.
+			const go = await readWithTimeout(
+				accepted.value.readable.getReader(),
+				WAIT_MS,
+				"client ready",
+			);
+			if (go.done || go.value[0] !== 0x67) throw new Error("missing go signal");
 			const total = mode === "late" ? LATE_BYTES : BYTES;
-			const rest = new Uint8Array(total - (uni ? 1 : 0)).fill(5);
+			const rest = Uint8Array.from({ length: total - (uni ? 1 : 0) }, (_, i) =>
+				payloadByte(i + (uni ? 1 : 0)),
+			);
 			const finish = mode !== "unfinished";
 			if (uni) {
 				await nodeWrite(uni, rest);
@@ -99,17 +113,37 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 		}
 		if (mode === "late") await withTimeout(session.closed, WAIT_MS, "closed");
 		let bytes = 0;
+		let mismatch = -1;
+		let end = "end";
 		try {
 			await forEachWithTimeout(stream, WAIT_MS, "read", (chunk) => {
 				if (bytes === 0 && kind === "uni" && mode !== "late") signal();
-				bytes += (chunk as Buffer).byteLength;
+				const data = chunk as Buffer;
+				if (mode === "reading" && mismatch === -1) {
+					for (let i = 0; i < data.length; i++)
+						if (data[i] !== payloadByte(bytes + i)) {
+							mismatch = bytes + i;
+							break;
+						}
+				}
+				bytes += data.byteLength;
 			});
-			return { bytes, end: "end" };
 		} catch (err) {
-			return { end: (err as { code?: string }).code ?? String(err) };
+			end = (err as { code?: string }).code ?? String(err);
 		}
+		// A rejected onSession also ends a pending read with E_SESSION_CLOSED.
+		// Require the intentional close after all writes in every mode.
+		expect(
+			await withTimeout(session.closed, WAIT_MS, "server close pair"),
+		).toEqual({
+			code: 4000,
+			reason: "done",
+		});
+		if (mode === "reading")
+			expect(mismatch, "first corrupt payload offset").toBe(-1);
+		return { bytes, end };
 	} finally {
-		await server.close();
+		await withTimeout(server.close(), WAIT_MS, "server shutdown");
 	}
 }
 
@@ -126,12 +160,13 @@ describe("a native client's Node stream when the server finishes it and closes t
 
 		it(`${kind}: a stream first read after the session closed fails with E_SESSION_CLOSED`, async () => {
 			expect(await serverSendsThenCloses(kind, "late")).toEqual({
+				bytes: 0,
 				end: "E_SESSION_CLOSED",
 			});
 		}, 30_000);
 
 		it(`${kind}: a stream the server left unfinished fails with E_SESSION_CLOSED`, async () => {
-			expect(await serverSendsThenCloses(kind, "unfinished")).toEqual({
+			expect(await serverSendsThenCloses(kind, "unfinished")).toMatchObject({
 				end: "E_SESSION_CLOSED",
 			});
 		}, 30_000);

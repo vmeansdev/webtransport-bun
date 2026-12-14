@@ -8,7 +8,10 @@ use super::*;
 pub enum SinkSource {
     Quic(wtransport::RecvStream),
     #[cfg(test)]
-    Test(tokio::sync::mpsc::Receiver<std::result::Result<bytes::Bytes, SinkWireError>>),
+    Test(
+        tokio::sync::mpsc::Receiver<std::result::Result<bytes::Bytes, SinkWireError>>,
+        Option<tokio::sync::oneshot::Sender<u32>>,
+    ),
 }
 
 /// A wire-terminal event: which terminal record it becomes and what rides
@@ -53,7 +56,7 @@ impl SinkSource {
                 Err(err) => Err(SinkWireError::from_quic_read(&err)),
             },
             #[cfg(test)]
-            Self::Test(rx) => match rx.recv().await {
+            Self::Test(rx, _) => match rx.recv().await {
                 Some(Ok(bytes)) => Ok(Some(bytes)),
                 Some(Err(err)) => Err(err),
                 None => Ok(None),
@@ -66,7 +69,11 @@ impl SinkSource {
         match self {
             Self::Quic(recv) => recv.stop(code),
             #[cfg(test)]
-            Self::Test(_) => {}
+            Self::Test(_, observer) => {
+                if let Some(tx) = observer {
+                    let _ = tx.send(code);
+                }
+            }
         }
     }
 }

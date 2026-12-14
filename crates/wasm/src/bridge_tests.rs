@@ -17,7 +17,7 @@ fn an_explicit_qpack_capacity_wins_over_the_boolean() {
         })),
         h3::QpackLocalSettings {
             max_table_capacity: 8192,
-            max_blocked_streams: h3::DEFAULT_QPACK_BLOCKED_STREAMS,
+            max_blocked_streams: 16,
         }
     );
 
@@ -28,21 +28,31 @@ fn an_explicit_qpack_capacity_wins_over_the_boolean() {
             "enableDynamicQpack": true,
             "qpackMaxTableCapacity": 0,
         })),
-        h3::QpackLocalSettings::disabled()
+        h3::QpackLocalSettings {
+            max_table_capacity: 0,
+            max_blocked_streams: 0
+        }
     );
 
     assert_eq!(
         parse_qpack_settings(&serde_json::json!({ "enableDynamicQpack": true })),
-        h3::QpackLocalSettings::default()
+        h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 16
+        }
     );
 
     assert_eq!(
         parse_qpack_settings(&serde_json::json!({})),
-        h3::QpackLocalSettings::disabled()
+        h3::QpackLocalSettings {
+            max_table_capacity: 0,
+            max_blocked_streams: 0
+        }
     );
 }
 
-/// Both bounds hold whichever option asked for the capacity.
+/// The public options validator rejects oversized settings. This exercises
+/// the internal bridge's defensive bounds if that validation is bypassed.
 #[test]
 fn qpack_settings_stay_within_the_hard_caps() {
     assert_eq!(
@@ -51,8 +61,8 @@ fn qpack_settings_stay_within_the_hard_caps() {
             "qpackBlockedStreams": u64::MAX,
         })),
         h3::QpackLocalSettings {
-            max_table_capacity: super::QPACK_MAX_TABLE_CAPACITY_HARD_CAP,
-            max_blocked_streams: super::QPACK_MAX_BLOCKED_STREAMS_HARD_CAP,
+            max_table_capacity: 65_536,
+            max_blocked_streams: 128,
         }
     );
 }
@@ -151,4 +161,34 @@ fn recv_packet_rejects_invalid_source_without_peer_fallback() {
     });
 
     wt_close_endpoint(eid);
+}
+
+#[test]
+fn bridge_timestamp_requires_finite_exact_signed_seconds() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            super::parse_unix_seconds(value).unwrap_err(),
+            "E_INTERNAL: notBeforeUnix must be finite"
+        );
+    }
+    for value in [-0.5, 1.25, 2f64.powi(63), -2f64.powi(64)] {
+        assert_eq!(
+            super::parse_unix_seconds(value).unwrap_err(),
+            "E_INTERNAL: notBeforeUnix must be an integer"
+        );
+    }
+    for value in [i64::MIN, -1, 0, 1, i64::MAX - 1023] {
+        assert_eq!(super::parse_unix_seconds(value as f64), Ok(value));
+    }
+}
+
+#[test]
+fn bridge_constructor_keeps_server_available_and_gates_unpinned_client() {
+    for server in [true, false] {
+        let id = super::wt_new_endpoint(server, "127.0.0.1:4433", "127.0.0.1:5544");
+        if id != 0 {
+            wt_close_endpoint(id);
+        }
+        assert_eq!(id != 0, server || cfg!(feature = "dev-insecure"));
+    }
 }

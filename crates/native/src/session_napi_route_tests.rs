@@ -1,0 +1,296 @@
+use super::*;
+use std::collections::BTreeSet;
+use syn::{
+    parse_quote,
+    visit::{self, Visit},
+    Expr, ExprMethodCall, ImplItemFn, Meta, ReturnType, Stmt, Token, Type, Visibility,
+};
+
+fn annotation(method: &ImplItemFn, exported: bool) -> Result<Option<String>, String> {
+    let attributes: Vec<_> = method
+        .attrs
+        .iter()
+        .filter(|a| a.path().is_ident("napi"))
+        .collect();
+    if attributes.len() != usize::from(exported) {
+        return Err("napi attribute count".into());
+    }
+    let mut promise = None;
+    for attr in attributes {
+        if matches!(attr.meta, Meta::Path(_)) {
+            continue;
+        }
+        let args = attr
+            .parse_args_with(syn::punctuated::Punctuated::<Meta, Token![,]>::parse_terminated)
+            .map_err(|e| e.to_string())?;
+        for arg in args {
+            if !arg.path().is_ident("ts_return_type") {
+                continue;
+            }
+            let Meta::NameValue(value) = arg else {
+                return Err("ts_return_type must have a value".into());
+            };
+            let Expr::Lit(literal) = value.value else {
+                return Err("expected literal".into());
+            };
+            let syn::Lit::Str(text) = literal.lit else {
+                return Err("expected string".into());
+            };
+            if promise.replace(text.value()).is_none() {
+                continue;
+            }
+            return Err("invalid or duplicate ts_return_type".into());
+        }
+    }
+    Ok(promise)
+}
+
+fn receiver_name(call: &ExprMethodCall) -> String {
+    let receiver = match call.receiver.as_ref() {
+        Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
+        _ => None,
+    };
+    format!("{}.{}", receiver.as_deref().unwrap_or("?"), call.method)
+}
+
+// Only inert conversions and field accessors are omitted. An unknown
+// invocation in a closure, an early return, or a second dispatch is visible.
+struct Body<'a> {
+    getter: bool,
+    tail: Option<&'a ExprMethodCall>,
+    operations: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for Body<'ast> {
+    fn visit_expr(&mut self, expr: &'ast Expr) {
+        match expr {
+            Expr::Async(body) => {
+                self.operations.push(
+                    if body.capture.is_some() {
+                        "{"
+                    } else {
+                        "borrowed"
+                    }
+                    .into(),
+                );
+                visit::visit_expr(self, expr);
+                self.operations.push("}".into());
+                return;
+            }
+            Expr::Field(field) if self.getter => {
+                if let syn::Member::Named(name) = &field.member {
+                    self.operations.push(name.to_string());
+                }
+            }
+            Expr::Await(_) => self.operations.push("await".into()),
+            Expr::Return(_) => self.operations.push("return".into()),
+            Expr::MethodCall(call) if !self.tail.is_some_and(|t| std::ptr::eq(t, call)) => {
+                if call.method == "read_batch" && expr != &parse_quote!(state.read_batch(max)) {
+                    self.operations.push("incorrect_batch_call".into());
+                }
+                match call.method.to_string().as_str() {
+                    "clone" | "to_string" | "as_ref" | "to_vec" | "into" | "into_iter" | "map"
+                    | "map_err" | "is_some_and" | "is_none_or" | "load" | "collect" | "min"
+                    | "unwrap_or" | "unwrap_or_default" => {}
+                    _ => self.operations.push(receiver_name(call)),
+                }
+            }
+            Expr::Call(call) => {
+                let name = match call.func.as_ref() {
+                    Expr::Path(p) => p.path.segments.last().unwrap().ident.to_string(),
+                    _ => "indirect".into(),
+                };
+                if name == "read_datagram_batch_for_session"
+                    && expr != &parse_quote!(read_datagram_batch_for_session(&id, max))
+                {
+                    self.operations.push("incorrect_batch_call".into());
+                }
+                match name.as_str() {
+                    "Ok" | "Some" | "from" | "from_millis" | "get" => {}
+                    "new" if *call.func == parse_quote!(AsyncOpGuard::new) => {
+                        self.operations.push("guard".into())
+                    }
+                    _ => self.operations.push(name),
+                }
+            }
+            Expr::Path(p)
+                if p.path
+                    .segments
+                    .first()
+                    .is_some_and(|s| s.ident == "AsyncOpKind") =>
+            {
+                self.operations
+                    .push(p.path.segments.last().unwrap().ident.to_string());
+            }
+            Expr::Path(p) if p.path.is_ident("kind") => self.operations.push("kind".into()),
+            Expr::Lit(lit) => {
+                if let syn::Lit::Str(s) = &lit.lit {
+                    self.operations.push(s.value());
+                }
+            }
+            _ => {}
+        }
+        visit::visit_expr(self, expr);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        // syn does not descend into macro token streams. Only this known
+        // lifecycle select is allowed, so a hidden spawn is never ignored.
+        let expected: syn::ExprMacro = parse_quote!(tokio::select! {
+            _ = conn.draining() => {}
+            _ = conn.closed() => {}
+        });
+        self.operations.push(
+            if mac == &expected.mac {
+                "draining_or_closed"
+            } else {
+                "unknown_macro"
+            }
+            .into(),
+        );
+    }
+}
+
+fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), String> {
+    let (name, output, route, operations) = contract;
+    let sig = &method.sig;
+    let receiver: Option<syn::Receiver> = (name != "new").then(|| parse_quote!(&self));
+    if sig.receiver() != receiver.as_ref() || sig.asyncness.is_some() {
+        return Err("receiver or async signature".into());
+    }
+    let visibility: Visibility = if exported {
+        parse_quote!(pub)
+    } else {
+        parse_quote!(pub(super))
+    };
+    if method.vis != visibility {
+        return Err("visibility".into());
+    }
+    let promise = output.starts_with("Promise<").then_some(output);
+    if annotation(method, exported)?.as_deref() != promise {
+        return Err("Promise annotation".into());
+    }
+    let rust = if promise.is_some() { OBJECT } else { output };
+    let expected = if rust.is_empty() {
+        ReturnType::Default
+    } else {
+        syn::parse_str::<ReturnType>(&format!("-> {rust}")).unwrap()
+    };
+    if sig.output != expected {
+        return Err("Rust output".into());
+    }
+    let tail = if route.is_empty() {
+        None
+    } else {
+        let Some(Stmt::Expr(Expr::MethodCall(call), None)) = method.block.stmts.last() else {
+            return Err("missing returned method call".into());
+        };
+        if receiver_name(call) != route {
+            return Err("returned route".into());
+        }
+        if (route == "self.send_datagram_inner"
+            && call != &parse_quote!(self.send_datagram_inner(env, data)))
+            || (route == "self.send_datagram_batch_inner"
+                && call != &parse_quote!(self.send_datagram_batch_inner(env, data, elapsed_ms)))
+        {
+            return Err("send argument forwarding".into());
+        }
+        if route == "self.read_datagram_batch_inner"
+            && call != &parse_quote!(self.read_datagram_batch_inner(env, max))
+        {
+            return Err("batch limit forwarding".into());
+        }
+        if rust == OBJECT
+            && route != "env.spawn_future"
+            && call.args.first() != Some(&parse_quote!(env))
+        {
+            return Err("environment forwarding".into());
+        }
+        if (route.starts_with("self.spawn_") || route == "env.spawn_future")
+            && !matches!(call.args.last(), Some(Expr::Async(_)))
+        {
+            return Err("missing direct future".into());
+        }
+        Some(call)
+    };
+    if name == "spawn_counted"
+        && method.block
+            != parse_quote!({
+                let guard = AsyncOpGuard::new(&self.ops, kind);
+                env.spawn_future(async move {
+                    let _guard = guard;
+                    fut.await
+                })
+            })
+    {
+        return Err("counter guard lifetime".into());
+    }
+    let mut body = Body {
+        getter: matches!(
+            name,
+            "id" | "peer_ip" | "peer_port" | "has_0rtt" | "handshake_confirmed"
+        ),
+        tail,
+        operations: vec![],
+    };
+    body.visit_block(&method.block);
+    let observed = body.operations.join(" ");
+    if observed != operations {
+        return Err(format!("body expected {operations:?}, got {observed:?}"));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Impls<'a>(Vec<&'a syn::ItemImpl>);
+impl<'a> Visit<'a> for Impls<'a> {
+    fn visit_item_impl(&mut self, item: &'a syn::ItemImpl) {
+        self.0.push(item);
+        visit::visit_item_impl(self, item);
+    }
+}
+
+pub(super) fn inspect(
+    source: &str,
+    contracts: &[Contract],
+    exported: bool,
+    client: bool,
+) -> Result<(), String> {
+    let handle: Type = if client {
+        parse_quote!(ClientSessionHandle)
+    } else {
+        parse_quote!(SessionHandle)
+    };
+    let mut seen = BTreeSet::new();
+    let file = syn::parse_file(source).map_err(|e| e.to_string())?;
+    let mut impls = Impls::default();
+    impls.visit_file(&file);
+    for block in impls.0 {
+        if *block.self_ty != handle || block.trait_.is_some() {
+            return Err("missing method or changed impl receiver".into());
+        }
+        if block.attrs.iter().any(|a| a.path().is_ident("napi")) != exported {
+            return Err("impl napi attribute".into());
+        }
+        for item in &block.items {
+            let syn::ImplItem::Fn(method) = item else {
+                return Err("unclassified impl item".into());
+            };
+            let name = method.sig.ident.to_string();
+            if client && !name.starts_with("read_datagram") && !name.starts_with("send_datagram") {
+                continue;
+            }
+            let Some(contract) = contracts.iter().find(|c| c.0 == name) else {
+                return Err(format!("unclassified method {name}"));
+            };
+            if !seen.insert(name.clone()) {
+                return Err(format!("duplicate method {name}"));
+            }
+            check(method, *contract, exported).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    if seen.len() != contracts.len() {
+        return Err("missing method or changed impl receiver".into());
+    }
+    Ok(())
+}

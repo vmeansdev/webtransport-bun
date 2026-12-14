@@ -34,11 +34,11 @@ export function generateCertForNames(
 	// PEM encoding for the emitted leaf key. openssl writes PKCS#8 ("PRIVATE
 	// KEY"); "sec1" re-encodes an EC key as "EC PRIVATE KEY".
 	keyFormat: "pkcs8" | "sec1" = "pkcs8",
-): GeneratedCert | null {
+): GeneratedCert {
 	if (keyFormat === "sec1" && leafKeyType !== "ec") {
 		throw new Error("sec1 key format requires an ec leaf key");
 	}
-	if (names.length === 0) return null;
+	if (names.length === 0) throw new Error("Missing certificate names");
 	const dir = mkdtempSync(join(tmpdir(), "webtransport-bun-cert-"));
 	const certPath = join(dir, "cert.pem");
 	const keyPath = join(dir, "key.pem");
@@ -141,12 +141,12 @@ export function generateCertForNames(
 				rmSync(dir, { recursive: true, force: true });
 			},
 		};
-	} catch {
+	} catch (error) {
 		rmSync(dir, { recursive: true, force: true });
-		return null;
+		throw error;
 	}
 }
 
-export function generateLocalhostCert(): GeneratedCert | null {
+export function generateLocalhostCert(): GeneratedCert {
 	return generateCertForNames(["localhost", "127.0.0.1"]);
 }

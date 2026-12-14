@@ -39,17 +39,32 @@ is refused:
 
 | Proof | Claims | Requires |
 |---|---|---|
-| command records (`scripts/generate-release-evidence.ts`) | local gates, wasm protocol gates, runtime consumers, cross-platform matrix, supply-chain provenance | every record exit 0 at the candidate commit; the claim's commands (e.g. `cargo test` and `bun test`) or platforms present |
+| command records (`scripts/generate-release-evidence.ts`) | local gates, wasm protocol gates, runtime consumers, cross-platform matrix, supply-chain provenance | Every record exited 0 at the candidate commit. The bundle contains the commands or platforms registered for the claim. |
 | Playwright JSON report | Chromium native/wasm interop | `expected > 0`, no unexpected/flaky/errors, every spec ok; from a GitHub Actions run |
-| `fault-matrix.json` + its Playwright report | fault matrix | `status: passed`, `sourceCommit` = candidate, exactly the registered profiles in order, each payload round-tripped and its fault actually injected (loss → dropped, duplication → duplicated, reordering → reordered, delay/jitter → delayed, burst → burstDropped, black hole → blackHoled); the report passes as above; from a GitHub Actions run |
-| `release-smoke.json` | fuzz gates | no failures, every command exit 0 in time, non-empty corpora; from a GitHub Actions run |
+| `fault-matrix.json` + its Playwright report | fault matrix | `status: passed`, `sourceCommit` = candidate, exactly the registered profiles in order including seeds and nested parameters (object key order is immaterial), positive safe integer counts for forwarded packets and required injections, each payload round-tripped and its fault actually injected (loss → dropped, duplication → duplicated, reordering → reordered, delay/jitter → delayed, burst → burstDropped, black hole → blackHoled); the report passes as above; from a GitHub Actions run |
+| `release-smoke.json` | fuzz gates | The eight registered targets used their respective corpora, completed the requested duration and reported positive execution counts. Both property commands ran passing tests. All ten commands exited successfully within their watchdogs in the producing GitHub Actions run. |
 | llvm-cov + Bun LCOV reports | coverage gates | `scripts/check-llvm-cov-floors.py` re-run over the bundled reports passes; from a GitHub Actions run |
 | soak aggregate | soak 24h / 72h | `status: pass`, candidate commit, every segment passed, the full duration |
-| `run-iwa.mjs` evidence | IWA Direct Sockets | every functional check of `validateEvidence`, `sourceCommit` = candidate |
+| `run-iwa.mjs` evidence | IWA Direct Sockets | Playwright Chromium and Chrome Beta each pass every functional check at the candidate commit and report the same signed bundle SHA-256. |
 | `candidate-identity.json` | package artifact | bound to the candidate and the release workflow run |
 | distributed-scale artifact | scale 10k (not GA-blocking) | promotable, `source.sha` = candidate, ≥ 10 000 sessions |
 | review record `{kind: "review", commit, reviewer, scope, verdict: "pass", findings: {P0..P4: 0}}` | auto-review | all counts zero |
 | `{kind: "no-change-confirmation", commit, frozenAt, verdict: "pass", changedFilesSinceFreeze: []}` | final no-change | nothing changed |
+
+The native unit proof matches the full recorded argument vector for
+`cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'`.
+For an exact checkout, dispatch the test and coverage workflows on the candidate
+tag. A pull request can test a synthetic merge commit even when the run's head
+field names the branch.
+
+The v2 IWA producer writes the two certificate fingerprints as lowercase hex.
+Intact v1 base64 fingerprints remain valid. If host-path redaction consumes a
+leading-slash v1 fingerprint, dispatch `iwa.yml` on a candidate containing the
+v2 producer to obtain fresh evidence.
+
+Playwright selects its default Chromium and the `chrome-beta` channel for the
+release pair. Setting `WT_IWA_BROWSER_EXECUTABLE` records a `custom-executable`
+local diagnostic, including when a channel was also supplied.
 
 ### Content is allowlisted
 
@@ -95,7 +110,7 @@ artifact the glob accepts.
 
 | Claim | Producer (workflow / job) | Artifact to fetch |
 |---|---|---|
-| `native-local-gates` | `test.yml` / `test` (ubuntu-24.04), recorded `cargo test` + `bun test` | `release-evidence-native-gates-ubuntu-24.04` |
+| `native-local-gates` | `test.yml` / `test` (ubuntu-24.04) records `cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'` | `release-evidence-native-gates-ubuntu-24.04` |
 | `cross-platform-matrix` | `test.yml` / `test` matrix (Linux, macOS, Windows), joined by `release-evidence` | `release-evidence-cross-platform` |
 | `runtime-consumers` | `test.yml` / `package-consumers` matrix, joined by `release-evidence` | `release-evidence-runtime-consumers` |
 | `wasm-local-gates`, `wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`, `wasm-facade-parity` | `test.yml` / `wasm` (recorded `test:wasm` and the four focused suites) | `release-evidence-wasm-gates` |
@@ -106,7 +121,7 @@ artifact the glob accepts.
 | `package-artifact` | `release.yml` / `release` | `npm-publish-input-<attempt>` (`--select candidate-identity.json`) |
 | `scale-10k-multisource` (not GA) | `release.yml` / `distributed-scale` | `distributed-scale-evidence` |
 | `soak-24h`, `soak-72h` | `soak-long.yml` | `soak-aggregate-<hours>h-<commit>` |
-| `iwa-direct-sockets` | `iwa.yml` / `iwa-interop`, dispatched on the candidate tag so the run's head SHA is the candidate (`--select .release-evidence/iwa/evidence.json`); never `--local` | `iwa-proof-<sha>` |
+| `iwa-direct-sockets` | `iwa.yml` / `iwa-interop`, dispatched on the candidate tag with its exact commit | `iwa-proof-<sha>` with `--select .release-evidence/iwa/evidence.json --select .release-evidence/iwa/evidence-chrome-beta.json` for both browser records |
 | `auto-review-zero-p0-p4` | human review record, `--local` | |
 | `final-no-change-confirmation` | human freeze record, `--local` | |
 | `fault-matrix` | `test.yml` / `fault-matrix` (`playwright.fault.config.ts` with `INTEROP_EVIDENCE=1`: JSON reporter + sanitizer) | `release-evidence-fault-matrix` |
@@ -297,7 +312,7 @@ GitHub-hosted Actions jobs are capped at ~6 hours. A single 24h/72h soak cannot 
 | Stage | Soak requirement | Artifact |
 |-------|------------------|----------|
 | RC | 1h soak recommended | `soak-aggregate-1h-<commit>` from `soak-long` |
-| Stable | 24h soak mandatory (P2.2-A); 72h recommended | complete segmented campaign aggregate, plus chained segment artifacts such as `soak-segment-24h-<commit>-seg01of05` and final `soak-aggregate-24h-<commit>` |
+| Stable | Both 24h and 72h soaks are mandatory | Separate passing aggregates for `soak-24h` and `soak-72h`, each with its complete segment chain on the same frozen candidate |
 
 Do not start the 24h or 72h campaign until the exact release candidate commit is frozen. Any code, config, dependency, toolchain, or workflow change after segment 1 invalidates the campaign and requires a full restart from segment 1.
 
@@ -343,7 +358,7 @@ Attach the segment JSON, CSV, stderr/stdout logs, and aggregate JSON to the cand
 The 2-hour `soak-long` mode closes the H7 batched-datagram-delivery claim. It is
 an addition to the table above, not a discount on it: H7 evidence supplements the
 routine/RC/stable soak policy and does not replace the 24h/72h release soak. A
-stable cut still needs its mandatory 24h campaign.
+stable cut requires both campaigns on the frozen candidate.
 
 | Dispatch input | Required value |
 |----------------|----------------|
@@ -363,6 +378,21 @@ stable cut still needs its mandatory 24h campaign.
 4. The `rss_ceiling_mb` input may only tighten the harness default `max(1024, sessions * 3.5)`. At the fixed 500-session profile that default is exactly 1750, so the H7 ceiling resolves to 1750 while smaller lanes keep 1024.
 5. Find the run by its unique display title `soak-long-<campaign_seed>` together with the candidate SHA, then download the segment and aggregate artifacts by that exact immutable run ID rather than by name alone.
 6. Acceptance is fail-closed re-verification, not a green checkmark: run `bun tools/load/soak-addon.ts verify-h7-hosted <aggregate.json> <segment.json> --sha <candidate-sha> --batch 64 --rss-ceil-mb 1750 --duration-seconds 7200 --seed <campaign_seed> --continuity-token <token> --workflow-ref refs/tags/h7-batch-delivery-<candidate-sha>`. It re-derives the aggregate from its segment and pins runner type, runner mode, profile, rates, thresholds, debug knobs, and the resolved delivery knobs.
+
+The hosted H7 wall span must be 7,200–7,500 seconds inclusive. At the
+30-second polling interval require at least 192 samples in strictly
+increasing timestamp order inside the run, spanning at least 80% of the
+actual wall interval. This checks count and span, without certifying
+uniform spacing. Require at least 500,000 datagrams sent per configured
+hour (1,000,000 for H7). Validate every sample before aggregation.
+Counts and queued bytes must be nonnegative safe integers. Memory
+readings must be finite and nonnegative. Apply the same rules to
+optional telemetry when present.
+
+At segment end allow increases over baseline of at most four file
+descriptors, one socket, one task of each kind and 65,536 queued bytes.
+Allow no increase in sessions or streams. Phase recovery allows
+transient stream churn and has its own trend checks.
 
 ## Evidence links (auditable)
 

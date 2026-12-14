@@ -1,6 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+	E_INVALID_ARGUMENT,
+	E_TLS,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
 import {
 	connectWasm,
+	connectWasmUnified,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
 	validateWasmConnectOptions,
@@ -12,14 +18,9 @@ import type {
 } from "../../../src/wasm/endpoint/endpoint.js";
 import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
 import { makeManagedEndpoint } from "../../../src/wasm/manager/manager-ops.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_TLS,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
-import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
+import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
@@ -167,12 +168,23 @@ describe.skipIf(!wasmAvailable)(
 			});
 			cleanup.push(() => server.close());
 			const local = () => ({ address: "127.0.0.1", port: nextPort++ });
+			let packets = 0;
+			const clientUdp = (from: ReturnType<typeof local>): UdpTransport => {
+				const udp = relay.endpoint(from);
+				return {
+					...udp,
+					send(data, dest) {
+						packets++;
+						udp.send(data, dest);
+					},
+				};
+			};
 			const dial = async (opts: Record<string, unknown>) => {
 				const from = local();
 				const { session, manager } = await withTimeout(
 					connectWasm(
 						wasm,
-						relay.endpoint(from),
+						clientUdp(from),
 						"localhost",
 						`${from.address}:${from.port}`,
 						`${addr.address}:${addr.port}`,
@@ -191,7 +203,7 @@ describe.skipIf(!wasmAvailable)(
 					createUnifiedClient({
 						kind: "wasm",
 						wasm,
-						udp: relay.endpoint(from),
+						udp: clientUdp(from),
 						authority: "localhost",
 						addr: `${from.address}:${from.port}`,
 						peerAddr: `${addr.address}:${addr.port}`,
@@ -203,11 +215,18 @@ describe.skipIf(!wasmAvailable)(
 				cleanup.push(() => manager.close());
 				return transport;
 			};
-			return { server, sessions, dial, dialUnified };
+			return {
+				server,
+				sessions,
+				dial,
+				dialUnified,
+				packetCount: () => packets,
+			};
 		}
 
 		test('"" and null trust material never dial, on connectWasm and createUnifiedClient', async () => {
-			const { sessions, dial, dialUnified } = await selfSignedServer();
+			const { sessions, dial, dialUnified, packetCount } =
+				await selfSignedServer();
 			for (const key of TRUST_KEYS) {
 				for (const value of ["", null]) {
 					for (const connect of [dial, dialUnified]) {
@@ -220,6 +239,7 @@ describe.skipIf(!wasmAvailable)(
 					}
 				}
 			}
+			expect(packetCount()).toBe(0);
 			expect(sessions).toHaveLength(0);
 		});
 
@@ -233,8 +253,154 @@ describe.skipIf(!wasmAvailable)(
 				code: E_TLS,
 			});
 
+			expect(sessions).toHaveLength(1);
 			await dial({});
 			expect(sessions).toHaveLength(2);
 		});
 	},
 );
+
+import { WasmTransportManager } from "../../../src/wasm/manager/manager.js";
+
+describe("WASM connection configuration snapshot", () => {
+	test("hash entries and limits are validated and consumed once", () => {
+		let values = 0,
+			algorithms = 0,
+			limits = 0;
+		const result = validateWasmConnectOptions({
+			limits: {
+				get maxSessions() {
+					return ++limits === 1 ? 7 : -1;
+				},
+			},
+			serverCertificateHashes: [
+				{
+					get algorithm() {
+						algorithms++;
+						return "sha-256" as const;
+					},
+					get value() {
+						return new Uint8Array(32).fill(++values);
+					},
+				},
+			],
+		});
+		expect(result.normalized.limits.maxSessions).toBe(7);
+		expect(result.certHashBase64).toBe(
+			"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+		);
+		expect([values, algorithms, limits]).toEqual([1, 1, 1]);
+	});
+	test("hidden pins still preclude pooling and unknown own keys are rejected", () => {
+		expect(
+			refusal(() =>
+				validateWasmConnectOptions(
+					Object.defineProperty({ allowPooling: true }, "certHashBase64", {
+						value: "AA==",
+					}),
+				),
+			).code,
+		).toBe("E_UNSUPPORTED_ARGUMENT");
+		expect(
+			refusal(() =>
+				validateWasmConnectOptions({
+					["__proto__"]: undefined,
+				} as WasmConnectOptions),
+			).code,
+		).toBe(E_INVALID_ARGUMENT);
+	});
+	for (const path of ["direct", "wrapper", "selector"]) {
+		test(`${path} rejects pooled pins before acquiring the transport`, async () => {
+			const { wasm, calls } = recordingWasm();
+			let pooling = 0,
+				strict = 0;
+			const input = {
+				get allowPooling() {
+					return ++pooling === 1;
+				},
+				get strictW3CErrors() {
+					return ++strict === 1;
+				},
+				certHashBase64: "AA==",
+			};
+			const pending =
+				path === "selector"
+					? createUnifiedClient(
+							Object.defineProperties(
+								{
+									kind: "wasm" as const,
+									wasm,
+									udp: stubUdp,
+									authority: "example.org",
+								},
+								Object.getOwnPropertyDescriptors(input),
+							),
+						)
+					: path === "direct"
+						? connectWasm(
+								wasm,
+								stubUdp,
+								"example.org",
+								undefined,
+								undefined,
+								input,
+							)
+						: connectWasmUnified(
+								wasm,
+								stubUdp,
+								"example.org",
+								undefined,
+								undefined,
+								input,
+							);
+			await expect(
+				withTimeout<unknown>(pending, WAIT_MS, "pin refusal"),
+			).rejects.toMatchObject({
+				name: "NotSupportedError",
+				code: "E_UNSUPPORTED_ARGUMENT",
+			});
+			expect([pooling, strict]).toEqual([1, 1]);
+			expect(calls).toEqual([]);
+		});
+	}
+	test("the manager receives the CA used to compute its key", async () => {
+		const { wasm } = recordingWasm();
+		let reads = 0;
+		let ca = "original";
+		const options = {
+			allowPooling: true,
+			get caPem() {
+				reads++;
+				return ca;
+			},
+		};
+		const stop = new Error("stop before opening endpoint");
+		const create = spyOn(WasmTransportManager, "create").mockImplementation(
+			() => {
+				throw stop;
+			},
+		);
+		try {
+			const pending = connectWasm(
+				wasm,
+				stubUdp,
+				"example.org",
+				undefined,
+				undefined,
+				options,
+			);
+			ca = "changed";
+			await expect(
+				withTimeout(pending, WAIT_MS, "CA fingerprint"),
+			).rejects.toThrow("stop before opening endpoint");
+			expect(create).toHaveBeenCalledTimes(1);
+			const args = create.mock.calls[0]!;
+			expect(args[0]).toBe(wasm);
+			expect(args[1]).toBe(stubUdp);
+			expect(args[9]).toBe("original");
+			expect(reads).toBe(1);
+		} finally {
+			create.mockRestore();
+		}
+	});
+});

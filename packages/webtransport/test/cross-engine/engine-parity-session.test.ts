@@ -388,13 +388,17 @@ const LOG_SCENARIOS: readonly LogScenario[] = [
 	"a local close",
 	"a local stream-cap refusal",
 	"an idle timeout",
-	"a server shutdown",
 	"a refusal at the server's maxSessions",
 	"an untrusted certificate",
 ];
 
 const warn = (msg: string) => ({ level: "warn", msg });
-const LOG_EXPECTED: Record<LogScenario, unknown> = {
+type LogObservation = {
+	connect: string | null;
+	events: { level: string; msg: string }[];
+	shutdown?: { code?: number; reason?: string };
+};
+const LOG_EXPECTED: Record<LogScenario, LogObservation> = {
 	"a local close": { connect: null, events: [] },
 	"a local stream-cap refusal": {
 		connect: null,
@@ -412,6 +416,7 @@ const LOG_EXPECTED: Record<LogScenario, unknown> = {
 		],
 	},
 	"a server shutdown": {
+		shutdown: { code: 3993, reason: "E_SERVER_CLOSING" },
 		connect: null,
 		events: [
 			{
@@ -514,7 +519,10 @@ async function refusedAtMaxSessions(engine: Engine) {
  * The `{ level, msg }` sequence a root client's `log` gets in `scenario`,
  * with `debug` off, and how its connect ended when that is the point.
  */
-async function clientLogSequence(engine: Engine, scenario: LogScenario) {
+async function clientLogSequence(
+	engine: Engine,
+	scenario: LogScenario,
+): Promise<LogObservation> {
 	if (scenario === "a refusal at the server's maxSessions") {
 		return refusedAtMaxSessions(engine);
 	}
@@ -525,6 +533,7 @@ async function clientLogSequence(engine: Engine, scenario: LogScenario) {
 				events.push({ level: e.level, msg: e.msg });
 		};
 		let connected: Outcome | null = null;
+		let shutdown: LogObservation["shutdown"];
 		const held: unknown[] = [];
 		switch (scenario) {
 			case "a local close": {
@@ -560,19 +569,18 @@ async function clientLogSequence(engine: Engine, scenario: LogScenario) {
 							: IDLE_LIMITS,
 				});
 				cut();
-				await outcome(() =>
-					withTimeout(
-						(session as unknown as { closed: Promise<unknown> }).closed,
-						WAIT_MS,
-						"idle close",
-					),
-				);
+				await outcome(() => withTimeout(session.closed, WAIT_MS, "idle close"));
 				break;
 			}
 			case "a server shutdown": {
-				await rig.openRoot({ log });
+				const session = await rig.openRoot({ log });
 				await rig.session();
 				await withTimeout(rig.server.close(), WAIT_MS, "server close");
+				shutdown = await withTimeout(
+					session.closed,
+					WAIT_MS,
+					"client observes server shutdown",
+				);
 				break;
 			}
 			case "an untrusted certificate":
@@ -583,6 +591,7 @@ async function clientLogSequence(engine: Engine, scenario: LogScenario) {
 		await sleep(150);
 		held.length = 0;
 		return {
+			...(scenario === "a server shutdown" ? { shutdown } : {}),
 			connect:
 				connected === null
 					? null
@@ -776,12 +785,6 @@ const cases: ParityCase[] = [
 	...LOG_SCENARIOS.map(
 		(scenario): ParityCase => ({
 			name: `a root client's log gets the same events after ${scenario}`,
-			...(scenario === "a server shutdown"
-				? {
-						knownDivergence:
-							'wasm server.close() sends code 0 "endpoint closed", not 3993 E_SERVER_CLOSING (PARITY_MATRIX, Session shutdown on the wire); test/wasm-client-log.test.ts pins the wasm client against a native server',
-					}
-				: {}),
 			expected: LOG_EXPECTED[scenario],
 			run: (engine) => clientLogSequence(engine, scenario),
 		}),
@@ -789,25 +792,22 @@ const cases: ParityCase[] = [
 ];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
+	test("root client logs follow the server shutdown code on each engine", async () => {
+		expect(
+			await clientLogSequence("native", "a server shutdown"),
+		).toStrictEqual(LOG_EXPECTED["a server shutdown"]);
+		expect(await clientLogSequence("wasm", "a server shutdown")).toStrictEqual({
+			connect: null,
+			shutdown: { code: 0, reason: "endpoint closed" },
+			events: [],
+		});
+	}, 30_000);
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

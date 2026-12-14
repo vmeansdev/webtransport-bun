@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { __TESTING__ } from "../../../src/internal.js";
 import { parseReadGroupEnabled } from "../../../src/native/recv/read-group.js";
+import { readGroupKeyAvailable } from "../../../src/native/recv/read-group-diag.js";
 import { childResult, runChild } from "../../helpers/child.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 import {
@@ -15,6 +16,28 @@ import {
 } from "../../helpers/native-readable-setup.js";
 
 describe("read group pump (fix A)", () => {
+	it("admits a key only after both sink and feeder release it", () => {
+		const sinks = new Map([[7, {}]]);
+		const feeding = new Set([7, 8]);
+		expect(
+			readGroupKeyAvailable(7, sinks, feeding),
+			"both owners retain key 7",
+		).toBe(false);
+		expect(
+			readGroupKeyAvailable(8, sinks, feeding),
+			"feeder retains key 8",
+		).toBe(false);
+		feeding.delete(7);
+		expect(readGroupKeyAvailable(7, sinks, feeding), "sink retains key 7").toBe(
+			false,
+		);
+		sinks.delete(7);
+		expect(
+			readGroupKeyAvailable(7, sinks, feeding),
+			"released key 7 is reusable",
+		).toBe(true);
+	});
+
 	it("starts no feeder and reads nothing ahead until the first read", async () => {
 		const g = fakeGroup();
 		const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
@@ -202,7 +225,7 @@ describe("read group pump (fix A)", () => {
 				g.grants.reduce((sum, [, c]) => sum + c, 0) -
 				delivered;
 			for (let i = 0; i < reads.length; i++) {
-				expect(credit(i)).toBeGreaterThan(0);
+				expect(credit(i)).toBe(1);
 				g.push(key, Uint8Array.of(i + 1));
 				got.push((await reads[i])?.value?.[0] ?? -1);
 				await tick();
@@ -562,6 +585,7 @@ describe("read group knob", () => {
 		expect(parseReadGroupEnabled(undefined)).toBe(true);
 		expect(parseReadGroupEnabled("")).toBe(true);
 		expect(parseReadGroupEnabled("1")).toBe(true);
+		expect(parseReadGroupEnabled("invalid")).toBe(true);
 		expect(parseReadGroupEnabled("0")).toBe(false);
 		expect(parseReadGroupEnabled(" 0 ")).toBe(false);
 	});

@@ -17,7 +17,6 @@ export interface ManagerSessionsHost extends LogEmitter {
 /** Sessions tracked on one endpoint, and the connection-level calls that create or end them. */
 export class ManagerSessions {
 	readonly sessions = new Map<string, WasmSession>();
-	readonly failedPendingOpens = new Map<string, string>();
 	readonly liveClientConns = new Set<number>();
 
 	constructor(
@@ -45,7 +44,7 @@ export class ManagerSessions {
 
 	connect(authority: string): WasmSession {
 		const { endpoint } = this.host;
-		const conn = endpoint.connect(authority);
+		const conn = endpoint._allocateConnection(authority);
 		if (conn <= 0) {
 			// wt_connect returns a non-positive sentinel for a closed endpoint,
 			// server endpoint, or rejected params. No
@@ -63,7 +62,9 @@ export class ManagerSessions {
 			);
 		}
 		this.liveClientConns.add(conn);
-		return this.ensure(conn, PENDING_SESSION_ID);
+		const pending = this.ensure(conn, PENDING_SESSION_ID);
+		endpoint.pump();
+		return pending;
 	}
 
 	open(conn: number): Promise<WasmSession> {
@@ -71,7 +72,6 @@ export class ManagerSessions {
 			endpoint: this.host.endpoint,
 			options: this.host.options,
 			sessions: this.sessions,
-			failedPendingOpens: this.failedPendingOpens,
 			ensureSession: (c, sid) => this.ensure(c, sid),
 			logger: this.host,
 			conn,

@@ -37,12 +37,31 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
         client.open_stream(conn, 0, true) > 0,
         "exact limit succeeds"
     );
+    // The parser accepts both WebTransport signals. Verify what was sent
+    // independently of the bidi direction already carried by the QUIC id.
+    let sid = StreamId::new(quinn_proto::Side::Client, quinn_proto::Dir::Bi, 1);
+    let mut signal = None;
+    for _ in 0..400 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        signal = server
+            .sessions
+            .values()
+            .find_map(|s| s.in_streams.get(&sid)?.kind);
+        if signal.is_some() {
+            break;
+        }
+    }
+    assert_eq!(signal, Some(0x41));
     let next_handle = client.next_stream;
     assert_eq!(client.open_stream(conn, 0, true), -1, "limit+1 fails");
     assert_eq!(
         client.next_stream, next_handle,
         "rejected open must not consume or expose a stream handle"
     );
+    assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
+    assert_eq!(client.retry_open_stream(conn, 0, true), -1);
+    assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
     assert_eq!(client.stream_index.len(), 1);
     assert_eq!(client.stream_reservations.len(), 1);
     assert_eq!(
@@ -409,7 +428,7 @@ fn in_stream_read_limit_covers_classification_branches() {
         .get_mut(&sid)
         .unwrap()
         .kind = Some(h3::stream_type::CONTROL);
-    assert_eq!(endpoint.in_stream_read_limit(h, sid), PROTOCOL_READ_CHUNK);
+    assert_eq!(endpoint.in_stream_read_limit(h, sid), 64 * 1024);
 
     {
         let st = endpoint
@@ -570,22 +589,41 @@ fn connection_teardown_only_drops_the_closing_connections_stream_state() {
     assert_eq!(server.stream_index.len(), 1);
 }
 
-/// Stream handles are allocated from a monotonic u32; exhausting the space must
-/// fail closed rather than wrap and alias a live stream.
 #[test]
-fn open_stream_fails_closed_when_the_handle_space_is_exhausted() {
-    let (mut server, h, connect_sid) =
-        server_with_request(h3::encode_connect_request("localhost", "/"));
-    {
-        let s = server.sessions.get_mut(&h).expect("session");
-        s.connect_stream = Some(connect_sid);
-        s.established = true;
-    }
-    server.next_stream = u32::MAX;
-
-    assert_eq!(server.open_stream(1, u64::from(connect_sid), true), -1);
+fn stream_handles_stop_at_the_signed_abi_boundary_before_opening_a_quic_stream() {
+    let (mut server, mut client, cid) = establish_pair(2);
+    let h = client.id_to_handle[&cid];
+    let last = i32::MAX as u32;
+    client.next_stream = last;
+    server.next_stream = last;
+    let stream = client.open_stream(cid, 0, true);
+    assert_eq!(stream, i32::MAX);
+    let quic_stream = client.stream_index[&last].1;
+    assert_eq!(client.open_stream(cid, 0, true), -1);
+    assert_eq!(client.retry_open_stream(cid, 0, true), -1);
     assert_eq!(
-        server.take_last_error().as_deref(),
+        client.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: stream handle space exhausted")
     );
+    assert_eq!(client.stream_index.len(), 1);
+    assert_eq!(client.stream_reservations.len(), 1);
+    let next = client
+        .conns
+        .get_mut(&h)
+        .unwrap()
+        .streams()
+        .open(Dir::Bi)
+        .unwrap();
+    assert_eq!(next.index(), quic_stream.index() + 1);
+    assert_eq!(client.stream_write(last, b"hello"), 5);
+    for _ in 0..40 {
+        if !relay_client_to_server(&mut client, &mut server) {
+            break;
+        }
+    }
+    assert!(server
+        .events
+        .iter()
+        .any(|e| matches!(e, WtEvent::StreamOpened { stream, .. } if *stream == last)));
+    assert_eq!(server.next_stream, last + 1);
 }

@@ -7,6 +7,7 @@ import { isObject } from "./manifest-shape.ts";
 
 export type RunView = {
 	headSha?: string;
+	event?: string;
 	status?: string;
 	conclusion?: string;
 	workflowName?: string;
@@ -14,6 +15,24 @@ export type RunView = {
 	path?: string;
 	artifacts?: ListedArtifact[];
 };
+
+/** The registered producers check out the event SHA on these triggers (the
+ * IWA and soak dispatches also verify their explicit candidate checkout).
+ * A pull request's API headSha identifies its source branch, while the
+ * reviewed test and coverage jobs build GitHub's synthetic merge instead. */
+export function runSourceProblem(
+	run: Pick<RunView, "event" | "headSha">,
+	commit: string,
+): string | undefined {
+	if (run.headSha !== commit)
+		return `built ${String(run.headSha)}, not the candidate ${commit}`;
+	if (
+		run.event !== "push" &&
+		run.event !== "workflow_dispatch" &&
+		run.event !== "schedule"
+	)
+		return `event ${run.event ?? "<unknown>"} does not establish an exact candidate checkout; use a push, workflow_dispatch or schedule run at the candidate`;
+}
 
 /** The run's workflow file path from the Actions API (`path`); the display
  * name is not an identity, the file is. */
