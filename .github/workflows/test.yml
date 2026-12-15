@@ -79,7 +79,7 @@ jobs:
         run: bun run build:native
       - name: Parity tests
         run: bun run test:parity
-  soak:
+  soak-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -110,6 +110,44 @@ jobs:
           bun-version: "1.4.5"
       - run: bun install --frozen-lockfile
       - run: bun run build:native
+      - run: |
+          cargo build --locked -p reference --bin load-client --release
+          sha256sum target/release/load-client crates/native/webtransport-native.linux-x64-gnu.node > SOAK-SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-build-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            target/release/load-client
+            crates/native/webtransport-native.linux-x64-gnu.node
+            SOAK-SHA256SUMS
+  soak:
+    needs: soak-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: soak-build-${{ github.sha }}
+      - run: |
+          sha256sum --check SOAK-SHA256SUMS
+          rm SOAK-SHA256SUMS
+          chmod +x target/release/load-client
+          echo "SOAK_CLIENT_SHA256=$(sha256sum target/release/load-client | cut -d' ' -f1)" >> "$GITHUB_ENV"
       # The "2 min" is the main-load duration; the campaign's overload/idle/
       # reconnect/rotation phases and their recovery windows run around it,
       # for ~7 minutes wall (measured in container and on CI — the run that
@@ -126,11 +164,20 @@ jobs:
         # starts at 60 s and all five phases + recovery windows execute cleanly.
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && { [ "${{ github.ref }}" = "refs/heads/development" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; }; then
-            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 timeout --signal=TERM --kill-after=5s 515s bun tools/load/soak-addon.ts
           else
-            SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+            SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 timeout --signal=TERM --kill-after=5s 515s bun tools/load/soak-addon.ts
           fi
-        timeout-minutes: 12
+        timeout-minutes: 9
+      - name: Save soak samples and final or interrupted segment
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-timeline-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            tools/load/soak-artifacts-seg-01.json
+            tools/load/soak-artifacts-seg-01.samples.jsonl
   wasm:
     name: WASM backend + Chromium interop
     runs-on: ubuntu-24.04
@@ -386,9 +433,11 @@ jobs:
         # gcc-multilib comes from Ubuntu. Keep unrelated third-party feeds
         # on the runner out of this install while retaining signature checks.
         run: |
-          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
-          sudo apt-get "${ubuntu[@]}" update
-          sudo apt-get "${ubuntu[@]}" install -y gcc-multilib
+          sources="$RUNNER_TEMP/ubuntu.sources"
+          sed -E 's#https?://azure.archive.ubuntu.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources > "$sources"
+          ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2 -o Acquire::https::Timeout=15)
+          sudo timeout 90 apt-get "${ubuntu[@]}" update --error-on=any
+          sudo timeout 210 apt-get "${ubuntu[@]}" install -y gcc-multilib
       - name: Test WASM crate on i686
         run: cargo test --manifest-path crates/wasm/Cargo.toml --target i686-unknown-linux-gnu
   fault-matrix:

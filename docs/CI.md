@@ -101,6 +101,10 @@ the script
 
 **soak** job — `ubuntu-24.04`, 45 seconds of main load plus 20-second phase slots on pull requests, or 120 seconds of main load on integration pushes and manual dispatches. **soak-long** workflow (1h/2h/24h/72h) — trigger via workflow_dispatch; each run retains `soak-artifacts-seg-*.json`/CSV plus logs, and the final segment emits the validated `.release-evidence/soak-aggregate-<duration>h.json` campaign record.
 
+The short soak uses a separate `soak-build` job. It builds the addon and load client for the same commit and records both checksums. The execution job verifies both before running and uploads the segment and incremental JSONL samples even on a failed workload when available. Both jobs have a ten-minute execution limit. A timeout or interrupted segment fails the check.
+
+The i686 job installs multilib from signed Ubuntu sources. It redirects the hosted Azure archive to Ubuntu’s HTTPS archive and bounds update and install time independently.
+
 #### H7 hosted closure lane
 
 The 2-hour mode exists for one purpose: closing the H7 batched-datagram-delivery
