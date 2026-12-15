@@ -5,7 +5,6 @@
 import { describe, expect, it } from "bun:test";
 import { connect, createServer, E_LIMIT_EXCEEDED } from "../../../src/index.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
 async function connectWithRetry(
 	url: string,
@@ -27,10 +26,9 @@ async function connectWithRetry(
 
 describe("limit boundaries (P0.4)", () => {
 	it("maxHandshakesInFlight: excess concurrent handshakes are rejected, capacity recovers", async () => {
-		const port = nextPort(25480, 3000);
 		const limit = 2;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxHandshakesInFlight: limit, maxSessions: 100 },
 			onSession: () => {},
@@ -45,7 +43,7 @@ describe("limit boundaries (P0.4)", () => {
 			const attempts = 24;
 			const results = await Promise.all(
 				Array.from({ length: attempts }, () =>
-					connect(`https://127.0.0.1:${port}`, {
+					connect(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 						limits: { handshakeTimeoutMs: 1500 },
 					}).then(
@@ -72,9 +70,12 @@ describe("limit boundaries (P0.4)", () => {
 
 			// Successes complete: once the burst drains and in-flight returns to zero,
 			// a fresh handshake proceeds normally, proving the cap is not permanent.
-			const late = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const late = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			expect(late).toBeDefined();
 			late.close();
 		} finally {
@@ -90,9 +91,9 @@ describe("limit boundaries (P0.4)", () => {
 		// as an outage to single-shot clients (the test above) is a sub-second
 		// hiccup to retrying ones. Measured here so the semantics cannot drift
 		// silently: refusals MUST occur AND every client MUST get in.
-		const port = nextPort(25480, 3000);
+
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxHandshakesInFlight: 2, maxSessions: 100 },
 			onSession: () => {},
@@ -105,7 +106,7 @@ describe("limit boundaries (P0.4)", () => {
 			let lastErr: unknown;
 			for (let attempt = 1; attempt <= attempts; attempt += 1) {
 				try {
-					return await connect(`https://127.0.0.1:${port}`, {
+					return await connect(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 						limits: { handshakeTimeoutMs: 1500 },
 					});
@@ -145,10 +146,9 @@ describe("limit boundaries (P0.4)", () => {
 	}, 20000);
 
 	it("maxSessions: exactly limit sessions accepted, limit+1 rejected", async () => {
-		const port = nextPort(25480, 3000);
 		const limit = 2;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxSessions: limit, maxHandshakesInFlight: 10 },
 			onSession: () => {},
@@ -158,7 +158,7 @@ describe("limit boundaries (P0.4)", () => {
 			const accepted = [];
 			for (let i = 0; i < limit; i++) {
 				accepted.push(
-					await connectWithRetry(`https://127.0.0.1:${port}`, {
+					await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 					}),
 				);
@@ -167,7 +167,7 @@ describe("limit boundaries (P0.4)", () => {
 
 			// The server refuses CONNECT before replying with a success status.
 			await expect(
-				connect(`https://127.0.0.1:${port}`, {
+				connect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			).rejects.toMatchObject({ code: E_LIMIT_EXCEEDED });
@@ -192,7 +192,6 @@ describe("limit boundaries (P0.4)", () => {
 	}, 15000);
 
 	it("maxStreamsPerSessionBidi: exactly limit streams succeed, limit+1 returns E_LIMIT_EXCEEDED", async () => {
-		const port = nextPort(25480, 3000);
 		const cap = 3;
 		let serverSession: any = null;
 		let resolveServerReady!: () => void;
@@ -200,7 +199,7 @@ describe("limit boundaries (P0.4)", () => {
 			resolveServerReady = resolve;
 		});
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxStreamsPerSessionBidi: cap, maxStreamsGlobal: 50000 },
 			onSession: async (s) => {
@@ -215,9 +214,12 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await serverReady;
 			expect(serverSession).not.toBeNull();
@@ -240,7 +242,6 @@ describe("limit boundaries (P0.4)", () => {
 	}, 15000);
 
 	it("maxStreamsPerSessionUni: exactly limit streams succeed, limit+1 returns E_LIMIT_EXCEEDED", async () => {
-		const port = nextPort(25480, 3000);
 		const cap = 3;
 		let serverSession: any = null;
 		let resolveServerReady!: () => void;
@@ -248,7 +249,7 @@ describe("limit boundaries (P0.4)", () => {
 			resolveServerReady = resolve;
 		});
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxStreamsPerSessionUni: cap, maxStreamsGlobal: 50000 },
 			onSession: async (s) => {
@@ -263,9 +264,12 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await serverReady;
 			expect(serverSession).not.toBeNull();
@@ -288,9 +292,8 @@ describe("limit boundaries (P0.4)", () => {
 	}, 15000);
 
 	it("waitUntilAvailable: createBidirectionalStream waits for capacity and succeeds before timeout", async () => {
-		const port = nextPort(25480, 3000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
 				maxStreamsPerSessionBidi: 1,
@@ -307,10 +310,13 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-			limits: { maxStreamsPerSessionBidi: 1, backpressureTimeoutMs: 1500 },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: { maxStreamsPerSessionBidi: 1, backpressureTimeoutMs: 1500 },
+			},
+		);
 		try {
 			const first = await client.createBidirectionalStream();
 			const secondPromise = client.createBidirectionalStream({
@@ -338,8 +344,6 @@ describe("limit boundaries (P0.4)", () => {
 	}, 15000);
 
 	it("server session datagram limits are isolated per server instance", async () => {
-		const portA = nextPort(25520, 3000);
-		const portB = nextPort(25820, 3000);
 		let resolveA!: (
 			session: import("../../../src/index.js").ServerSession,
 		) => void;
@@ -349,7 +353,7 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		);
 		const serverA = createServer({
-			port: portA,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxDatagramSize: 8 },
 			onSession: async (s) => {
@@ -369,7 +373,7 @@ describe("limit boundaries (P0.4)", () => {
 			resolveServerBReady = r;
 		});
 		const serverB = createServer({
-			port: portB,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxDatagramSize: 1200 },
 			onSession: async (s) => {
@@ -385,13 +389,19 @@ describe("limit boundaries (P0.4)", () => {
 		});
 
 		let clientA: Awaited<ReturnType<typeof connect>> | undefined;
-		const clientB = await connectWithRetry(`https://127.0.0.1:${portB}`, {
-			tls: { insecureSkipVerify: true },
-		});
-		try {
-			clientA = await connectWithRetry(`https://127.0.0.1:${portA}`, {
+		const clientB = await connectWithRetry(
+			`https://127.0.0.1:${serverB.address.port}`,
+			{
 				tls: { insecureSkipVerify: true },
-			});
+			},
+		);
+		try {
+			clientA = await connectWithRetry(
+				`https://127.0.0.1:${serverA.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const sessionA = await Promise.race([
 				readyA,
 				Bun.sleep(2000).then(() => {
@@ -419,10 +429,8 @@ describe("limit boundaries (P0.4)", () => {
 	}, 15000);
 
 	it("server.close only closes sessions owned by that server instance", async () => {
-		const portA = nextPort(26120, 2000);
-		const portB = nextPort(26420, 2000);
 		const serverA = createServer({
-			port: portA,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -440,7 +448,7 @@ describe("limit boundaries (P0.4)", () => {
 			resolveServerBReady = r;
 		});
 		const serverB = createServer({
-			port: portB,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				serverBSession = s;
@@ -454,9 +462,12 @@ describe("limit boundaries (P0.4)", () => {
 			},
 		});
 
-		const clientB = await connectWithRetry(`https://127.0.0.1:${portB}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const clientB = await connectWithRetry(
+			`https://127.0.0.1:${serverB.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await Promise.race([
 				serverBReady,

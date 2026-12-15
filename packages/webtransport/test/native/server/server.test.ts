@@ -27,7 +27,7 @@ import {
 	nextWithTimeout,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
 const DATAGRAM_TIMEOUT_MS = 5000;
 const KEEPALIVE_DATAGRAM_TIMEOUT_MS = 15000;
@@ -132,14 +132,14 @@ describe("webtransport package exports", () => {
 	});
 
 	it("createServer fails fast when startup cannot bind endpoint", async () => {
-		const port = nextPort(26400, 1000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 		try {
-			expect(server.address.port).toBe(port);
+			const port = server.address.port;
+			expect(port).toBeGreaterThan(0);
 			expect(() =>
 				createServer({
 					port,
@@ -199,7 +199,7 @@ describe("webtransport package exports", () => {
 			throw new Error("failed to generate localhost certificate");
 		}
 		const server = createServer({
-			port: nextPort(4437, 900),
+			port: 0,
 			tls: {
 				certPem: cert.certPem,
 				keyPem: cert.keyPem,
@@ -237,7 +237,7 @@ describe("server congestionControl (parity backport B1)", () => {
 	it("rejects invalid congestionControl as a bad argument", () => {
 		expect(() =>
 			createServer({
-				port: nextPort(27400, 500),
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				// @ts-expect-error invalid mode on purpose
 				congestionControl: "warp-speed",
@@ -248,7 +248,7 @@ describe("server congestionControl (parity backport B1)", () => {
 
 	it("defaults to cubic and exposes the effective mode", async () => {
 		const server = createServer({
-			port: nextPort(27400, 500),
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -261,9 +261,8 @@ describe("server congestionControl (parity backport B1)", () => {
 
 	for (const mode of ["throughput", "low-latency"] as const) {
 		it(`accepts sessions and echoes traffic with congestionControl=${mode}`, async () => {
-			const port = nextPort(27400, 500);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				congestionControl: mode,
 				onSession: async (s) => {
@@ -278,9 +277,12 @@ describe("server congestionControl (parity backport B1)", () => {
 				},
 			});
 			expect(server.congestionControl).toBe(mode);
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			try {
 				await client.sendDatagram(new Uint8Array([7, 8, 9]));
 				const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -301,10 +303,9 @@ describe("server congestionControl (parity backport B1)", () => {
 
 describe("server keepalive (parity backport B2)", () => {
 	it("session with limits.keepAliveIntervalMs survives past the idle timeout without traffic", async () => {
-		const port = nextPort(27900, 500);
 		let serverSession: any = null;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { idleTimeoutMs: 1200, keepAliveIntervalMs: 300 },
 			onSession: async (s) => {
@@ -321,9 +322,12 @@ describe("server keepalive (parity backport B2)", () => {
 				).catch(() => {});
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const deadline = Date.now() + 5000;
 			while (serverSession == null && Date.now() < deadline) {
@@ -357,10 +361,9 @@ describe("server keepalive (parity backport B2)", () => {
 	}, 20000);
 
 	it("control: without keepalive the same quiet session hits E_SESSION_IDLE_TIMEOUT", async () => {
-		const port = nextPort(27900, 500);
 		let serverSession: any = null;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { idleTimeoutMs: 1200 },
 			onSession: (s) => {
@@ -368,9 +371,12 @@ describe("server keepalive (parity backport B2)", () => {
 			},
 		});
 		const startedAt = performance.now();
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const deadline = Date.now() + 5000;
 			while (serverSession == null && Date.now() < deadline) {
