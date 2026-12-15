@@ -148,13 +148,7 @@ if (!existsSync(certPath) || !existsSync(keyPath)) {
 }
 const certPem = existsSync(certPath) ? readFileSync(certPath, "utf-8") : "";
 const keyPem = existsSync(keyPath) ? readFileSync(keyPath, "utf-8") : "";
-if (!certPem || !keyPem) {
-	console.warn(
-		"addon-server: no ECDSA certs at",
-		certPath,
-		"; run 'bun run prepare:interop' for Chromium interop",
-	);
-}
+if (!certPem || !keyPem) throw new Error("Missing interop TLS material");
 
 // Optional dynamic-QPACK advertisement for the QPACK interop project. Off
 // unless WT_QPACK_MAX_TABLE_CAPACITY is set, so the default interop run keeps
