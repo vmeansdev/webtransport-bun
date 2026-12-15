@@ -164,10 +164,7 @@ jobs:
         with:
           deno-version: "2.9.3"
       - name: Install wasm C toolchain
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install exact release tooling
         run: |
           npm install --global npm@11.18.0

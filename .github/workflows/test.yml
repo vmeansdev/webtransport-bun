@@ -172,7 +172,9 @@ jobs:
         with:
           bun-version: "1.4.5"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: |
+          bash scripts/install-wasm-ubuntu.test.sh
+          bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm-bindgen-cli (pinned to crate version)
         run: |
           if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
@@ -799,10 +801,7 @@ jobs:
       # toolchain per OS and export the exact CC/AR into the environment.
       - name: Install wasm C toolchain (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm C toolchain (macOS)
         if: runner.os == 'macOS'
         run: |

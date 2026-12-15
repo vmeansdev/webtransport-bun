@@ -128,7 +128,7 @@ jobs:
         with:
           bun-version: "1.4.5"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm-bindgen-cli (pinned to crate version)
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Install deps
@@ -382,7 +382,7 @@ jobs:
         with:
           python-version: "3.12.10"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install coverage tooling
         run: cargo install cargo-llvm-cov --version 0.8.7 --locked
       - name: Install wasm-bindgen-cli (pinned to crate version)
@@ -835,10 +835,7 @@ jobs:
       # toolchain per OS and export the exact CC/AR into the environment.
       - name: Install wasm C toolchain (Linux)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y clang lld llvm
-          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm C toolchain (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -985,7 +982,7 @@ jobs:
       - name: Install exact npm CLI
         run: npm install --global npm@11.18.0
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install exact wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Verify required evidence (CI-EVIDENCE-A)

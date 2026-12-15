@@ -23,6 +23,8 @@ Canonical release truth: `docs/release-status.json`. CI evidence feeds that mani
 
 Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`. In November 2026 GitHub moved `ubuntu-latest` to Ubuntu 26.04, and the Playwright pinned then (`@playwright/test` 1.58.2 in `tools/interop`) refused to install Chromium there ("Playwright does not support chromium on ubuntu26.04-x64"), which broke every Chromium job (release `interop`, test `test`/`wasm`/`fault-matrix`, `iwa`). The pin also keeps release evidence reproducible on one image. Playwright is now 1.65.2 (upgraded for its WebKit build, the first with WebTransport); it has not been tried on Ubuntu 26.04, so the image pin stays. Lifting it later is its own change; that change moves the producer workflow sha256s in `docs/release-claims.json`, so it is a reviewed change made before a candidate is tagged, never during evidence collection.
 
+Ubuntu WASM builds use `scripts/install-wasm-ubuntu.sh`. Both APT operations use the signed Ubuntu archive configuration so failures in unrelated runner feeds cannot skip LLVM installation. The script compiles, archives and links a wasm32 object before exporting tool paths. IWA also installs Xvfb. The setup checks leave system repository configuration unchanged.
+
 ### test.yml (integration pushes, release tags, pull requests and manual dispatch)
 
 **test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`

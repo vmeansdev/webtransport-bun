@@ -199,7 +199,7 @@ describe("GitHub Actions release policy", () => {
 		expect(releaseJob?.env?.CC_wasm32_unknown_unknown).toBe("clang");
 		expect(releaseJob?.env?.AR_wasm32_unknown_unknown).toBe("llvm-ar");
 		for (const command of [
-			"sudo apt-get install -y clang lld llvm",
+			"bash scripts/install-wasm-ubuntu.sh",
 			`cargo install wasm-bindgen-cli --version ${RELEASE_TOOLCHAIN.wasmBindgen[0]} --locked`,
 		]) {
 			const install = steps.findIndex((step) =>

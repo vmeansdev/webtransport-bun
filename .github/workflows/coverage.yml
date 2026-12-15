@@ -63,7 +63,7 @@ jobs:
         with:
           python-version: "3.12.10"
       - name: Install wasm C toolchain
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+        run: bash scripts/install-wasm-ubuntu.sh
       - name: Install coverage tooling
         run: |
           if ! cargo llvm-cov --version 2>/dev/null | grep -q '0\.8\.7'; then
