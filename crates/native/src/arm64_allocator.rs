@@ -36,6 +36,7 @@ unsafe fn map(size: usize) -> *mut u8 {
         unsafe {
             libc::munmap(p, size);
         }
+        return ptr::null_mut();
     }
     p.cast()
 }
@@ -133,7 +134,7 @@ mod tests {
                 unsafe {
                     let p = NativeAllocator.alloc(layout(a, align));
                     assert!(!p.is_null());
-                    p.write_bytes(0xad, a);
+                    std::slice::from_raw_parts_mut(p, a).fill(0xad);
                     let q = NativeAllocator.realloc(p, layout(a, align), b);
                     assert!(!q.is_null());
                     assert!(q.addr().is_multiple_of(align));
@@ -161,7 +162,7 @@ mod tests {
         unsafe {
             let p = NativeAllocator.alloc(l);
             assert!(!p.is_null());
-            p.write_bytes(7, BATCH);
+            std::slice::from_raw_parts_mut(p, BATCH).fill(7);
             assert!(resize(&Fail, p, l, BATCH + 1).is_null());
             assert!(std::slice::from_raw_parts(p, BATCH).iter().all(|&v| v == 7));
             NativeAllocator.dealloc(p, l);
