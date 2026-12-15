@@ -448,7 +448,7 @@ When `queuedBytesGlobal` rises and stays high:
 2. Check `queuedBytesGlobal` in metrics—high queue can inflate RSS.
 3. Run `bun run test:soak-addon` with `SOAK_DURATION=300`; if RSS grows linearly, suspect leak.
 
-**Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64, the addon shares the system allocator and
+**Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64, the addon uses private anonymous mappings for the Quinn receive batch layout (1472 × 64 × 32 bytes, alignment 1). Any Rust allocation with that exact layout follows this path. Closing and dropping an endpoint releases the mapping. Other layouts use the system allocator. This avoids changing process-wide glibc thresholds.
 `releaseNativeMemory()` requests that glibc return free pages with `malloc_trim(0)`.
 On other targets the addon uses mimalloc, which can retain freed pages as
 reclaimable `MADV_FREE` arenas rather than returning them to the OS

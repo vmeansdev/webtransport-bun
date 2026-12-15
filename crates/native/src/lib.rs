@@ -4,12 +4,19 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-// Use glibc's heap on Linux arm64 to avoid retaining a separate native arena
-// alongside the runtime's heap. Other targets use mimalloc for page reclamation.
+// Use glibc plus separately mapped UDP receive batches on Linux arm64
+// and mimalloc on other targets.
 #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
 use mimalloc::MiMalloc as NativeAllocator;
+// Exercise the adapter on Linux x64 CI too, without installing it there.
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    any(target_arch = "aarch64", test)
+))]
+mod arm64_allocator;
 #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
-use std::alloc::System as NativeAllocator;
+use arm64_allocator::NativeAllocator;
 
 #[cfg(not(test))]
 #[global_allocator]
