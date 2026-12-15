@@ -16,13 +16,13 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { nextWithTimeout } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
 const TLS = { insecureSkipVerify: true, serverName: "stream-limits.test" };
 
-function idleServer(port: number, onSession?: (s: ServerSession) => void) {
+function idleServer(onSession?: (s: ServerSession) => void) {
 	return createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: (s) => onSession?.(s),
@@ -50,12 +50,14 @@ function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 
 describe("client per-session stream caps", () => {
 	it("rejects a local open over the cap and admits again once a stream closes", async () => {
-		const port = nextPort(26820, 1000);
-		const server = idleServer(port);
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: TLS,
-			limits: { maxStreamsPerSessionBidi: 1, maxStreamsPerSessionUni: 1 },
-		});
+		const server = idleServer();
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: TLS,
+				limits: { maxStreamsPerSessionBidi: 1, maxStreamsPerSessionUni: 1 },
+			},
+		);
 		try {
 			const bidi = await client.createBidirectionalStream();
 			expect(await codeOf(client.createBidirectionalStream())).toBe(
@@ -81,19 +83,21 @@ describe("client per-session stream caps", () => {
 	}, 15000);
 
 	it("refuses a peer stream over the cap instead of surfacing it", async () => {
-		const port = nextPort(26820, 1000);
 		let accepted!: (session: ServerSession) => void;
 		const peer = new Promise<ServerSession>((resolve) => {
 			accepted = resolve;
 		});
-		const server = idleServer(port, accepted);
+		const server = idleServer(accepted);
 		let writer: Writable | undefined;
 		let second: Writable | undefined;
 		let tick: ReturnType<typeof setInterval> | undefined;
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: TLS,
-			limits: { maxStreamsPerSessionUni: 1 },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: TLS,
+				limits: { maxStreamsPerSessionUni: 1 },
+			},
+		);
 		try {
 			const incoming = client
 				.incomingUnidirectionalStreams()

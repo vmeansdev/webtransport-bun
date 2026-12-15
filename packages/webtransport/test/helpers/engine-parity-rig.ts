@@ -26,7 +26,7 @@ import {
 } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./certs.js";
 import { readWithTimeout, sleep, withTimeout } from "./harness.js";
-import { nextPort } from "./network.js";
+import { nextRelayPort } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
 export type Engine = "native" | "wasm";
@@ -224,7 +224,7 @@ export async function startRig(
 
 	if (!wasmModule) throw new Error("wasm pkg unavailable");
 	const relay = new InMemoryRelay();
-	const serverAddr = { address: "127.0.0.1", port: nextPort(7100, 1000) };
+	const serverAddr = { address: "127.0.0.1", port: nextRelayPort(7100, 1000) };
 	const server = await createServer({
 		host: serverAddr.address,
 		port: serverAddr.port,
@@ -244,7 +244,7 @@ export async function startRig(
 		congestionControl?: WasmConnectOptions["congestionControl"],
 		extra: WasmConnectOptions = {},
 	) => {
-		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
 		const { session: wasmSession, manager } = await withTimeout(
 			connectWasm(
@@ -532,18 +532,20 @@ export async function startBudgetRig(
 		`${engine} budget session`,
 	);
 	if (engine === "native") {
-		const port = nextPort(10100, 1000);
 		const server = createNativeRootServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: nativeTls,
 			limits,
 			onSession: (s) => accepted(s),
 		});
-		const client = new WebTransport(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-			limits: clientLimits,
-		});
+		const client = new WebTransport(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: clientLimits,
+			},
+		);
 		const close = async () => {
 			client.close();
 			await withTimeout(server.close(), WAIT_MS, "native root close");
@@ -580,7 +582,7 @@ export async function startBudgetRig(
 	const wasm = wasmModule;
 	if (!wasm) throw new Error("wasm pkg unavailable");
 	const relay = new InMemoryRelay();
-	const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+	const serverAddr = { address: "127.0.0.1", port: nextRelayPort(9100, 1000) };
 	const server = await createWasmRootServer({
 		host: serverAddr.address,
 		port: serverAddr.port,
@@ -596,7 +598,7 @@ export async function startBudgetRig(
 		await withTimeout(server.close(), WAIT_MS, "wasm root close");
 	};
 	try {
-		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 		const { session: clientSession, manager } = await withTimeout(
 			connectWasm(
 				wasm,
@@ -711,7 +713,10 @@ export async function rootPair(
 	} else {
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
-		const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+		const serverAddr = {
+			address: "127.0.0.1",
+			port: nextRelayPort(9100, 1000),
+		};
 		const server = await createWasmRootServer({
 			host: serverAddr.address,
 			port: serverAddr.port,
@@ -725,7 +730,7 @@ export async function rootPair(
 		});
 		closeServer = () => server.close();
 		cleanup.push(closeServer);
-		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 		const { session, manager } = await withTimeout(
 			connectWasm(
 				wasmModule,
@@ -835,7 +840,10 @@ export async function idlePair(
 	} else {
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
-		const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+		const serverAddr = {
+			address: "127.0.0.1",
+			port: nextRelayPort(9100, 1000),
+		};
 		const server = await createWasmRootServer({
 			host: serverAddr.address,
 			port: serverAddr.port,
@@ -850,7 +858,7 @@ export async function idlePair(
 		});
 		cleanup.push(() => server.close());
 		serverMetrics = () => server.metricsSnapshot();
-		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 		const { session, manager } = await withTimeout(
 			connectWasm(
 				wasmModule,

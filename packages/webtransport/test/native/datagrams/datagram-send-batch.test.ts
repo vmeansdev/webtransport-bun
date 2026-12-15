@@ -25,10 +25,7 @@ import {
 	sendDatagramBatchChunked,
 } from "../../../src/native/datagrams/datagram-batch.js";
 import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 24_900;
-const PORT_SPREAD = 400;
+import { connectWithRetry } from "../../helpers/network.js";
 
 /** A live server session and the client attached to it. */
 type Pair = {
@@ -39,16 +36,18 @@ type Pair = {
 };
 
 async function withPair(body: (pair: Pair) => Promise<void>): Promise<void> {
-	const port = nextPort(BASE_PORT, PORT_SPREAD);
 	const seen = Promise.withResolvers<ServerSession>();
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: (s) => seen.resolve(s),
 	});
-	const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-		tls: { insecureSkipVerify: true },
-	});
+	const client = await connectWithRetry(
+		`https://127.0.0.1:${server.address.port}`,
+		{
+			tls: { insecureSkipVerify: true },
+		},
+	);
 	const serverSession = await withTimeout(seen.promise, 5000, "batch accept");
 	const toServer = serverSession.incomingDatagrams()[Symbol.asyncIterator]();
 	const toClient = client.incomingDatagrams()[Symbol.asyncIterator]();

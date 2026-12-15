@@ -197,7 +197,7 @@ export class UdpFaultProxy {
 		this.engine = new SeededUdpFaultEngine(options.profile);
 	}
 
-	async start(): Promise<void> {
+	async start(): Promise<number> {
 		if (this.front || this.back)
 			throw new Error("UDP fault proxy already started");
 		const upstreamHost = this.options.upstreamHost ?? "127.0.0.1";
@@ -251,6 +251,7 @@ export class UdpFaultProxy {
 					},
 				);
 			});
+			return front.address().port;
 		} catch (error) {
 			this.close();
 			throw error;

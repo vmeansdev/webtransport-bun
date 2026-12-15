@@ -30,7 +30,7 @@ import {
 	withRig,
 } from "../helpers/engine-parity-rig.js";
 import { readWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
-import { nextPort } from "../helpers/network.js";
+import { nextRelayPort } from "../helpers/network.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const BAD_CLOSE_VALUES: [string, unknown][] = [
@@ -76,7 +76,7 @@ async function rootServerWith(
 		}
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
-		const addr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(9100, 1000) };
 		const server = await createWasmRootServer({
 			host: addr.address,
 			port: addr.port,
@@ -367,7 +367,7 @@ async function startTlsServer(
 	}
 	if (!wasmModule) throw new Error("wasm pkg unavailable");
 	const relay = new InMemoryRelay();
-	const addr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+	const addr = { address: "127.0.0.1", port: nextRelayPort(9100, 1000) };
 	return (await createWasmRootServer({
 		host: addr.address,
 		port: addr.port,

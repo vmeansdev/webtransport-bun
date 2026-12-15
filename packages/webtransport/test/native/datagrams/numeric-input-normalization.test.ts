@@ -14,7 +14,6 @@ import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 } from "../../../src/sink/sink.js";
-import { nextPort } from "../../helpers/network.js";
 
 const AWKWARD = [
 	-1,
@@ -47,7 +46,7 @@ describe("readMirrorReports(max)", () => {
 
 	it("never throws on a live server, whatever number it is handed", async () => {
 		const server = createServer({
-			port: nextPort(27_700, 60),
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});

@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { createServer } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
+import { joinFreshGroup } from "../../helpers/reuse-port.js";
 
 const isLinux = process.platform === "linux";
 
@@ -24,8 +24,7 @@ const STEERING = {
 };
 const QUIC_LB = { serverId: new Uint8Array([0x00, 0x01]), nonceLen: 8 };
 
-function tryCreate(extra: Record<string, unknown>) {
-	const port = nextPort(25310, 2000);
+function tryCreate(extra: Record<string, unknown>, port = 4433) {
 	return () => {
 		const server = createServer({
 			port,
@@ -110,19 +109,23 @@ describe("native reusePortSteering option", () => {
 
 	it.skipIf(!isLinux)(
 		"fails startup (not fallback) when the pinned map is absent on Linux",
-		() => {
-			// /sys/fs/bpf/wtb-test/* is never created by tests: the native
-			// install path must refuse with the pin-not-found message, proving
-			// the fail-closed contract without needing CAP_BPF.
-			expect(
-				tryCreate({
-					reusePort: true,
-					quicLb: QUIC_LB,
-					reusePortSteering: STEERING,
-				}),
-			).toThrow(
-				/steering sockarray pin(?: not found at)? '\/sys\/fs\/bpf\/wtb-test\/socks'/,
-			);
-		},
+		async () =>
+			joinFreshGroup((port) => {
+				// /sys/fs/bpf/wtb-test/* is never created by tests: the native
+				// install path must refuse with the pin-not-found message, proving
+				// the fail-closed contract without needing CAP_BPF.
+				expect(
+					tryCreate(
+						{
+							reusePort: true,
+							quicLb: QUIC_LB,
+							reusePortSteering: STEERING,
+						},
+						port,
+					),
+				).toThrow(
+					/steering sockarray pin(?: not found at)? '\/sys\/fs\/bpf\/wtb-test\/socks'/,
+				);
+			}),
 	);
 });

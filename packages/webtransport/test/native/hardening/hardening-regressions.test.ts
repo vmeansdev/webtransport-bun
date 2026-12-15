@@ -24,11 +24,7 @@ import {
 	waitFor,
 	withTimeout,
 } from "../../helpers/harness.js";
-import {
-	connectWithRetry,
-	nextPort,
-	openWTWithRetry,
-} from "../../helpers/network.js";
+import { connectWithRetry, openWTWithRetry } from "../../helpers/network.js";
 
 const EMPTY_TLS = { certPem: "", keyPem: "" };
 
@@ -54,13 +50,12 @@ const NO_RATE_LIMIT = {
 
 describe("hardening regressions", () => {
 	it("1. no cross-stream head-of-line blocking (per-stream scheduling)", async () => {
-		const port = nextPort(24600, 500);
 		const STALL_TAG = 0xaa;
 		const DRAIN_TAG = 0xbb;
 		const seen = { stall: false, drain: false };
 
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
@@ -101,11 +96,14 @@ describe("hardening regressions", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-			// Small per-stream client queue so the stalled stream parks quickly.
-			limits: { maxQueuedBytesPerStream: 32 * 1024 },
-		});
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				// Small per-stream client queue so the stalled stream parks quickly.
+				limits: { maxQueuedBytesPerStream: 32 * 1024 },
+			},
+		);
 
 		try {
 			const streamA = await wt.createBidirectionalStream();
@@ -159,10 +157,9 @@ describe("hardening regressions", () => {
 	}, 30000);
 
 	it("2. close() during connect settles closed and releases the session", async () => {
-		const port = nextPort(24610, 500);
 		let accepted = 0;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: () => {
@@ -173,7 +170,10 @@ describe("hardening regressions", () => {
 		try {
 			const runs = 20;
 			for (let i = 0; i < runs; i++) {
-				const wt = new WebTransport(`https://127.0.0.1:${port}`, INSECURE);
+				const wt = new WebTransport(
+					`https://127.0.0.1:${server.address.port}`,
+					INSECURE,
+				);
 
 				// Vary how far the connect has progressed before close() races it.
 				switch (i % 6) {
@@ -257,12 +257,11 @@ describe("hardening regressions", () => {
 	}, 60000);
 
 	it("3. Closed events survive a churn burst (>512 sessions)", async () => {
-		const port = nextPort(24620, 500);
 		const acceptedIds = new Set<string>();
 		const closedIds = new Set<string>();
 
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			limits: { maxSessions: 100_000 },
@@ -282,7 +281,7 @@ describe("hardening regressions", () => {
 				await Promise.all(
 					Array.from({ length: perWave }, async () => {
 						const c = await connectWithRetry(
-							`https://127.0.0.1:${port}`,
+							`https://127.0.0.1:${server.address.port}`,
 							INSECURE,
 							3000,
 						);
@@ -360,7 +359,6 @@ describe("hardening regressions", () => {
 	}, 120000);
 
 	it("4. receive-side backpressure is bounded (client does not drain eagerly)", async () => {
-		const port = nextPort(24630, 500);
 		const CHUNKS = 300;
 		const CHUNK_SIZE = 64 * 1024;
 
@@ -369,7 +367,7 @@ describe("hardening regressions", () => {
 		// CHUNKS, while a backpressured client bounds it to a small prefix.
 		const state = { sent: 0, error: null as unknown };
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
@@ -396,7 +394,10 @@ describe("hardening regressions", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, INSECURE);
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			INSECURE,
+		);
 
 		try {
 			// Obtain the incoming stream object but leave it unread during the stall.
@@ -434,9 +435,8 @@ describe("hardening regressions", () => {
 	}, 45000);
 
 	it("5. getStats returns real wire stats for stream-only transfers", async () => {
-		const port = nextPort(24640, 500);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
@@ -466,7 +466,10 @@ describe("hardening regressions", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, INSECURE);
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			INSECURE,
+		);
 
 		try {
 			// STREAMS ONLY, no datagrams: pre-fix packet counters were datagram
@@ -515,7 +518,6 @@ describe("hardening regressions", () => {
 	}, 30000);
 
 	it("7. many concurrent streams under shared byte-budget pressure all complete (no cross-stream notify starvation)", async () => {
-		const port = nextPort(24660, 500);
 		const STREAMS = 12;
 		const CHUNKS_PER = 10;
 		const CHUNK_SIZE = 32 * 1024; // 12 * 10 * 32KiB = ~3.75 MiB total, above the
@@ -524,7 +526,7 @@ describe("hardening regressions", () => {
 		// so the test stays fast and stable under full-suite CPU contention while
 		// still forcing the cross-stream contention the fix addresses.
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
@@ -547,7 +549,10 @@ describe("hardening regressions", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, INSECURE);
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			INSECURE,
+		);
 		try {
 			const reader = wt.incomingUnidirectionalStreams.getReader();
 			const drained: Promise<number>[] = [];
@@ -599,11 +604,10 @@ describe("hardening regressions", () => {
 	}, 60000);
 
 	it("6. receive-side backpressure is lossless: stall then resume delivers all bytes", async () => {
-		const port = nextPort(24650, 500);
 		const CHUNKS = 200;
 		const CHUNK_SIZE = 64 * 1024; // 200 x 64KiB = 12.5 MiB >> receive window
 		const server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
 			onSession: (s: ServerSession) => {
@@ -623,7 +627,10 @@ describe("hardening regressions", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, INSECURE);
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			INSECURE,
+		);
 		try {
 			const outer = wt.incomingUnidirectionalStreams.getReader();
 			const { value: recvStream } = await readWithTimeout(

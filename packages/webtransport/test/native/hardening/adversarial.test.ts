@@ -13,18 +13,15 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 14800;
+import { connectWithRetry } from "../../helpers/network.js";
 
 describe("adversarial transport (P3.2)", () => {
 	it("connection churn: rapid connect/disconnect does not panic, metrics drain", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			let accepted = 0;
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: () => {
 						accepted++;
@@ -34,7 +31,7 @@ describe("adversarial transport (P3.2)", () => {
 			const cycles = 20;
 			for (let i = 0; i < cycles; i++) {
 				const client = h.track(
-					await connectWithRetry(`https://127.0.0.1:${port}`, {
+					await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 					}),
 				);
@@ -58,17 +55,16 @@ describe("adversarial transport (P3.2)", () => {
 
 	it("stream churn: rapid stream open/close under limit does not panic", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					limits: { maxStreamsPerSessionBidi: 10, maxStreamsPerSessionUni: 10 },
 					onSession: () => {},
 				}),
 			);
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -111,10 +107,9 @@ describe("adversarial transport (P3.2)", () => {
 
 	it("mixed churn: concurrent connect/disconnect + stream + datagram stress", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					limits: { maxSessions: 8, maxStreamsPerSessionBidi: 5 },
 					onSession: async (s) => {
@@ -146,7 +141,7 @@ describe("adversarial transport (P3.2)", () => {
 			);
 			const connectDisconnect = async (id: number) => {
 				const c = h.track(
-					await connectWithRetry(`https://127.0.0.1:${port}`, {
+					await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 					}),
 				);
@@ -183,10 +178,9 @@ describe("adversarial transport (P3.2)", () => {
 	}, 25000);
 
 	it("edge payloads: empty datagram and max-size datagram accepted cleanly", async () => {
-		const port = nextPort(BASE_PORT, 400);
 		const maxSize = 256;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxDatagramSize: maxSize },
 			onSession: async (s) => {
@@ -204,9 +198,12 @@ describe("adversarial transport (P3.2)", () => {
 		});
 		let client: Awaited<ReturnType<typeof connect>> | null = null;
 		try {
-			client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 
 			await client.sendDatagram(new Uint8Array(0));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();

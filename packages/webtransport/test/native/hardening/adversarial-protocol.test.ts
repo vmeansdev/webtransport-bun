@@ -36,9 +36,8 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
-const BASE_PORT = 19100;
 const REPO_ROOT = resolve(import.meta.dir, "../../../../..");
 const ADVERSARY_BIN = join(
 	REPO_ROOT,
@@ -138,8 +137,6 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 		const mode = capped ? "two handshake slots" : "default handshake headroom";
 		it(`survives a raw malformed-protocol attack and keeps serving with ${mode}`, async () => {
 			await withHarness(async (h) => {
-				const port = nextPort(BASE_PORT, 400);
-
 				// A cap refusal can prevent the fixture's connected phase. A
 				// fresh listener with default headroom must complete that phase.
 				const maxHandshakesInFlight = capped
@@ -148,7 +145,7 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 				let incomingFailures = 0;
 				const server = h.track(
 					createServer({
-						port,
+						port: 0,
 						tls: { certPem: "", keyPem: "" },
 						limits: {
 							maxHandshakesInFlight,
@@ -213,14 +210,14 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 
 				// The cumulative count cannot miss a short-lived admitted session.
 				expect(server.metricsSnapshot().handshakeLatency?.count).toBe(0);
-				await legitimateEcho(port);
+				await legitimateEcho(server.address.port);
 				const beforeFixture = server.metricsSnapshot();
 				expect(beforeFixture.handshakeLatency?.count).toBe(1);
 				const priorFailures = incomingFailures;
 
 				// Unleash the raw QUIC/H3 attacker.
 				const proc = Bun.spawn(
-					[ADVERSARY_BIN, `127.0.0.1:${port}`, "localhost"],
+					[ADVERSARY_BIN, `127.0.0.1:${server.address.port}`, "localhost"],
 					{ stdout: "pipe", stderr: "pipe" },
 				);
 				let peakHandshakesInFlight = 0;
@@ -284,7 +281,7 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 				expect(during.handshakeLatency?.count).toBe(1);
 
 				// (2) A fresh legitimate client can STILL connect + echo.
-				await legitimateEcho(port);
+				await legitimateEcho(server.address.port);
 
 				// (3) No leak: sessions, streams, in-flight handshakes and queued
 				// bytes all settle back to zero once the attacker and the legit

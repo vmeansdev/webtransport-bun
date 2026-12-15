@@ -15,7 +15,7 @@ import {
 	nextWithTimeout,
 	waitFor,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
 async function expectPending(
 	promise: Promise<unknown>,
@@ -39,9 +39,8 @@ type ServerSessionForBackpressure = {
 
 describe("backpressure (P0-C)", () => {
 	it("datagram size over max is rejected", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -53,9 +52,12 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const big = new Uint8Array(1500);
 			await expect(client.sendDatagram(big)).rejects.toMatchObject({
@@ -127,9 +129,8 @@ describe("backpressure (P0-C)", () => {
 	}, 15000);
 
 	it("send and receive works when server echoes", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -143,9 +144,12 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const dgram = new Uint8Array([1, 2, 3]);
 			await client.sendDatagram(dgram);
@@ -164,9 +168,8 @@ describe("backpressure (P0-C)", () => {
 	}, 10000);
 
 	it("client send_datagram enforces configured queued byte budget", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -178,13 +181,16 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-			limits: {
-				maxQueuedBytesGlobal: 511,
-				maxQueuedBytesPerSession: 511,
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: {
+					maxQueuedBytesGlobal: 511,
+					maxQueuedBytesPerSession: 511,
+				},
 			},
-		});
+		);
 		try {
 			// Keep both payloads below the transport limit and straddle the byte cap.
 			await expect(
@@ -205,10 +211,9 @@ describe("backpressure (P0-C)", () => {
 	}, 15000);
 
 	it("client receive queue respects configured queued byte budget", async () => {
-		const port = nextPort(24460, 2000);
 		const payload = new Uint8Array(256);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				for (let i = 0; i < 16; i++) {
@@ -217,13 +222,16 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-			limits: {
-				maxQueuedBytesGlobal: 512,
-				maxQueuedBytesPerSession: 512,
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: {
+					maxQueuedBytesGlobal: 512,
+					maxQueuedBytesPerSession: 512,
+				},
 			},
-		});
+		);
 		try {
 			const queued = await waitFor(
 				() => client.metricsSnapshot().queuedBytes,
@@ -244,7 +252,6 @@ describe("backpressure (P0-C)", () => {
 	}, 15000);
 
 	it("server sendDatagram waits for queued datagram capacity to be released", async () => {
-		const port = nextPort(24460, 2000);
 		const inbound = new Uint8Array(256).fill(0x61);
 		const outbound = new Uint8Array([0x62, 0x63, 0x64]);
 		let serverSession!: ServerSessionForBackpressure;
@@ -255,7 +262,7 @@ describe("backpressure (P0-C)", () => {
 			},
 		);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
 				maxDatagramSize: inbound.byteLength,
@@ -269,9 +276,12 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await sessionReady;
 			await client.sendDatagram(inbound);
@@ -327,7 +337,6 @@ describe("backpressure (P0-C)", () => {
 	}, 15000);
 
 	it("server sendDatagram times out under queue pressure instead of failing immediately", async () => {
-		const port = nextPort(24460, 2000);
 		const inbound = new Uint8Array(256).fill(0x41);
 		let serverSession!: ServerSessionForBackpressure;
 		let resolveSession!: (session: ServerSessionForBackpressure) => void;
@@ -337,7 +346,7 @@ describe("backpressure (P0-C)", () => {
 			},
 		);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
 				maxQueuedBytesGlobal: inbound.byteLength,
@@ -350,9 +359,12 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await sessionReady;
 			await client.sendDatagram(inbound);
@@ -384,7 +396,6 @@ describe("backpressure (P0-C)", () => {
 	}, 15000);
 
 	it("closing a session wakes a blocked server send and balances queued bytes", async () => {
-		const port = nextPort(24460, 2000);
 		const inbound = new Uint8Array(256).fill(0x71);
 		let serverSession!: ServerSessionForBackpressure;
 		let resolveSession!: (session: ServerSessionForBackpressure) => void;
@@ -394,7 +405,7 @@ describe("backpressure (P0-C)", () => {
 			},
 		);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
 				maxQueuedBytesGlobal: inbound.byteLength,
@@ -407,9 +418,12 @@ describe("backpressure (P0-C)", () => {
 			},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await sessionReady;
 			await client.sendDatagram(inbound);
@@ -441,9 +455,8 @@ describe("backpressure (P0-C)", () => {
 
 describe("backpressure observability (P1.2)", () => {
 	it("backpressure counters exist and have correct shape", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -456,9 +469,12 @@ describe("backpressure observability (P1.2)", () => {
 				);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const data = new Uint8Array([1, 2, 3]);
 			await client.sendDatagram(data);

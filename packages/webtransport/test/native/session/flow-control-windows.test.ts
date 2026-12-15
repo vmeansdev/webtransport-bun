@@ -6,7 +6,6 @@ import {
 	DEFAULT_LIMITS,
 } from "../../../src/index.js";
 import { readWithTimeout } from "../../helpers/harness.ts";
-import { nextPort } from "../../helpers/network.ts";
 
 // The QUIC windows used to be a pure function of the application byte
 // governors (transport_memory.rs): widening a window meant widening
@@ -18,7 +17,6 @@ async function drainOneUniStream(
 	limits: Parameters<typeof createServer>[0]["limits"],
 	payload: Uint8Array,
 ): Promise<number> {
-	const port = nextPort(29650, 500);
 	let resolveTotal: (n: number) => void = () => {};
 	let rejectTotal: (e: unknown) => void = () => {};
 	const total = new Promise<number>((res, rej) => {
@@ -27,7 +25,7 @@ async function drainOneUniStream(
 	});
 
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		limits,
@@ -65,7 +63,7 @@ async function drainOneUniStream(
 		},
 	});
 
-	const client = await connect(`https://127.0.0.1:${port}`, {
+	const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 		tls: { insecureSkipVerify: true },
 		limits,
 	});

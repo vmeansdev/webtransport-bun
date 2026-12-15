@@ -6,13 +6,13 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { createServer, type ServerSession } from "../../../src/index.js";
 import { sendDatagramBatchChunked } from "../../../src/native/datagrams/datagram-batch.js";
 import {
 	sendDatagramMirrorChecked,
 	sendDatagramMirrorPacedChecked,
 } from "../../../src/native/datagrams/datagram-mirror.js";
-import { createServer, type ServerSession } from "../../../src/index.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
 const NOT_BYTES: [string, unknown][] = [
 	["Uint16Array", new Uint16Array([1, 2])],
@@ -68,16 +68,18 @@ describe("payload type at the checked entry points", () => {
 
 describe("payload type on a live server and session", () => {
 	it("rejects non-byte views on all three methods before anything crosses", async () => {
-		const port = nextPort(27_900, 60);
 		const accepted = Promise.withResolvers<ServerSession>();
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => accepted.resolve(s),
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const session = await accepted.promise;
 			for (const [, value] of NOT_BYTES) {

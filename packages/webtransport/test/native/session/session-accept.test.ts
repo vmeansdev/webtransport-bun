@@ -5,7 +5,6 @@
 import { describe, expect, it } from "bun:test";
 import { connect, createServer, WebTransport } from "../../../src/index.js";
 import { forEachWithTimeout, readWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
 async function connectWithRetry(
 	url: string,
@@ -61,18 +60,20 @@ async function openWTWithRetry(
 
 describe("session accept (P0-A)", () => {
 	it("onSession called when client connects", async () => {
-		const port = nextPort(23440, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const seen = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(seen).toBe(true);
@@ -86,18 +87,20 @@ describe("session accept (P0-A)", () => {
 	}, 30000);
 
 	it("closed promise settles when session ends", async () => {
-		const port = nextPort(23440, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
@@ -120,18 +123,20 @@ describe("session accept (P0-A)", () => {
 	}, 20000);
 
 	it("client-initiated close propagates code and reason to server session.closed", async () => {
-		const port = nextPort(23440, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
@@ -150,10 +155,9 @@ describe("session accept (P0-A)", () => {
 	}, 20000);
 
 	it("client-initiated close code/reason propagate reliably across repeated sessions", async () => {
-		const port = nextPort(23440, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
@@ -162,9 +166,12 @@ describe("session accept (P0-A)", () => {
 		const runs = 20;
 		try {
 			for (let i = 0; i < runs; i++) {
-				const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true },
-				});
+				const client = await connectWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
 				const accepted = await waitUntil(() => sessions.length > i, 8000);
 				expect(accepted).toBe(true);
 				const session = sessions[i];
@@ -185,10 +192,9 @@ describe("session accept (P0-A)", () => {
 	}, 120000);
 
 	it("writer.close before read still preserves session close code/reason", async () => {
-		const port = nextPort(23440, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
@@ -225,9 +231,12 @@ describe("session accept (P0-A)", () => {
 			},
 		});
 
-		const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);

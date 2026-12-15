@@ -1,21 +1,23 @@
 import { createServer, type ServerSession } from "../../src/index.js";
 import { getNativeOrThrow } from "../../src/native/addon.js";
 import { nextWithTimeout, withTimeout } from "./harness.js";
-import { connectWithRetry, nextPort } from "./network.js";
+import { connectWithRetry } from "./network.js";
 
 // A child isolates process-wide runtime selection and native stderr.
-const port = nextPort(27130, 700);
 const peer = Promise.withResolvers<ServerSession>();
 const server = createServer({
 	host: "127.0.0.1",
-	port,
+	port: 0,
 	tls: { certPem: "", keyPem: "" },
 	onSession: peer.resolve,
 });
-const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-	tls: { insecureSkipVerify: true, serverName: "response.test" },
-	limits: { maxStreamsPerSessionUni: 2, maxStreamsPerSessionBidi: 2 },
-});
+const client = await connectWithRetry(
+	`https://127.0.0.1:${server.address.port}`,
+	{
+		tls: { insecureSkipVerify: true, serverName: "response.test" },
+		limits: { maxStreamsPerSessionUni: 2, maxStreamsPerSessionBidi: 2 },
+	},
+);
 try {
 	const session = await withTimeout(peer.promise, 3000, "server session");
 	const outboundBi = await client.createBidirectionalStream();

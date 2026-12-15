@@ -16,9 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nextPort } from "../../helpers/network.js";
 
-const BASE_PORT = 19800;
 const CHILD_TIMEOUT_MS = 60_000;
 
 const INTERNAL_MODULE = fileURLToPath(
@@ -130,11 +128,11 @@ async function pollUntil<T>(label: string, budgetMs: number, fn: () => T | null)
 		await Bun.sleep(10);
 	}
 }
-async function livePair(port: number) {
+async function livePair() {
 	const { createServer, connect } = await import(PUBLIC_MODULE);
 	let serverSession: any;
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: (s: any) => { serverSession = s; },
 	});
@@ -142,7 +140,7 @@ async function livePair(port: number) {
 	const deadline = Date.now() + 8000;
 	for (;;) {
 		try {
-			client = await connect("https://127.0.0.1:" + port, {
+			client = await connect("https://127.0.0.1:" + server.address.port, {
 				tls: { insecureSkipVerify: true },
 			});
 			break;
@@ -172,7 +170,7 @@ describe("batch delivery holds no second batch while the consumer is paused", ()
 	const heldBatchBody = `
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const lane = process.env.WT_LANE;
-		const { server, client, serverSession } = await livePair(Number(process.env.WT_TEST_PORT));
+		const { server, client, serverSession } = await livePair();
 		const target = lane === "server" ? serverSession : client;
 		const peer = lane === "server" ? client : serverSession;
 		const cfg = __TESTING__.datagramBatchConfigForTests();
@@ -225,7 +223,6 @@ describe("batch delivery holds no second batch while the consumer is paused", ()
 					WEBTRANSPORT_DATAGRAM_BATCH: "64",
 					WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS: "1",
 					WT_LANE: lane,
-					WT_TEST_PORT: String(nextPort(BASE_PORT, 150)),
 				}),
 			);
 			expect(res.batchSize).toBe(64);
@@ -257,7 +254,7 @@ describe("abandoning a batch mid-array", () => {
 	const abandonBody = `
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const lane = process.env.WT_LANE;
-		const { server, client, serverSession } = await livePair(Number(process.env.WT_TEST_PORT));
+		const { server, client, serverSession } = await livePair();
 		const target = lane === "server" ? serverSession : client;
 		const peer = lane === "server" ? client : serverSession;
 
@@ -308,7 +305,6 @@ describe("abandoning a batch mid-array", () => {
 					WEBTRANSPORT_DATAGRAM_BATCH: "4",
 					WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS: "1",
 					WT_LANE: lane,
-					WT_TEST_PORT: String(nextPort(BASE_PORT, 150)),
 				}),
 			);
 			expect(res.yielded).toBe(1);
@@ -335,7 +331,7 @@ describe("sticky close drops the queued remainder on both lanes", () => {
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const lane = process.env.WT_LANE;
 		const closeKind = process.env.WT_CLOSE;
-		const { server, client, serverSession } = await livePair(Number(process.env.WT_TEST_PORT));
+		const { server, client, serverSession } = await livePair();
 		const target = lane === "server" ? serverSession : client;
 		const peer = lane === "server" ? client : serverSession;
 		const cfg = __TESTING__.datagramBatchConfigForTests();
@@ -423,7 +419,6 @@ describe("sticky close drops the queued remainder on both lanes", () => {
 							WEBTRANSPORT_DATAGRAM_BATCH: batchSize,
 							WT_LANE: lane,
 							WT_CLOSE: closeKind,
-							WT_TEST_PORT: String(nextPort(BASE_PORT, 150)),
 						}),
 					);
 					expect(res.batchSize).toBe(Number(batchSize));

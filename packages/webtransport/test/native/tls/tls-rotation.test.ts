@@ -5,7 +5,6 @@ import {
 	generateLocalhostCert,
 } from "../../helpers/certs.js";
 import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 import {
 	connectWithRetry,
 	createLocalhostCertFixture,
@@ -26,7 +25,6 @@ const REFUSED_CONNECT_RETRY_MS = 1500;
 
 describe("TLS contract (P0.3)", () => {
 	it("server.updateCert rotates identity and keeps server available", async () => {
-		const port = nextPort(24460, 2000);
 		const nextCert = generateLocalhostCert();
 		if (!nextCert) {
 			throw new Error("failed to generate next certificate");
@@ -37,7 +35,7 @@ describe("TLS contract (P0.3)", () => {
 			resolveReady = r;
 		});
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: async (s) => {
 				serverSession = s;
@@ -54,9 +52,12 @@ describe("TLS contract (P0.3)", () => {
 		});
 
 		try {
-			const before = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const before = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			await Promise.race([
 				ready,
 				Bun.sleep(3000).then(() => {
@@ -81,7 +82,7 @@ describe("TLS contract (P0.3)", () => {
 
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: { caPem: generatedCert.certPem, serverName: "localhost" },
 					},
@@ -89,9 +90,12 @@ describe("TLS contract (P0.3)", () => {
 				),
 			).rejects.toMatchObject({ code: "E_TLS" });
 
-			const after = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: nextCert.certPem, serverName: "localhost" },
-			});
+			const after = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: nextCert.certPem, serverName: "localhost" },
+				},
+			);
 			expect(after.id).toBeDefined();
 			after.close();
 			before.close();
@@ -102,13 +106,12 @@ describe("TLS contract (P0.3)", () => {
 	}, 25000);
 
 	it("server.updateCert failure leaves current identity and live sessions intact", async () => {
-		const port = nextPort(24460, 2000);
 		let resolveReady!: () => void;
 		const ready = new Promise<void>((r) => {
 			resolveReady = r;
 		});
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: generatedCert.certPem,
 				keyPem: generatedCert.keyPem,
@@ -127,9 +130,12 @@ describe("TLS contract (P0.3)", () => {
 		});
 
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			await Promise.race([
 				ready,
 				Bun.sleep(3000).then(() => {
@@ -158,9 +164,12 @@ describe("TLS contract (P0.3)", () => {
 			expect(echoed.done).toBe(false);
 			expect(Array.from(echoed.value ?? [])).toEqual([7, 8, 9]);
 
-			const after = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const after = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			expect(after.id).toBeDefined();
 			after.close();
 			client.close();
@@ -177,16 +186,15 @@ describe("TLS contract (P0.3)", () => {
 		await expect(
 			Promise.resolve().then(() =>
 				createServer({
-					port: nextPort(24460, 2000),
+					port: 0,
 					tls: { certPem: badCert, keyPem: badKey },
 					onSession: () => {},
 				}),
 			),
 		).rejects.toMatchObject({ code: "E_TLS" });
 
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -202,7 +210,7 @@ describe("TLS contract (P0.3)", () => {
 		}
 
 		const withDefault = createServer({
-			port: nextPort(24460, 2000),
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: () => {},
 		});
@@ -226,7 +234,7 @@ describe("TLS contract (P0.3)", () => {
 
 	it("a rotation refused for a reason other than TLS material is E_INVALID_ARGUMENT", async () => {
 		const server = createServer({
-			port: nextPort(24460, 2000),
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: () => {},
 		});
@@ -240,10 +248,8 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("server.updateCert does not close sessions owned by another server instance", async () => {
-		const portA = nextPort(24760, 2000);
-		const portB = nextPort(25060, 2000);
 		const serverA = createServer({
-			port: portA,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -254,7 +260,7 @@ describe("TLS contract (P0.3)", () => {
 			resolveServerBReady = r;
 		});
 		const serverB = createServer({
-			port: portB,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				serverBSession = s;
@@ -268,9 +274,12 @@ describe("TLS contract (P0.3)", () => {
 			},
 		});
 
-		const clientB = await connectWithRetry(`https://127.0.0.1:${portB}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const clientB = await connectWithRetry(
+			`https://127.0.0.1:${serverB.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await Promise.race([
 				serverBReady,
@@ -298,9 +307,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!defaultCert || !apiCert) {
 			throw new Error("failed to generate SNI certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
@@ -315,9 +323,12 @@ describe("TLS contract (P0.3)", () => {
 			onSession: () => {},
 		});
 		try {
-			const apiClient = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: apiCert.certPem, serverName: "api.test" },
-			});
+			const apiClient = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: apiCert.certPem, serverName: "api.test" },
+				},
+			);
 			apiClient.close();
 			const metrics = server.metricsSnapshot();
 			expect(metrics.sniCertSelections).toBeGreaterThanOrEqual(1);
@@ -335,9 +346,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!defaultCert || !wildcardCert || !exactCert) {
 			throw new Error("failed to generate wildcard certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
@@ -358,7 +368,7 @@ describe("TLS contract (P0.3)", () => {
 		});
 		try {
 			const wildcardClient = await connectWithRetry(
-				`https://127.0.0.1:${port}`,
+				`https://127.0.0.1:${server.address.port}`,
 				{
 					tls: {
 						caPem: wildcardCert.certPem,
@@ -368,17 +378,20 @@ describe("TLS contract (P0.3)", () => {
 			);
 			wildcardClient.close();
 
-			const exactClient = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: {
-					caPem: exactCert.certPem,
-					serverName: "api.example.test",
+			const exactClient = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: {
+						caPem: exactCert.certPem,
+						serverName: "api.example.test",
+					},
 				},
-			});
+			);
 			exactClient.close();
 
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: {
 							caPem: wildcardCert.certPem,
@@ -396,7 +409,7 @@ describe("TLS contract (P0.3)", () => {
 	it("rejects invalid wildcard server names in tls.sni", () => {
 		expect(() =>
 			createServer({
-				port: nextPort(24460, 2000),
+				port: 0,
 				tls: {
 					certPem: generatedCert.certPem,
 					keyPem: generatedCert.keyPem,
@@ -416,7 +429,7 @@ describe("TLS contract (P0.3)", () => {
 	it("rejects duplicate SNI names after normalization with both original inputs in the error", () => {
 		expect(() =>
 			createServer({
-				port: nextPort(24460, 2000),
+				port: 0,
 				tls: {
 					certPem: generatedCert.certPem,
 					keyPem: generatedCert.keyPem,
@@ -447,9 +460,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!defaultCert || !apiCert || !unknownCert) {
 			throw new Error("failed to generate certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
@@ -466,7 +478,7 @@ describe("TLS contract (P0.3)", () => {
 		try {
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: { caPem: unknownCert.certPem, serverName: "unknown.test" },
 					},
@@ -492,9 +504,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!defaultCert) {
 			throw new Error("failed to generate fallback certificate");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
@@ -503,9 +514,12 @@ describe("TLS contract (P0.3)", () => {
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
+				},
+			);
 			client.close();
 			const metrics = server.metricsSnapshot();
 			expect(metrics.defaultCertSelections).toBeGreaterThanOrEqual(1);
@@ -527,9 +541,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!defaultCert || !apiOne || !apiOneNext || !apiTwo) {
 			throw new Error("failed to generate incremental SNI certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
@@ -552,9 +565,12 @@ describe("TLS contract (P0.3)", () => {
 				unknownSniPolicy: "reject",
 			});
 
-			const first = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: apiOne.certPem, serverName: "api.one.test" },
-			});
+			const first = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: apiOne.certPem, serverName: "api.one.test" },
+				},
+			);
 			first.close();
 
 			await server.upsertSniCert({
@@ -565,7 +581,7 @@ describe("TLS contract (P0.3)", () => {
 
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: { caPem: apiOne.certPem, serverName: "api.one.test" },
 					},
@@ -573,9 +589,12 @@ describe("TLS contract (P0.3)", () => {
 				),
 			).rejects.toMatchObject({ code: "E_TLS" });
 
-			const updated = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
-			});
+			const updated = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
+				},
+			);
 			updated.close();
 
 			await server.setUnknownSniPolicy("default");
@@ -584,9 +603,12 @@ describe("TLS contract (P0.3)", () => {
 				unknownSniPolicy: "default",
 			});
 
-			const fallback = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
-			});
+			const fallback = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
+				},
+			);
 			fallback.close();
 
 			await server.replaceSniCerts([
@@ -603,7 +625,7 @@ describe("TLS contract (P0.3)", () => {
 
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
 					},
@@ -611,9 +633,12 @@ describe("TLS contract (P0.3)", () => {
 				),
 			).rejects.toMatchObject({ code: "E_TLS" });
 
-			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: apiTwo.certPem, serverName: "api.two.test" },
-			});
+			const second = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: apiTwo.certPem, serverName: "api.two.test" },
+				},
+			);
 			second.close();
 
 			await server.removeSniCert("api.two.test");
@@ -627,7 +652,7 @@ describe("TLS contract (P0.3)", () => {
 			);
 
 			const postRemovalFallback = await connectWithRetry(
-				`https://127.0.0.1:${port}`,
+				`https://127.0.0.1:${server.address.port}`,
 				{
 					tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
 				},
@@ -651,9 +676,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!apiCert) {
 			throw new Error("failed to generate dev SNI certificate");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -680,9 +704,8 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("replaceSniCerts rejects duplicate normalized names with both original inputs in the error", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: generatedCert.certPem,
 				keyPem: generatedCert.keyPem,
@@ -720,7 +743,7 @@ describe("TLS contract (P0.3)", () => {
 		};
 		const entry = (serverName: string) => ({ serverName, ...pems });
 		const server = createServer({
-			port: nextPort(24460, 2000),
+			port: 0,
 			tls: { ...pems, sni: [entry("  Seed.EXAMPLE. ")] },
 			onSession: () => {},
 		});
@@ -821,9 +844,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!initialDefault || !initialApi || !nextDefault || !nextApi) {
 			throw new Error("failed to generate updateTls certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: initialDefault.certPem,
 				keyPem: initialDefault.keyPem,
@@ -838,9 +860,12 @@ describe("TLS contract (P0.3)", () => {
 			onSession: () => {},
 		});
 		try {
-			const before = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: initialApi.certPem, serverName: "api.initial.test" },
-			});
+			const before = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: initialApi.certPem, serverName: "api.initial.test" },
+				},
+			);
 			before.close();
 			await server.updateTls({
 				certPem: nextDefault.certPem,
@@ -854,17 +879,23 @@ describe("TLS contract (P0.3)", () => {
 					},
 				],
 			});
-			const after = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: nextApi.certPem, serverName: "api.next.test" },
-			});
+			const after = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: nextApi.certPem, serverName: "api.next.test" },
+				},
+			);
 			after.close();
-			const fallback = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
-			});
+			const fallback = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
+				},
+			);
 			fallback.close();
 			await expect(
 				connectWithRetry(
-					`https://127.0.0.1:${port}`,
+					`https://127.0.0.1:${server.address.port}`,
 					{
 						tls: { caPem: initialApi.certPem, serverName: "api.initial.test" },
 					},
@@ -892,9 +923,8 @@ describe("TLS contract (P0.3)", () => {
 		if (!initialDefault || !api || !extra || !nextDefault) {
 			throw new Error("failed to generate updateTls patch certificates");
 		}
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: {
 				certPem: initialDefault.certPem,
 				keyPem: initialDefault.keyPem,
@@ -920,13 +950,19 @@ describe("TLS contract (P0.3)", () => {
 				sniServerNames: ["api.patch.test"],
 				unknownSniPolicy: "default",
 			});
-			const sni = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: api.certPem, serverName: "api.patch.test" },
-			});
+			const sni = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: api.certPem, serverName: "api.patch.test" },
+				},
+			);
 			sni.close();
-			const fallback = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
-			});
+			const fallback = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
+				},
+			);
 			fallback.close();
 
 			await server.updateTls({ unknownSniPolicy: "reject" });
