@@ -9,7 +9,6 @@ import type {
 export class ReceiveProgress {
 	#read = 0;
 	#queued = 0;
-	#singleChunk = false;
 	#manual = false;
 	#unknown = false;
 	#cancelKnown = false;
@@ -20,18 +19,15 @@ export class ReceiveProgress {
 		if (source.byobRequest) this.#unknown = true;
 		const size = source.desiredSize;
 		if (size === null) return;
-		// A zero-HWM default controller can hold just one chunk if a pending
-		// read releases its lock. Its desiredSize counts chunks, not bytes.
-		const left =
-			this.#singleChunk && size < 0 ? this.#queued : Math.max(0, -size);
+		const left = Math.max(0, -size);
 		this.delivered(Math.max(0, this.#queued - left));
 		this.#queued = left;
 	}
-	private delivered(n: number) {
+	// Add only bytes that have actually left the web queue.
+	delivered(n: number) {
 		this.#read += n;
 	}
-	controller(source: ByteController, singleChunk = false): ByteController {
-		this.#singleChunk = singleChunk;
+	controller(source: ByteController): ByteController {
 		this.#source = source;
 		const stats = this;
 		return {

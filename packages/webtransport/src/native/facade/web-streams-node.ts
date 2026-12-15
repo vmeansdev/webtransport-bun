@@ -224,7 +224,22 @@ export function nodeReadableToWebReadable(
 		new ReadableStream<Uint8Array>(
 			{
 				start(source) {
-					controller = stats.controller(source, true);
+					// Zero HWM allows at most one buffered chunk when a reader
+					// releases its lock mid-pull. Convert the default controller's
+					// chunk count to bytes without retaining or detaching its view.
+					let length = 0;
+					controller = stats.controller({
+						get desiredSize() {
+							const size = source.desiredSize;
+							return size !== null && size < 0 ? -length : size;
+						},
+						enqueue(chunk) {
+							length = chunk.byteLength;
+							source.enqueue(chunk);
+						},
+						close: () => source.close(),
+						error: (error) => source.error(error),
+					});
 				},
 				async pull() {
 					try {
