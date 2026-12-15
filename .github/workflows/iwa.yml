@@ -82,7 +82,7 @@ jobs:
         run: |
           cd tools/interop
           bun install --frozen-lockfile
-          timeout 10m bun run playwright install chromium chrome-beta
+          bash ../../scripts/install-iwa-browsers.sh
 
       - name: Build native addon for Chromium interop
         run: bun run build:native
