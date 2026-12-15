@@ -1465,6 +1465,19 @@ describe("h7 hosted evidence contract", () => {
 		).not.toThrow();
 	});
 
+	test("boundary samples cannot substitute for missing periodic coverage", () => {
+		const { aggregatePath, segmentPath } = writeH7Pair(
+			"boundaries",
+			h7Segment({
+				samples: h7Samples(H7_SAMPLE_COUNT).map((row, i) =>
+					i % 2 ? row : { ...row, observation: "boundary" as const },
+				),
+			}),
+		);
+		expect(() =>
+			verifyH7Hosted(aggregatePath, segmentPath, H7_EXPECTATIONS),
+		).toThrow(/memory samples, below/);
+	});
 	test("rejects duplicate and reversed interior timestamps with intact endpoints", () => {
 		for (const offset of [0, -1]) {
 			const samples = h7Samples(H7_SAMPLE_COUNT);
@@ -2180,6 +2193,13 @@ describe("soak trend analysis", () => {
 			},
 		];
 
+		// A distinct recovery observation between steady load and overload.
+		samples.splice(3, 0, {
+			...(samples[2] as Sample),
+			ts_ms: 150_000,
+			phase: "recovery",
+			observation: "recovery",
+		});
 		const result = evaluateTrendAndRecovery(
 			samples,
 			[

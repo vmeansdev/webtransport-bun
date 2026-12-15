@@ -43,6 +43,8 @@ import {
 } from "../../packages/webtransport/test/helpers/certs.ts";
 import { readPhysFootprintMb } from "./distributed-scale.ts";
 
+import { type Observation, observeCampaign } from "./soak-sampler.ts";
+
 const ROOT = process.cwd();
 const CLIENT_BIN = `${ROOT}/target/release/load-client`;
 const DURATION = parseInt(process.env.SOAK_DURATION ?? "1800", 10);
@@ -291,6 +293,7 @@ const LOAD_UNI_PREFIX = `${LOAD_PREFIX}uni:`;
 const LOAD_BIDI_PREFIX = `${LOAD_PREFIX}bidi:`;
 
 export type Sample = {
+	observation?: Observation;
 	ts_ms: number;
 	phase: string;
 	rss: number;
@@ -670,17 +673,6 @@ function filterWindow(
 	);
 }
 
-function sampleWindowOrFallback(
-	samples: Sample[],
-	startedAtMs: number,
-	endedAtMs: number,
-): Sample[] {
-	const inWindow = filterWindow(samples, startedAtMs, endedAtMs);
-	return inWindow.length > 0
-		? inWindow
-		: samples.slice(-Math.min(3, samples.length));
-}
-
 function recoveryWindowForPhase(
 	samples: Sample[],
 	phase: PhaseRecord,
@@ -696,15 +688,7 @@ function recoveryWindowForPhase(
 		const boundedWindow = filterWindow(samples, recoveryStart, recoveryEnd);
 		if (boundedWindow.length > 0) return boundedWindow;
 	}
-	const nearestPostPhase = samples.filter(
-		(sample) =>
-			sample.ts_ms > phase.endedAtMs &&
-			(nextPhase === undefined || sample.ts_ms < nextPhase.startedAtMs),
-	);
-	if (nearestPostPhase.length > 0) {
-		return nearestPostPhase.slice(0, Math.min(3, nearestPostPhase.length));
-	}
-	return sampleWindowOrFallback(samples, phase.startedAtMs, phase.endedAtMs);
+	return [];
 }
 
 function recoveryUpperBound(
@@ -719,12 +703,17 @@ function recoveryUpperBound(
 	);
 }
 
+function isPeriodic(sample: Sample) {
+	return sample.observation === undefined || sample.observation === "periodic";
+}
 export function evaluateTrendAndRecovery(
-	samples: Sample[],
+	allSamples: Sample[],
 	phaseRecords: PhaseRecord[],
 	maxQueuedBytesGlobal: number,
 ): SoakTrendSummary {
 	const failures: string[] = [];
+	const live = allSamples.filter((s) => s.observation !== "drain");
+	const samples = live.filter(isPeriodic);
 	if (samples.length === 0) {
 		failures.push("no samples collected");
 		return { pass: false, failures, phaseMedians: {}, steadyState: null };
@@ -735,7 +724,7 @@ export function evaluateTrendAndRecovery(
 		(phase) => phase.name === "steady-state",
 	);
 	const steadyStateSamples = steadyStatePhase
-		? sampleWindowOrFallback(
+		? filterWindow(
 				samples,
 				steadyStatePhase.startedAtMs,
 				steadyStatePhase.endedAtMs,
@@ -756,7 +745,7 @@ export function evaluateTrendAndRecovery(
 	const tailSummary = summarizeWindow(tailWindow);
 	phaseMedians.tail = tailSummary;
 
-	const peakRss = samples.reduce(
+	const peakRss = allSamples.reduce(
 		(peak, sample) => Math.max(peak, sample.rss),
 		0,
 	);
@@ -834,17 +823,17 @@ export function evaluateTrendAndRecovery(
 	}
 
 	for (const [index, phase] of phaseRecords.entries()) {
-		const phaseWindow = sampleWindowOrFallback(
-			samples,
-			phase.startedAtMs,
-			phase.endedAtMs,
-		);
+		const phaseWindow = filterWindow(live, phase.startedAtMs, phase.endedAtMs);
 		phaseMedians[phase.name] = summarizeWindow(phaseWindow);
 		const recoveryWindow = recoveryWindowForPhase(
-			samples,
+			live,
 			phase,
 			phaseRecords[index + 1],
 		);
+		if (!phaseWindow.length)
+			failures.push(`phase ${phase.name} missing observation`);
+		if (!recoveryWindow.length)
+			failures.push(`phase ${phase.name} missing recovery observation`);
 		const recovery = summarizeWindow(recoveryWindow);
 		phaseMedians[`${phase.name}:recovery`] = recovery;
 		if (!phase.pass)
@@ -2180,7 +2169,14 @@ function summarizeRuntimeForHash(
 
 async function runSegment(): Promise<void> {
 	assertBunVersion();
-	await buildLoadClient();
+	const expectedClient = process.env.SOAK_CLIENT_SHA256;
+	if (expectedClient === undefined) await buildLoadClient();
+	else if (
+		!/^[a-f0-9]{64}$/.test(expectedClient) ||
+		createHash("sha256").update(readFileSync(CLIENT_BIN)).digest("hex") !==
+			expectedClient
+	)
+		throw new Error("soak client checksum mismatch");
 
 	const candidateCommit = process.env.SOAK_CANDIDATE_COMMIT ?? gitCommit();
 	const actualCommit = gitCommit();
@@ -2478,8 +2474,20 @@ async function runSegment(): Promise<void> {
 	};
 
 	let lastHeapDebugAtMs = 0;
-	const poller = (async () => {
-		while (Date.now() - startedAtMs < (DURATION + 90) * 1000) {
+	const intervalMs = Math.min(
+		DEFAULT_SAMPLE_INTERVAL_MS,
+		Math.max(5000, Math.floor((plan[0]?.durationMs ?? 45000) / 3)),
+	);
+	const lastPhaseEnd = Math.max(
+		...plan.map((p) => p.startOffsetMs + p.durationMs),
+	);
+	const deadlineMs = Math.max(DURATION * 1000, lastPhaseEnd) + 180000;
+	let draining = false;
+	const { mainLoad, finalMetrics } = await observeCampaign(
+		intervalMs,
+		deadlineMs,
+		async (kind) => {
+			if ((samples.at(-1)?.ts_ms ?? -1) >= Date.now()) await sleep(2);
 			const metrics = server.metricsSnapshot();
 			peakSessions = Math.max(peakSessions, metrics.sessionsActive);
 			peakStreams = Math.max(peakStreams, metrics.streamsActive);
@@ -2490,6 +2498,7 @@ async function runSegment(): Promise<void> {
 				HEAP_DEBUG && Date.now() - lastHeapDebugAtMs >= HEAP_DEBUG_INTERVAL_MS;
 			const jscStats = heapDebugDue ? getJscHeapStats() : null;
 			samples.push({
+				observation: draining ? "drain" : kind,
 				ts_ms: Date.now(),
 				phase: activePhase,
 				// Charged metric (see getChargedMb): trend and recovery rules run
@@ -2561,251 +2570,268 @@ async function runSegment(): Promise<void> {
 				Bun.gc(false);
 				lastReliefAtMs = Date.now();
 			}
-			const sampleIntervalMs = process.env.SOAK_PHASE_SLOT_MS
-				? Math.min(
-						DEFAULT_SAMPLE_INTERVAL_MS,
-						Math.max(5_000, Math.floor((plan[0]?.durationMs ?? 45_000) / 2)),
-					)
-				: DEFAULT_SAMPLE_INTERVAL_MS;
-			await sleep(sampleIntervalMs);
-		}
-	})();
-
-	const phaseRunners = plan.map((phase) =>
-		(async () => {
-			await sleep(phase.startOffsetMs);
-			const phaseStartedAtMs = Date.now();
-			activePhase = phase.name;
-			const notes: string[] = [];
-			let pass = true;
-			let load: LoadClientSummary | undefined;
-			let rotationFingerprint: string | undefined;
-			const phaseDurationSec = Math.max(5, Math.floor(phase.durationMs / 1000));
-			try {
-				switch (phase.name) {
-					case "steady-state":
-						await sleep(Math.min(phase.durationMs, 90_000));
-						break;
-					case "overload":
-						load = await runLoadClient(
-							"soak-overload",
-							[
-								CLIENT_BIN,
-								"--url",
-								`https://127.0.0.1:${server.address.port}`,
-								"--sessions",
-								String(Math.max(50, Math.floor(SESSIONS * 0.6))),
-								"--duration",
-								String(phaseDurationSec),
-								"--datagrams-per-sec",
-								String(Math.max(DATAGRAMS_PER_SEC * 2, 1000)),
-								"--streams-per-sec",
-								String(Math.max(STREAMS_PER_SEC * 2, 10)),
-								"--max-session-errors",
-								String(
-									Math.ceil(Math.max(50, Math.floor(SESSIONS * 0.6)) * 0.6),
-								),
-								"--max-datagram-errors",
-								String(MAX_DATAGRAM_ERRORS * 2),
-								// Overload offers ~2x the per-peer stream budget from one
-								// IP on purpose; the limiter shedding the excess with
-								// reset(0) is the server doing its job, and the client
-								// budget must absorb that shed instead of failing the
-								// phase for it.
-								"--max-stream-errors",
-								String(
-									Math.ceil(
-										Math.max(50, Math.floor(SESSIONS * 0.6)) *
-											Math.max(STREAMS_PER_SEC * 2, 10) *
-											phaseDurationSec *
-											0.6,
-									),
-								),
-							],
-							phase.durationMs + 60_000,
-						);
-						// Deliberate-overload contract: sessions must stay healthy
-						// (10% budget unchanged) and the server may shed up to 60%
-						// of offered streams via the per-peer limiter; a collapse
-						// beyond that, or any session/datagram degradation, still
-						// fails. Recovery phases keep the strict 5% stream SLO.
-						pass = assertLoadSlo(load, notes, {
-							streamErrorRateLimit: 0.6,
+		},
+		async (capture) => {
+			const phaseRunners = plan.map((phase) =>
+				(async () => {
+					await sleep(phase.startOffsetMs);
+					const phaseStartedAtMs = Date.now();
+					activePhase = phase.name;
+					await capture("boundary");
+					const notes: string[] = [];
+					let pass = true;
+					let load: LoadClientSummary | undefined;
+					let rotationFingerprint: string | undefined;
+					const phaseDurationSec = Math.max(
+						5,
+						Math.floor(phase.durationMs / 1000),
+					);
+					try {
+						switch (phase.name) {
+							case "steady-state":
+								await sleep(Math.min(phase.durationMs, 90_000));
+								break;
+							case "overload":
+								load = await runLoadClient(
+									"soak-overload",
+									[
+										CLIENT_BIN,
+										"--url",
+										`https://127.0.0.1:${server.address.port}`,
+										"--sessions",
+										String(Math.max(50, Math.floor(SESSIONS * 0.6))),
+										"--duration",
+										String(phaseDurationSec),
+										"--datagrams-per-sec",
+										String(Math.max(DATAGRAMS_PER_SEC * 2, 1000)),
+										"--streams-per-sec",
+										String(Math.max(STREAMS_PER_SEC * 2, 10)),
+										"--max-session-errors",
+										String(
+											Math.ceil(Math.max(50, Math.floor(SESSIONS * 0.6)) * 0.6),
+										),
+										"--max-datagram-errors",
+										String(MAX_DATAGRAM_ERRORS * 2),
+										// Overload offers ~2x the per-peer stream budget from one
+										// IP on purpose; the limiter shedding the excess with
+										// reset(0) is the server doing its job, and the client
+										// budget must absorb that shed instead of failing the
+										// phase for it.
+										"--max-stream-errors",
+										String(
+											Math.ceil(
+												Math.max(50, Math.floor(SESSIONS * 0.6)) *
+													Math.max(STREAMS_PER_SEC * 2, 10) *
+													phaseDurationSec *
+													0.6,
+											),
+										),
+									],
+									phase.durationMs + 60_000,
+								);
+								// Deliberate-overload contract: sessions must stay healthy
+								// (10% budget unchanged) and the server may shed up to 60%
+								// of offered streams via the per-peer limiter; a collapse
+								// beyond that, or any session/datagram degradation, still
+								// fails. Recovery phases keep the strict 5% stream SLO.
+								pass = assertLoadSlo(load, notes, {
+									streamErrorRateLimit: 0.6,
+								});
+								break;
+							case "idle-peers":
+								load = await runLoadClient(
+									"soak-idle",
+									[
+										CLIENT_BIN,
+										"--url",
+										`https://127.0.0.1:${server.address.port}`,
+										"--sessions",
+										String(Math.max(20, Math.floor(SESSIONS * 0.2))),
+										"--duration",
+										String(phaseDurationSec),
+										"--datagrams-per-sec",
+										"0",
+										"--streams-per-sec",
+										"0",
+										"--max-session-errors",
+										String(Math.max(5, Math.ceil(SESSIONS * 0.1))),
+										"--max-datagram-errors",
+										"0",
+										"--max-stream-errors",
+										"0",
+									],
+									phase.durationMs + 60_000,
+								);
+								pass = assertLoadSlo(load, notes);
+								break;
+							case "reconnect-churn":
+								load = await runLoadClient(
+									"soak-reconnect",
+									[
+										CLIENT_BIN,
+										"--mode",
+										"reconnect",
+										"--url",
+										`https://127.0.0.1:${server.address.port}`,
+										"--sessions",
+										String(Math.max(40, Math.floor(SESSIONS * 0.35))),
+										"--duration",
+										String(phaseDurationSec),
+										"--hold-ms",
+										"1000",
+										"--max-session-errors",
+										String(
+											Math.ceil(
+												Math.max(40, Math.floor(SESSIONS * 0.35)) * 0.4,
+											),
+										),
+										"--max-datagram-errors",
+										String(MAX_DATAGRAM_ERRORS),
+										"--max-stream-errors",
+										String(MAX_STREAM_ERRORS),
+									],
+									phase.durationMs + 60_000,
+								);
+								pass = assertReconnectChurnSlo(load, notes);
+								break;
+							case "cert-rotation":
+								rotationFingerprint = await rotateCertificate(server);
+								load = await runLoadClient(
+									"soak-post-rotation",
+									[
+										CLIENT_BIN,
+										"--url",
+										`https://127.0.0.1:${server.address.port}`,
+										"--sessions",
+										String(Math.max(30, Math.floor(SESSIONS * 0.25))),
+										"--duration",
+										String(phaseDurationSec),
+										"--datagrams-per-sec",
+										String(Math.max(50, Math.floor(DATAGRAMS_PER_SEC * 0.4))),
+										"--streams-per-sec",
+										String(Math.max(1, Math.floor(STREAMS_PER_SEC * 0.5))),
+										"--max-session-errors",
+										String(
+											Math.ceil(
+												Math.max(30, Math.floor(SESSIONS * 0.25)) * 0.4,
+											),
+										),
+										"--max-datagram-errors",
+										String(MAX_DATAGRAM_ERRORS),
+										"--max-stream-errors",
+										String(MAX_STREAM_ERRORS),
+									],
+									phase.durationMs + 60_000,
+								);
+								pass = assertLoadSlo(load, notes);
+								break;
+							default:
+								break;
+						}
+					} catch (error) {
+						pass = false;
+						notes.push(error instanceof Error ? error.message : String(error));
+					} finally {
+						// Return allocator arenas and collect the JS heap before the
+						// recovery window samples — the same relief the charged-metric
+						// comparator applies, and a repeated in-soak exercise of the
+						// releaseNativeMemory path (proven non-disruptive to live
+						// sessions).
+						try {
+							releaseNativeMemory();
+						} catch {
+							// Release is best-effort during teardown races.
+						}
+						Bun.gc(true);
+						phases.push({
+							name: phase.name,
+							startedAtMs: phaseStartedAtMs,
+							endedAtMs: Date.now(),
+							pass,
+							notes,
+							load,
+							rotationFingerprint,
 						});
-						break;
-					case "idle-peers":
-						load = await runLoadClient(
-							"soak-idle",
-							[
-								CLIENT_BIN,
-								"--url",
-								`https://127.0.0.1:${server.address.port}`,
-								"--sessions",
-								String(Math.max(20, Math.floor(SESSIONS * 0.2))),
-								"--duration",
-								String(phaseDurationSec),
-								"--datagrams-per-sec",
-								"0",
-								"--streams-per-sec",
-								"0",
-								"--max-session-errors",
-								String(Math.max(5, Math.ceil(SESSIONS * 0.1))),
-								"--max-datagram-errors",
-								"0",
-								"--max-stream-errors",
-								"0",
-							],
-							phase.durationMs + 60_000,
-						);
-						pass = assertLoadSlo(load, notes);
-						break;
-					case "reconnect-churn":
-						load = await runLoadClient(
-							"soak-reconnect",
-							[
-								CLIENT_BIN,
-								"--mode",
-								"reconnect",
-								"--url",
-								`https://127.0.0.1:${server.address.port}`,
-								"--sessions",
-								String(Math.max(40, Math.floor(SESSIONS * 0.35))),
-								"--duration",
-								String(phaseDurationSec),
-								"--hold-ms",
-								"1000",
-								"--max-session-errors",
-								String(
-									Math.ceil(Math.max(40, Math.floor(SESSIONS * 0.35)) * 0.4),
-								),
-								"--max-datagram-errors",
-								String(MAX_DATAGRAM_ERRORS),
-								"--max-stream-errors",
-								String(MAX_STREAM_ERRORS),
-							],
-							phase.durationMs + 60_000,
-						);
-						pass = assertReconnectChurnSlo(load, notes);
-						break;
-					case "cert-rotation":
-						rotationFingerprint = await rotateCertificate(server);
-						load = await runLoadClient(
-							"soak-post-rotation",
-							[
-								CLIENT_BIN,
-								"--url",
-								`https://127.0.0.1:${server.address.port}`,
-								"--sessions",
-								String(Math.max(30, Math.floor(SESSIONS * 0.25))),
-								"--duration",
-								String(phaseDurationSec),
-								"--datagrams-per-sec",
-								String(Math.max(50, Math.floor(DATAGRAMS_PER_SEC * 0.4))),
-								"--streams-per-sec",
-								String(Math.max(1, Math.floor(STREAMS_PER_SEC * 0.5))),
-								"--max-session-errors",
-								String(
-									Math.ceil(Math.max(30, Math.floor(SESSIONS * 0.25)) * 0.4),
-								),
-								"--max-datagram-errors",
-								String(MAX_DATAGRAM_ERRORS),
-								"--max-stream-errors",
-								String(MAX_STREAM_ERRORS),
-							],
-							phase.durationMs + 60_000,
-						);
-						pass = assertLoadSlo(load, notes);
-						break;
-					default:
-						break;
-				}
-			} catch (error) {
-				pass = false;
-				notes.push(error instanceof Error ? error.message : String(error));
-			} finally {
-				// Return allocator arenas and collect the JS heap before the
-				// recovery window samples — the same relief the charged-metric
-				// comparator applies, and a repeated in-soak exercise of the
-				// releaseNativeMemory path (proven non-disruptive to live
-				// sessions).
-				try {
-					releaseNativeMemory();
-				} catch {
-					// Release is best-effort during teardown races.
-				}
-				Bun.gc(true);
-				phases.push({
-					name: phase.name,
-					startedAtMs: phaseStartedAtMs,
-					endedAtMs: Date.now(),
-					pass,
-					notes,
-					load,
-					rotationFingerprint,
-				});
-				activePhase = "baseline";
+						activePhase = phase.name + "-recovery";
+						await sleep(1000);
+						await capture("recovery");
+						if (activePhase === phase.name + "-recovery")
+							activePhase = "baseline";
+					}
+				})(),
+			);
+
+			const mainLoad = await runLoadClient(
+				"soak-main",
+				[
+					CLIENT_BIN,
+					"--url",
+					`https://127.0.0.1:${server.address.port}`,
+					"--sessions",
+					String(SESSIONS),
+					"--duration",
+					String(DURATION),
+					"--datagrams-per-sec",
+					String(DATAGRAMS_PER_SEC),
+					"--streams-per-sec",
+					String(STREAMS_PER_SEC),
+					"--max-session-errors",
+					String(MAX_SESSION_ERRORS),
+					"--max-datagram-errors",
+					String(MAX_DATAGRAM_ERRORS),
+					"--max-stream-errors",
+					String(MAX_STREAM_ERRORS),
+				],
+				(DURATION + 60) * 1000,
+			);
+			const outcomes = await Promise.allSettled(phaseRunners);
+			for (const outcome of outcomes)
+				if (outcome.status === "rejected") abortRun(String(outcome.reason));
+			phases.sort((a, b) => a.startedAtMs - b.startedAtMs);
+			if (phases.length !== plan.length) abortRun("incomplete phase records");
+
+			await sleep(5000);
+			await capture("recovery");
+			draining = true;
+			activePhase = "shutdown";
+			await server.close();
+			await capture("drain");
+			let finalMetrics = await snapshotRuntime(
+				server,
+				process.pid,
+				peakSessions,
+				peakStreams,
+			);
+			const drainDeadline = Date.now() + 60_000;
+			while (
+				(finalMetrics.sessionTasksActive >
+					baselineMetrics.sessionTasksActive + TASK_RECOVERY_TOLERANCE ||
+					finalMetrics.streamTasksActive >
+						baselineMetrics.streamTasksActive + TASK_RECOVERY_TOLERANCE ||
+					finalMetrics.queuedBytesGlobal >
+						baselineMetrics.queuedBytesGlobal +
+							QUEUE_RECOVERY_TOLERANCE_BYTES ||
+					finalMetrics.fd > baselineMetrics.fd + FD_RECOVERY_TOLERANCE ||
+					finalMetrics.sockets >
+						baselineMetrics.sockets + SOCKET_RECOVERY_TOLERANCE ||
+					finalMetrics.sessionsActive > baselineMetrics.sessionsActive ||
+					finalMetrics.streamsActive > baselineMetrics.streamsActive) &&
+				Date.now() < drainDeadline
+			) {
+				await sleep(500);
+				finalMetrics = await snapshotRuntime(
+					server,
+					process.pid,
+					peakSessions,
+					peakStreams,
+				);
 			}
-		})(),
-	);
 
-	const mainLoad = await runLoadClient(
-		"soak-main",
-		[
-			CLIENT_BIN,
-			"--url",
-			`https://127.0.0.1:${server.address.port}`,
-			"--sessions",
-			String(SESSIONS),
-			"--duration",
-			String(DURATION),
-			"--datagrams-per-sec",
-			String(DATAGRAMS_PER_SEC),
-			"--streams-per-sec",
-			String(STREAMS_PER_SEC),
-			"--max-session-errors",
-			String(MAX_SESSION_ERRORS),
-			"--max-datagram-errors",
-			String(MAX_DATAGRAM_ERRORS),
-			"--max-stream-errors",
-			String(MAX_STREAM_ERRORS),
-		],
-		(DURATION + 60) * 1000,
+			await capture("drain");
+			return { mainLoad, finalMetrics };
+		},
+		abortRun,
 	);
-	await Promise.allSettled(phaseRunners);
-	await poller;
-
-	await sleep(5000);
-	await server.close();
-	let finalMetrics = await snapshotRuntime(
-		server,
-		process.pid,
-		peakSessions,
-		peakStreams,
-	);
-	const drainDeadline = Date.now() + 60_000;
-	while (
-		(finalMetrics.sessionTasksActive >
-			baselineMetrics.sessionTasksActive + TASK_RECOVERY_TOLERANCE ||
-			finalMetrics.streamTasksActive >
-				baselineMetrics.streamTasksActive + TASK_RECOVERY_TOLERANCE ||
-			finalMetrics.queuedBytesGlobal >
-				baselineMetrics.queuedBytesGlobal + QUEUE_RECOVERY_TOLERANCE_BYTES ||
-			finalMetrics.fd > baselineMetrics.fd + FD_RECOVERY_TOLERANCE ||
-			finalMetrics.sockets >
-				baselineMetrics.sockets + SOCKET_RECOVERY_TOLERANCE ||
-			finalMetrics.sessionsActive > baselineMetrics.sessionsActive ||
-			finalMetrics.streamsActive > baselineMetrics.streamsActive) &&
-		Date.now() < drainDeadline
-	) {
-		await sleep(500);
-		finalMetrics = await snapshotRuntime(
-			server,
-			process.pid,
-			peakSessions,
-			peakStreams,
-		);
-	}
-
 	const endedAtMs = Date.now();
 	const trend = evaluateTrendAndRecovery(
 		samples,
@@ -3081,11 +3107,9 @@ const H7_RATES = {
  * How far the recorded wall span may sit ABOVE the declared duration.
  *
  * The bound is asymmetric because a genuine run's span can never be short.
- * `runSegment` awaits its sampling poller — which itself loops until
- * `DURATION + 90s` — before reading `endedAtMs`, and only then does the
- * post-run sleep, server close, and up to 60s of drain. So the structural
- * overhead is roughly 90s (poller bound) + 30s (a sample sleep already in
- * flight) + 5s + 60s (drain) ≈ 185s, always positive. 300s leaves headroom
+ * The sampler follows the workload through phase recovery and shutdown.
+ * Hosted long profiles finish all phases before the main load ends. The
+ * campaign deadline includes bounded client cleanup and drain. 300s leaves headroom
  * over that without admitting anything meaningful; a shorter-than-declared
  * span cannot legitimately occur at all, so the low side is exactly zero.
  */
@@ -3389,15 +3413,16 @@ export function verifyH7Hosted(
 		);
 	}
 
-	if (segment.samples.length === 0) {
+	const periodic = segment.samples.filter(isPeriodic);
+	if (periodic.length === 0) {
 		throw new Error("segment carries no memory samples");
 	}
 	const expectedSamples =
 		(expectations.durationSeconds * 1000) / DEFAULT_SAMPLE_INTERVAL_MS;
 	const minimumSamples = Math.floor(expectedSamples * H7_MIN_SAMPLE_DENSITY);
-	if (segment.samples.length < minimumSamples) {
+	if (periodic.length < minimumSamples) {
 		throw new Error(
-			`segment carries ${segment.samples.length} memory samples, below the ${minimumSamples} required ` +
+			`segment carries ${periodic.length} memory samples, below the ${minimumSamples} required ` +
 				`(${H7_MIN_SAMPLE_DENSITY * 100}% of the ${expectedSamples} a full ${expectations.durationSeconds}s run produces)`,
 		);
 	}
@@ -3418,15 +3443,15 @@ export function verifyH7Hosted(
 			);
 		}
 	}
-	const firstSample = segment.samples[0];
-	const lastSample = segment.samples[segment.samples.length - 1];
+	const firstSample = periodic[0];
+	const lastSample = periodic[periodic.length - 1];
 	if (!firstSample || !lastSample) {
 		throw new Error("segment sample series is not indexable");
 	}
 	const seriesSpanMs = lastSample.ts_ms - firstSample.ts_ms;
 	if (seriesSpanMs <= 0) {
 		throw new Error(
-			`segment sample series carries no elapsed time — all ${segment.samples.length} samples share one timestamp`,
+			`segment sample series carries no elapsed time — all ${periodic.length} samples share one timestamp`,
 		);
 	}
 	let previous = -Infinity;

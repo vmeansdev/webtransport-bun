@@ -310,6 +310,10 @@ H7 closure evidence and **does not replace the 24h/72h release soak**; if the
 hosted environment cannot run, the result is `BLOCKED` — local tests, memory
 diagnostics, and a shorter soak do not substitute for it.
 
+### Soak observation windows
+
+Keep the sampler running through the main load, all five scheduled phases, recovery and shutdown. A short main load can end several minutes before certificate rotation. Each phase needs an observation within its actual interval and a distinct recovery observation before the next phase. Missing windows fail. The periodic live series alone supplies the middle-third and final-fifth drift comparison. Boundary and shutdown samples count toward the peak ceiling and cannot replace periodic observations for hosted density or span. A partial timeline supports diagnosis only.
+
 ## Known load-sensitive flakes
 
 These cases have failed intermittently under load. Preserve the failing
