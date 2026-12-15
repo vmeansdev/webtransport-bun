@@ -241,6 +241,19 @@ and no positive delta for `WtSession`, `ClientSessionHandle`, `Promise`, or
 
 ### Default-path scale arms
 
+Both arms drain streams on every session. In `single-reader` one session per
+server continuously reads datagrams in JavaScript. The other sessions use
+native discard. Each selected reader must receive at least 95% of its scheduled
+datagrams (rate × duration). The per-port `readerCounts` records report that
+target, JS deliveries and completed native discards separately. Their sum
+must reconcile with total receipts. In `drain-all` each session echoes its
+first datagram before draining the rest. Both arms check aggregate and per-port
+datagram and stream ratios against actual client sends and opens. Main clients
+skip preliminary probes and overload clients generate no workload traffic.
+The former single-reader workload left streams and other sessions unread.
+It remains available as `unread-pressure` for diagnostics only. Its results
+cannot qualify or be compared directly with these arms.
+
 ```bash
 CANDIDATE_SHA="$(tr -d '\n' < .release-evidence/h7/candidate-sha.txt)"
 env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS WEBTRANSPORT_DATAGRAM_BATCH=64 LOAD_SCALE_H7_EVIDENCE=1 LOAD_SCALE_EXPECTED_SHA="$CANDIDATE_SHA" LOAD_SCALE_LABEL=h7-single-reader LOAD_SCALE_WORKLOAD_MODE=single-reader LOAD_SCALE_SESSIONS=200 LOAD_SCALE_DURATION=180 LOAD_SCALE_DATAGRAMS_PER_SEC=1000 LOAD_SCALE_STREAMS_PER_SEC=5 LOAD_SCALE_MIN_DELIVERY_RATIO=0.95 LOAD_SCALE_MIN_SUCCESS_RATE=1 LOAD_SCALE_MAX_RSS_MB=1024 LOAD_SCALE_MAX_RECOVERY_RSS_RATIO=1.25 LOAD_SCALE_ARTIFACT_OUT=.release-evidence/h7/load-scale-single-reader.json bun tools/load/load-scale-addon.ts

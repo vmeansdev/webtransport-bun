@@ -47,7 +47,15 @@ const WARMUP_WORKLOAD_PER_SERVER = {
 	datagramsPerSec: 1,
 } as const;
 
-export type ScaleWorkloadMode = "probe" | "drain-all" | "single-reader";
+type ReaderCounts = Record<
+	string,
+	{ expected: number; delivered: number; discarded: number }
+>;
+export type ScaleWorkloadMode =
+	| "probe"
+	| "drain-all"
+	| "single-reader"
+	| "unread-pressure";
 
 export type ClientLaunchConfig = {
 	label: string;
@@ -636,6 +644,7 @@ export type RunSummary = {
 	finalRssMb: number;
 	serverDatagramSends: number;
 	serverDatagramsReceived: number;
+	readerCounts?: ReaderCounts;
 	serverDatagramsReceivedByPort: Record<string, number>;
 	serverBidiStreamsOpened: number;
 	serverUniStreamsOpened: number;
@@ -1222,6 +1231,7 @@ async function drainSessionDatagramsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
 	onDatagram: () => void,
+	requireNative = false,
 ): Promise<void> {
 	const discardDatagrams = (
 		session as ServerSession & {
@@ -1232,8 +1242,13 @@ async function drainSessionDatagramsBeforeDeadline(
 	).discardIncomingDatagrams;
 	if (discardDatagrams) {
 		const remainingMs = Math.max(1, deadlineMs - Date.now());
-		const result = await discardDatagrams.call(session, remainingMs);
+		const result = await nextBeforeDeadline(
+			discardDatagrams.call(session, remainingMs),
+			deadlineMs,
+		);
 		if (result === null || result === undefined) return;
+		if (!Number.isSafeInteger(result) || result < 0)
+			throw new Error("invalid discard count");
 		for (let i = 0; i < result; i += 1) onDatagram();
 		return;
 	}
@@ -1250,10 +1265,7 @@ async function drainSessionDatagramsBeforeDeadline(
 		while (Date.now() < deadlineMs) {
 			const remainingMs = Math.max(1, deadlineMs - Date.now());
 			const next = discardDatagram.call(session, remainingMs);
-			const result =
-				session.metricsSnapshot().queuedBytes > 0
-					? await next
-					: await nextBeforeDeadline(next, deadlineMs);
+			const result = await nextBeforeDeadline(next, deadlineMs);
 			if (result === undefined) {
 				fallbackToPayloadReader = true;
 				break;
@@ -1265,14 +1277,12 @@ async function drainSessionDatagramsBeforeDeadline(
 		if (!fallbackToPayloadReader) return;
 	}
 
+	if (requireNative) throw new Error("native discard unavailable");
 	const iterator = session.incomingDatagrams()[Symbol.asyncIterator]();
 	try {
 		while (Date.now() < deadlineMs) {
 			const next = iterator.next();
-			const result =
-				session.metricsSnapshot().queuedBytes > 0
-					? await next
-					: await nextBeforeDeadline(next, deadlineMs);
+			const result = await nextBeforeDeadline(next, deadlineMs);
 			if (!result || result.done) break;
 			onDatagram();
 		}
@@ -1305,7 +1315,7 @@ async function drainSessionStreamsBeforeDeadline(
 			discard: (timeoutMs?: number) => Promise<number | null | undefined>,
 		): Promise<number | null | undefined> => {
 			const remainingMs = Math.max(1, deadlineMs - Date.now());
-			return discard.call(session, remainingMs);
+			return nextBeforeDeadline(discard.call(session, remainingMs), deadlineMs);
 		};
 		const [bidiCount, uniCount] = await Promise.all([
 			drainNativeDirection(discardBidiStreams),
@@ -1313,6 +1323,8 @@ async function drainSessionStreamsBeforeDeadline(
 		]);
 		for (const count of [bidiCount, uniCount]) {
 			if (count == null) continue;
+			if (!Number.isSafeInteger(count) || count < 0)
+				throw new Error("invalid stream discard count");
 			for (let i = 0; i < count; i += 1) onStream();
 		}
 		return;
@@ -1625,10 +1637,13 @@ export function validateScaleCampaignConfig(
 		!(
 			"probe" === config.workloadMode ||
 			"drain-all" === config.workloadMode ||
-			"single-reader" === config.workloadMode
+			"single-reader" === config.workloadMode ||
+			"unread-pressure" === config.workloadMode
 		)
 	) {
-		failures.push("workloadMode must be probe, drain-all, or single-reader");
+		failures.push(
+			"workloadMode must be probe, drain-all, single-reader, or unread-pressure",
+		);
 	}
 	const numberFields = [
 		["minSuccessRate", config.minSuccessRate],
@@ -1683,6 +1698,7 @@ export function evaluateWorkloadEvidence(input: {
 	clientSummaries: ClientSummary[];
 	serverDatagramSends: number;
 	serverDatagramsReceived?: number;
+	readerCounts?: ReaderCounts;
 	serverDatagramsReceivedByPort?: Record<string, number>;
 	serverBidiStreamsOpened: number;
 	serverUniStreamsOpened: number;
@@ -1696,6 +1712,32 @@ export function evaluateWorkloadEvidence(input: {
 }): string[] {
 	const failures: string[] = [];
 	const workloadMode = input.workloadMode ?? "probe";
+	if (workloadMode === "unread-pressure")
+		failures.push("unread-pressure is diagnostic only");
+	const draining =
+		workloadMode === "single-reader" || workloadMode === "drain-all";
+	function reconcile(
+		label: string,
+		expected: Record<string, number>,
+		actual: Record<string, number> = {},
+		total: number,
+	) {
+		if (
+			Object.keys(actual).some((port) => !Object.hasOwn(expected, port)) ||
+			Object.entries(expected).some(
+				([port, n]) =>
+					!Number.isSafeInteger(n) ||
+					n <= 0 ||
+					!Number.isSafeInteger(actual[port]) ||
+					(actual[port] ?? -1) < 0 ||
+					(actual[port] ?? -1) > n,
+			) ||
+			!Number.isSafeInteger(total) ||
+			Object.values(actual).reduce((a, b) => a + b, 0) !== total
+		)
+			failures.push(`invalid ${label} accounting`);
+	}
+
 	const minDeliveryRatio = input.minDeliveryRatio ?? 0.95;
 	const totalDatagrams = input.clientSummaries.reduce(
 		(sum, summary) => sum + summary.datagramsSent,
@@ -1727,7 +1769,7 @@ export function evaluateWorkloadEvidence(input: {
 			"server workload did not send any datagrams despite a positive datagram rate target",
 		);
 	}
-	if (workloadMode === "drain-all" && input.datagramsPerSec > 0) {
+	if (draining && input.datagramsPerSec > 0) {
 		const received = input.serverDatagramsReceived ?? 0;
 		const ratio = received / Math.max(totalDatagrams, 1);
 		if (ratio < minDeliveryRatio) {
@@ -1743,6 +1785,31 @@ export function evaluateWorkloadEvidence(input: {
 			},
 			{},
 		);
+		reconcile(
+			"datagram",
+			expectedByPort,
+			input.serverDatagramsReceivedByPort,
+			received,
+		);
+		if (workloadMode === "single-reader") {
+			const counts = input.readerCounts ?? {};
+			if (Object.keys(counts).some((p) => !Object.hasOwn(expectedByPort, p)))
+				failures.push("unexpected reader port");
+			for (const port of Object.keys(expectedByPort)) {
+				const c = counts[port];
+				if (
+					!c ||
+					![c.expected, c.delivered, c.discarded].every(
+						(n) => Number.isSafeInteger(n) && n >= 0,
+					) ||
+					c.expected <= 0 ||
+					c.delivered / c.expected < minDeliveryRatio ||
+					c.delivered + c.discarded !==
+						input.serverDatagramsReceivedByPort?.[port]
+				)
+					failures.push(`invalid single-reader delivery on port ${port}`);
+			}
+		}
 		for (const [port, expected] of Object.entries(expectedByPort)) {
 			if (expected <= 0) continue;
 			const actual = input.serverDatagramsReceivedByPort?.[port] ?? 0;
@@ -1769,7 +1836,7 @@ export function evaluateWorkloadEvidence(input: {
 			"server workload did not open any unidirectional streams despite a positive stream rate target",
 		);
 	}
-	if (workloadMode === "drain-all" && input.streamsPerSec > 0) {
+	if (draining && input.streamsPerSec > 0) {
 		const accepted = input.serverStreamsAccepted ?? 0;
 		const ratio = accepted / Math.max(totalStreams, 1);
 		if (ratio < minDeliveryRatio) {
@@ -1786,6 +1853,12 @@ export function evaluateWorkloadEvidence(input: {
 				return counts;
 			},
 			{},
+		);
+		reconcile(
+			"stream",
+			expectedByPort,
+			input.serverStreamsAcceptedByPort,
+			accepted,
 		);
 		for (const [port, expected] of Object.entries(expectedByPort)) {
 			if (expected <= 0) continue;
@@ -1887,6 +1960,9 @@ function sourceMetadata() {
 	};
 	return {
 		sha: gitValue(["rev-parse", "HEAD"]),
+		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1"
+			? { dirty: gitValue(["status", "--porcelain"]) !== "" }
+			: {}),
 		branch: gitValue(["branch", "--show-current"]),
 		commandLine: process.argv.join(" "),
 	};
@@ -2644,6 +2720,7 @@ async function runOneCampaign(
 	let peakQueuedBytesGlobal = 0;
 	let serverDatagramSends = 0;
 	let serverDatagramsReceived = 0;
+	const readerCounts: ReaderCounts = {};
 	const serverDatagramsReceivedByPort: Record<string, number> = {};
 	let serverBidiStreamsOpened = 0;
 	let serverUniStreamsOpened = 0;
@@ -2724,21 +2801,43 @@ async function runOneCampaign(
 							if (
 								config.datagramsPerSec > 0 &&
 								(config.workloadMode === "drain-all" ||
-									(config.workloadMode === "single-reader" &&
+									config.workloadMode === "single-reader" ||
+									(config.workloadMode === "unread-pressure" &&
 										!serverDatagramProbeDone))
 							) {
+								const selected = !serverDatagramProbeDone;
 								serverDatagramProbeDone = true;
 								const task = (async () => {
+									if (config.workloadMode === "single-reader") {
+										readerCounts[portKey] ??= {
+											expected: config.datagramsPerSec * config.durationSec,
+											delivered: 0,
+											discarded: 0,
+										};
+									}
+									const counts = readerCounts[portKey];
+									if (counts && !selected) {
+										await drainSessionDatagramsBeforeDeadline(
+											session,
+											drainDeadline,
+											() => {
+												counts.discarded++;
+												countDatagram();
+											},
+											true,
+										);
+										return;
+									}
 									if (config.workloadMode === "drain-all") {
 										const iterator = session
 											.incomingDatagrams()
 											[Symbol.asyncIterator]();
 										try {
 											const next = iterator.next();
-											const result =
-												session.metricsSnapshot().queuedBytes > 0
-													? await next
-													: await nextBeforeDeadline(next, drainDeadline);
+											const result = await nextBeforeDeadline(
+												next,
+												drainDeadline,
+											);
 											if (!result || result.done) return;
 											countDatagram();
 											await session.sendDatagram(result.value);
@@ -2761,12 +2860,13 @@ async function runOneCampaign(
 									try {
 										while (Date.now() < drainDeadline) {
 											const next = iterator.next();
-											const result =
-												session.metricsSnapshot().queuedBytes > 0
-													? await next
-													: await nextBeforeDeadline(next, drainDeadline);
+											const result = await nextBeforeDeadline(
+												next,
+												drainDeadline,
+											);
 											if (!result || result.done) break;
 											countDatagram();
+											if (counts) counts.delivered++;
 											if (!sessionDatagramProbeSent) {
 												const data = result.value;
 												await session.sendDatagram(data);
@@ -2787,7 +2887,8 @@ async function runOneCampaign(
 								});
 							}
 							if (
-								config.workloadMode === "drain-all" &&
+								(config.workloadMode === "drain-all" ||
+									config.workloadMode === "single-reader") &&
 								config.streamsPerSec > 0
 							) {
 								const task = drainSessionStreamsBeforeDeadline(
@@ -3117,6 +3218,7 @@ async function runOneCampaign(
 				serverDatagramSends,
 				serverDatagramsReceived,
 				serverDatagramsReceivedByPort,
+				...(config.workloadMode === "single-reader" ? { readerCounts } : {}),
 				serverBidiStreamsOpened,
 				serverUniStreamsOpened,
 				serverStreamsAccepted,
@@ -3344,6 +3446,7 @@ async function runOneCampaign(
 			serverDatagramSends,
 			serverDatagramsReceived,
 			serverDatagramsReceivedByPort,
+			...(config.workloadMode === "single-reader" ? { readerCounts } : {}),
 			serverBidiStreamsOpened,
 			serverUniStreamsOpened,
 			serverStreamsAccepted,
@@ -3384,6 +3487,59 @@ async function runOneCampaign(
 	}
 }
 
+function h7Settings() {
+	return {
+		batchRequested: process.env.WEBTRANSPORT_DATAGRAM_BATCH ?? null,
+		diagnosticsRequested:
+			process.env.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS ?? null,
+		payloadRequested: process.env.WEBTRANSPORT_PAYLOAD_DELIVERY ?? null,
+		...__TESTING__.datagramBatchConfigForTests(),
+		payload: __TESTING__.nativePayloadDeliveryModeForTests(),
+	};
+}
+export function h7Failures(
+	c: ScaleCampaignConfig,
+	source = sourceMetadata(),
+	settings = h7Settings(),
+	expected = process.env.LOAD_SCALE_EXPECTED_SHA,
+) {
+	const failures: string[] = [];
+	if (
+		!expected ||
+		!/^[a-f0-9]{40}$/.test(expected) ||
+		expected !== source.sha ||
+		source.dirty !== false
+	)
+		failures.push("H7 requires a clean expected SHA");
+	if (
+		settings.batchRequested !== "64" ||
+		settings.batchSize !== 64 ||
+		settings.diagnosticsRequested !== null ||
+		settings.diagnosticsEnabled ||
+		settings.payloadRequested !== null ||
+		settings.payload !== "arraybuffer"
+	)
+		failures.push("H7 requires default delivery with batch 64");
+	if (
+		!["single-reader", "drain-all"].includes(c.workloadMode) ||
+		c.sessions !== 200 ||
+		c.durationSec !== 180 ||
+		c.serverCount !== 1 ||
+		c.clientCount !== 1 ||
+		c.datagramsPerSec !== 1000 ||
+		c.streamsPerSec !== 5 ||
+		!(c.minDeliveryRatio >= 0.95) ||
+		c.minSuccessRate !== 1 ||
+		!(c.maxRssMb <= 1024) ||
+		!(c.maxRecoveryRssRatio <= 1.25) ||
+		c.maxStreamErrorRate !== 0 ||
+		CLIENT_BIN_OVERRIDE !== null ||
+		acknowledgedReviewRequested()
+	)
+		failures.push("invalid H7 workload");
+	return failures;
+}
+
 export async function runScaleCampaign(config: ScaleCampaignConfig) {
 	if (
 		acknowledgedReviewRequested() &&
@@ -3395,7 +3551,13 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 	}
 	let summary: RunSummary;
 	try {
+		const h7 = process.env.LOAD_SCALE_H7_EVIDENCE === "1";
+		if (h7) {
+			const failures = h7Failures(config);
+			if (failures.length) throw new Error(failures.join(", "));
+		}
 		summary = await runOneCampaign(config);
+		if (h7) summary.failures.push(...h7Failures(config));
 	} catch (error) {
 		const emptyGauges = aggregateGauges([]);
 		const sourceIdentityProof = buildSourceIdentityProof([]);
@@ -3487,6 +3649,7 @@ export function buildArtifactDocument(
 		bunVersion: Bun.version,
 		rustcVersion: rustcVersion(),
 		source: sourceMetadata(),
+		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1" ? { h7: h7Settings() } : {}),
 		// Environment knobs that change what the load-client tolerates must be
 		// visible in the evidence, not silently inherited from the CI job env.
 		loadClientEnv: {

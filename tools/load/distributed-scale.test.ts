@@ -16,6 +16,7 @@ import {
 	evaluateSourceIdentityProof,
 	evaluateWorkloadEvidence,
 	type FinalGauges,
+	h7Failures,
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	plannedWarmupSessions,
@@ -848,6 +849,41 @@ describe("Task 14 distributed scale evidence", () => {
 		);
 	});
 
+	test("H7 binds the source, workload and actual runtime settings", () => {
+		const c = {
+			...validConfig(),
+			sessions: 200,
+			durationSec: 180,
+			datagramsPerSec: 1000,
+			streamsPerSec: 5,
+			workloadMode: "single-reader" as const,
+		};
+		const sha = "a".repeat(40);
+		const source = { sha, dirty: false, branch: "test", commandLine: "test" };
+		const settings = {
+			batchRequested: "64",
+			batchSize: 64,
+			defaultBatchSize: 64,
+			maxBatchSize: 256,
+			payloadRequested: null,
+			diagnosticsRequested: null,
+			diagnosticsEnabled: false,
+			payload: "arraybuffer",
+		};
+		expect(h7Failures(c, source, settings, sha)).toEqual([]);
+		expect(h7Failures(c, { ...source, dirty: true }, settings, sha)).toContain(
+			"H7 requires a clean expected SHA",
+		);
+		expect(h7Failures(c, source, settings, "b".repeat(40))).toContain(
+			"H7 requires a clean expected SHA",
+		);
+		expect(h7Failures({ ...c, sessions: 1 }, source, settings, sha)).toContain(
+			"invalid H7 workload",
+		);
+		expect(
+			h7Failures(c, source, { ...settings, batchSize: 32 }, sha),
+		).toContain("H7 requires default delivery with batch 64");
+	});
 	test("requires delivery-sensitive drain-all ratios", () => {
 		const input = {
 			datagramsPerSec: 100,
@@ -872,6 +908,70 @@ describe("Task 14 distributed scale evidence", () => {
 			p99DatagramEnqueueMs: 1,
 			p99StreamOpenMs: null,
 		};
+		const single = {
+			...input,
+			workloadMode: "single-reader" as const,
+			serverDatagramsReceived: 100,
+			serverDatagramsReceivedByPort: { "4433": 100 },
+			readerCounts: { "4433": { expected: 20, delivered: 19, discarded: 81 } },
+			streamsPerSec: 5,
+			serverBidiStreamsOpened: 1,
+			serverUniStreamsOpened: 1,
+			p99StreamOpenMs: 1,
+			clientSummaries: [
+				{
+					...validConfigClientSummary(),
+					datagramsSent: 100,
+					serverPort: 4433,
+					loadStreamsOpened: 20,
+				},
+			],
+			serverStreamsAccepted: 19,
+			serverStreamsAcceptedByPort: { "4433": 19 },
+		};
+		expect(evaluateWorkloadEvidence(single)).toEqual([]);
+		for (const c of [
+			{ expected: 20, delivered: 0, discarded: 100 },
+			{ expected: 20, delivered: 19, discarded: 80 },
+			{ expected: 20, delivered: NaN, discarded: 81 },
+		])
+			expect(
+				evaluateWorkloadEvidence({ ...single, readerCounts: { "4433": c } }),
+			).toContain("invalid single-reader delivery on port 4433");
+		expect(
+			evaluateWorkloadEvidence({
+				...single,
+				serverStreamsAccepted: 0,
+				serverStreamsAcceptedByPort: { "4433": 0 },
+			}),
+		).toContain("server stream delivery ratio 0.0000 fell below 0.9500");
+		expect(
+			evaluateWorkloadEvidence({
+				...single,
+				serverStreamsAccepted: 21,
+				serverStreamsAcceptedByPort: { "4433": 21 },
+			}),
+		).toContain("invalid stream accounting");
+		expect(
+			evaluateWorkloadEvidence({
+				...input,
+				clientSummaries: [
+					...input.clientSummaries,
+					{
+						...validConfigClientSummary(),
+						datagramsSent: 100,
+						serverPort: 4434,
+					},
+				],
+				serverDatagramsReceived: 194,
+				serverDatagramsReceivedByPort: { "4433": 94, "4434": 100 },
+			}),
+		).toEqual([
+			"server datagram delivery ratio for port 4433 0.9400 fell below 0.9500",
+		]);
+		expect(
+			evaluateWorkloadEvidence({ ...single, workloadMode: "unread-pressure" }),
+		).toContain("unread-pressure is diagnostic only");
 		expect(evaluateWorkloadEvidence(input)).toContain(
 			"server datagram delivery ratio 0.9000 fell below 0.9500",
 		);
@@ -889,6 +989,7 @@ describe("Task 14 distributed scale evidence", () => {
 				serverDatagramsReceivedByPort: { "4433": 94 },
 			}),
 		).toEqual([
+			"invalid datagram accounting",
 			"server datagram delivery ratio for port 4433 0.9400 fell below 0.9500",
 		]);
 		expect(
