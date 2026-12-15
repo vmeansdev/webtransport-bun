@@ -295,7 +295,13 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
             }
         }
         let _cleanup = Cleanup([a.clone(), b.clone(), c.clone()]);
+        let reaps = || {
+            [&target, &sibling, &second, &control]
+                .map(|s| s.metrics.sessions_closed_by_reap.load(Ordering::Relaxed))
+        };
+        assert_eq!(reaps(), [0; 4]);
         panic_at(owner, PanicScope::LogOnly).await;
+        assert_eq!(reaps(), [0; 4], "log-only must not reap");
         for id in [&a, &b, &c, &control.id] {
             assert!(
                 session_registry::get(id).is_some(),
@@ -314,6 +320,7 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
             );
         }
         verify_close(&target).await;
+        assert_eq!(reaps(), [0; 4], "session panic must not count as shutdown");
         panic_at(owner, PanicScope::Server(owner)).await;
         for id in [&b, &c] {
             assert!(
@@ -323,6 +330,11 @@ async fn panic_watcher_isolates_live_sessions_by_scope() {
         }
         verify_close(&sibling).await;
         verify_close(&second).await;
+        assert_eq!(
+            reaps(),
+            [0, 1, 1, 0],
+            "server panic must reap each owned live session once"
+        );
         assert_eq!(session_registry::owner_of(&control.id), Some(other_owner));
         control
             .conn

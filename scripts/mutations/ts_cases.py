@@ -8,7 +8,8 @@ TARGETS = {
     1603: ("scripts/test-attempt.ts", None, "!outDone || !errDone || !claim()"),
     1604: ("scripts/test-attempt.ts", None, "!errDone || !claim()"),
     1605: ("scripts/test-attempt.ts", "function complete() {\n\t\t\tif (exit === undefined || ", "exit === undefined"),
-    1606: (SRC + "native/facade/web-streams-node.ts", None, "stats.delivered(bytes.byteLength);"),
+    1606: (SRC + "shared/receive-progress.ts", None, "this.delivered(Math.max(0, this.#queued - left));"),
+    1701: (SRC + "native/facade/web-streams-node.ts", None, "size !== null && size < 0 ? -length : size"),
     1607: (SRC + "wasm/facade/wt-streams.ts", None, "const handover: CapturedWasmChunk[] = pending.splice(0);"),
     1608: (SRC + "native/facade/web-streams-node-writable.ts", None, "throw toWebTransportError(err, strictW3CErrors);"),
     1609: (SRC + "wasm/facade/wt-writable.ts", None, "\t\t\t\t\tthrow named(error);"),
@@ -20,6 +21,7 @@ TARGETS = {
 }
 
 ADDON = {
+    1701: ("unit/bridge-contracts.test.ts", "Node fallback excludes queued bytes after a pending reader releases its lock", ["released reader received no bytes"]),
     **{n: (ATTEMPT, f"successful attempt waits for final {last}", [f"premature completion before {last}"])
        for n, last in enumerate(("stdout", "stderr", "exit"), 1603)},
     1606: ("unit/bridge-contracts.test.ts", "Node fallback forwards bytes, reports read sizes and closes at EOF", ["fallback delivery count"]),
@@ -60,6 +62,8 @@ def instrument(work, ids):
         if number in (1603, 1604, 1605):
             condition = expression.split(" ||")[0]
             replacement = anchor.replace(condition, f"({condition} && !{active})", 1)
+        elif number == 1701:
+            replacement = anchor.replace("? -length", f"? ({active} ? 0 : -length)")
         elif number == 1606:
             replacement = f"if (!{active}) {{ {anchor} }}"
         elif number == 1607:

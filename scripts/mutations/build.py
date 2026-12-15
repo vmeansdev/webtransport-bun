@@ -1,4 +1,5 @@
 """Build disposable mutation binaries from one immutable commit."""
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -40,10 +41,11 @@ fn mutation_probe(id: u32, value: bool) -> bool {
 """
 
 
-def run(command, cwd, env, log, timeout):
-    with log.open("wb") as stream:
+def run(command, cwd, env, log, timeout, *, diagnostics=None):
+    errors = diagnostics.open("wb") if diagnostics else nullcontext(subprocess.STDOUT)
+    with errors as stderr, log.open("wb") as stream:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream,
-                                   stderr=subprocess.STDOUT, start_new_session=sys.platform != "win32")
+                                   stderr=stderr, start_new_session=sys.platform != "win32")
         try:
             return process.wait(timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
@@ -85,13 +87,22 @@ def instrument(work, ids):
         for n in ids if n in CONTAINED
     )
     crates = set()
-    for number in ids:
+    # Apply the suppression guard before the alternate action at the same site.
+    for number in sorted(ids):
         path, context, expression = TARGETS[number]
         file = work / path
         crates.add(work.joinpath(*Path(path).parts[:2]))
         if number in source_cases.TARGETS:
             continue
         text = file.read_text()
+        if number in (1702, 1703):
+            if text.count(expression) != 1:
+                raise ValueError(f"{number}: ambiguous or missing panic action")
+            old, new = ("abort_session", "reap_session") if number == 1702 else ("reap_session", "abort_session")
+            alternate = expression.replace(old, new)
+            branch = f"if crate::mutation_probe({number}, false) {{ {alternate} }} else {{ {expression} }}"
+            file.write_text(text.replace(expression, branch))
+            continue
         if number in (1506, 1601, 1602):
             # Suppress one callback or panic action only for the selected probe.
             anchor = expression

@@ -218,11 +218,30 @@ export function nodeReadableToWebReadable(
 	// start() loop buffered a fast sender unboundedly.
 	const iter = r[Symbol.asyncIterator]();
 	const stats = new ReceiveProgress();
+	let controller!: ReturnType<ReceiveProgress["controller"]>;
 	let cancelled = false;
 	return stats.attach(
 		new ReadableStream<Uint8Array>(
 			{
-				async pull(controller) {
+				start(source) {
+					// Zero HWM allows at most one buffered chunk when a reader
+					// releases its lock mid-pull. Convert the default controller's
+					// chunk count to bytes without retaining or detaching its view.
+					let length = 0;
+					controller = stats.controller({
+						get desiredSize() {
+							const size = source.desiredSize;
+							return size !== null && size < 0 ? -length : size;
+						},
+						enqueue(chunk) {
+							length = chunk.byteLength;
+							source.enqueue(chunk);
+						},
+						close: () => source.close(),
+						error: (error) => source.error(error),
+					});
+				},
+				async pull() {
 					try {
 						const { value: chunk, done } = await iter.next();
 						if (cancelled) return;
@@ -234,13 +253,13 @@ export function nodeReadableToWebReadable(
 							chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
 						if (onReadBytes) onReadBytes(bytes.byteLength);
 						controller.enqueue(bytes);
-						stats.delivered(bytes.byteLength);
 					} catch (err) {
 						controller.error(toWebTransportError(err, strictW3CErrors));
 					}
 				},
 				async cancel(reason) {
 					cancelled = true;
+					stats.cancelled();
 					const { code, error } = teardownStreamErrorCode(reason);
 					const fn = stopSendable[WT_STOP_SENDING];
 					if (typeof fn === "function") fn.call(r, code);

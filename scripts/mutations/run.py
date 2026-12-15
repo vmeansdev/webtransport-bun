@@ -16,10 +16,13 @@ import source_cases
 PHASES = ("original", "inverted", "restored")
 
 
-def evaluate(code, text, trace, number, name, inverted, fragments):
-    if code is None or re.search(r"this test timed out after|test timed out after", text):
+def evaluate(code, text, trace, number, name, inverted, fragments, diagnostics=""):
+    # Rust libtest writes its report to stdout. Concurrent tasks may emit
+    # diagnostics between any two writes, even in the middle of the summary.
+    evidence = text + "\n" + diagnostics
+    if code is None or re.search(r"this test timed out after|test timed out after", evidence):
         return "timeout"
-    if code < 0 or "panic in a destructor during cleanup" in text:
+    if code < 0 or "panic in a destructor during cleanup" in evidence:
         return "abort"
     expected = {f"{number} {str(inverted).lower()} {v}" for v in ("false", "true")}
     observed = set(trace.splitlines())
@@ -32,16 +35,24 @@ def evaluate(code, text, trace, number, name, inverted, fragments):
         found = any(line.startswith(("(pass)", "(fail)")) and name in line
                     for line in text.splitlines())
     else:
-        passed = "test result: ok. 1 passed; 0 failed;" in text
-        failed = "test result: FAILED. 0 passed; 1 failed;" in text
-        found = f"test {name} ... " in text
+        lines = text.splitlines()
+        results = [line for line in lines if line.startswith("test result:")]
+        tests = [line for line in lines if line.startswith(f"test {name} ... ")]
+        # 252 re-execs the exact test in enabled and disabled children.
+        # Its inverted enabled child fails first, so disabled is never launched.
+        count = (2 if inverted and code == 101 else 3) if number == 252 else 1
+        found = len(tests) == count
+        passed = (tests == [f"test {name} ... ok"] * count and len(results) == count
+                  and all(line.startswith("test result: ok. 1 passed; 0 failed;") for line in results))
+        failed = (tests == [f"test {name} ... FAILED"] * count and len(results) == count
+                  and all(line.startswith("test result: FAILED. 0 passed; 1 failed;") for line in results))
     if not found:
         return "test-missing"
     if code == 0 and passed:
         return "pass"
     if not inverted or not failed or code != (1 if addon else 101):
         return "unexpected-exit"
-    if not fragments or not all(fragment in text for fragment in fragments):
+    if not fragments or not all(fragment in evidence for fragment in fragments):
         return "wrong-failure"
     return "detected"
 
@@ -77,10 +88,12 @@ def probe(number, binary, work, output, revision):
         trace = log.with_suffix(".trace")
         env.update(WT_PROBE_ID=str(number), WT_PROBE_INVERT=str(int(inverted)),
                    WT_PROBE_TRACE=str(trace))
-        code = run(command, work, env, log, 45)
+        errors = None if number in ADDON else log.with_suffix(".stderr.log")
+        code = run(command, work, env, log, 45, diagnostics=errors)
         results.append(evaluate(code, log.read_text(errors="replace"),
                                 trace.read_text() if trace.exists() else "",
-                                number, name, inverted, fragments))
+                                number, name, inverted, fragments,
+                                errors.read_text(errors="replace") if errors else ""))
     return dict(revision=revision, host=sys.platform, id=number, structural=number in source_cases.TARGETS, contained=number in CONTAINED, test=name, target=TARGETS[number][0],
                 phases=dict(zip(PHASES, results)), disposition=disposition(number, results))
 
@@ -97,8 +110,8 @@ def main():
         print(f"Requires another host: {sorted(unavailable)}", flush=True)
     if unavailable.intersection(ids):
         parser.error("requested mutation is unavailable on this host")
-    if len(TARGETS) != 65:
-        parser.error("expected 65 targets")
+    if len(TARGETS) != 68:
+        parser.error("expected 68 targets")
     if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
         parser.error("manifest mismatch")
     if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():

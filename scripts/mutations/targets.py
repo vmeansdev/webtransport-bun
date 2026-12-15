@@ -2,6 +2,8 @@
 
 # ID -> (file, unique context, boolean expression within that context).
 TARGETS = {
+    1702: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
+    1703: ("crates/native/src/session_registry/lifecycle.rs", None, "reap_session(&key, code, reason);"),
     1601: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
     1602: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");'),
     1506: ("crates/native/src/spawn_tracked.rs", None, "            f();"),
@@ -27,6 +29,8 @@ TARGETS = {
 # (test name, required failure fragments). One explicit equivalent case.
 PANIC = "session::tests::registry_lifecycle::panic_watcher_isolates_live_sessions_by_scope"
 RUST = {
+    1702: (PANIC, ["session panic must not count as shutdown"]),
+    1703: (PANIC, ["server panic must reap each owned live session once"]),
     1601: (PANIC, ["session panic must remove target"]),
     1602: (PANIC, ["server panic must remove each sibling"]),
     1506: ("spawn_tracked::tests::drop_guard_releases_exactly_one_slot_unless_the_callback_was_taken", ["armed guard must release once"]),

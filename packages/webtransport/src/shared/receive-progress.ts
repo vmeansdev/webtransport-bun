@@ -20,10 +20,10 @@ export class ReceiveProgress {
 		const size = source.desiredSize;
 		if (size === null) return;
 		const left = Math.max(0, -size);
-		this.#read += Math.max(0, this.#queued - left);
+		this.delivered(Math.max(0, this.#queued - left));
 		this.#queued = left;
 	}
-	// Only for the non-byte Node fallback, with one chunk per pending pull.
+	// Add only bytes that have actually left the web queue.
 	delivered(n: number) {
 		this.#read += n;
 	}

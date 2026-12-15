@@ -178,3 +178,81 @@ for (const connected of [true, false])
 			}
 		},
 	);
+
+test("Node fallback excludes queued bytes after a pending reader releases its lock", async () => {
+	// Bun 1.3.14 reports ERR_STREAM_RELEASE_LOCK, newer Bun reports TypeError.
+	// Use the host's unwrapped reader as the oracle, never an arbitrary rejection.
+	const host = new ReadableStream<Uint8Array>().getReader();
+	const hostRead = readWithTimeout(host, 2000, "host pending read").catch(
+		(error: unknown) => error,
+	);
+	host.releaseLock();
+	const expected = await hostRead;
+	if (!(expected instanceof TypeError))
+		expect(expected).toMatchObject({
+			name: "AbortError",
+			code: "ERR_STREAM_RELEASE_LOCK",
+		});
+	const signature = (error: unknown) => {
+		if (!(error instanceof Error)) throw Error("expected reader release error");
+		return [error.name, error.message, Reflect.get(error, "code")];
+	};
+	for (const action of ["cancel", "read", "pipe"]) {
+		let started!: () => void;
+		const pulling = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		let offered!: () => void;
+		const buffered = new Promise<void>((resolve) => {
+			offered = resolve;
+		});
+		const source = new Readable({
+			read() {
+				started();
+			},
+		});
+		const stream = nodeReadableToWebReadable(source, () => offered());
+		const abandoned = stream.getReader();
+		const pending = readWithTimeout(abandoned, 2000, "abandoned read");
+		const rejected = pending.catch((error: unknown) => error);
+		await withTimeout(pulling, 1000, "fallback pull started");
+		abandoned.releaseLock();
+		expect(signature(await rejected)).toEqual(signature(expected));
+		source.push(Buffer.from([3, 5, 7]));
+		source.push(null);
+		await withTimeout(buffered, 1000, "fallback offered bytes");
+		expect(
+			await stream.getStats(),
+			"released reader received no bytes",
+		).toEqual({ bytesRead: 0 });
+		if (action === "cancel") {
+			await withTimeout(stream.cancel(), 1000, "discard fallback");
+			expect(await stream.getStats()).toEqual({ bytesRead: 0 });
+			continue;
+		}
+		if (action === "pipe") {
+			const received: number[] = [];
+			await withTimeout(
+				stream.pipeTo(
+					new WritableStream({
+						write(chunk) {
+							received.push(...chunk);
+						},
+					}),
+				),
+				1000,
+				"pipe fallback",
+			);
+			expect(received).toEqual([3, 5, 7]);
+		} else {
+			const next = stream.getReader();
+			const item = await readWithTimeout(next, 1000, "replacement reader");
+			expect(Array.from(item.value ?? [])).toEqual([3, 5, 7]);
+			expect(await stream.getStats()).toEqual({ bytesRead: 3 });
+			expect((await readWithTimeout(next, 1000, "replacement EOF")).done).toBe(
+				true,
+			);
+		}
+		expect(await stream.getStats()).toEqual({ bytesRead: 3 });
+	}
+});
