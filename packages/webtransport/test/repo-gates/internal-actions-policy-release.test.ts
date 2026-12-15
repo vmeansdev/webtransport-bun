@@ -72,6 +72,7 @@ describe("GitHub Actions release policy", () => {
 			new Set([
 				"build",
 				"interop",
+				"native-browsers",
 				"parity",
 				"coverage",
 				"bench-regress",
