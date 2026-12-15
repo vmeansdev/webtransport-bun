@@ -218,11 +218,15 @@ export function nodeReadableToWebReadable(
 	// start() loop buffered a fast sender unboundedly.
 	const iter = r[Symbol.asyncIterator]();
 	const stats = new ReceiveProgress();
+	let controller!: ReturnType<ReceiveProgress["controller"]>;
 	let cancelled = false;
 	return stats.attach(
 		new ReadableStream<Uint8Array>(
 			{
-				async pull(controller) {
+				start(source) {
+					controller = stats.controller(source, true);
+				},
+				async pull() {
 					try {
 						const { value: chunk, done } = await iter.next();
 						if (cancelled) return;
@@ -234,13 +238,13 @@ export function nodeReadableToWebReadable(
 							chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
 						if (onReadBytes) onReadBytes(bytes.byteLength);
 						controller.enqueue(bytes);
-						stats.delivered(bytes.byteLength);
 					} catch (err) {
 						controller.error(toWebTransportError(err, strictW3CErrors));
 					}
 				},
 				async cancel(reason) {
 					cancelled = true;
+					stats.cancelled();
 					const { code, error } = teardownStreamErrorCode(reason);
 					const fn = stopSendable[WT_STOP_SENDING];
 					if (typeof fn === "function") fn.call(r, code);

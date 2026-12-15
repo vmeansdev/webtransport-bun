@@ -178,3 +178,64 @@ for (const connected of [true, false])
 			}
 		},
 	);
+
+test("Node fallback excludes queued bytes after a pending reader releases its lock", async () => {
+	for (const action of ["cancel", "read", "pipe"]) {
+		let started!: () => void;
+		const pulling = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		let offered!: () => void;
+		const buffered = new Promise<void>((resolve) => {
+			offered = resolve;
+		});
+		const source = new Readable({
+			read() {
+				started();
+			},
+		});
+		const stream = nodeReadableToWebReadable(source, () => offered());
+		const abandoned = stream.getReader();
+		const pending = readWithTimeout(abandoned, 2000, "abandoned read");
+		const rejected = pending.catch((error: unknown) => error);
+		await withTimeout(pulling, 1000, "fallback pull started");
+		abandoned.releaseLock();
+		expect(await rejected).toBeInstanceOf(TypeError);
+		source.push(Buffer.from([3, 5, 7]));
+		source.push(null);
+		await withTimeout(buffered, 1000, "fallback offered bytes");
+		expect(
+			await stream.getStats(),
+			"released reader received no bytes",
+		).toEqual({ bytesRead: 0 });
+		if (action === "cancel") {
+			await withTimeout(stream.cancel(), 1000, "discard fallback");
+			expect(await stream.getStats()).toEqual({ bytesRead: 0 });
+			continue;
+		}
+		if (action === "pipe") {
+			const received: number[] = [];
+			await withTimeout(
+				stream.pipeTo(
+					new WritableStream({
+						write(chunk) {
+							received.push(...chunk);
+						},
+					}),
+				),
+				1000,
+				"pipe fallback",
+			);
+			expect(received).toEqual([3, 5, 7]);
+		} else {
+			const next = stream.getReader();
+			const item = await readWithTimeout(next, 1000, "replacement reader");
+			expect(Array.from(item.value ?? [])).toEqual([3, 5, 7]);
+			expect(await stream.getStats()).toEqual({ bytesRead: 3 });
+			expect((await readWithTimeout(next, 1000, "replacement EOF")).done).toBe(
+				true,
+			);
+		}
+		expect(await stream.getStats()).toEqual({ bytesRead: 3 });
+	}
+});

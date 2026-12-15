@@ -1,6 +1,11 @@
 """Small classification controls run before building any mutation binaries."""
+import os
+from pathlib import Path
+import sys
+import tempfile
 import unittest
 
+from build import run
 from run import disposition, evaluate
 
 
@@ -34,3 +39,35 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(evaluate(0, text, both, 678, "probe", True, []), "pass")
         self.assertEqual(disposition(678, ["pass"] * 3), "equivalent")
         self.assertEqual(disposition(678, ["pass", "detected", "pass"]), "unexpected-change")
+
+    def test_worker_diagnostics_cannot_corrupt_or_supply_rust_results(self):
+        # Force the exact interleaving observed in probe 1601 without relying on timing.
+        program = """
+import os
+os.write(1, b'test probe ... FAILED\\ntest result: FAILED')
+os.write(2, b'worker is shutting down\\nintended assertion\\n')
+os.write(1, b'. 0 passed; 1 failed;\\n')
+raise SystemExit(101)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "probe.log"
+            err = out.with_suffix(".stderr.log")
+            code = run([sys.executable, "-c", program], tmp, os.environ.copy(),
+                       out, 10, diagnostics=err)
+            stdout, stderr = out.read_text(), err.read_text()
+        self.assertEqual(code, 101)
+        self.assertNotIn("worker", stdout)
+        self.assertIn("worker", stderr)
+
+        def classify(report, diagnostics):
+            return evaluate(code, report, "1601 true true", 1601, "probe", True,
+                            ["intended assertion"], diagnostics)
+
+        self.assertEqual(classify(stdout, stderr), "detected")
+        self.assertEqual(classify("", stdout + stderr), "test-missing")
+        self.assertEqual(classify("test probe ... FAILED", stdout + stderr), "unexpected-exit")
+        self.assertEqual(classify(stdout, ""), "wrong-failure")
+        self.assertEqual(classify(stdout, stderr + "panic in a destructor during cleanup"), "abort")
+        self.assertEqual(classify(stdout, stderr + "test timed out after"), "timeout")
+        self.assertEqual(classify(stdout.replace("... FAILED", "... ok"), stderr), "unexpected-exit")
+        self.assertEqual(classify(stdout + "test result: ok. 1 passed; 0 failed;", stderr), "unexpected-exit")
