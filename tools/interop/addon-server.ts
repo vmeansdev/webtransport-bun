@@ -131,8 +131,16 @@ async function collectReadable(
 	return chunks;
 }
 
-let certPath = getInteropCertPath();
-let keyPath = getInteropKeyPath();
+let certPath = process.env.WT_BROWSER_CERT ?? getInteropCertPath();
+let keyPath = process.env.WT_BROWSER_KEY ?? getInteropKeyPath();
+if (
+	(process.env.WT_BROWSER_CERT || process.env.WT_BROWSER_KEY) &&
+	(!process.env.WT_BROWSER_CERT ||
+		!process.env.WT_BROWSER_KEY ||
+		!existsSync(certPath) ||
+		!existsSync(keyPath))
+)
+	throw new Error("invalid browser TLS files");
 if (!existsSync(certPath) || !existsSync(keyPath)) {
 	await ensureInteropCerts();
 	certPath = getInteropCertPath();
@@ -162,8 +170,9 @@ if (qpackMaxTableCapacity !== undefined) {
 	);
 }
 
-const wtServer = createServer({
+export const wtServer = createServer({
 	port: QUIC_PORT,
+	...(process.env.WT_BROWSER_BIND ? { host: process.env.WT_BROWSER_BIND } : {}),
 	tls: { certPem, keyPem },
 	...(qpackMaxTableCapacity === undefined ? {} : { qpackMaxTableCapacity }),
 	// Keep QUIC idle as a backstop above the application idle closer so the
@@ -300,7 +309,7 @@ const wtServer = createServer({
 	},
 });
 
-const healthServer = createHttpServer((_req, res) => {
+export const healthServer = createHttpServer((_req, res) => {
 	const req = _req;
 	const url = new URL(req.url ?? "/", "http://127.0.0.1");
 	if (url.pathname === "/execution-identity") {

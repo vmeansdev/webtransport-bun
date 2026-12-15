@@ -607,6 +607,25 @@ describe("manifest and claim registry contract", () => {
 				ctx([json("r.json", playwrightReport())], "github-actions"),
 			),
 		).toEqual([]);
+		for (const fault of ["empty", "skip", "failed", "duplicate", "inflated"]) {
+			const report = playwrightReport();
+			const spec = report.suites[0]!.suites[0]!.specs[0]!;
+			const test = spec.tests[0]!;
+			if (fault === "empty") spec.tests.length = 0;
+			if (fault === "skip") test.results[0]!.status = "skipped";
+			if (fault === "failed") test.results[0]!.status = "failed";
+			if (fault === "duplicate") {
+				spec.tests.push(test);
+				report.stats.expected++;
+			}
+			if (fault === "inflated") report.stats.expected++;
+			expect(
+				validateClaimProof(
+					interop,
+					ctx([json("r.json", report)], "github-actions"),
+				).length,
+			).toBeGreaterThan(0);
+		}
 		const zero = {
 			...playwrightReport(),
 			stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 3 },

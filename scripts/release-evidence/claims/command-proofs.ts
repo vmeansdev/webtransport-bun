@@ -79,6 +79,8 @@ export function commandRecords(
 }
 
 type Spec = {
+	id?: unknown;
+	title?: unknown;
 	ok?: unknown;
 	specs?: unknown;
 	suites?: unknown;
@@ -123,6 +125,58 @@ export function playwrightReport(
 		const specs: Spec[] = [];
 		collectSpecs(report.suites, specs);
 		if (specs.length === 0) problems.push(`${name}: no test specs`);
+		const identities = new Set<string>();
+		let passed = 0,
+			skipped = 0;
+		for (const spec of specs) {
+			if (
+				typeof spec.id !== "string" ||
+				!spec.id ||
+				!Array.isArray(spec.tests) ||
+				!spec.tests.length
+			) {
+				problems.push(name + ": missing Playwright spec identity or tests");
+				continue;
+			}
+			for (const test of spec.tests) {
+				if (
+					!isObject(test) ||
+					!Array.isArray(test.results) ||
+					test.results.length !== 1 ||
+					!isObject(test.results[0])
+				) {
+					problems.push(name + ": missing or retried Playwright execution");
+					continue;
+				}
+				const identity = JSON.stringify([spec.id, test.projectId]);
+				if (identities.has(identity))
+					problems.push(name + ": duplicate Playwright execution");
+				identities.add(identity);
+				const result = test.results[0];
+				if (
+					test.status === "skipped" &&
+					result.status === "skipped" &&
+					spec.title === "getStats returns connection stats when available"
+				) {
+					skipped++;
+					continue;
+				}
+				if (
+					test.status !== "expected" ||
+					test.expectedStatus !== "passed" ||
+					result.status !== "passed" ||
+					result.retry !== 0 ||
+					!Array.isArray(result.errors) ||
+					result.errors.length !== 0
+				) {
+					problems.push(name + ": required Playwright case did not pass");
+					continue;
+				}
+				passed++;
+			}
+		}
+		if (stats.expected !== passed || stats.skipped !== skipped)
+			problems.push(name + ": Playwright totals disagree with executions");
 		if (specs.some((s) => s.ok !== true))
 			problems.push(`${name}: a spec is not ok`);
 	}

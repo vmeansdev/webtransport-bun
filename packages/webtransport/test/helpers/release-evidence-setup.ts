@@ -629,8 +629,8 @@ export function fuzzSmoke() {
 				],
 				"bun test v1.4.5 (a7733435c)",
 				[
-					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
-					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness preserves host-token release on dropped malformed events [0.09ms]",
+					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
+					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness preserves host-token release on unhandled datagrams and null events [0.09ms]",
 					" 2 pass",
 					" 6 filtered out",
 					" 0 fail",

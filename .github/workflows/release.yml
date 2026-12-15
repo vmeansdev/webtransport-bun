@@ -17,7 +17,7 @@ jobs:
   security:
     name: Security gates (blocking)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -54,7 +54,7 @@ jobs:
   codeql:
     name: CodeQL
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     env:
       # Gate the whole checkout, including existing results outside a PR diff.
       CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false"
@@ -69,6 +69,20 @@ jobs:
         language: ["javascript-typescript", "rust"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Cache Rust extractor dependencies
+        if: matrix.language == 'rust'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/codeql-cargo
+          key: codeql-cargo-v1-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Configure Rust extractor Cargo target
+        if: matrix.language == 'rust'
+        run: echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR=$RUNNER_TEMP/codeql-cargo" >> "$GITHUB_ENV"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
         with:
@@ -96,7 +110,7 @@ jobs:
     name: Parity (W3C facade)
     needs: [security, codeql, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -169,11 +183,50 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  native-browsers:
+    name: Native prebuild + ${{ matrix.browser }}
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox, edge, opera, safari, brave]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.4.5"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: prebuilds-darwin-arm64
+          path: ${{ runner.temp }}/native-browser
+      - name: Verify and exercise the shipped addon
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/native-browser"
+          name=webtransport-native.darwin-arm64.node
+          (cd "$dir" && grep -E "^[0-9a-f]{64}  $name\$" SHA256SUMS | shasum -a 256 -c -)
+          export WEBTRANSPORT_NATIVE_ADDON_PATH="$dir/$name"
+          bash tools/interop/run-native-desktop.sh "$BROWSER"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-browser-${{ matrix.browser }}
+          path: .release-evidence/browsers/*.json
+          if-no-files-found: error
+
   interop:
     name: Interop (Chromium)
     needs: [security, codeql, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -243,7 +296,7 @@ jobs:
     name: Fuzz smoke (blocking)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -301,7 +354,7 @@ jobs:
     # Body is coverage.yml's job verbatim (native + wasm + Bun coverage and the
     # risk-module floor check), so the release gate enforces the same floors.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -642,7 +695,7 @@ jobs:
     name: Benchmark regression (advisory)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -679,7 +732,7 @@ jobs:
     name: Distributed scale >=10k sessions (advisory)
     needs: [security, codeql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
     outputs:
       # success only when the campaign itself passed; evidence-assets packages
       # the scale evidence only then (a failed advisory run's artifact carries
@@ -726,7 +779,7 @@ jobs:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
     needs: [build]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -869,6 +922,7 @@ jobs:
       [
         build,
         interop,
+        native-browsers,
         parity,
         coverage,
         bench-regress,

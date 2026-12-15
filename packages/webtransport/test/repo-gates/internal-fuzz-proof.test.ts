@@ -227,3 +227,44 @@ describe("fuzz release proof", () => {
 		}
 	});
 });
+
+it("accepts the real Bun decoder transcript only with both distinct passing properties", async () => {
+	const { passedBunProperties } = await import(
+		"../../../../scripts/release-evidence/claims/fuzz-output.ts"
+	);
+	const result = Bun.spawnSync(
+		[
+			process.execPath,
+			"test",
+			"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+			"--test-name-pattern",
+			"WASM event decoder property harness",
+		],
+		{
+			cwd: PROJECT_ROOT,
+			env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
+			timeout: 30000,
+		},
+	);
+	expect(result.exitCode).toBe(0);
+	const actual = result.stderr.toString();
+	const accepts = (log: string) =>
+		passedBunProperties(result.stdout.toString(), log, [Bun.version]);
+	expect(accepts(actual)).toBe(true);
+	const cases = actual.split("\n").filter((line) => line.startsWith("(pass) "));
+	expect(cases.length).toBeGreaterThanOrEqual(2);
+	for (const prefix of ["ignores arbitrary", "preserves host-token"]) {
+		const line = cases.find((s) => s.includes(prefix));
+		const other = cases.find((s) => !s.includes(prefix));
+		if (!line || !other) throw new Error("missing required decoder property");
+		for (const replacement of [
+			"",
+			line.replace("(pass)", "(skip)"),
+			line.replace("(pass)", "(fail)"),
+			other,
+			line.replace(prefix, "unrelated"),
+		]) {
+			expect(accepts(actual.replace(line, replacement))).toBe(false);
+		}
+	}
+}, 35000);

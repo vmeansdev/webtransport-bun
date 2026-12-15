@@ -80,3 +80,11 @@ Interop tests may fail locally with "Opening handshake failed" in some environme
 sandbox, macOS firewall, or QUIC being blocked). The **acceptance criterion is CI on Linux**.
 Run `bun run test` in this directory; CI runs the same suite in the `test`
 job on `ubuntu-24.04`, `macos-latest` and `windows-latest`.
+
+## Native browser qualification
+
+Run `bun run build:native` from the repository root in a clean checkout at the candidate commit. On Apple silicon run `bash tools/interop/run-native-desktop.sh chrome` and repeat for firefox, safari, edge, opera and brave. The release workflow repeats these checks on its own prebuild. The first three use installed applications. The other three use digest-checked temporary macOS images. The probe checks readiness, datagram bytes, both stream directions through FIN, session closure and rejection of an incorrect certificate pin. It uses no browser certificate bypass flags.
+
+For physical devices provide a dedicated test network with TCP and UDP reachability, a trusted certificate and a DNS name resolving to the test host. Set `WT_BROWSER_BIND` to the host LAN address, `WT_BROWSER_HOST` to that DNS name, `WT_BROWSER_CERT` and `WT_BROWSER_KEY` to PEM paths and `WT_DEVICE` to the actual model. Run `bun tools/interop/native-browser.ts chrome-android` and open the one-time HTTPS URL on the device within 65 seconds. Repeat for firefox-android, samsung-internet and safari-ios. Trusted TLS mode checks the connection using the system trust store and makes no pinning claim. Device identity requires operator verification. For a local diagnostic set SIMULATOR_ID to a booted iOS simulator UDID and use ios-simulator with the default loopback settings.
+
+Before sign-off run `bun tools/interop/native-matrix.ts .release-evidence/browsers/*.json`. A missing product, incomplete scenario list or different commit fails verification. A simulator cannot satisfy the physical Safari requirement. The desktop jobs alone cannot establish device coverage. Keep the matrix with the release review alongside the separate Chromium native and WASM Playwright records.

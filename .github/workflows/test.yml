@@ -47,7 +47,7 @@ jobs:
   parity:
     name: Parity (W3C facade)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -82,7 +82,7 @@ jobs:
         run: bun run test:parity
   soak:
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 18 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -135,7 +135,7 @@ jobs:
   wasm:
     name: WASM backend + Chromium interop
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 35 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -291,7 +291,7 @@ jobs:
     name: WASM backend + WebKit interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -367,7 +367,7 @@ jobs:
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
     name: WASM crate tests (32-bit i686)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 20 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -394,7 +394,7 @@ jobs:
     # matrix's own evidence record.
     name: Seeded UDP fault matrix (Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -456,7 +456,7 @@ jobs:
 
   windows-forks:
     runs-on: windows-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -485,7 +485,7 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -668,7 +668,7 @@ jobs:
   load:
     name: Load and stress campaigns
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -731,7 +731,7 @@ jobs:
   package-consumers:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
