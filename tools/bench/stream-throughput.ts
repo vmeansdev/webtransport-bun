@@ -12,7 +12,7 @@ import {
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 
-const PORT = Number(process.env.BENCH_PORT ?? 4445);
+const PORT = Number(process.env.BENCH_PORT ?? 0);
 const ROUNDS = Number(process.env.BENCH_ROUNDS ?? 50);
 const PAYLOAD_SIZE = 1024; // 1 KiB per write (server reads 1024 max)
 const CLOSE_TIMEOUT_MS = Number(process.env.BENCH_CLOSE_TIMEOUT_MS ?? 5_000);
@@ -81,7 +81,7 @@ async function main() {
 	});
 	await Bun.sleep(2000);
 
-	const url = `https://127.0.0.1:${PORT}`;
+	const url = `https://127.0.0.1:${server.address.port}`;
 	const client = await connect(url, {
 		tls: { caPem: cert.certPem, serverName: "localhost" },
 	});

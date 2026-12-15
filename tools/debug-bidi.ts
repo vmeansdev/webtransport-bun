@@ -5,7 +5,7 @@
 import { connect, createServer } from "../packages/webtransport/src/index.ts";
 
 const server = createServer({
-	port: 14460,
+	port: 0,
 	tls: { certPem: "", keyPem: "" },
 	onSession: async (s) => {
 		console.log("[server] session accepted");
@@ -27,7 +27,7 @@ const server = createServer({
 });
 await Bun.sleep(2000);
 console.log("[client] connecting");
-const client = await connect("https://127.0.0.1:14460", {
+const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 	tls: { insecureSkipVerify: true },
 });
 console.log("[client] connected");

@@ -181,7 +181,7 @@ async function main(): Promise<void> {
 	const peakRate = Math.max(...RATES);
 	const aggregatePeak = SESSIONS * peakRate;
 	const server = createServer({
-		port: 4433,
+		port: 0,
 		tls: { certPem: tls.certPem, keyPem: tls.keyPem },
 		limits: {
 			maxSessions: SESSIONS + 100,
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
 			[
 				CLIENT_BIN,
 				"--url",
-				"https://127.0.0.1:4433",
+				`https://127.0.0.1:${server.address.port}`,
 				"--mode",
 				"load",
 				"--skip-probes",

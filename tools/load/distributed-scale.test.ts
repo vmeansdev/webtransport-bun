@@ -797,6 +797,18 @@ describe("Task 14 distributed scale evidence", () => {
 		for (const max of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
 			expect(repeat(60, max).failures.length).toBeGreaterThan(0);
 	});
+	test("scale servers allow ephemeral ports and reject overflowing explicit ranges", () => {
+		const errors = (basePort: number) =>
+			validateScaleCampaignConfig({
+				...validConfig(),
+				serverCount: 2,
+				basePort,
+			}).filter((message) => message.includes("basePort"));
+		expect(errors(0)).toEqual([]);
+		expect(errors(65534)).toEqual([]);
+		for (const invalid of [-1, 1.5, NaN, 65535])
+			expect(errors(invalid)).toHaveLength(1);
+	});
 	test("rejects non-finite scale config values from env-derived input", () => {
 		const failures = validateScaleCampaignConfig({
 			...validConfig(),

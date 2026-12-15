@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
+
 /**
  * Overload scenario targeting addon server (createServer).
  * Phase 4.4.5: maxSessions=5, attempt 10 sessions. Assert sessionsActive <= 5+2, limitExceededCount > 0.
  */
 
-import { createServer } from "../../packages/webtransport/src/index.ts";
 import { $ } from "bun";
+import { createServer } from "../../packages/webtransport/src/index.ts";
 
 const ROOT = process.cwd();
 const CLIENT_BIN = `${ROOT}/target/debug/load-client`;
@@ -15,16 +16,6 @@ const DURATION = 8;
 
 async function main() {
 	console.log("overload-addon: Building load-client...");
-	try {
-		const p4433 = await $`lsof -ti :4433`.quiet().nothrow().text();
-		if (p4433.trim())
-			await $`kill -9 ${p4433.trim().split(/\s+/).filter(Boolean).join(" ")}`
-				.quiet()
-				.nothrow();
-	} catch (err) {
-		console.warn("overload-addon: port cleanup failed:", err);
-	}
-	await Bun.sleep(3000); // Allow port to be released
 	await $`cd ${ROOT} && CARGO_TARGET_DIR=${ROOT}/target cargo build -p reference --bin load-client`.quiet();
 
 	console.log(
@@ -33,7 +24,7 @@ async function main() {
 			")...",
 	);
 	const server = createServer({
-		port: 4433,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		limits: { maxSessions: MAX_SESSIONS },
 		onSession: () => {},
@@ -51,7 +42,7 @@ async function main() {
 		[
 			CLIENT_BIN,
 			"--url",
-			"https://127.0.0.1:4433",
+			`https://127.0.0.1:${server.address.port}`,
 			"--sessions",
 			String(SESSIONS_ATTEMPT),
 			"--duration",
