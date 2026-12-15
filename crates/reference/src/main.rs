@@ -19,8 +19,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let identity = Identity::self_signed(["localhost", "127.0.0.1", "::1"])?;
 
+    let ready_dir = std::env::var_os("WT_REFERENCE_READY_DIR").map(std::path::PathBuf::from);
     let config = ServerConfig::builder()
-        .with_bind_default(4433)
+        .with_bind_default(if ready_dir.is_some() { 0 } else { 4433 })
         .with_identity(identity)
         .build();
 
@@ -28,21 +29,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("reference-server: Listening on {}", server.local_addr()?);
 
     // HTTP health server for Playwright webServer readiness (QUIC doesn't respond to HTTP GET)
+    let health_port = if ready_dir.is_some() { 0 } else { HEALTH_PORT };
+    let listener =
+        tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], health_port))).await?;
+    let health_port = listener.local_addr()?.port();
+    println!("reference-server: Health server on http://127.0.0.1:{health_port}");
+    if let Some(dir) = ready_dir {
+        // Publish both bound ports atomically to the process that owns this run.
+        let pending = dir.join("ports.tmp");
+        std::fs::write(
+            &pending,
+            format!("{} {health_port}", server.local_addr()?.port()),
+        )?;
+        std::fs::rename(pending, dir.join("ports"))?;
+    }
     tokio::spawn(async move {
-        let listener =
-            match tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], HEALTH_PORT)))
-                .await
-            {
-                Ok(l) => l,
-                Err(e) => {
-                    eprintln!("reference-server: failed to bind health port: {e}");
-                    return;
-                }
-            };
-        println!(
-            "reference-server: Health server on http://127.0.0.1:{}",
-            HEALTH_PORT
-        );
         loop {
             let (mut stream, _) = match listener.accept().await {
                 Ok(x) => x,
