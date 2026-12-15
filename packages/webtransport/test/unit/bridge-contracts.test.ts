@@ -180,6 +180,23 @@ for (const connected of [true, false])
 	);
 
 test("Node fallback excludes queued bytes after a pending reader releases its lock", async () => {
+	// Bun 1.3.14 reports ERR_STREAM_RELEASE_LOCK, newer Bun reports TypeError.
+	// Use the host's unwrapped reader as the oracle, never an arbitrary rejection.
+	const host = new ReadableStream<Uint8Array>().getReader();
+	const hostRead = readWithTimeout(host, 2000, "host pending read").catch(
+		(error: unknown) => error,
+	);
+	host.releaseLock();
+	const expected = await hostRead;
+	if (!(expected instanceof TypeError))
+		expect(expected).toMatchObject({
+			name: "AbortError",
+			code: "ERR_STREAM_RELEASE_LOCK",
+		});
+	const signature = (error: unknown) => {
+		if (!(error instanceof Error)) throw Error("expected reader release error");
+		return [error.name, error.message, Reflect.get(error, "code")];
+	};
 	for (const action of ["cancel", "read", "pipe"]) {
 		let started!: () => void;
 		const pulling = new Promise<void>((resolve) => {
@@ -200,7 +217,7 @@ test("Node fallback excludes queued bytes after a pending reader releases its lo
 		const rejected = pending.catch((error: unknown) => error);
 		await withTimeout(pulling, 1000, "fallback pull started");
 		abandoned.releaseLock();
-		expect(await rejected).toBeInstanceOf(TypeError);
+		expect(signature(await rejected)).toEqual(signature(expected));
 		source.push(Buffer.from([3, 5, 7]));
 		source.push(null);
 		await withTimeout(buffered, 1000, "fallback offered bytes");
