@@ -38,10 +38,14 @@ def evaluate(code, text, trace, number, name, inverted, fragments, diagnostics="
         lines = text.splitlines()
         results = [line for line in lines if line.startswith("test result:")]
         tests = [line for line in lines if line.startswith(f"test {name} ... ")]
-        found = len(tests) == 1
-        report = results[0] if len(results) == 1 else ""
-        passed = tests == [f"test {name} ... ok"] and report.startswith("test result: ok. 1 passed; 0 failed;")
-        failed = tests == [f"test {name} ... FAILED"] and report.startswith("test result: FAILED. 0 passed; 1 failed;")
+        # 252 re-execs the exact test in enabled and disabled children.
+        # Its inverted enabled child fails first, so disabled is never launched.
+        count = (2 if inverted and code == 101 else 3) if number == 252 else 1
+        found = len(tests) == count
+        passed = (tests == [f"test {name} ... ok"] * count and len(results) == count
+                  and all(line.startswith("test result: ok. 1 passed; 0 failed;") for line in results))
+        failed = (tests == [f"test {name} ... FAILED"] * count and len(results) == count
+                  and all(line.startswith("test result: FAILED. 0 passed; 1 failed;") for line in results))
     if not found:
         return "test-missing"
     if code == 0 and passed:
