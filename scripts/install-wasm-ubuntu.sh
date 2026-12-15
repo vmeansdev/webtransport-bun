@@ -2,18 +2,29 @@
 # Ubuntu 24.04 hosted runners also configure third-party feeds unrelated
 # to these Ubuntu packages. Scope both APT operations to the signed archive.
 set -euo pipefail
-: "${GITHUB_ENV:?missing environment file}"
 sources=/etc/apt/sources.list.d/ubuntu.sources
 if [[ ! -s "$sources" ]]; then
   echo "Missing Ubuntu archive configuration at $sources" >&2
   exit 1
 fi
 packages=(clang lld llvm)
+wasm=true
 case "${1-}" in
   '') ;;
   xvfb) packages+=(xvfb) ;;
+  g6) wasm=false; packages=(--no-install-recommends clang libbpf-dev) ;;
+  symbolizer) wasm=false; packages=(llvm) ;;
+  firefox)
+    wasm=false
+    packages=(--no-install-recommends)
+    while IFS= read -r pkg; do
+      [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || exit 2
+      packages+=("$pkg")
+    done <"${BASH_SOURCE[0]%/*}/firefox-ubuntu-packages.txt"
+    ;;
   *) exit 2 ;;
 esac
+if [[ $wasm == true ]]; then : "${GITHUB_ENV:?missing environment file}"; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/empty"
@@ -22,6 +33,7 @@ apt=(sudo apt-get -o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=$
   -o APT::Update::Error-Mode=any)
 "${apt[@]}" update
 "${apt[@]}" install -y "${packages[@]}"
+if [[ $wasm == false ]]; then exit 0; fi
 resolve_tool() {
   local bin
   bin=$(type -P "$1") || { echo "Missing $1" >&2; return 1; }

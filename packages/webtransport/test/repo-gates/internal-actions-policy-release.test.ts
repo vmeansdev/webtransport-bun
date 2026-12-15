@@ -363,8 +363,10 @@ describe("GitHub Actions release policy", () => {
 				"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
 			),
 		);
-		expect(commands(steps[firefox]?.run).slice(-2)).toEqual([
-			"bun run playwright install --with-deps firefox",
+		expect(commands(steps[firefox]?.run).slice(-4)).toEqual([
+			"bash ../../scripts/verify-firefox-ubuntu.sh",
+			"bun run playwright install-deps --dry-run firefox",
+			"bun run playwright install firefox",
 			"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
 		]);
 		requiredStep(steps, (step) =>
