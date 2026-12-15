@@ -21,7 +21,7 @@ import {
 	type ServerSession,
 } from "../../../src/index.js";
 import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
+import { joinFreshGroup } from "../../helpers/reuse-port.js";
 
 const DATAGRAM_TIMEOUT_MS = 5000;
 const isLinux = process.platform === "linux";
@@ -54,13 +54,15 @@ describe("native reusePort option", () => {
 	it.skipIf(!hasReusePort)(
 		"lets a second server bind a port the first one already holds",
 		async () => {
-			const port = nextPort(24810, 2000);
-			const first = createServer({
+			const { first, port } = await joinFreshGroup((port) => ({
 				port,
-				reusePort: true,
-				tls: { certPem: "", keyPem: "" },
-				onSession: () => {},
-			});
+				first: createServer({
+					port,
+					reusePort: true,
+					tls: { certPem: "", keyPem: "" },
+					onSession: () => {},
+				}),
+			}));
 			try {
 				expect(first.address.port).toBe(port);
 				const second = createServer({
@@ -83,13 +85,15 @@ describe("native reusePort option", () => {
 	it.skipIf(!hasReusePort)(
 		"still rejects a second bind without the flag",
 		async () => {
-			const port = nextPort(24815, 2000);
-			const first = createServer({
+			const { first, port } = await joinFreshGroup((port) => ({
 				port,
-				reusePort: true,
-				tls: { certPem: "", keyPem: "" },
-				onSession: () => {},
-			});
+				first: createServer({
+					port,
+					reusePort: true,
+					tls: { certPem: "", keyPem: "" },
+					onSession: () => {},
+				}),
+			}));
 			try {
 				expect(() =>
 					createServer({
@@ -111,7 +115,7 @@ describe("native reusePort option", () => {
 		() => {
 			expect(() =>
 				createServer({
-					port: nextPort(24812, 2000),
+					port: 4433,
 					reusePort: true,
 					tls: { certPem: "", keyPem: "" },
 					onSession: () => {},
@@ -127,40 +131,45 @@ describe("native reusePort option", () => {
 	it.skipIf(!isLinux)(
 		"a session lands on some member of the group and round-trips",
 		async () => {
-			const port = nextPort(24820, 2000);
-			const a = echoServer(port, { reusePort: true });
-			const b = echoServer(port, { reusePort: true });
+			const a = await joinFreshGroup((port) =>
+				echoServer(port, { reusePort: true }),
+			);
+			const port = a.server.address.port;
 			try {
-				const client = await connect(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true, serverName: "reuseport.test" },
-				});
-				const payload = new Uint8Array([9, 8, 7, 6]);
-				const incoming = client.incomingDatagrams()[Symbol.asyncIterator]();
-				let echoed: Uint8Array | undefined;
-				void (async () => {
-					try {
-						const first = await nextWithTimeout(
-							incoming,
-							DATAGRAM_TIMEOUT_MS,
-							"reusePort client echoed datagram",
-						);
-						if (!first.done) echoed = first.value;
-					} finally {
-						await incoming.return?.();
+				const b = echoServer(port, { reusePort: true });
+				try {
+					const client = await connect(`https://127.0.0.1:${port}`, {
+						tls: { insecureSkipVerify: true, serverName: "reuseport.test" },
+					});
+					const payload = new Uint8Array([9, 8, 7, 6]);
+					const incoming = client.incomingDatagrams()[Symbol.asyncIterator]();
+					let echoed: Uint8Array | undefined;
+					void (async () => {
+						try {
+							const first = await nextWithTimeout(
+								incoming,
+								DATAGRAM_TIMEOUT_MS,
+								"reusePort client echoed datagram",
+							);
+							if (!first.done) echoed = first.value;
+						} finally {
+							await incoming.return?.();
+						}
+					})().catch(() => {});
+					for (let i = 0; i < 40 && echoed === undefined; i++) {
+						await client.sendDatagram(payload);
+						await Bun.sleep(50);
 					}
-				})().catch(() => {});
-				for (let i = 0; i < 40 && echoed === undefined; i++) {
-					await client.sendDatagram(payload);
-					await Bun.sleep(50);
+					expect(echoed).toBeDefined();
+					expect(Buffer.from(echoed!)).toEqual(Buffer.from(payload));
+					expect(a.sessions.length + b.sessions.length).toBe(1);
+					client.close();
+					await client.closed;
+				} finally {
+					await b.server.close();
 				}
-				expect(echoed).toBeDefined();
-				expect(Buffer.from(echoed!)).toEqual(Buffer.from(payload));
-				expect(a.sessions.length + b.sessions.length).toBe(1);
-				client.close();
-				await client.closed;
 			} finally {
 				await a.server.close();
-				await b.server.close();
 			}
 		},
 	);
@@ -179,7 +188,7 @@ describe("native reusePort option", () => {
 	it("rejects a non-boolean reusePort", () => {
 		expect(() =>
 			createServer({
-				port: nextPort(24825, 2000),
+				port: 4433,
 				// @ts-expect-error non-boolean on purpose
 				reusePort: "yes",
 				tls: { certPem: "", keyPem: "" },

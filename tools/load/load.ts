@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
+
 /**
  * Short load test (CI). Pass: no errors, RSS ≤ 2×, metrics bounded, FD stable (Phase 4.3).
  */
 
-import { $ } from "bun";
 import { existsSync } from "node:fs";
+import { $ } from "bun";
+import { startReference } from "./start-reference.js";
 
 // Low concurrency + stagger to reduce wtransport "close-cast" race (see docs/WTRANSPORT_UPSTREAM.md)
 const DURATION = 20;
@@ -39,13 +41,13 @@ async function getFdCount(pid: number): Promise<number> {
 	}
 }
 
-async function getMetrics(): Promise<{
+async function getMetrics(metricsUrl: string): Promise<{
 	sessionsActive: number;
 	streamsActive: number;
 	queuedBytesGlobal: number;
 } | null> {
 	try {
-		const res = await fetch("http://127.0.0.1:4434/metrics");
+		const res = await fetch(metricsUrl);
 		if (!res.ok) return null;
 		const j = (await res.json()) as {
 			sessionsActive?: number;
@@ -68,27 +70,7 @@ async function main() {
 	await $`cd ${ROOT} && CARGO_TARGET_DIR=${ROOT}/target cargo build -p reference --bins`.quiet();
 
 	console.log("load: Starting reference server...");
-	const server = Bun.spawn([SERVER_BIN], {
-		cwd: ROOT,
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-
-	// Wait for health endpoint
-	for (let i = 0; i < 30; i++) {
-		try {
-			const res = await fetch("http://127.0.0.1:4434");
-			if (res.ok) break;
-		} catch (err) {
-			console.warn("load: health check attempt failed:", err);
-			await Bun.sleep(200);
-		}
-		if (i === 29) {
-			server.kill();
-			console.error("load: Server did not become ready");
-			process.exit(1);
-		}
-	}
+	const { server, url, metricsUrl } = await startReference(SERVER_BIN);
 
 	// Sample server RSS for production gate (bounded memory)
 	const getServerRss = async (): Promise<number> => {
@@ -115,14 +97,14 @@ async function main() {
 	// Phase 4.3.5: Poll metrics during test (every 2s)
 	const POLL_INTERVAL_MS = 2000;
 	const maxQueuedBytesGlobal = 512 * 1024 * 1024; // 512 MiB (AGENTS.md default)
-	let metricsSamples: Array<{
+	const metricsSamples: Array<{
 		t: number;
 		m: Awaited<ReturnType<typeof getMetrics>>;
 	}> = [];
 	const poller = (async () => {
 		const start = Date.now();
 		while (Date.now() - start < (DURATION + 5) * 1000) {
-			const m = await getMetrics();
+			const m = await getMetrics(metricsUrl);
 			metricsSamples.push({ t: Date.now(), m });
 			if (m && m.queuedBytesGlobal > maxQueuedBytesGlobal) {
 				console.error(
@@ -143,7 +125,7 @@ async function main() {
 		[
 			CLIENT_BIN,
 			"--url",
-			"https://127.0.0.1:4433",
+			url,
 			"--sessions",
 			String(SESSIONS),
 			"--duration",
@@ -194,12 +176,12 @@ async function main() {
 
 	// Phase 4.3.5: Wait for quiescence (sessionsActive -> 0)
 	for (let i = 0; i < 15; i++) {
-		const m = await getMetrics();
+		const m = await getMetrics(metricsUrl);
 		if (m && m.sessionsActive === 0 && m.streamsActive === 0) break;
 		await Bun.sleep(500);
 	}
 
-	const finalMetrics = await getMetrics();
+	const finalMetrics = await getMetrics(metricsUrl);
 	const finalRss = await getServerRss();
 	const finalFd = await getFdCount(server.pid!);
 	server.kill();

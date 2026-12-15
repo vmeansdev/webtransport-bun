@@ -17,7 +17,7 @@ import {
 } from "../../src/sink/sink-layout.js";
 import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
 import { nextWithTimeout, readWithTimeout } from "../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../helpers/network.js";
+import { connectWithRetry } from "../helpers/network.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
 const GOLDEN_HEX =
@@ -102,7 +102,6 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 	});
 
 	it("delivers a raw byte stream through the ring with an EOF terminal", async () => {
-		const port = nextPort(24980, 500);
 		const payloads = [
 			Buffer.from("sink-raw-alpha"),
 			Buffer.alloc(4096, 3),
@@ -110,7 +109,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 		];
 		const sunk = Promise.withResolvers<StreamSinkHandle>();
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
 				const stream = await nextWithTimeout(
@@ -122,9 +121,12 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 				sunk.resolve(openReadSink(stream.value as never, { ringBytes: 65536 }));
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const out = await client.createBidirectionalStream();
 			for (const p of payloads) {
@@ -154,7 +156,6 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 	});
 
 	it("cuts per-message records with a framing descriptor across write splits", async () => {
-		const port = nextPort(25520, 500);
 		const frames = [patterned(1, 24), patterned(2, 300), patterned(3, 0)].map(
 			(payload) => {
 				const frame = Buffer.alloc(4 + payload.length);
@@ -176,7 +177,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 			},
 		};
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
 				const stream = await nextWithTimeout(
@@ -188,9 +189,12 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 				sunk.resolve(openReadSink(stream.value as never, framingOpts));
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const out = await client.createBidirectionalStream();
 			// Split the wire at an offset that lands inside frame 2.
@@ -215,10 +219,9 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 	});
 
 	it("enforces the one-way ownership contract", async () => {
-		const port = nextPort(26060, 500);
 		const scenario = Promise.withResolvers<void>();
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
 				try {
@@ -254,9 +257,12 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 				}
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const out = await client.createBidirectionalStream();
 			out.write(Buffer.from("ownership"));
@@ -269,10 +275,9 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 	});
 
 	it("rejects a sink once facade reading has started", async () => {
-		const port = nextPort(26600, 500);
 		const scenario = Promise.withResolvers<void>();
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
 				try {
@@ -303,9 +308,12 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 				}
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const out = await client.createBidirectionalStream();
 			out.write(Buffer.from("read-first"));
@@ -318,10 +326,9 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 	});
 
 	it("close() ends an idle sink with an E_SINK_CLOSED terminal", async () => {
-		const port = nextPort(27140, 500);
 		const sunk = Promise.withResolvers<StreamSinkHandle>();
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
 				const stream = await nextWithTimeout(
@@ -333,9 +340,12 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 				sunk.resolve(openReadSink(stream.value as never, { ringBytes: 65536 }));
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const out = await client.createBidirectionalStream();
 			out.write(Buffer.from("kept-open"));

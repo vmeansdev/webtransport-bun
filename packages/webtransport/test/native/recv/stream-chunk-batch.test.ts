@@ -10,7 +10,6 @@
 import { describe, expect, it } from "bun:test";
 import { __TESTING__ } from "../../../src/internal.js";
 import { childResult, runChild } from "../../helpers/child.js";
-import { nextPort } from "../../helpers/network.js";
 
 const parse = __TESTING__.parseStreamBatchBytesForTests;
 
@@ -168,14 +167,14 @@ const transferBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 	const { connect, createServer } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
+
 	const TOTAL = 512 * 1024;
 	const CHUNK = 1024;
 
 	let resolveDone;
 	const done = new Promise((r) => { resolveDone = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
@@ -213,7 +212,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	});
 
 	__TESTING__.resetStreamBatchDiagnosticsForTests();
-	const client = await connect("https://127.0.0.1:" + port, {
+	const client = await connect("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	const stream = await client.createBidirectionalStream();
@@ -261,13 +260,12 @@ describe("a real transfer", () => {
 		const control = childResult(
 			await runChild(transferBody, {
 				...KNOB_OFF,
-				WT_TEST_PORT: String(nextPort(28400, 200)),
+
 				WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: "1",
 			}),
 		);
 		const batched = childResult(
 			await runChild(transferBody, {
-				WT_TEST_PORT: String(nextPort(28400, 200)),
 				WEBTRANSPORT_STREAM_BATCH_BYTES: "65536",
 				WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: "1",
 			}),

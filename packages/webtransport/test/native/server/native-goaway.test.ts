@@ -22,9 +22,8 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
+import { connectWithRetry } from "../../helpers/network.js";
 
-const BASE_PORT = 15600;
 const TOKEN_DATAGRAM_TIMEOUT_MS = 5000;
 
 // Watches one server session for the token datagram that identifies it as the
@@ -77,13 +76,12 @@ async function captureServerSession(
 describe("native GOAWAY send path", () => {
 	it("server goAway() settles the client's draining, and the session stays usable", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const token = `goaway-${Math.random().toString(36).slice(2)}`;
 			let serverSession: ServerSession | undefined;
 
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: (s) => {
 						void markOnTokenDatagram(s, token, (matched) => {
@@ -94,7 +92,7 @@ describe("native GOAWAY send path", () => {
 			);
 
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -155,13 +153,12 @@ describe("native GOAWAY send path", () => {
 
 	it("negative control: without goAway(), draining does not settle from the wire", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT + 1000, 400);
 			const token = `nogoaway-${Math.random().toString(36).slice(2)}`;
 			let serverSession: ServerSession | undefined;
 
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: (s) => {
 						void markOnTokenDatagram(s, token, (matched) => {
@@ -172,7 +169,7 @@ describe("native GOAWAY send path", () => {
 			);
 
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);

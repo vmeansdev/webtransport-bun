@@ -4,18 +4,22 @@ const rangeOffsets = new Map<string, number>();
 const reservedPorts = new Set<number>();
 const seed = ((Date.now() & 0xffff) ^ ((process.pid & 0xffff) << 4)) >>> 0;
 
-export function nextPort(base: number, spread: number): number {
+// Synthetic addresses for in-memory WASM relays only. Real listeners must
+// bind port 0 and use the owning socket’s reported address.
+export function nextRelayPort(base: number, spread: number): number {
 	if (!Number.isInteger(base) || !Number.isInteger(spread) || spread <= 0) {
-		throw new Error(`nextPort: invalid range base=${base} spread=${spread}`);
+		throw new Error(
+			`nextRelayPort: invalid range base=${base} spread=${spread}`,
+		);
 	}
 	if (base < 1024) {
-		throw new Error(`nextPort: base=${base} is a privileged port`);
+		throw new Error(`nextRelayPort: base=${base} is a privileged port`);
 	}
 	// Linux hands out ephemeral ports from 32768, so a fixed port there can
 	// already be held by some outgoing socket.
 	if (base + spread > 32768) {
 		throw new Error(
-			`nextPort: range ${base}..${base + spread - 1} reaches the ephemeral range (32768+)`,
+			`nextRelayPort: range ${base}..${base + spread - 1} reaches the ephemeral range (32768+)`,
 		);
 	}
 

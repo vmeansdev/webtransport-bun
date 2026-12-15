@@ -20,7 +20,6 @@ import {
 	quicLbCidLength,
 } from "../../../src/index.js";
 import { withTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
 const TLS = { certPem: "", keyPem: "" };
 
@@ -41,17 +40,16 @@ function buildCid(
 
 describe("native quicLb option", () => {
 	it("accepts a valid configuration and still serves a session", async () => {
-		const port = nextPort(24840, 2000);
 		const seen = Promise.withResolvers<void>();
 		const server = createServer({
-			port,
+			port: 0,
 			quicLb: { serverId: new Uint8Array([0x00, 0x07]), nonceLen: 8 },
 			tls: TLS,
 			onSession: () => seen.resolve(),
 		});
 		try {
-			expect(server.address.port).toBe(port);
-			const client = await connect(`https://127.0.0.1:${port}`, {
+			expect(server.address.port).toBeGreaterThan(0);
+			const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 				tls: { insecureSkipVerify: true, serverName: "quiclb.test" },
 			});
 			await withTimeout(seen.promise, 3000, "QUIC-LB accept");
@@ -63,15 +61,14 @@ describe("native quicLb option", () => {
 	});
 
 	it("accepts a plain number array as the server ID", async () => {
-		const port = nextPort(24845, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			quicLb: { serverId: [1], nonceLen: 4, configRotation: 6 },
 			tls: TLS,
 			onSession: () => {},
 		});
 		try {
-			expect(server.address.port).toBe(port);
+			expect(server.address.port).toBeGreaterThan(0);
 		} finally {
 			await server.close();
 		}
@@ -91,11 +88,7 @@ describe("native quicLb option", () => {
 	});
 
 	describe("validation, before the addon is touched", () => {
-		const reject = (
-			quicLb: unknown,
-			pattern: RegExp,
-			port = nextPort(24850, 2000),
-		) =>
+		const reject = (quicLb: unknown, pattern: RegExp, port = 0) =>
 			expect(() =>
 				createServer({
 					port,
@@ -149,15 +142,14 @@ describe("native quicLb option", () => {
 		});
 
 		it("accepts the boundary sum of exactly nineteen octets", async () => {
-			const port = nextPort(24855, 2000);
 			const server = createServer({
-				port,
+				port: 0,
 				quicLb: { serverId: new Uint8Array(15), nonceLen: 4 },
 				tls: TLS,
 				onSession: () => {},
 			});
 			try {
-				expect(server.address.port).toBe(port);
+				expect(server.address.port).toBeGreaterThan(0);
 			} finally {
 				await server.close();
 			}

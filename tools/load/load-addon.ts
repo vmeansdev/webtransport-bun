@@ -1,19 +1,20 @@
 #!/usr/bin/env bun
+
 /**
  * Load test targeting the addon server (createServer), not the reference server.
  * Polls addon metricsSnapshot() — Phase 4.3.5 / INSTRUCTIONS Phase E.
  */
 
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { $ } from "bun";
+import type { ServerSession } from "../../packages/webtransport/src/index.ts";
 import {
 	createServer,
 	DEFAULT_LIMITS,
 	WT_RESET,
 	WT_STOP_SENDING,
 } from "../../packages/webtransport/src/index.ts";
-import type { ServerSession } from "../../packages/webtransport/src/index.ts";
-import { $ } from "bun";
-import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 /**
  * Echo handler the reference load-client's operation-class probes require:
@@ -147,18 +148,6 @@ async function getFdCount(pid: number): Promise<number> {
 }
 
 async function main() {
-	// Ensure port 4433 is free
-	try {
-		const p = await $`lsof -ti :4433`.quiet().nothrow().text();
-		if (p.trim())
-			await $`kill -9 ${p.trim().split(/\s+/).filter(Boolean)}`
-				.quiet()
-				.nothrow();
-	} catch (err) {
-		console.warn("load-addon: port cleanup failed:", err);
-	}
-	await Bun.sleep(1000);
-
 	if (existsSync(CLIENT_BIN)) {
 		console.log("load-addon: Using existing load-client binary");
 	} else {
@@ -168,7 +157,7 @@ async function main() {
 
 	console.log("load-addon: Starting addon server (createServer)...");
 	const server = createServer({
-		port: 4433,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: attachProbeEcho,
 	});
@@ -216,7 +205,7 @@ async function main() {
 		[
 			CLIENT_BIN,
 			"--url",
-			"https://127.0.0.1:4433",
+			`https://127.0.0.1:${server.address.port}`,
 			"--sessions",
 			String(SESSIONS),
 			"--duration",

@@ -109,7 +109,10 @@ export function resolveRssCeilMb(
 	return Math.min(value, proportional);
 }
 
-export const RSS_CEIL_MB = resolveRssCeilMb(process.env.SOAK_RSS_CEIL_MB, SESSIONS);
+export const RSS_CEIL_MB = resolveRssCeilMb(
+	process.env.SOAK_RSS_CEIL_MB,
+	SESSIONS,
+);
 const MAX_AGGREGATE_GAP_MS = parseInt(
 	process.env.SOAK_MAX_SEGMENT_GAP_MS ?? `${5 * 60 * 1000}`,
 	10,
@@ -2108,20 +2111,6 @@ async function buildLoadClient(): Promise<void> {
 	await $`cd ${ROOT} && CARGO_TARGET_DIR=${ROOT}/target cargo build -p reference --bin load-client --release`.quiet();
 }
 
-async function cleanupPort(): Promise<void> {
-	try {
-		const p = await $`lsof -ti :4433`.quiet().nothrow().text();
-		if (p.trim()) {
-			await $`kill -9 ${p.trim().split(/\s+/).filter(Boolean)}`
-				.quiet()
-				.nothrow();
-		}
-	} catch (err) {
-		console.warn("soak-addon: port cleanup failed:", err);
-	}
-	await sleep(3000);
-}
-
 function createTlsMaterial(): GeneratedCert | null {
 	try {
 		return generateLocalhostCert();
@@ -2191,7 +2180,6 @@ function summarizeRuntimeForHash(
 
 async function runSegment(): Promise<void> {
 	assertBunVersion();
-	await cleanupPort();
 	await buildLoadClient();
 
 	const candidateCommit = process.env.SOAK_CANDIDATE_COMMIT ?? gitCommit();
@@ -2223,7 +2211,7 @@ async function runSegment(): Promise<void> {
 
 	const initialTls = createTlsMaterial();
 	const server = createServer({
-		port: 4433,
+		port: 0,
 		tls: initialTls
 			? { certPem: initialTls.certPem, keyPem: initialTls.keyPem }
 			: { certPem: "", keyPem: "" },
@@ -2604,7 +2592,7 @@ async function runSegment(): Promise<void> {
 							[
 								CLIENT_BIN,
 								"--url",
-								"https://127.0.0.1:4433",
+								`https://127.0.0.1:${server.address.port}`,
 								"--sessions",
 								String(Math.max(50, Math.floor(SESSIONS * 0.6))),
 								"--duration",
@@ -2651,7 +2639,7 @@ async function runSegment(): Promise<void> {
 							[
 								CLIENT_BIN,
 								"--url",
-								"https://127.0.0.1:4433",
+								`https://127.0.0.1:${server.address.port}`,
 								"--sessions",
 								String(Math.max(20, Math.floor(SESSIONS * 0.2))),
 								"--duration",
@@ -2679,7 +2667,7 @@ async function runSegment(): Promise<void> {
 								"--mode",
 								"reconnect",
 								"--url",
-								"https://127.0.0.1:4433",
+								`https://127.0.0.1:${server.address.port}`,
 								"--sessions",
 								String(Math.max(40, Math.floor(SESSIONS * 0.35))),
 								"--duration",
@@ -2706,7 +2694,7 @@ async function runSegment(): Promise<void> {
 							[
 								CLIENT_BIN,
 								"--url",
-								"https://127.0.0.1:4433",
+								`https://127.0.0.1:${server.address.port}`,
 								"--sessions",
 								String(Math.max(30, Math.floor(SESSIONS * 0.25))),
 								"--duration",
@@ -2765,7 +2753,7 @@ async function runSegment(): Promise<void> {
 		[
 			CLIENT_BIN,
 			"--url",
-			"https://127.0.0.1:4433",
+			`https://127.0.0.1:${server.address.port}`,
 			"--sessions",
 			String(SESSIONS),
 			"--duration",

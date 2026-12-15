@@ -18,7 +18,6 @@ import {
 	collectWithTimeout,
 	forEachWithTimeout,
 } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
 const LIMITS = {
 	maxQueuedBytesPerStream: 64 * 1024,
@@ -40,13 +39,13 @@ async function drain(
 	return new Uint8Array(Buffer.concat(parts));
 }
 
-function sinkServer(port: number, kind: "bidi" | "uni") {
+function sinkServer(kind: "bidi" | "uni") {
 	let resolveReceived!: (bytes: Uint8Array) => void;
 	const received = new Promise<Uint8Array>((r) => {
 		resolveReceived = r;
 	});
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		limits: LIMITS,
@@ -83,9 +82,8 @@ function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 describe("oversized stream writes", () => {
 	for (const kind of ["bidi", "uni"] as const) {
 		it(`${kind}: one write four times the per-stream budget arrives whole and in order`, async () => {
-			const port = nextPort(27820, 1000);
-			const { server, received } = sinkServer(port, kind);
-			const client = await connect(`https://127.0.0.1:${port}`, {
+			const { server, received } = sinkServer(kind);
+			const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 				tls: { insecureSkipVerify: true, serverName: "oversized.test" },
 				limits: LIMITS,
 			});

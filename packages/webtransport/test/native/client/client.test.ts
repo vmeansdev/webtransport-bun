@@ -14,7 +14,6 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
 async function connectWithRetry(
 	url: string,
@@ -115,10 +114,9 @@ describe("webtransport client", () => {
 
 	it("connect succeeds when server is running and datagrams work", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(22450, 2000);
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						void forEachWithTimeout(
@@ -163,13 +161,13 @@ describe("webtransport client", () => {
 			);
 
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
 			expect(typeof client.id).toBe("string");
 			expect(client.peer.ip).toBe("127.0.0.1");
-			expect(client.peer.port).toBe(port);
+			expect(client.peer.port).toBe(server.address.port);
 
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -188,10 +186,9 @@ describe("webtransport client", () => {
 
 	it("bidi stream echo works", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(22450, 2000);
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						void forEachWithTimeout(
@@ -228,7 +225,7 @@ describe("webtransport client", () => {
 			);
 
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -259,14 +256,13 @@ describe("webtransport client", () => {
 
 	it("server bidi close resolves without a peer reader", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(22450, 2000);
 			let resolveServerClose!: () => void;
 			const serverClose = new Promise<void>((resolve) => {
 				resolveServerClose = resolve;
 			});
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						void forEachWithTimeout(
@@ -298,7 +294,7 @@ describe("webtransport client", () => {
 			);
 
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);

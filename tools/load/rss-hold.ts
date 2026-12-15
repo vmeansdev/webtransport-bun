@@ -6,7 +6,7 @@ const summary = await runScaleCampaign({
 	durationSec: Number(process.env.LOAD_SCALE_DURATION ?? "5"),
 	serverCount: 1,
 	clientCount: 1,
-	basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "5400"),
+	basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "0"),
 	datagramsPerSec: 0,
 	streamsPerSec: Number(process.env.LOAD_SCALE_STREAMS_PER_SEC ?? "5"),
 	workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ?? "drain-all") as

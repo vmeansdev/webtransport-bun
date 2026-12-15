@@ -22,7 +22,6 @@ import {
 	openWasmReadSink,
 	type WasmSinkStream,
 } from "../../src/sink/wasm-sink.js";
-import { nextPort } from "../helpers/network.js";
 
 const FRAMING = {
 	headerBytes: 4,
@@ -236,7 +235,7 @@ describe("explicit QUIC window options", () => {
 		it(`connect rejects a malformed limits.${key}`, async () => {
 			for (const bad of BAD) {
 				await expect(
-					connect(`https://127.0.0.1:${nextPort(27_800, 60)}`, {
+					connect(`https://127.0.0.1:4433`, {
 						tls: { insecureSkipVerify: true },
 						limits: { [key]: bad } as never,
 					}),
@@ -322,7 +321,7 @@ describe("explicit null is never read as omitted", () => {
 	] as const) {
 		it(`connect rejects ${label}: null with E_INVALID_ARGUMENT`, async () => {
 			await expect(
-				connect(`https://127.0.0.1:${nextPort(27_800, 60)}`, {
+				connect(`https://127.0.0.1:4433`, {
 					tls: { insecureSkipVerify: true },
 					limits: limits as never,
 				}),
@@ -382,7 +381,7 @@ describe("arrays and other non-plain objects are never option containers", () =>
 
 		it(`connect rejects limits as ${label} with E_INVALID_ARGUMENT`, async () => {
 			await expect(
-				connect(`https://127.0.0.1:${nextPort(27_800, 60)}`, {
+				connect(`https://127.0.0.1:4433`, {
 					tls: { insecureSkipVerify: true },
 					limits: value as never,
 				}),

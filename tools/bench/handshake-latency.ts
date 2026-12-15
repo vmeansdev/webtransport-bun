@@ -10,7 +10,7 @@ import {
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 
-const PORT = Number(process.env.BENCH_PORT ?? 4443);
+const PORT = Number(process.env.BENCH_PORT ?? 0);
 const N = Number(process.env.BENCH_HANDSHAKES ?? 50);
 const CLOSE_TIMEOUT_MS = Number(process.env.BENCH_CLOSE_TIMEOUT_MS ?? 5_000);
 
@@ -49,7 +49,7 @@ async function main() {
 	const latencies: number[] = [];
 	const closeLatencies: number[] = [];
 	const failures: string[] = [];
-	const url = `https://127.0.0.1:${PORT}`;
+	const url = `https://127.0.0.1:${server.address.port}`;
 
 	for (let i = 0; i < N; i++) {
 		const start = performance.now();

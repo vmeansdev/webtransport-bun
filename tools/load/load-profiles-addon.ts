@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
+
 /**
  * P2.1: Load profile suite — handshake flood, stream-open flood, datagram flood, mixed.
  * P2.3-A: Contention profile — abusive burst with rate limits; compliant clients must progress.
  * Runs each profile against the addon server; all must pass.
  */
 
-import { createServer } from "../../packages/webtransport/src/index.ts";
-import type { ServerSession } from "../../packages/webtransport/src/index.ts";
-import { $ } from "bun";
 import { existsSync } from "node:fs";
+import { $ } from "bun";
+import type { ServerSession } from "../../packages/webtransport/src/index.ts";
+import { createServer } from "../../packages/webtransport/src/index.ts";
 
 /**
  * Consume everything the client floods at us. A no-op handler leaves incoming
@@ -46,19 +47,6 @@ function drainSession(session: ServerSession): void {
 const ROOT = process.cwd();
 const CLIENT_BIN = `${ROOT}/target/debug/load-client`;
 
-async function killPort4433(): Promise<void> {
-	try {
-		const p = await $`lsof -ti :4433`.quiet().nothrow().text();
-		if (p.trim())
-			await $`kill -9 ${p.trim().split(/\s+/).filter(Boolean)}`
-				.quiet()
-				.nothrow();
-	} catch (err) {
-		console.warn("load-profiles-addon: port cleanup failed:", err);
-	}
-	await Bun.sleep(2000);
-}
-
 async function runProfile(
 	name: string,
 	sessions: number,
@@ -73,10 +61,8 @@ async function runProfile(
 		streamsBurst?: number;
 	},
 ): Promise<{ pass: boolean; msg: string }> {
-	await killPort4433();
-
 	const server = createServer({
-		port: 4433,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		limits: { maxSessions: Math.min(sessions + 50, 5000) },
 		rateLimits: rateLimits ?? undefined,
@@ -88,7 +74,7 @@ async function runProfile(
 		[
 			CLIENT_BIN,
 			"--url",
-			"https://127.0.0.1:4433",
+			`https://127.0.0.1:${server.address.port}`,
 			"--sessions",
 			String(sessions),
 			"--duration",

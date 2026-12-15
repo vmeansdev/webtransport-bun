@@ -204,15 +204,13 @@ describe("UDP fault proxy client binding", () => {
 		upstream.on("message", (data, remote) =>
 			upstream.send(data, remote.port, remote.address),
 		);
-		const probe = createSocket("udp4");
-		const listenPort = await bound(probe);
-		probe.close();
 		const proxy = new UdpFaultProxy({
-			listenPort,
+			listenPort: 0,
 			upstreamPort,
 			profile: { name: "binding", seed: 1 },
 		});
-		await proxy.start();
+		const listenPort = await proxy.start();
+		expect(listenPort).toBeGreaterThan(0);
 		const stale = createSocket("udp4");
 		const fresh = createSocket("udp4");
 		await bound(stale);

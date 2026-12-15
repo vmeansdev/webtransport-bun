@@ -1,5 +1,5 @@
 import { createServer } from "../../src/index.js";
-import { connectWithRetry, nextPort } from "../helpers/network.js";
+import { connectWithRetry } from "../helpers/network.js";
 
 type ProbeMode = "expect-stall" | "expect-production-noop";
 
@@ -27,18 +27,20 @@ function parseMode(): ProbeMode {
 
 async function main() {
 	const mode = parseMode();
-	const port = nextPort(16500, 300);
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: () => {},
 	});
 	let client: Awaited<ReturnType<typeof connectWithRetry>> | undefined;
 
 	try {
-		client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		const preClose = server.metricsSnapshot();
 		if (preClose.streamTasksActive <= 0) {

@@ -12,7 +12,7 @@ import {
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 
-const PORT = Number(process.env.BENCH_PORT ?? 4433);
+const PORT = Number(process.env.BENCH_PORT ?? 0);
 const SESSION_COUNT = Number(process.env.BENCH_SESSIONS ?? 4);
 const DATAGRAMS_PER_SESSION = Number(
 	process.env.BENCH_DATAGRAMS_PER_SESSION ?? 2_500,
@@ -91,7 +91,7 @@ async function main() {
 
 	try {
 		await Bun.sleep(1_000);
-		const url = `https://127.0.0.1:${PORT}`;
+		const url = `https://127.0.0.1:${server.address.port}`;
 		for (let i = 0; i < SESSION_COUNT; i++) {
 			clients.push(
 				await connect(url, {

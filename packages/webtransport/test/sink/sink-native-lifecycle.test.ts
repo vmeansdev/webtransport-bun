@@ -14,7 +14,7 @@ import {
 	type StreamSinkHandle,
 } from "../../src/sink/sink.js";
 import { nextWithTimeout } from "../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../helpers/network.js";
+import { connectWithRetry } from "../helpers/network.js";
 
 const addon = __TESTING__.nativeAddonForTests as
 	| { sinkBufferRefsLiveForTests?: () => number }
@@ -46,12 +46,11 @@ type Harness = {
 };
 
 /** A server that opens a sink on every incoming bidi stream and never closes it. */
-function startSinkServer(portBase: number): Harness {
-	const port = nextPort(portBase, 200);
+function startSinkServer(): Harness {
 	const sinks: StreamSinkHandle[] = [];
 	const waiters: Array<(sink: StreamSinkHandle) => void> = [];
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const iterator =
@@ -70,7 +69,7 @@ function startSinkServer(portBase: number): Harness {
 		},
 	});
 	return {
-		port,
+		port: server.address.port,
 		sinks,
 		server,
 		nextSink() {
@@ -95,7 +94,7 @@ describe("native stream sink buffer reference lifecycle", () => {
 
 	it("(a) releases the reference when the stream ends and close() is never called", async () => {
 		const baseline = liveRefs();
-		const h = startSinkServer(28100);
+		const h = startSinkServer();
 		const client = await connectWithRetry(`https://127.0.0.1:${h.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
@@ -115,7 +114,7 @@ describe("native stream sink buffer reference lifecycle", () => {
 
 	it("(b) releases the reference when the session closes under an active sink", async () => {
 		const baseline = liveRefs();
-		const h = startSinkServer(28300);
+		const h = startSinkServer();
 		const client = await connectWithRetry(`https://127.0.0.1:${h.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
@@ -135,7 +134,7 @@ describe("native stream sink buffer reference lifecycle", () => {
 
 	it("(c) releases the reference when the peer resets the stream", async () => {
 		const baseline = liveRefs();
-		const h = startSinkServer(28500);
+		const h = startSinkServer();
 		const client = await connectWithRetry(`https://127.0.0.1:${h.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
@@ -157,7 +156,7 @@ describe("native stream sink buffer reference lifecycle", () => {
 
 	it("(d) close() releases on the fast path and a second close() is a no-op", async () => {
 		const baseline = liveRefs();
-		const h = startSinkServer(28700);
+		const h = startSinkServer();
 		const client = await connectWithRetry(`https://127.0.0.1:${h.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
@@ -180,7 +179,7 @@ describe("native stream sink buffer reference lifecycle", () => {
 
 	it("(e) 50 sinks opened and abandoned all give their reference back", async () => {
 		const baseline = liveRefs();
-		const h = startSinkServer(28900);
+		const h = startSinkServer();
 		const client = await connectWithRetry(`https://127.0.0.1:${h.port}`, {
 			tls: { insecureSkipVerify: true },
 		});

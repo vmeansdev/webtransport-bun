@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
+
 /**
  * Soak test (nightly). 30 min, 500 sessions. Pass: no errors, RSS trend, FD stable (Phase 4.3).
  */
 
-import { $ } from "bun";
 import { existsSync } from "node:fs";
+import { $ } from "bun";
+import { startReference } from "./start-reference.js";
 
 const DURATION = 1800; // 30 minutes
 const SESSIONS = 500;
@@ -37,13 +39,13 @@ async function getFdCount(pid: number): Promise<number> {
 	}
 }
 
-async function getMetrics(): Promise<{
+async function getMetrics(metricsUrl: string): Promise<{
 	sessionsActive: number;
 	streamsActive: number;
 	queuedBytesGlobal: number;
 } | null> {
 	try {
-		const res = await fetch("http://127.0.0.1:4434/metrics");
+		const res = await fetch(metricsUrl);
 		if (!res.ok) return null;
 		const j = (await res.json()) as {
 			sessionsActive?: number;
@@ -69,26 +71,7 @@ async function main() {
 	const CLIENT_BIN_RELEASE = `${ROOT}/target/release/load-client`;
 
 	console.log("soak: Starting reference server...");
-	const server = Bun.spawn([SERVER_BIN_RELEASE], {
-		cwd: ROOT,
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-
-	for (let i = 0; i < 30; i++) {
-		try {
-			const res = await fetch("http://127.0.0.1:4434");
-			if (res.ok) break;
-		} catch (err) {
-			console.warn("soak: health check attempt failed:", err);
-			await Bun.sleep(200);
-		}
-		if (i === 29) {
-			server.kill();
-			console.error("soak: Server did not become ready");
-			process.exit(1);
-		}
-	}
+	const { server, url, metricsUrl } = await startReference(SERVER_BIN_RELEASE);
 
 	const initialFd = await getFdCount(server.pid!);
 	const maxQueuedBytesGlobal = 512 * 1024 * 1024;
@@ -102,7 +85,7 @@ async function main() {
 	const poller = (async () => {
 		const start = Date.now();
 		while (Date.now() - start < (DURATION + 60) * 1000) {
-			const m = await getMetrics();
+			const m = await getMetrics(metricsUrl);
 			if (m && m.queuedBytesGlobal > maxQueuedBytesGlobal) {
 				console.error(
 					"soak: FAIL (queuedBytesGlobal",
@@ -120,7 +103,7 @@ async function main() {
 		[
 			CLIENT_BIN_RELEASE,
 			"--url",
-			"https://127.0.0.1:4433",
+			url,
 			"--sessions",
 			String(SESSIONS),
 			"--duration",
@@ -170,7 +153,7 @@ async function main() {
 	await poller;
 
 	for (let i = 0; i < 30; i++) {
-		const m = await getMetrics();
+		const m = await getMetrics(metricsUrl);
 		if (m && m.sessionsActive === 0 && m.streamsActive === 0) break;
 		await Bun.sleep(500);
 	}

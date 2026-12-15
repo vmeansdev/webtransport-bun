@@ -29,7 +29,7 @@ import { createServer as createWasmServer } from "../../src/wasm/server/wasm-cre
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { sleep, withTimeout } from "../helpers/harness.js";
-import { nextPort } from "../helpers/network.js";
+import { nextRelayPort } from "../helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 const generated = generateLocalhostCert();
@@ -129,7 +129,7 @@ async function wasmPair() {
 	if (!wasm) throw new Error("wasm pkg unavailable");
 	const relay = new InMemoryRelay();
 	const sessions: Opener[] = [];
-	const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+	const serverAddr = { address: "127.0.0.1", port: nextRelayPort(9100, 1000) };
 	const server = await createWasmServer({
 		host: serverAddr.address,
 		port: serverAddr.port,
@@ -140,7 +140,7 @@ async function wasmPair() {
 			sessions.push(s as unknown as Opener);
 		},
 	});
-	const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+	const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 	const { session, manager } = await connectWasm(
 		wasm,
 		relay.endpoint(addr),

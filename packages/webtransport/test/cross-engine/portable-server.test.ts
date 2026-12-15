@@ -22,7 +22,7 @@ import {
 	readWithTimeout,
 	withTimeout,
 } from "../helpers/harness.js";
-import { nextPort, openWTWithRetry } from "../helpers/network.js";
+import { openWTWithRetry } from "../helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
@@ -80,11 +80,10 @@ describe("portable createServer", () => {
 	});
 
 	test("echoes datagrams through the portable session surface on native", async () => {
-		const port = nextPort(15600, 500);
 		const server = await createServer({
 			backend: "native",
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: nativeTls,
 			onSession: async (session: PortableServerSession) => {
 				await forEachWithTimeout(
@@ -100,12 +99,15 @@ describe("portable createServer", () => {
 
 		try {
 			expect(server.backend).toBe("native");
-			expect(server.address.port).toBe(port);
+			expect(server.address.port).toBeGreaterThan(0);
 			expect(server.certHashBase64).toBeUndefined();
 
-			const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const wt = await openWTWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const writer = wt.datagrams.writable.getWriter();
 			const reader = wt.datagrams.readable.getReader();
 			for (let i = 0; i < 20; i++) {
@@ -126,7 +128,6 @@ describe("portable createServer", () => {
 	});
 
 	test("createBidirectionalStream yields Web Streams, not a Node duplex", async () => {
-		const port = nextPort(16100, 500);
 		let opened: PromiseWithResolvers<{
 			readable: unknown;
 			writable: unknown;
@@ -136,7 +137,7 @@ describe("portable createServer", () => {
 		const server = await createServer({
 			backend: "native",
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: nativeTls,
 			onSession: async (session: PortableServerSession) => {
 				const stream = await session.createBidirectionalStream();
@@ -145,9 +146,12 @@ describe("portable createServer", () => {
 		});
 
 		try {
-			const wt = await openWTWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const wt = await openWTWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const stream = await withTimeout(
 				opened.promise,
 				5000,

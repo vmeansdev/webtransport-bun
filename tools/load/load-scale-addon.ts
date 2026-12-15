@@ -15,7 +15,7 @@ async function main() {
 		durationSec: Number(process.env.LOAD_SCALE_DURATION ?? "30"),
 		serverCount: Number(process.env.LOAD_SCALE_SERVER_COUNT ?? "1"),
 		clientCount: Number(process.env.LOAD_SCALE_CLIENT_COUNT ?? "1"),
-		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "4433"),
+		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "0"),
 		datagramsPerSec: Number(process.env.LOAD_SCALE_DATAGRAMS_PER_SEC ?? "1000"),
 		streamsPerSec: Number(process.env.LOAD_SCALE_STREAMS_PER_SEC ?? "5"),
 		workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ?? "probe") as

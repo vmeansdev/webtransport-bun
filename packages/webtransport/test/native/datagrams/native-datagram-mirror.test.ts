@@ -30,10 +30,7 @@ import {
 	MIRROR_FAILURE_CODES,
 } from "../../../src/native/datagrams/datagram-mirror.js";
 import { nextWithTimeout } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 25_600;
-const PORT_SPREAD = 400;
+import { connectWithRetry } from "../../helpers/network.js";
 
 type Subscriber = {
 	server: ServerSession;
@@ -53,7 +50,6 @@ async function withSubscribers(
 	body: (fixture: Fixture) => Promise<void>,
 	limits?: Partial<LimitsOptions>,
 ): Promise<void> {
-	const port = nextPort(BASE_PORT, PORT_SPREAD);
 	const accepted: ServerSession[] = [];
 	const pending: (((s: ServerSession) => void) | undefined)[] = [];
 	const waiters: Promise<ServerSession>[] = [];
@@ -63,7 +59,7 @@ async function withSubscribers(
 		waiters.push(d.promise);
 	}
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		...(limits ? { limits } : {}),
 		onSession: (s) => {
@@ -75,9 +71,12 @@ async function withSubscribers(
 	const subscribers: Subscriber[] = [];
 	try {
 		for (let i = 0; i < count; i += 1) {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const serverSession = await (waiters[i] as Promise<ServerSession>);
 			subscribers.push({
 				server: serverSession,

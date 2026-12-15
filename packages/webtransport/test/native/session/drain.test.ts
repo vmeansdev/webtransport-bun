@@ -11,9 +11,7 @@ import {
 	nextWithTimeout,
 	withHarness,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 15200;
+import { connectWithRetry } from "../../helpers/network.js";
 
 async function waitUntil(
 	condition: () => boolean,
@@ -31,22 +29,26 @@ async function waitUntil(
 describe("drain guarantees (P1.1)", () => {
 	it("close after a live client connect resolves with zero active tasks", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: () => {},
 				}),
 			);
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
 
-			const beforeClose = server.metricsSnapshot();
-			expect(beforeClose.streamTasksActive).toBeGreaterThan(0);
+			// The client can finish connecting before the server starts its stream workers.
+			const active = await waitUntil(
+				() => server.metricsSnapshot().streamTasksActive > 0,
+				3000,
+				10,
+			);
+			expect(active).toBe(true);
 
 			await server.close();
 
@@ -61,10 +63,9 @@ describe("drain guarantees (P1.1)", () => {
 
 	it("stream + datagram stress burst drains to baseline after close", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						void forEachWithTimeout(
@@ -100,7 +101,7 @@ describe("drain guarantees (P1.1)", () => {
 			const NUM_CLIENTS = 3;
 			const clients = await Promise.all(
 				Array.from({ length: NUM_CLIENTS }, () =>
-					connectWithRetry(`https://127.0.0.1:${port}`, {
+					connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 					}).then((c) => h.track(c)),
 				),
@@ -157,10 +158,9 @@ describe("drain guarantees (P1.1)", () => {
 
 	it("abandoned stream iterators drain on close", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						// Start iterators but close session before consuming all
@@ -182,7 +182,7 @@ describe("drain guarantees (P1.1)", () => {
 				}),
 			);
 			const client = h.track(
-				await connectWithRetry(`https://127.0.0.1:${port}`, {
+				await connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -213,9 +213,8 @@ describe("drain guarantees (P1.1)", () => {
 		// repeated setup/teardown behavior.
 		const CYCLES = 6;
 		for (let i = 0; i < CYCLES; i++) {
-			const port = nextPort(BASE_PORT + 1000, 1000);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: async (s) => {
 					void forEachWithTimeout(
@@ -229,9 +228,12 @@ describe("drain guarantees (P1.1)", () => {
 				},
 			});
 			try {
-				const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true },
-				});
+				const client = await connectWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
 				await client.sendDatagram(new Uint8Array([1, 2, 3]));
 				client.close();
 			} finally {
@@ -242,10 +244,9 @@ describe("drain guarantees (P1.1)", () => {
 
 	it("server close while clients active drains tasks", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						await forEachWithTimeout(
@@ -261,7 +262,7 @@ describe("drain guarantees (P1.1)", () => {
 			);
 			const clients = await Promise.all(
 				Array.from({ length: 2 }, () =>
-					connectWithRetry(`https://127.0.0.1:${port}`, {
+					connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 					}).then((c) => h.track(c)),
 				),

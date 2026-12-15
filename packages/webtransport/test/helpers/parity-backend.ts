@@ -11,17 +11,6 @@
  */
 
 import {
-	connectWasm,
-	normalizeWasmEndpointOptions,
-	validateWasmConnectOptions,
-	type WasmConnectOptions,
-	type WasmSession,
-	WasmTransportManager,
-	WasmWebTransport,
-	wasmClientPoolMetricsSnapshot,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
 	clientPoolMetricsSnapshot,
 	WebTransport,
 	type WebTransportClientOptions,
@@ -33,10 +22,21 @@ import {
 	type PortableServerSession,
 } from "../../src/portable.js";
 import type { WebTransportCloseInfo } from "../../src/shared/types.js";
-import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import {
+	connectWasm,
+	normalizeWasmEndpointOptions,
+	validateWasmConnectOptions,
+	type WasmConnectOptions,
+	type WasmSession,
+	WasmTransportManager,
+	WasmWebTransport,
+	wasmClientPoolMetricsSnapshot,
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import type { WasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { type GeneratedCert, generateLocalhostCert } from "./certs.js";
-import { nextPort, openWTWithRetry } from "./network.js";
+import { nextRelayPort, openWTWithRetry } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
 import { generateTestCaChain } from "./wasm-test-ca.js";
@@ -253,7 +253,7 @@ async function createWasmHarness(
 ): Promise<ParityHarness> {
 	const wasm = await getWasm();
 	const relay = new InMemoryRelay();
-	const serverAddr = { address: "127.0.0.1", port: nextPort(24400, 1000) };
+	const serverAddr = { address: "127.0.0.1", port: nextRelayPort(24400, 1000) };
 	const { certPem, keyPem, caPem } = generateTestCaChain(wasm, "localhost");
 	const pooledManagers = new Set<WasmTransportManager>();
 
@@ -298,7 +298,7 @@ async function createWasmHarness(
 	const connect = async (clientOpts: ParityOpenOptions = {}) => {
 		const ephemeralClient = {
 			address: "127.0.0.1",
-			port: nextPort(25400, 2000),
+			port: nextRelayPort(25400, 2000),
 		};
 		const connectOpts = connectOptions(clientOpts);
 		const { session, manager } = await connectWasm(
@@ -361,8 +361,8 @@ async function createWasmHarness(
 		async handshakeTimeoutError(clientOpts) {
 			// Nothing is bound at this relay address, so the relay drops every
 			// packet and the connect can only end at the handshake deadline.
-			const deadPort = nextPort(26400, 500);
-			const clientPort = nextPort(26900, 500);
+			const deadPort = nextRelayPort(26400, 500);
+			const clientPort = nextRelayPort(26900, 500);
 			return connectWasm(
 				wasm,
 				relay.endpoint({ address: "127.0.0.1", port: clientPort }),
@@ -388,7 +388,7 @@ async function createWasmHarness(
 				queueFullWasmModule(),
 				relay.endpoint({
 					address: "127.0.0.1",
-					port: nextPort(27400, 500),
+					port: nextRelayPort(27400, 500),
 				}),
 				false,
 				"127.0.0.1:5544",

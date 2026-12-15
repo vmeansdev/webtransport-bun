@@ -22,9 +22,6 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 14700;
 
 async function connectWithRateLimitRetry(
 	url: string,
@@ -51,11 +48,10 @@ async function connectWithRateLimitRetry(
 describe("P0.2 stable error codes", () => {
 	it("E_SESSION_IDLE_TIMEOUT: session closed due to idle has E_SESSION_IDLE_TIMEOUT in close info", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			let serverSession: any = null;
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					limits: { idleTimeoutMs: 1000 },
 					onSession: (s) => {
@@ -67,7 +63,10 @@ describe("P0.2 stable error codes", () => {
 
 			const beforeConnect = performance.now();
 			const client = h.track(
-				await connectWithRateLimitRetry(`https://127.0.0.1:${port}`, 4000),
+				await connectWithRateLimitRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					4000,
+				),
 			);
 			await waitFor(
 				() => serverSession,
@@ -89,11 +88,10 @@ describe("P0.2 stable error codes", () => {
 
 	it("E_RATE_LIMITED: handshake rate limit rejects with E_RATE_LIMITED", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			const logs: Array<{ level: string; msg: string }> = [];
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					debug: true,
 					rateLimits: {
@@ -110,14 +108,17 @@ describe("P0.2 stable error codes", () => {
 			await Bun.sleep(1500);
 
 			const c1 = h.track(
-				await connectWithRateLimitRetry(`https://127.0.0.1:${port}`, 4000),
+				await connectWithRateLimitRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					4000,
+				),
 			);
 			await Bun.sleep(10);
 			let err: unknown = null;
 			for (let i = 0; i < 4; i++) {
 				try {
 					const c = h.track(
-						await connect(`https://127.0.0.1:${port}`, {
+						await connect(`https://127.0.0.1:${server.address.port}`, {
 							tls: { insecureSkipVerify: true },
 						}),
 					);
@@ -144,11 +145,10 @@ describe("P0.2 stable error codes", () => {
 
 	it("E_STOP_SENDING: write after peer stopSending throws E_STOP_SENDING", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
 			let stopSendingCalled = false;
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						const incoming =
@@ -178,7 +178,7 @@ describe("P0.2 stable error codes", () => {
 			await Bun.sleep(1500);
 
 			const client = h.track(
-				await connect(`https://127.0.0.1:${port}`, {
+				await connect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -229,10 +229,9 @@ describe("P0.2 stable error codes", () => {
 
 	it("E_STREAM_RESET: read errors when peer resets stream", async () => {
 		await withHarness(async (h) => {
-			const port = nextPort(BASE_PORT, 400);
-			h.track(
+			const server = h.track(
 				createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
 						const incoming =
@@ -252,7 +251,7 @@ describe("P0.2 stable error codes", () => {
 			await Bun.sleep(300);
 
 			const client = h.track(
-				await connect(`https://127.0.0.1:${port}`, {
+				await connect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);

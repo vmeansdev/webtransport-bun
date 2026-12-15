@@ -3,8 +3,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
-import { isDeepStrictEqual } from "node:util";
 import { dirname, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
 	__TESTING__,
 	createServer,
@@ -1567,12 +1567,18 @@ export function validateScaleCampaignConfig(
 	config: ScaleCampaignConfig,
 ): string[] {
 	const failures: string[] = [];
+	if (
+		!Number.isInteger(config.basePort) ||
+		config.basePort < 0 ||
+		(config.basePort !== 0 && config.basePort + config.serverCount - 1 > 65535)
+	) {
+		failures.push("basePort must be zero or start a valid server port range");
+	}
 	const integerFields = [
 		["sessions", config.sessions],
 		["durationSec", config.durationSec],
 		["serverCount", config.serverCount],
 		["clientCount", config.clientCount],
-		["basePort", config.basePort],
 		["minLiveSessions", config.minLiveSessions],
 		["minLiveSetHoldMs", config.minLiveSetHoldMs],
 		["minSourceIdentityCount", config.minSourceIdentityCount],
@@ -2117,14 +2123,15 @@ type ClientPlan = {
 	launch: ClientLaunchConfig;
 };
 
-function buildMainClientPlans(config: ScaleCampaignConfig): ClientPlan[] {
+function buildMainClientPlans(
+	config: ScaleCampaignConfig,
+): Omit<ClientPlan, "serverPort">[] {
 	const launches = normalizedClientLaunches(config);
 	const baseSessions = Math.floor(config.sessions / config.clientCount);
 	const remainder = config.sessions % config.clientCount;
 	return Array.from({ length: config.clientCount }, (_, clientIndex) => ({
 		clientIndex,
 		serverIndex: clientIndex % config.serverCount,
-		serverPort: config.basePort + (clientIndex % config.serverCount),
 		requestedSessions: baseSessions + (clientIndex < remainder ? 1 : 0),
 		launch: launches[clientIndex % launches.length] ?? {
 			label: `client-${clientIndex}`,
@@ -2246,12 +2253,15 @@ async function runOverloadPhase(
 		};
 	}
 
-	const plans = serverSessionCaps
-		.map((sessionCap, serverIndex) => ({
+	const plans = servers
+		.map((server, serverIndex) => ({
 			clientIndex: config.clientCount + serverIndex,
 			serverIndex,
-			serverPort: config.basePort + serverIndex,
-			requestedSessions: sessionCap > 0 ? config.overloadSessionsPerServer : 0,
+			serverPort: server.address.port,
+			requestedSessions:
+				(serverSessionCaps[serverIndex] ?? 0) > 0
+					? config.overloadSessionsPerServer
+					: 0,
 			launch: overloadLaunches[serverIndex % overloadLaunches.length] ?? {
 				label: `overload-${serverIndex}`,
 				commandPrefix: [],
@@ -2658,7 +2668,7 @@ async function runOneCampaign(
 		peakRssMb = Math.max(peakRssMb, serviceReadyMemory.rssMb);
 
 		for (let i = 0; i < config.serverCount; i++) {
-			const port = config.basePort + i;
+			const bindPort = config.basePort === 0 ? 0 : config.basePort + i;
 			const sessionCap = serverSessionCaps[i] ?? 0;
 			let serverDatagramProbeDone = false;
 			let serverStreamProbeDone = false;
@@ -2666,11 +2676,12 @@ async function runOneCampaign(
 				createServer(
 					campaignServerOptions(
 						cert,
-						port,
+						bindPort,
 						sessionCap,
 						config.overloadSessionsPerServer,
 						(session) => {
 							serverObservedPeerIps.add(session.peer.ip);
+							const port = servers[i]!.address.port;
 							const portKey = String(port);
 							const countDatagram = () => {
 								serverDatagramsReceived += 1;
@@ -2914,32 +2925,38 @@ async function runOneCampaign(
 		})();
 
 		const clientPromise = Promise.all(
-			mainClientPlans.map((plan) =>
-				runLoadClient(clientBin, plan, {
-					durationSec: config.durationSec,
-					datagramsPerSec: config.datagramsPerSec,
-					streamsPerSec: config.streamsPerSec,
-					maxSessionErrors: 0,
-					// A loose per-client ceiling so the client does not exit 1
-					// before the campaign-level maxStreamErrorRate check (which
-					// knows the real streamsOpened) can adjudicate. 0 stays 0
-					// when the rate is 0, keeping release-grade runs strict.
-					maxStreamErrors:
-						config.maxStreamErrorRate > 0
-							? Math.max(
-									8,
-									Math.ceil(
-										plan.requestedSessions *
-											Math.max(config.streamsPerSec, 1) *
-											config.durationSec *
-											config.maxStreamErrorRate *
-											2,
-									),
-								)
-							: 0,
-					skipProbes: config.workloadMode !== "probe",
-				}),
-			),
+			mainClientPlans
+				.map(({ serverIndex, ...rest }) => ({
+					...rest,
+					serverIndex,
+					serverPort: servers[serverIndex]!.address.port,
+				}))
+				.map((plan) =>
+					runLoadClient(clientBin, plan, {
+						durationSec: config.durationSec,
+						datagramsPerSec: config.datagramsPerSec,
+						streamsPerSec: config.streamsPerSec,
+						maxSessionErrors: 0,
+						// A loose per-client ceiling so the client does not exit 1
+						// before the campaign-level maxStreamErrorRate check (which
+						// knows the real streamsOpened) can adjudicate. 0 stays 0
+						// when the rate is 0, keeping release-grade runs strict.
+						maxStreamErrors:
+							config.maxStreamErrorRate > 0
+								? Math.max(
+										8,
+										Math.ceil(
+											plan.requestedSessions *
+												Math.max(config.streamsPerSec, 1) *
+												config.durationSec *
+												config.maxStreamErrorRate *
+												2,
+										),
+									)
+								: 0,
+						skipProbes: config.workloadMode !== "probe",
+					}),
+				),
 		);
 		const overloadPromise = runOverloadPhase(
 			config,
@@ -3493,7 +3510,7 @@ function configFromEnv(): ScaleCampaignConfig {
 		durationSec: Number(process.env.LOAD_SCALE_DURATION ?? "60"),
 		serverCount: Number(process.env.LOAD_SCALE_SERVER_COUNT ?? "2"),
 		clientCount,
-		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "4433"),
+		basePort: Number(process.env.LOAD_SCALE_BASE_PORT ?? "0"),
 		datagramsPerSec: Number(process.env.LOAD_SCALE_DATAGRAMS_PER_SEC ?? "200"),
 		streamsPerSec: Number(process.env.LOAD_SCALE_STREAMS_PER_SEC ?? "2"),
 		workloadMode: (process.env.LOAD_SCALE_WORKLOAD_MODE ??

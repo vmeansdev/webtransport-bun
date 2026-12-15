@@ -31,7 +31,7 @@ import {
 	withRig,
 } from "../helpers/engine-parity-rig.js";
 import { readWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
-import { nextPort } from "../helpers/network.js";
+import { nextRelayPort } from "../helpers/network.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 /**
@@ -56,17 +56,16 @@ async function overSessionCap(
 	let close: () => Promise<void>;
 	let view: RootServerView;
 	if (engine === "native") {
-		const port = nextPort(10100, 1000);
 		const server = createNativeRootServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: nativeTls,
 			limits,
 			rateLimits,
 			onSession: () => {},
 		});
 		open = async () => {
-			const wt = new WebTransport(`https://127.0.0.1:${port}`, {
+			const wt = new WebTransport(`https://127.0.0.1:${server.address.port}`, {
 				tls: { insecureSkipVerify: true },
 			});
 			clients.push(wt);
@@ -84,7 +83,10 @@ async function overSessionCap(
 		const wasm = wasmModule;
 		if (!wasm) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
-		const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+		const serverAddr = {
+			address: "127.0.0.1",
+			port: nextRelayPort(9100, 1000),
+		};
 		const server = await createWasmRootServer({
 			host: serverAddr.address,
 			port: serverAddr.port,
@@ -97,7 +99,7 @@ async function overSessionCap(
 		});
 		const managers: { close(): void }[] = [];
 		open = async () => {
-			const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+			const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 			const { session, manager } = await withTimeout(
 				connectWasm(
 					wasm,
@@ -210,10 +212,9 @@ async function stalledHandshake(engine: Engine) {
 	let dial: () => Promise<unknown>;
 	let close: () => Promise<void>;
 	if (engine === "native") {
-		const port = nextPort(10100, 1000);
 		const native = createNativeRootServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: nativeTls,
 			limits,
 			onSession: () => {},
@@ -228,7 +229,7 @@ async function stalledHandshake(engine: Engine) {
 				data(_socket, data) {
 					if (forwarded) return;
 					forwarded = true;
-					back.send(data, port, "127.0.0.1");
+					back.send(data, native.address.port, "127.0.0.1");
 				},
 			},
 		});
@@ -247,7 +248,10 @@ async function stalledHandshake(engine: Engine) {
 		const wasm = wasmModule;
 		if (!wasm) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
-		const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+		const serverAddr = {
+			address: "127.0.0.1",
+			port: nextRelayPort(9100, 1000),
+		};
 		const wasmServer = await createWasmRootServer({
 			host: serverAddr.address,
 			port: serverAddr.port,
@@ -258,7 +262,7 @@ async function stalledHandshake(engine: Engine) {
 			onSession: () => {},
 		});
 		server = wasmServer;
-		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+		const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 		const inner = relay.endpoint(addr);
 		let forwarded = false;
 		const firstOnly: UdpTransport = {
@@ -468,7 +472,10 @@ async function refusedAtMaxSessions(engine: Engine) {
 			if (!wasmModule) throw new Error("wasm pkg unavailable");
 			const wasm = wasmModule;
 			const relay = new InMemoryRelay();
-			const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
+			const serverAddr = {
+				address: "127.0.0.1",
+				port: nextRelayPort(9100, 1000),
+			};
 			const server = await createWasmRootServer({
 				host: serverAddr.address,
 				port: serverAddr.port,
@@ -480,7 +487,7 @@ async function refusedAtMaxSessions(engine: Engine) {
 			});
 			cleanup.push(() => server.close());
 			connectWith = async (withLog) => {
-				const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
+				const addr = { address: "127.0.0.1", port: nextRelayPort(8100, 1000) };
 				const { session, manager } = await connectWasm(
 					wasm,
 					relay.endpoint(addr),

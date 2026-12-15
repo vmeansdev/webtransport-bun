@@ -12,7 +12,6 @@ import ts from "typescript";
 import { emitDeclarations } from "../../../../scripts/declarations-lib.ts";
 import { generateCertForNames } from "../helpers/certs.js";
 import { sleep, withTimeout } from "../helpers/harness.js";
-import { nextPort } from "../helpers/network.js";
 
 const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 const PACKAGE_DIR = join(PROJECT_ROOT, "packages", "webtransport");
@@ -95,7 +94,6 @@ describe("Getting Started samples", () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		if (!cert) throw new Error("openssl is required to make a test cert");
 		const dir = mkdtempSync(join(tmpdir(), "wt-gs-run-"));
-		const port = nextPort(13100, 400);
 		const library = join(PACKAGE_DIR, "src", "index.ts");
 		const localize = (sample: string) =>
 			sample.replaceAll(`"${PACKAGE_NAME}"`, JSON.stringify(library));
@@ -103,11 +101,7 @@ describe("Getting Started samples", () => {
 		writeFileSync(join(dir, "key.pem"), cert.keyPem);
 		writeFileSync(
 			join(dir, "server.ts"),
-			localize(serverSample).replace("port: 4433", `port: ${port}`),
-		);
-		writeFileSync(
-			join(dir, "client.ts"),
-			localize(clientSample).replace("127.0.0.1:4433", `127.0.0.1:${port}`),
+			localize(serverSample).replace("port: 4433", "port: 0"),
 		);
 		const serverLog = join(dir, "server.log");
 		const server = Bun.spawn([process.execPath, "server.ts"], {
@@ -117,11 +111,23 @@ describe("Getting Started samples", () => {
 		});
 		try {
 			const deadline = Date.now() + 10_000;
-			while (!readFileSync(serverLog, "utf8").includes("listening")) {
+			const boundPort = () =>
+				/Server listening on port (\d+)\r?\n/.exec(
+					readFileSync(serverLog, "utf8"),
+				)?.[1];
+			let announced = boundPort();
+			while (!announced) {
 				if (Date.now() > deadline || server.exitCode !== null)
 					throw new Error(`server did not start: exit ${server.exitCode}`);
 				await sleep(50);
+				announced = boundPort();
 			}
+			const port = Number(announced);
+			expect(port).toBeGreaterThan(0);
+			writeFileSync(
+				join(dir, "client.ts"),
+				localize(clientSample).replace("127.0.0.1:4433", `127.0.0.1:${port}`),
+			);
 			const runs: string[] = [];
 			for (let i = 0; i < 10; i++) {
 				const client = Bun.spawn([process.execPath, "client.ts"], {

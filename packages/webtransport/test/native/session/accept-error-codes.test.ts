@@ -23,20 +23,17 @@ import {
 	withHarness,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
-const BASE_PORT = 22600;
 const IDLE_LIMITS = { idleTimeoutMs: 1000, keepAliveIntervalMs: 0 };
 const WAIT_MS = 6000;
 
 type Harness = Parameters<Parameters<typeof withHarness>[0]>[0];
 
 async function startServer(h: Harness, limits?: Record<string, number>) {
-	const port = nextPort(BASE_PORT, 300);
 	const sessions: any[] = [];
-	h.track(
+	const server = h.track(
 		createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			...(limits ? { limits } : {}),
 			onSession: (s) => {
@@ -45,7 +42,7 @@ async function startServer(h: Harness, limits?: Record<string, number>) {
 		}),
 	);
 	await Bun.sleep(1500);
-	return { url: `https://127.0.0.1:${port}`, sessions };
+	return { url: `https://127.0.0.1:${server.address.port}`, sessions };
 }
 
 async function expectCleanCode(promise: Promise<unknown>, code: string) {
