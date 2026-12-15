@@ -55,6 +55,12 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
     let mut queue = super::super::core::Queue::default();
     let start = Instant::now();
     let deadline = start + IDLE_EXIT;
+    // Mutation 231 requires this exact expiry diagnostic before other boundaries.
+    assert_eq!(
+        idle_wait(deadline, deadline, &queue),
+        None,
+        "empty worker retires on timeout"
+    );
     // Simulate notifications and an early reported OS timeout. The wait
     // result cannot influence retirement, only the monotonic clock can.
     for ms in [0, 1, 100, 4998, 4999] {
@@ -63,11 +69,6 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
             Some(Duration::from_millis(5000 - ms))
         );
     }
-    assert_eq!(
-        idle_wait(deadline, deadline, &queue),
-        None,
-        "empty worker retires on timeout"
-    );
     assert_eq!(
         idle_wait(deadline, deadline + Duration::from_nanos(1), &queue),
         None
