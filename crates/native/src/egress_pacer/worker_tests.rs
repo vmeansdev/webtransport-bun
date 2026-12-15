@@ -17,18 +17,23 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
     let (done, receiver) = std::sync::mpsc::channel();
     let start = Instant::now();
     std::thread::spawn(move || {
-        run(PacerConfig {
+        let reason = run(PacerConfig {
             pps: 1000,
             clump: 1,
             queue_ms: 10,
         });
-        done.send(()).unwrap();
+        done.send(reason).unwrap();
     });
     assert_eq!(IDLE_EXIT, Duration::from_secs(5));
-    receiver
+    let reason = receiver
         .recv_timeout(Duration::from_secs(8))
         .expect("pacer failed to exit on idle");
-    assert!(start.elapsed() >= Duration::from_secs(5));
+    let elapsed = start.elapsed();
+    assert_eq!(reason, WorkerExit::Idle, "pacer exit after {elapsed:?}");
+    assert!(
+        elapsed >= Duration::from_secs(5),
+        "pacer {reason:?} after {elapsed:?}"
+    );
     assert!(!pacer().queue.lock().unwrap().thread_running);
 }
 
@@ -48,6 +53,25 @@ fn only_a_clump_departing_beyond_slack_increments_lateness() {
 #[test]
 fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
     let mut queue = super::super::core::Queue::default();
+    let start = Instant::now();
+    let deadline = start + IDLE_EXIT;
+    // Simulate notifications and an early reported OS timeout. The wait
+    // result cannot influence retirement, only the monotonic clock can.
+    for ms in [0, 1, 100, 4998, 4999] {
+        assert_eq!(
+            idle_wait(deadline, start + Duration::from_millis(ms), &queue),
+            Some(Duration::from_millis(5000 - ms))
+        );
+    }
+    assert_eq!(
+        idle_wait(deadline, deadline, &queue),
+        None,
+        "empty worker retires on timeout"
+    );
+    assert_eq!(
+        idle_wait(deadline, deadline + Duration::from_nanos(1), &queue),
+        None
+    );
     assert!(
         should_retire(true, &queue),
         "empty worker retires on timeout"
@@ -62,6 +86,7 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
         payload: Arc::new(vec![1]),
         bytes: 5,
     });
+    assert_eq!(idle_wait(deadline, deadline, &queue), Some(Duration::ZERO));
     assert!(
         !should_retire(true, &queue),
         "work arriving at timeout must be drained"
@@ -69,5 +94,11 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
     assert!(
         !should_retire(false, &queue),
         "notified worker must drain the job"
+    );
+    queue.jobs.pop_front().unwrap();
+    let finished = deadline + Duration::from_secs(1);
+    assert_eq!(
+        idle_wait(finished + IDLE_EXIT, finished, &queue),
+        Some(Duration::from_secs(5))
     );
 }

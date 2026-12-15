@@ -154,9 +154,20 @@ fn should_retire(timeout: bool, queue: &super::core::Queue) -> bool {
     timeout && queue.jobs.is_empty()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum WorkerExit {
+    Idle,
+    Poisoned,
+}
+
+fn idle_wait(deadline: Instant, now: Instant, queue: &super::core::Queue) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(now);
+    (!should_retire(remaining.is_zero(), queue)).then_some(remaining)
+}
+
 /// The pacer thread: pop a job, split it into clumps, and give each clump one
 /// departure time.
-fn run(cfg: PacerConfig) {
+fn run(cfg: PacerConfig) -> WorkerExit {
     let pacer = pacer();
     let mut core = PacerCore::new(&cfg);
     let mut guard = ExitGuard { clean: false };
@@ -170,27 +181,26 @@ fn run(cfg: PacerConfig) {
         let job = {
             let mut queue = match pacer.queue.lock() {
                 Ok(queue) => queue,
-                Err(_) => return,
+                Err(_) => return WorkerExit::Poisoned,
             };
+            // Only a new idle period gets a new deadline. A platform timeout
+            // or notification is a reason to check the clock, not to retire.
+            let deadline = Instant::now() + IDLE_EXIT;
             loop {
-                if let Some(job) = queue.jobs.pop_front() {
-                    break Some(job);
-                }
-                let (next, timeout) = match pacer.wake.wait_timeout(queue, IDLE_EXIT) {
-                    Ok((next, timeout)) => (next, timeout.timed_out()),
-                    Err(_) => return,
-                };
-                queue = next;
-                if should_retire(timeout, &queue) {
-                    // Exit rather than hold a thread for a server that has
-                    // stopped broadcasting; the next submission respawns.
+                let Some(remaining) = idle_wait(deadline, Instant::now(), &queue) else {
                     queue.thread_running = false;
                     guard.clean = true;
-                    break None;
+                    return WorkerExit::Idle;
+                };
+                if let Some(job) = queue.jobs.pop_front() {
+                    break job;
                 }
+                queue = match pacer.wake.wait_timeout(queue, remaining) {
+                    Ok((next, _)) => next,
+                    Err(_) => return WorkerExit::Poisoned,
+                };
             }
         };
-        let Some(job) = job else { return };
         drain_paced(
             &cfg,
             &mut core,

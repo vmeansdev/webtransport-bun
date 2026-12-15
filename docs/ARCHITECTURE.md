@@ -89,6 +89,9 @@ always present; the others exist only when their feature is in use:
 - **`wt-egress-pacer`**: one OS thread per process, started on first use of
   the experimental egress pacer (`ServerOptions.egressPacer` or
   `WEBTRANSPORT_PACER_PPS`). It owns the paced-mirror schedule.
+  The worker retires after five seconds of continuous idle time measured
+  with a monotonic clock. Notifications preserve that deadline. Queued work
+  takes priority at expiry and starts a fresh idle period after processing.
 - **`wt-quic-recv-<serverId>`**: one current-thread runtime on its own OS
   thread per server, only with the unsupported
   `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME=dedicated` knob. It runs quinn's
