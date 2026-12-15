@@ -1,5 +1,13 @@
 import { expect, jest, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,14 +27,25 @@ import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 
 test("missing and non-Error wasm artifacts preserve loader diagnostics and cause", async () => {
 	const root = mkdtempSync(join(tmpdir(), "wt-load-error-"));
+	const links: string[] = [];
+	const source = fileURLToPath(new URL("../../src", import.meta.url));
 	try {
 		for (const kind of ["missing", "primitive"]) {
 			const dir = join(root, kind);
-			cpSync(
-				fileURLToPath(new URL("../../src", import.meta.url)),
-				join(dir, "src"),
-				{ recursive: true },
-			);
+			// Keep the real entrypoint isolated so its relative wasm-dist import
+			// resolves inside this fixture. Share only its static dependencies.
+			const src = join(dir, "src");
+			mkdirSync(src, { recursive: true });
+			copyFileSync(join(source, "wasm.ts"), join(src, "wasm.ts"));
+			for (const name of ["shared", "wasm"]) {
+				const link = join(src, name);
+				symlinkSync(
+					join(source, name),
+					link,
+					process.platform === "win32" ? "junction" : "dir",
+				);
+				links.push(link);
+			}
 			if (kind === "primitive") {
 				const glue = join(dir, "wasm-dist", "node");
 				mkdirSync(glue, { recursive: true });
@@ -47,6 +66,7 @@ test("missing and non-Error wasm artifacts preserve loader diagnostics and cause
 			);
 		}
 	} finally {
+		for (const link of links) unlinkSync(link);
 		rmSync(root, { recursive: true, force: true });
 	}
 });
