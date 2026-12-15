@@ -141,7 +141,7 @@ if (
 		!existsSync(keyPath))
 )
 	throw new Error("invalid browser TLS files");
-if (!existsSync(certPath) || !existsSync(keyPath)) {
+if (!process.env.WT_BROWSER_CERT) {
 	await ensureInteropCerts();
 	certPath = getInteropCertPath();
 	keyPath = getInteropKeyPath();
