@@ -20,6 +20,7 @@ import {
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	plannedWarmupSessions,
+	ReaderSequence,
 	type RunSummary,
 	runCommandWithBoundedOutput,
 	runScaleCampaign,
@@ -911,9 +912,17 @@ describe("Task 14 distributed scale evidence", () => {
 		const single = {
 			...input,
 			workloadMode: "single-reader" as const,
-			serverDatagramsReceived: 100,
-			serverDatagramsReceivedByPort: { "4433": 100 },
-			readerCounts: { "4433": { expected: 20, delivered: 19, discarded: 81 } },
+			serverDatagramsReceived: 99,
+			serverDatagramsReceivedByPort: { "4433": 99 },
+			readerCounts: {
+				"4433": {
+					expected: 20,
+					delivered: 19,
+					discarded: 80,
+					id: "run:0:1",
+					max: 18,
+				},
+			},
 			streamsPerSec: 5,
 			serverBidiStreamsOpened: 1,
 			serverUniStreamsOpened: 1,
@@ -923,6 +932,9 @@ describe("Task 14 distributed scale evidence", () => {
 					...validConfigClientSummary(),
 					datagramsSent: 100,
 					serverPort: 4433,
+					clientIndex: 0,
+					requestedSessions: 5,
+					readerFinal: ["reader-final run:0:1 20"],
 					loadStreamsOpened: 20,
 				},
 			],
@@ -930,9 +942,45 @@ describe("Task 14 distributed scale evidence", () => {
 			serverStreamsAcceptedByPort: { "4433": 19 },
 		};
 		expect(evaluateWorkloadEvidence(single)).toEqual([]);
+		const seq = new ReaderSequence(20);
+		const accept = (s: string) =>
+			seq.accept(new TextEncoder().encode(s), "run");
+		accept("run:0:1:0");
+		accept("run:0:1:8");
+		expect(() => accept("run:0:1:21")).toThrow(
+			"invalid or duplicate reader token",
+		);
+		for (const v of ["run:0:1:0", "run:0:2:1", "wrong:0:1:2"])
+			expect(() => accept(v)).toThrow("invalid or duplicate reader token");
+		for (const readerFinal of [
+			[],
+			["reader-final run:0:1 20", "reader-final run:0:1 20"],
+			["reader-final run:0:2 20"],
+			["reader-final run:0:1 0"],
+			["reader-final run:0:1 NaN"],
+			["reader-final run:0:1 21"],
+		]) {
+			expect(
+				evaluateWorkloadEvidence({
+					...single,
+					clientSummaries: single.clientSummaries.map((s) => ({
+						...s,
+						readerFinal,
+					})),
+				}),
+			).toContain("invalid reader send evidence or loss on port 4433");
+		}
+		expect(
+			evaluateWorkloadEvidence({
+				...single,
+				readerCounts: {
+					"4433": { ...single.readerCounts["4433"], expected: 40 },
+				},
+			}),
+		).toContain("scheduled workload shortfall on port 4433");
 		for (const c of [
 			{ expected: 20, delivered: 0, discarded: 100 },
-			{ expected: 20, delivered: 19, discarded: 80 },
+			{ expected: 20, delivered: 19, discarded: 79 },
 			{ expected: 20, delivered: NaN, discarded: 81 },
 		])
 			expect(

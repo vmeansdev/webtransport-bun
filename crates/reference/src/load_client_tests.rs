@@ -126,3 +126,13 @@ fn a_refusal_after_accept_moves_the_session_from_ok_to_refused() {
     assert_eq!(counters.sessions_ok.load(Ordering::Relaxed), 1);
     assert_eq!(counters.sessions_err.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn reader_echo_requires_this_session_and_an_already_sent_sequence_in_window() {
+    let id = "run:2:3";
+    assert!(super::valid_echo(b"run:2:3:0", id, 1, true));
+    for msg in ["other:2:3:0", "run:2:4:0", "run:2:3:1", "run:2:3:00"] {
+        assert!(!super::valid_echo(msg.as_bytes(), id, 1, true));
+    }
+    assert!(!super::valid_echo(b"run:2:3:0", id, 1, false));
+}

@@ -47,9 +47,46 @@ const WARMUP_WORKLOAD_PER_SERVER = {
 	datagramsPerSec: 1,
 } as const;
 
+export class ReaderSequence {
+	id = "";
+	max = -1;
+	// One bit per scheduled datagram keeps duplicate tracking bounded during RSS measurements.
+	private seen: Uint8Array;
+	constructor(private readonly scheduled: number) {
+		this.seen = new Uint8Array(Math.ceil((scheduled + 1) / 8));
+	}
+	private decoder = new TextDecoder();
+	accept(payload: Uint8Array, run: string) {
+		const text = this.decoder.decode(payload);
+		const match = /^([a-z0-9-]+):(0|[1-9]\d*):(0|[1-9]\d*):(0|[1-9]\d*)$/.exec(
+			text,
+		);
+		const seq = Number(match?.[4]);
+		const id = text.slice(0, text.lastIndexOf(":"));
+		if (
+			!match ||
+			match[1] !== run ||
+			!Number.isSafeInteger(seq) ||
+			seq > this.scheduled ||
+			((this.seen[Math.floor(seq / 8)] ?? 0) & (1 << (seq % 8))) !== 0 ||
+			(this.id && this.id !== id)
+		)
+			throw new Error("invalid or duplicate reader token");
+		this.id = id;
+		const byte = Math.floor(seq / 8);
+		this.seen[byte] = (this.seen[byte] ?? 0) | (1 << (seq % 8));
+		this.max = Math.max(this.max, seq);
+	}
+}
 type ReaderCounts = Record<
 	string,
-	{ expected: number; delivered: number; discarded: number }
+	{
+		expected: number;
+		delivered: number;
+		discarded: number;
+		id?: string;
+		max?: number;
+	}
 >;
 export type ScaleWorkloadMode =
 	| "probe"
@@ -105,6 +142,7 @@ export type ClientSummary = {
 	okSessions: number;
 	sessionErrors: number;
 	datagramsSent: number;
+	readerFinal?: string[];
 	datagramErrors: number;
 	streamsOpened: number;
 	loadStreamsOpened?: number;
@@ -1690,6 +1728,59 @@ export function validateScaleCampaignConfig(
 	return failures;
 }
 
+export function readerMetrics(
+	port: string,
+	c: ReaderCounts[string],
+	clients: ClientSummary[],
+	seconds: number,
+) {
+	const summaries = clients.filter((s) => String(s.serverPort) === port);
+	const records = summaries.flatMap((s) =>
+		(s.readerFinal ?? []).map((line) => ({ s, line })),
+	);
+	const record = records[0];
+	const parts = record?.line.split(" ");
+	const sent = Number(parts?.[2]);
+	const [, client, session] = c.id?.split(":") ?? [];
+	const total = summaries.reduce((n, s) => n + s.datagramsSent, 0);
+	const planned = summaries.reduce(
+		(n, s) => n + s.requestedSessions * c.expected,
+		0,
+	);
+	const valid =
+		records.length === 1 &&
+		record &&
+		parts?.length === 3 &&
+		parts[0] === "reader-final" &&
+		parts[1] === c.id &&
+		parts[2] === String(sent) &&
+		client === String(record.s.clientIndex) &&
+		Number.isSafeInteger(Number(session)) &&
+		Number(session) >= 0 &&
+		Number(session) < record.s.requestedSessions &&
+		Number.isSafeInteger(sent) &&
+		sent > 0 &&
+		sent <= record.s.datagramsSent &&
+		Number.isSafeInteger(c.max) &&
+		Number(c.max) >= 0 &&
+		Number(c.max) < sent &&
+		c.delivered <= sent &&
+		c.discarded <= total - sent;
+	return {
+		valid: Boolean(valid),
+		scheduled: planned,
+		sent: total,
+		offeredFraction: total / planned,
+		achievedPerSec: total / seconds,
+		readerScheduled: c.expected,
+		readerSent: sent,
+		readerOfferedFraction: sent / c.expected,
+		readerPerSec: sent / seconds,
+		readerDelivery: c.delivered / sent,
+		discardDelivery: total === sent ? 1 : c.discarded / (total - sent),
+	};
+}
+
 export function evaluateWorkloadEvidence(input: {
 	datagramsPerSec: number;
 	streamsPerSec: number;
@@ -1797,6 +1888,27 @@ export function evaluateWorkloadEvidence(input: {
 				failures.push("unexpected reader port");
 			for (const port of Object.keys(expectedByPort)) {
 				const c = counts[port];
+				if (c) {
+					const m = readerMetrics(
+						port,
+						c,
+						input.clientSummaries,
+						c.expected / input.datagramsPerSec,
+					);
+					if (
+						!m.valid ||
+						m.readerDelivery < minDeliveryRatio ||
+						m.discardDelivery < minDeliveryRatio
+					)
+						failures.push(
+							`invalid reader send evidence or loss on port ${port}`,
+						);
+					if (
+						m.offeredFraction < minDeliveryRatio ||
+						m.readerOfferedFraction < minDeliveryRatio
+					)
+						failures.push(`scheduled workload shortfall on port ${port}`);
+				}
 				if (
 					!c ||
 					![c.expected, c.delivered, c.discarded].every(
@@ -2140,6 +2252,9 @@ function parseLoadClientOutput(
 	requestedSessions: number,
 ): ClientSummary {
 	const stdout = result.stdout;
+	const readerFinal = stdout
+		.split(/\r?\n/)
+		.filter((line) => line.startsWith("reader-final"));
 	const stderr = result.stderr;
 	const sessions = stdout.match(/sessions ok=(\d+) err=(\d+)/);
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
@@ -2153,6 +2268,7 @@ function parseLoadClientOutput(
 	const streamErrors = streams ? Number(streams[2]) : 0;
 	return {
 		clientIndex,
+		...(readerFinal.length ? { readerFinal } : {}),
 		serverPort,
 		requestedSessions,
 		okSessions,
@@ -2244,6 +2360,7 @@ async function runLoadClient(
 		maxSessionErrors: number;
 		maxStreamErrors?: number;
 		skipProbes?: boolean;
+		readerRun?: string;
 	},
 ): Promise<ClientSummary> {
 	const targetHost = plan.launch.urlHost?.trim() || DEFAULT_CLIENT_TARGET_HOST;
@@ -2270,7 +2387,12 @@ async function runLoadClient(
 	];
 	const result = await runCommandWithBoundedOutput(command, {
 		cwd: ROOT,
-		env: { RUST_BACKTRACE: "1" },
+		env: {
+			RUST_BACKTRACE: "1",
+			LOAD_READER_TOKEN: options.readerRun
+				? `${options.readerRun}:${plan.clientIndex}`
+				: "",
+		},
 		outerTimeoutMs: Math.max(
 			CHILD_EXIT_TIMEOUT_MS,
 			(options.durationSec + 1) * 1_000 + CHILD_EXIT_TIMEOUT_MS,
@@ -2721,6 +2843,7 @@ async function runOneCampaign(
 	let serverDatagramSends = 0;
 	let serverDatagramsReceived = 0;
 	const readerCounts: ReaderCounts = {};
+	const readerRun = crypto.randomUUID();
 	const serverDatagramsReceivedByPort: Record<string, number> = {};
 	let serverBidiStreamsOpened = 0;
 	let serverUniStreamsOpened = 0;
@@ -2816,6 +2939,10 @@ async function runOneCampaign(
 										};
 									}
 									const counts = readerCounts[portKey];
+									const sequence =
+										counts && selected
+											? new ReaderSequence(counts.expected)
+											: undefined;
 									if (counts && !selected) {
 										await drainSessionDatagramsBeforeDeadline(
 											session,
@@ -2866,7 +2993,12 @@ async function runOneCampaign(
 											);
 											if (!result || result.done) break;
 											countDatagram();
-											if (counts) counts.delivered++;
+											if (counts && sequence) {
+												sequence.accept(result.value, readerRun);
+												counts.id = sequence.id;
+												counts.max = sequence.max;
+												counts.delivered++;
+											}
 											if (!sessionDatagramProbeSent) {
 												const data = result.value;
 												await session.sendDatagram(data);
@@ -3080,6 +3212,8 @@ async function runOneCampaign(
 									)
 								: 0,
 						skipProbes: config.workloadMode !== "probe",
+						readerRun:
+							config.workloadMode === "single-reader" ? readerRun : undefined,
 					}),
 				),
 		);
@@ -3649,6 +3783,25 @@ export function buildArtifactDocument(
 		bunVersion: Bun.version,
 		rustcVersion: rustcVersion(),
 		source: sourceMetadata(),
+		...(summary.readerCounts
+			? {
+					readerWindow: {
+						durationSec: config.durationSec,
+						serverDeadlineFromAcceptMs: config.durationSec * 1000 + 5000,
+					},
+					readerMetrics: Object.fromEntries(
+						Object.entries(summary.readerCounts).map(([port, c]) => [
+							port,
+							readerMetrics(
+								port,
+								c,
+								summary.clientSummaries,
+								config.durationSec,
+							),
+						]),
+					),
+				}
+			: {}),
 		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1" ? { h7: h7Settings() } : {}),
 		// Environment knobs that change what the load-client tolerates must be
 		// visible in the evidence, not silently inherited from the CI job env.

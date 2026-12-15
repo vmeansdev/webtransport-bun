@@ -4,9 +4,18 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::time::interval;
-use wtransport::Endpoint;
 
+pub(super) fn valid_echo(data: &[u8], id: &str, sent: u64, in_window: bool) -> bool {
+    in_window
+        && std::str::from_utf8(data)
+            .ok()
+            .and_then(|v| v.strip_prefix(id))
+            .and_then(|v| v.strip_prefix(':'))
+            .and_then(|v| v.parse::<u64>().ok().filter(|n| n.to_string() == v))
+            .is_some_and(|seq| seq < sent)
+}
 pub(super) struct SessionLoad {
+    pub(super) reader: Option<String>,
     pub(super) schedule: DatagramSchedule,
     pub(super) streams_per_sec: u64,
     pub(super) payload_bytes: usize,
@@ -55,12 +64,15 @@ pub(super) async fn run_session(
     counters: &Counters,
 ) {
     let SessionLoad {
+        reader,
         mut schedule,
         streams_per_sec,
         payload_bytes,
         latency,
     } = load;
     let start = Instant::now();
+    let mut sent = 0u64;
+    let mut selected = false;
     let mut stream_sequence = 0u64;
     let mut datagram_sequence = 0u64;
     let stream_interval = if streams_per_sec > 0 {
@@ -105,7 +117,10 @@ pub(super) async fn run_session(
                 let mut first_actual_ns = 0u64;
                 let mut last_actual_ns = 0u64;
                 for burst_index in 0..schedule.burst {
-                    let sent = if payload_bytes > 0 {
+                    let outcome = if let Some(id) = &reader {
+                        if start.elapsed() >= duration { break; }
+                        conn.send_datagram(format!("{id}:{sent}").as_bytes())
+                    } else if payload_bytes > 0 {
                         if let Some(probe) = latency.as_ref() {
                             let actual_ns = monotonic_ns();
                             write_stamp(&mut padded, intended_ns, actual_ns, datagram_sequence);
@@ -127,7 +142,8 @@ pub(super) async fn run_session(
                         let payload = format!("load:datagram:{}", next_probe_id());
                         conn.send_datagram(payload.as_bytes())
                     };
-                    if sent.is_ok() {
+                    if outcome.is_ok() {
+                        sent += 1;
                         counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
                         let len = if payload_bytes > 0 { payload_bytes as u64 } else { 0 };
                         counters.datagram_bytes_sent.fetch_add(len, Ordering::Relaxed);
@@ -151,6 +167,13 @@ pub(super) async fn run_session(
             received = conn.receive_datagram(), if elapsed < duration => {
                 match received {
                     Ok(datagram) => {
+                        if let Some(id) = &reader {
+                            if selected || !valid_echo(&datagram, id, sent, start.elapsed() < duration) {
+                                counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                selected = true;
+                            }
+                        }
                         counters.datagrams_received.fetch_add(1, Ordering::Relaxed);
                         counters
                             .datagram_bytes_received
@@ -251,47 +274,11 @@ pub(super) async fn run_session(
     if let Some(probe) = latency.as_ref() {
         probe.record_drive(start.elapsed().as_nanos() as u64);
     }
+    if let Some(id) = reader.filter(|_| selected) {
+        println!("reader-final {id} {sent}");
+    }
     tokio::time::sleep(LOAD_DRAIN_GRACE).await;
     // Shutdown state machine: stop (loop exited) → close → wait-for-closed (timeout).
     conn.close(0u32.into(), b"load test done");
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
-}
-
-pub(super) async fn run_reconnect_worker(
-    endpoint: Arc<Endpoint<wtransport::endpoint::endpoint_side::Client>>,
-    url: String,
-    deadline: Instant,
-    reconnect_hold: Duration,
-    counters: Arc<Counters>,
-) {
-    let mut successful_connects = 0u64;
-
-    while Instant::now() < deadline {
-        match endpoint.connect(&url).await {
-            Ok(conn) => {
-                counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
-                if successful_connects > 0 {
-                    counters.reconnects_ok.fetch_add(1, Ordering::Relaxed);
-                }
-                successful_connects = successful_connects.saturating_add(1);
-                run_probe_suite(&conn, counters.as_ref()).await;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let hold = reconnect_hold.min(remaining);
-                if !hold.is_zero() {
-                    tokio::time::sleep(hold).await;
-                }
-                conn.close(0u32.into(), b"reconnect churn cycle complete");
-                let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
-            }
-            Err(e) => {
-                counters.sessions_err.fetch_add(1, Ordering::Relaxed);
-                eprintln!("load-client: reconnect connect failed: {e}");
-                let backoff =
-                    RECONNECT_ERROR_BACKOFF.min(deadline.saturating_duration_since(Instant::now()));
-                if !backoff.is_zero() {
-                    tokio::time::sleep(backoff).await;
-                }
-            }
-        }
-    }
 }

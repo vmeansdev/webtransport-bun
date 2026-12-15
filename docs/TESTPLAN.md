@@ -245,7 +245,16 @@ Both arms drain streams on every session. In `single-reader` one session per
 server continuously reads datagrams in JavaScript. The other sessions use
 native discard. Each selected reader must receive at least 95% of its scheduled
 datagrams (rate × duration). The per-port `readerCounts` records report that
-target, JS deliveries and completed native discards separately. Their sum
+target, JS deliveries and completed native discards separately. The client
+skips missed ticks, so the scheduled rate is distinct from the offered rate.
+The single-reader arm requires 95% of the scheduled workload to be sent per
+port and by the selected session. It also checks 95% delivery against actual
+successful sends independently for the reader and the remaining sessions.
+Each primary client uses a run, client, session and sequence token. Only
+the session receiving a matching in-window echo reports a final send count.
+The server rejects duplicate sequences and ends drains five seconds after
+the configured duration measured from session acceptance. The artifact
+records these windows and achieved rates in `readerWindow` and `readerMetrics`. JS deliveries and native discards together
 must reconcile with total receipts. In `drain-all` each session echoes its
 first datagram before draining the rest. Both arms check aggregate and per-port
 datagram and stream ratios against actual client sends and opens. Main clients

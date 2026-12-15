@@ -100,6 +100,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                 conn,
                                 duration,
                                 SessionLoad {
+                                    reader: std::env::var("LOAD_READER_TOKEN")
+                                        .ok()
+                                        .filter(|s| {
+                                            !s.is_empty()
+                                                && skip_probes
+                                                && datagrams_per_sec > 0
+                                                && payload_bytes == 0
+                                        })
+                                        .map(|s| format!("{s}:{i}")),
                                     schedule: DatagramSchedule {
                                         anchor: anchor + Duration::from_nanos(phase_ns),
                                         anchor_ns: anchor_ns + phase_ns,
@@ -216,5 +225,44 @@ async fn wait_for_handles(handles: Vec<tokio::task::JoinHandle<()>>) {
 
     for h in handles {
         let _ = tokio::time::timeout(JOIN_ABORT_WAIT, h).await;
+    }
+}
+
+async fn run_reconnect_worker(
+    endpoint: Arc<Endpoint<wtransport::endpoint::endpoint_side::Client>>,
+    url: String,
+    deadline: Instant,
+    reconnect_hold: Duration,
+    counters: Arc<Counters>,
+) {
+    let mut successful_connects = 0u64;
+
+    while Instant::now() < deadline {
+        match endpoint.connect(&url).await {
+            Ok(conn) => {
+                counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
+                if successful_connects > 0 {
+                    counters.reconnects_ok.fetch_add(1, Ordering::Relaxed);
+                }
+                successful_connects = successful_connects.saturating_add(1);
+                run_probe_suite(&conn, counters.as_ref()).await;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let hold = reconnect_hold.min(remaining);
+                if !hold.is_zero() {
+                    tokio::time::sleep(hold).await;
+                }
+                conn.close(0u32.into(), b"reconnect churn cycle complete");
+                let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
+            }
+            Err(e) => {
+                counters.sessions_err.fetch_add(1, Ordering::Relaxed);
+                eprintln!("load-client: reconnect connect failed: {e}");
+                let backoff =
+                    RECONNECT_ERROR_BACKOFF.min(deadline.saturating_duration_since(Instant::now()));
+                if !backoff.is_zero() {
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+        }
     }
 }
