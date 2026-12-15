@@ -25,6 +25,7 @@ import {
 	type ScaleCampaignConfig,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
+	warmupReceipt,
 	warmupSessionsPerServer,
 	warmupWorkloadPerServer,
 } from "./distributed-scale.ts";
@@ -1184,4 +1185,24 @@ describe("release promotion gating", () => {
 		expect(memory.serviceReadyRecoveryRatio).toBeNull();
 		expect(memory.coldStartDiagnostic.status).toBe("aborted");
 	});
+});
+
+test("warmup requires the server's own receipt even if the child has exited", async () => {
+	const first = warmupReceipt(1000);
+	const other = warmupReceipt(10);
+	let settled = false;
+	const wait = first.wait().then(() => {
+		settled = true;
+	});
+	await Promise.resolve();
+	expect(settled).toBe(false);
+	first.record();
+	await wait;
+	expect(settled).toBe(true);
+	await expect(other.wait()).rejects.toThrow(
+		"RSS warmup server datagram receipt timed out",
+	);
+	const early = warmupReceipt(1000);
+	early.record();
+	await expect(early.wait()).resolves.toBeUndefined();
 });

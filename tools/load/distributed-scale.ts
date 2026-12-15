@@ -1203,6 +1203,21 @@ async function drainReadableBeforeDeadline(
 	}
 }
 
+// The load client can exit before the native batch discard reports its count.
+// Tie the observation to one server, and never infer receipt from a client send.
+export function warmupReceipt(timeoutMs = 5000) {
+	const received = Promise.withResolvers<void>();
+	return {
+		record: () => received.resolve(),
+		wait: () =>
+			awaitWithTimeout(
+				"RSS warmup server datagram receipt",
+				received.promise,
+				timeoutMs,
+			),
+	};
+}
+
 async function drainSessionDatagramsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
@@ -1498,10 +1513,13 @@ export async function runCommandWithBoundedOutput(
 	const drainTimeoutMs = options.drainTimeoutMs ?? CHILD_DRAIN_TIMEOUT_MS;
 	let timedOut = false;
 	let forceKilled = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let exit = await Promise.race([
 		exitPromise.then((value) => ({ kind: "exit" as const, value })),
-		Bun.sleep(outerTimeoutMs).then(() => ({ kind: "timeout" as const })),
-	]);
+		new Promise<{ kind: "timeout" }>((resolve) => {
+			timer = setTimeout(() => resolve({ kind: "timeout" }), outerTimeoutMs);
+		}),
+	]).finally(() => clearTimeout(timer));
 	if (exit.kind === "timeout") {
 		timedOut = true;
 		forceKilled = await terminateProcessTree(
@@ -2404,6 +2422,7 @@ async function warmNativeServerForRssBaseline(
 	let warmupClosed = false;
 	try {
 		for (let i = 0; i < config.serverCount; i++) {
+			const receipt = warmupReceipt();
 			warmupServers.push(
 				createServer(
 					campaignServerOptions(
@@ -2419,6 +2438,7 @@ async function warmNativeServerForRssBaseline(
 									deadline,
 									() => {
 										datagramWarmupDatagramsReceived += 1;
+										receipt.record();
 									},
 								);
 								warmupStreamTasks.push(task);
@@ -2470,6 +2490,8 @@ async function warmNativeServerForRssBaseline(
 						skipProbes: true,
 					},
 				);
+				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
+					await receipt.wait();
 				if (
 					warmupSummary.okSessions !== warmupSessions ||
 					(warmupSummary.loadStreamsOpened ?? warmupSummary.streamsOpened) <=
@@ -2510,6 +2532,8 @@ async function warmNativeServerForRssBaseline(
 						skipProbes: true,
 					},
 				);
+				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
+					await receipt.wait();
 				if (
 					warmupSummary.okSessions !== warmupSessions ||
 					warmupSummary.datagramsSent <= 0 ||
