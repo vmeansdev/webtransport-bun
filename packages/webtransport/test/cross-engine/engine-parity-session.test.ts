@@ -529,6 +529,7 @@ async function refusedAtMaxSessions(engine: Engine) {
 async function clientLogSequence(
 	engine: Engine,
 	scenario: LogScenario,
+	shutdownAfterRefusal = false,
 ): Promise<LogObservation> {
 	if (scenario === "a refusal at the server's maxSessions") {
 		return refusedAtMaxSessions(engine);
@@ -558,7 +559,37 @@ async function clientLogSequence(
 				// garbage collector releases.
 				held.push(await session.createUnidirectionalStream());
 				for (let i = 0; i < 5; i++) {
-					await outcome(() => session.createUnidirectionalStream());
+					await expect(
+						withTimeout(
+							Promise.resolve().then(() =>
+								session.createUnidirectionalStream(),
+							),
+							WAIT_MS,
+							"stream cap",
+						),
+					).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
+				}
+				// A live client can observe the rig's shutdown as a second log
+				// event. Settle the intended close before returning the event list.
+				if (shutdownAfterRefusal) {
+					await rig.session();
+					await withTimeout(
+						rig.server.close(),
+						WAIT_MS,
+						"server close after refusal",
+					);
+					shutdown = await withTimeout(
+						session.closed,
+						WAIT_MS,
+						"peer shutdown after refusal",
+					);
+				} else {
+					session.close();
+					await withTimeout(
+						session.closed,
+						WAIT_MS,
+						"local close after refusal",
+					);
 				}
 				break;
 			}
@@ -598,7 +629,9 @@ async function clientLogSequence(
 		await sleep(150);
 		held.length = 0;
 		return {
-			...(scenario === "a server shutdown" ? { shutdown } : {}),
+			...(scenario === "a server shutdown" || shutdownAfterRefusal
+				? { shutdown }
+				: {}),
 			connect:
 				connected === null
 					? null
@@ -807,6 +840,20 @@ describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 			connect: null,
 			shutdown: { code: 0, reason: "endpoint closed" },
 			events: [],
+		});
+	}, 30_000);
+	test("an open client observes server shutdown after the stream-cap refusal", async () => {
+		const refusal = "a local stream-cap refusal";
+		const warning = LOG_EXPECTED[refusal].events;
+		const closing = LOG_EXPECTED["a server shutdown"];
+		expect(await clientLogSequence("native", refusal, true)).toStrictEqual({
+			...closing,
+			events: [...warning, ...closing.events],
+		});
+		expect(await clientLogSequence("wasm", refusal, true)).toStrictEqual({
+			connect: null,
+			shutdown: { code: 0, reason: "endpoint closed" },
+			events: warning,
 		});
 	}, 30_000);
 	for (const c of cases) {
