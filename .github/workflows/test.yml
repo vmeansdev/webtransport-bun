@@ -636,6 +636,32 @@ jobs:
         run: cargo build -p adversary
       - name: Install deps
         run: bun install --frozen-lockfile
+      - name: Verify production defaults and review records
+        if: runner.os == 'Linux'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base="${PR_BASE:?missing PR base}" ;;
+            push)
+              base="${PUSH_BASE:?missing push base}"
+              if [[ "$GITHUB_REF" == refs/tags/* || "$base" == 0000000000000000000000000000000000000000 ]]; then
+                base=$(git rev-parse HEAD^)
+              fi ;;
+            workflow_dispatch) base=$(git rev-parse HEAD^) ;;
+            *) exit 1 ;;
+          esac
+          python3 scripts/check-defaults.py --base "$base"
+          python3 scripts/check-defaults.test.py
+      - name: Retain the checked defaults register
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: production-defaults-${{ github.sha }}
+          path: docs/defaults/
+          if-no-files-found: error
       - name: Verify documentation against production sources
         run: bun scripts/check-doc-truth.ts
       - name: Bounded-wait policy (AGENTS.md rule 8)

@@ -1,0 +1,2270 @@
+[
+  {
+    "id": "native.maxSessions",
+    "scope": "native",
+    "units": "sessions",
+    "effective": "2000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit simultaneous session state per listener.",
+    "justification": "native.maxSessions — Limit simultaneous session state per listener. The exact threshold remains uncalibrated.",
+    "tradeoff": "More sessions increase flow-control exposure.",
+    "trigger": "Recheck after changes to native.maxSessions, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxSessions: 2000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxHandshakesInFlight",
+    "scope": "native",
+    "units": "handshakes",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound concurrent establishment work.",
+    "justification": "native.maxHandshakesInFlight — Bound concurrent establishment work. The exact threshold remains uncalibrated.",
+    "tradeoff": "Reconnect bursts can be refused.",
+    "trigger": "Recheck after changes to native.maxHandshakesInFlight, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxHandshakesInFlight: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxStreamsPerSessionBidi",
+    "scope": "native",
+    "units": "streams",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit bidirectional streams per session.",
+    "justification": "native.maxStreamsPerSessionBidi — Limit bidirectional streams per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "Concurrent RPCs compete for these slots.",
+    "trigger": "Recheck after changes to native.maxStreamsPerSessionBidi, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxStreamsPerSessionBidi: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxStreamsPerSessionUni",
+    "scope": "native",
+    "units": "streams",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit unidirectional streams per session.",
+    "justification": "native.maxStreamsPerSessionUni — Limit unidirectional streams per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "Long transfers can delay new sends.",
+    "trigger": "Recheck after changes to native.maxStreamsPerSessionUni, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxStreamsPerSessionUni: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxStreamsGlobal",
+    "scope": "native",
+    "units": "streams",
+    "effective": "50000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Cap aggregate stream state.",
+    "justification": "native.maxStreamsGlobal — Cap aggregate stream state. The exact threshold remains uncalibrated.",
+    "tradeoff": "A busy session can consume shared slots.",
+    "trigger": "Recheck after changes to native.maxStreamsGlobal, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxStreamsGlobal: 50_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxDatagramSize",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "1200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound application datagram payload.",
+    "justification": "native.maxDatagramSize — Bound application datagram payload. The exact threshold remains uncalibrated.",
+    "tradeoff": "Path MTU can impose a smaller ceiling.",
+    "trigger": "Recheck after changes to native.maxDatagramSize, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxDatagramSize: 1200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxQueuedBytesGlobal",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "536870912",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Cap queued application bytes across sessions.",
+    "justification": "native.maxQueuedBytesGlobal — Cap queued application bytes across sessions. The exact threshold remains uncalibrated.",
+    "tradeoff": "QUIC and kernel buffers are outside this governor.",
+    "trigger": "Recheck after changes to native.maxQueuedBytesGlobal, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxQueuedBytesGlobal: 512 * 1024 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxQueuedBytesPerSession",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "2097152",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound the share of queued bytes per session.",
+    "justification": "native.maxQueuedBytesPerSession — Bound the share of queued bytes per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "A smaller window limits high-delay throughput.",
+    "trigger": "Recheck after changes to native.maxQueuedBytesPerSession, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxQueuedBytesPerSession: 2 * 1024 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.maxQueuedBytesPerStream",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Prevent one stream occupying a whole session budget.",
+    "justification": "native.maxQueuedBytesPerStream — Prevent one stream occupying a whole session budget. The exact threshold remains uncalibrated.",
+    "tradeoff": "Large writes may need multiple admissions.",
+    "trigger": "Recheck after changes to native.maxQueuedBytesPerStream, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "maxQueuedBytesPerStream: 256 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.backpressureTimeoutMs",
+    "scope": "native",
+    "units": "ms",
+    "effective": "5000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound a blocked admission wait.",
+    "justification": "native.backpressureTimeoutMs — Bound a blocked admission wait. The exact threshold remains uncalibrated.",
+    "tradeoff": "Slow consumers risk a timeout.",
+    "trigger": "Recheck after changes to native.backpressureTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "backpressureTimeoutMs: 5000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.handshakeTimeoutMs",
+    "scope": "native",
+    "units": "ms",
+    "effective": "10000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit incomplete connection lifetime.",
+    "justification": "native.handshakeTimeoutMs — Limit incomplete connection lifetime. The exact threshold remains uncalibrated.",
+    "tradeoff": "High latency can reject legitimate peers.",
+    "trigger": "Recheck after changes to native.handshakeTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "handshakeTimeoutMs: 10_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.idleTimeoutMs",
+    "scope": "native",
+    "units": "ms",
+    "effective": "60000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Reclaim silent connections.",
+    "justification": "native.idleTimeoutMs — Reclaim silent connections. The exact threshold remains uncalibrated.",
+    "tradeoff": "Peer negotiation and keepalive affect the observed deadline.",
+    "trigger": "Recheck after changes to native.idleTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "idleTimeoutMs: 60_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.streamIdleWarningMs",
+    "scope": "native",
+    "units": "ms",
+    "effective": "30000",
+    "kind": "tunable",
+    "origin": "54ae50dafd1ac465368505356b958cb40e2d3a0d",
+    "motivation": "Surface long idle streams for diagnostics.",
+    "justification": "native.streamIdleWarningMs — Surface long idle streams for diagnostics. The exact threshold remains uncalibrated.",
+    "tradeoff": "Short intervals increase warning volume.",
+    "trigger": "Recheck after changes to native.streamIdleWarningMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "streamIdleWarningMs: 30_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.handshakesPerSec",
+    "scope": "native",
+    "units": "attempts/s",
+    "effective": "20",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Control establishment token refill.",
+    "justification": "native.handshakesPerSec — Control establishment token refill. The exact threshold remains uncalibrated.",
+    "tradeoff": "Busy shared addresses exhaust tokens sooner.",
+    "trigger": "Recheck after changes to native.handshakesPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "handshakesPerSec: 20,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.handshakesBurst",
+    "scope": "native",
+    "units": "tokens",
+    "effective": "40",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound handshake credit and concurrent sessions per IP.",
+    "justification": "native.handshakesBurst — Bound handshake credit and concurrent sessions per IP. The exact threshold remains uncalibrated.",
+    "tradeoff": "Shared addresses encounter legitimate refusals.",
+    "trigger": "Recheck after changes to native.handshakesBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "handshakesBurst: 40,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.handshakesBurstPerPrefix",
+    "scope": "native",
+    "units": "tokens",
+    "effective": "100",
+    "kind": "tunable",
+    "origin": "a91bcf0baa039862fba483260984c0b0c797731f",
+    "motivation": "Cap shared prefix burst exposure.",
+    "justification": "native.handshakesBurstPerPrefix — Cap shared prefix burst exposure. The exact threshold remains uncalibrated.",
+    "tradeoff": "A single prefix may contain many legitimate clients.",
+    "trigger": "Recheck after changes to native.handshakesBurstPerPrefix, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "handshakesBurstPerPrefix: 100,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.streamsPerSec",
+    "scope": "native",
+    "units": "opens/s",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit sustained stream churn.",
+    "justification": "native.streamsPerSec — Limit sustained stream churn. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small transactions can reach the limit before byte capacity.",
+    "trigger": "Recheck after changes to native.streamsPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "streamsPerSec: 200,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.streamsBurst",
+    "scope": "native",
+    "units": "tokens",
+    "effective": "400",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound burst credit for stream opens.",
+    "justification": "native.streamsBurst — Bound burst credit for stream opens. The exact threshold remains uncalibrated.",
+    "tradeoff": "Short spikes can consume remaining credit.",
+    "trigger": "Recheck after changes to native.streamsBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "streamsBurst: 400,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.datagramsPerSec",
+    "scope": "native",
+    "units": "datagrams/s",
+    "effective": "2000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit sustained datagram ingress.",
+    "justification": "native.datagramsPerSec — Limit sustained datagram ingress. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small messages can exhaust credit at low bandwidth.",
+    "trigger": "Recheck after changes to native.datagramsPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "datagramsPerSec: 2000,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.datagramsBurst",
+    "scope": "native",
+    "units": "tokens",
+    "effective": "5000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound datagram burst credit.",
+    "justification": "native.datagramsBurst — Bound datagram burst credit. The exact threshold remains uncalibrated.",
+    "tradeoff": "Bursts can deny following packets.",
+    "trigger": "Recheck after changes to native.datagramsBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/types/types-limits.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/types/types-limits.ts",
+        "datagramsBurst: 5000,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.maxSessions",
+    "scope": "WASM",
+    "units": "sessions",
+    "effective": "2000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit simultaneous session state per listener.",
+    "justification": "wasm.maxSessions — Limit simultaneous session state per listener. The exact threshold remains uncalibrated.",
+    "tradeoff": "More sessions increase flow-control exposure.",
+    "trigger": "Recheck after changes to wasm.maxSessions, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxSessions: 2000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxHandshakesInFlight",
+    "scope": "WASM",
+    "units": "handshakes",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound concurrent establishment work.",
+    "justification": "wasm.maxHandshakesInFlight — Bound concurrent establishment work. The exact threshold remains uncalibrated.",
+    "tradeoff": "Reconnect bursts can be refused.",
+    "trigger": "Recheck after changes to wasm.maxHandshakesInFlight, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxHandshakesInFlight: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxStreamsPerSessionBidi",
+    "scope": "WASM",
+    "units": "streams",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit bidirectional streams per session.",
+    "justification": "wasm.maxStreamsPerSessionBidi — Limit bidirectional streams per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "Concurrent RPCs compete for these slots.",
+    "trigger": "Recheck after changes to wasm.maxStreamsPerSessionBidi, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxStreamsPerSessionBidi: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxStreamsPerSessionUni",
+    "scope": "WASM",
+    "units": "streams",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit unidirectional streams per session.",
+    "justification": "wasm.maxStreamsPerSessionUni — Limit unidirectional streams per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "Long transfers can delay new sends.",
+    "trigger": "Recheck after changes to wasm.maxStreamsPerSessionUni, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxStreamsPerSessionUni: 200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxStreamsGlobal",
+    "scope": "WASM",
+    "units": "streams",
+    "effective": "50000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Cap aggregate stream state.",
+    "justification": "wasm.maxStreamsGlobal — Cap aggregate stream state. The exact threshold remains uncalibrated.",
+    "tradeoff": "A busy session can consume shared slots.",
+    "trigger": "Recheck after changes to wasm.maxStreamsGlobal, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxStreamsGlobal: 50_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxDatagramSize",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "1200",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Bound application datagram payload.",
+    "justification": "wasm.maxDatagramSize — Bound application datagram payload. The exact threshold remains uncalibrated.",
+    "tradeoff": "Path MTU can impose a smaller ceiling.",
+    "trigger": "Recheck after changes to wasm.maxDatagramSize, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxDatagramSize: 1200,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxQueuedBytesGlobal",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "536870912",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Cap queued application bytes across sessions.",
+    "justification": "wasm.maxQueuedBytesGlobal — Cap queued application bytes across sessions. The exact threshold remains uncalibrated.",
+    "tradeoff": "QUIC and kernel buffers are outside this governor.",
+    "trigger": "Recheck after changes to wasm.maxQueuedBytesGlobal, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxQueuedBytesGlobal: 512 * 1024 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxQueuedBytesPerSession",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "2097152",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Bound the share of queued bytes per session.",
+    "justification": "wasm.maxQueuedBytesPerSession — Bound the share of queued bytes per session. The exact threshold remains uncalibrated.",
+    "tradeoff": "A smaller window limits high-delay throughput.",
+    "trigger": "Recheck after changes to wasm.maxQueuedBytesPerSession, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxQueuedBytesPerSession: 2 * 1024 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.maxQueuedBytesPerStream",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Prevent one stream occupying a whole session budget.",
+    "justification": "wasm.maxQueuedBytesPerStream — Prevent one stream occupying a whole session budget. The exact threshold remains uncalibrated.",
+    "tradeoff": "Large writes may need multiple admissions.",
+    "trigger": "Recheck after changes to wasm.maxQueuedBytesPerStream, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "maxQueuedBytesPerStream: 256 * 1024,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.backpressureTimeoutMs",
+    "scope": "WASM",
+    "units": "ms",
+    "effective": "5000",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Bound a blocked admission wait.",
+    "justification": "wasm.backpressureTimeoutMs — Bound a blocked admission wait. The exact threshold remains uncalibrated.",
+    "tradeoff": "Slow consumers risk a timeout.",
+    "trigger": "Recheck after changes to wasm.backpressureTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "backpressureTimeoutMs: 5_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.handshakeTimeoutMs",
+    "scope": "WASM",
+    "units": "ms",
+    "effective": "10000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Limit incomplete connection lifetime.",
+    "justification": "wasm.handshakeTimeoutMs — Limit incomplete connection lifetime. The exact threshold remains uncalibrated.",
+    "tradeoff": "High latency can reject legitimate peers.",
+    "trigger": "Recheck after changes to wasm.handshakeTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "handshakeTimeoutMs: 10_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.idleTimeoutMs",
+    "scope": "WASM",
+    "units": "ms",
+    "effective": "60000",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Reclaim silent connections.",
+    "justification": "wasm.idleTimeoutMs — Reclaim silent connections. The exact threshold remains uncalibrated.",
+    "tradeoff": "Peer negotiation and keepalive affect the observed deadline.",
+    "trigger": "Recheck after changes to wasm.idleTimeoutMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "idleTimeoutMs: 60_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.streamIdleWarningMs",
+    "scope": "WASM",
+    "units": "ms",
+    "effective": "30000",
+    "kind": "tunable",
+    "origin": "54ae50dafd1ac465368505356b958cb40e2d3a0d",
+    "motivation": "Surface long idle streams for diagnostics.",
+    "justification": "wasm.streamIdleWarningMs — Surface long idle streams for diagnostics. The exact threshold remains uncalibrated.",
+    "tradeoff": "Short intervals increase warning volume.",
+    "trigger": "Recheck after changes to wasm.streamIdleWarningMs, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "streamIdleWarningMs: 30_000,"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.handshakesPerSec",
+    "scope": "WASM",
+    "units": "attempts/s",
+    "effective": "20",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Control establishment token refill.",
+    "justification": "wasm.handshakesPerSec — Control establishment token refill. The exact threshold remains uncalibrated.",
+    "tradeoff": "Busy shared addresses exhaust tokens sooner.",
+    "trigger": "Recheck after changes to wasm.handshakesPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "handshakesPerSec: 20,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.handshakesBurst",
+    "scope": "WASM",
+    "units": "tokens",
+    "effective": "40",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Bound burst credit for handshakes.",
+    "justification": "wasm.handshakesBurst — Bound burst credit for handshakes. The exact threshold remains uncalibrated.",
+    "tradeoff": "Shared addresses encounter legitimate refusals.",
+    "trigger": "Recheck after changes to wasm.handshakesBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "handshakesBurst: 40,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.streamOpensPerSec",
+    "scope": "WASM",
+    "units": "opens/s",
+    "effective": "200",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Limit sustained stream churn.",
+    "justification": "wasm.streamOpensPerSec — Limit sustained stream churn. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small transactions can reach the limit before byte capacity.",
+    "trigger": "Recheck after changes to wasm.streamOpensPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "streamOpensPerSec: 200,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.streamOpensBurst",
+    "scope": "WASM",
+    "units": "tokens",
+    "effective": "400",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Bound burst credit for stream opens.",
+    "justification": "wasm.streamOpensBurst — Bound burst credit for stream opens. The exact threshold remains uncalibrated.",
+    "tradeoff": "Short spikes can consume remaining credit.",
+    "trigger": "Recheck after changes to wasm.streamOpensBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "streamOpensBurst: 400,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.datagramsIngressPerSec",
+    "scope": "WASM",
+    "units": "datagrams/s",
+    "effective": "2000",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Limit sustained datagram ingress.",
+    "justification": "wasm.datagramsIngressPerSec — Limit sustained datagram ingress. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small messages can exhaust credit at low bandwidth.",
+    "trigger": "Recheck after changes to wasm.datagramsIngressPerSec, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "datagramsIngressPerSec: 2000,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.datagramsIngressBurst",
+    "scope": "WASM",
+    "units": "tokens",
+    "effective": "5000",
+    "kind": "tunable",
+    "origin": "2d78f5365e65ab1ab3c3cf0aca68b60372770c56",
+    "motivation": "Bound datagram burst credit.",
+    "justification": "wasm.datagramsIngressBurst — Bound datagram burst credit. The exact threshold remains uncalibrated.",
+    "tradeoff": "Bursts can deny following packets.",
+    "trigger": "Recheck after changes to wasm.datagramsIngressBurst, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/options-defaults.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/options-defaults.ts",
+        "datagramsIngressBurst: 5000,"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.DEFAULT_SERVER_WORKER_THREADS",
+    "scope": "native",
+    "units": "workers",
+    "effective": "2",
+    "kind": "tunable",
+    "origin": "fc749bbac380a04c4e2b347dd5f5c32770c74c65",
+    "motivation": "Keep server tasks progressing during datagram load.",
+    "justification": "native.DEFAULT_SERVER_WORKER_THREADS — Keep server tasks progressing during datagram load. The exact threshold remains uncalibrated.",
+    "tradeoff": "More workers can add contention and scheduling overhead.",
+    "trigger": "Recheck after changes to native.DEFAULT_SERVER_WORKER_THREADS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/lib.rs",
+    "anchors": [
+      [
+        "crates/native/src/lib.rs",
+        "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;"
+      ]
+    ],
+    "class": "performance"
+  },
+  {
+    "id": "native.CLUMP_DEFAULT",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "32",
+    "kind": "tunable",
+    "origin": "0e8353996b2c26ff087d71e3733e6fbc1992ddf4",
+    "motivation": "Bound work per pacer clump.",
+    "justification": "native.CLUMP_DEFAULT — Bound work per pacer clump. The exact threshold remains uncalibrated.",
+    "tradeoff": "Larger clumps trade timing accuracy for fewer wakes.",
+    "trigger": "Recheck after changes to native.CLUMP_DEFAULT, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/egress_pacer.rs",
+    "anchors": [
+      [
+        "crates/native/src/egress_pacer.rs",
+        "const CLUMP_DEFAULT: usize = 32;"
+      ]
+    ],
+    "class": "performance"
+  },
+  {
+    "id": "native.QUEUE_MS_DEFAULT",
+    "scope": "native",
+    "units": "ms",
+    "effective": "250",
+    "kind": "tunable",
+    "origin": "0e8353996b2c26ff087d71e3733e6fbc1992ddf4",
+    "motivation": "Bound time spent queued for pacing.",
+    "justification": "native.QUEUE_MS_DEFAULT — Bound time spent queued for pacing. The exact threshold remains uncalibrated.",
+    "tradeoff": "Longer queues retain stale traffic.",
+    "trigger": "Recheck after changes to native.QUEUE_MS_DEFAULT, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/egress_pacer.rs",
+    "anchors": [
+      [
+        "crates/native/src/egress_pacer.rs",
+        "const QUEUE_MS_DEFAULT: u64 = 250;"
+      ]
+    ],
+    "class": "performance"
+  },
+  {
+    "id": "native.DEFAULT_WAIT_US",
+    "scope": "native",
+    "units": "microseconds",
+    "effective": "0",
+    "kind": "tunable",
+    "origin": "4e2c5db4b34354f9346f542efbf28c6a36559a14",
+    "motivation": "Avoid intentional batch formation delay.",
+    "justification": "native.DEFAULT_WAIT_US — Avoid intentional batch formation delay. The exact threshold remains uncalibrated.",
+    "tradeoff": "Immediate flushing can reduce batch size.",
+    "trigger": "Recheck after changes to native.DEFAULT_WAIT_US, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/udp_send_batch.rs",
+    "anchors": [
+      [
+        "crates/native/src/udp_send_batch.rs",
+        "const DEFAULT_WAIT_US: u64 = 0;"
+      ]
+    ],
+    "class": "performance"
+  },
+  {
+    "id": "native.H1B_DATAGRAM_RECEIVE_BUFFER_BYTES",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "invariant",
+    "origin": "1f66f66851b1171d71e8f7370314ef1b2cc72c40",
+    "motivation": "Bound pending QUIC datagram payload.",
+    "justification": "native.H1B_DATAGRAM_RECEIVE_BUFFER_BYTES — Bound pending QUIC datagram payload. The exact threshold remains uncalibrated.",
+    "tradeoff": "Receive bursts may displace older messages.",
+    "trigger": "Recheck after changes to native.H1B_DATAGRAM_RECEIVE_BUFFER_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        "pub(crate) const H1B_DATAGRAM_RECEIVE_BUFFER_BYTES: usize = 256 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.H1B_DATAGRAM_SEND_BUFFER_BYTES",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "65536",
+    "kind": "invariant",
+    "origin": "1f66f66851b1171d71e8f7370314ef1b2cc72c40",
+    "motivation": "Limit datagrams waiting for QUIC transmission.",
+    "justification": "native.H1B_DATAGRAM_SEND_BUFFER_BYTES — Limit datagrams waiting for QUIC transmission. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small buffers constrain bursts.",
+    "trigger": "Recheck after changes to native.H1B_DATAGRAM_SEND_BUFFER_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        "pub(crate) const H1B_DATAGRAM_SEND_BUFFER_BYTES: usize = 64 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.STREAM_ACCEPT_CAPACITY",
+    "scope": "native",
+    "units": "streams",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "8aea57778d4ea084ba46f4fc80726bc13988643c",
+    "motivation": "Bound pending stream acceptance.",
+    "justification": "native.STREAM_ACCEPT_CAPACITY — Bound pending stream acceptance. The exact threshold remains uncalibrated.",
+    "tradeoff": "Slow acceptors can fill the queue.",
+    "trigger": "Recheck after changes to native.STREAM_ACCEPT_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/session_registry.rs",
+    "anchors": [
+      [
+        "crates/native/src/session_registry.rs",
+        "const STREAM_ACCEPT_CAPACITY: usize = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLIENT_DATAGRAM_RECV_CAPACITY",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "5daadb77fd01c29fef2858e21f0c92b782170b24",
+    "motivation": "Bound the native client receive channel.",
+    "justification": "native.CLIENT_DATAGRAM_RECV_CAPACITY — Bound the native client receive channel. The exact threshold remains uncalibrated.",
+    "tradeoff": "Late readers can lose pending traffic.",
+    "trigger": "Recheck after changes to native.CLIENT_DATAGRAM_RECV_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/datagrams.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/datagrams.rs",
+        "pub(crate) const CLIENT_DATAGRAM_RECV_CAPACITY: usize = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLIENT_DATAGRAM_RETAIN_MAX_DEPTH",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "7b1266f0c2e75fee9ec371f4bcd94307ac70f34d",
+    "motivation": "Limit retention of transport backing buffers.",
+    "justification": "native.CLIENT_DATAGRAM_RETAIN_MAX_DEPTH — Limit retention of transport backing buffers. The exact threshold remains uncalibrated.",
+    "tradeoff": "Deeper queues trade retention for copying.",
+    "trigger": "Recheck after changes to native.CLIENT_DATAGRAM_RETAIN_MAX_DEPTH, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/datagrams.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/datagrams.rs",
+        "const CLIENT_DATAGRAM_RETAIN_MAX_DEPTH: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.TRANSPORT_DATAGRAM_BACKING_ESTIMATE",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "1500",
+    "kind": "invariant",
+    "origin": "f64b4002d4cf45d8c012872efd011e14e713d476",
+    "motivation": "Estimate retained backing storage for a datagram.",
+    "justification": "native.TRANSPORT_DATAGRAM_BACKING_ESTIMATE — Estimate retained backing storage for a datagram. The exact threshold remains uncalibrated.",
+    "tradeoff": "The allocator may charge a different size.",
+    "trigger": "Recheck after changes to native.TRANSPORT_DATAGRAM_BACKING_ESTIMATE, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/session_registry/datagram_slot.rs",
+    "anchors": [
+      [
+        "crates/native/src/session_registry/datagram_slot.rs",
+        "pub(super) const TRANSPORT_DATAGRAM_BACKING_ESTIMATE: usize = 1500;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.TRANSPORT_ZERO_COPY_MIN_PAYLOAD",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "750 = 1500 / 2",
+    "kind": "derived",
+    "origin": "7b1266f0c2e75fee9ec371f4bcd94307ac70f34d",
+    "motivation": "Retain the transport buffer only for sufficiently large payloads.",
+    "justification": "native.TRANSPORT_ZERO_COPY_MIN_PAYLOAD — Retain the transport buffer only for sufficiently large payloads. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small payloads instead pay a copy cost.",
+    "trigger": "Recheck after changes to native.TRANSPORT_ZERO_COPY_MIN_PAYLOAD, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/session_registry/datagram_slot.rs",
+    "anchors": [
+      [
+        "crates/native/src/session_registry/datagram_slot.rs",
+        "pub(crate) const TRANSPORT_ZERO_COPY_MIN_PAYLOAD: usize = TRANSPORT_DATAGRAM_BACKING_ESTIMATE / 2;"
+      ],
+      [
+        "crates/native/src/session_registry/datagram_slot.rs",
+        "pub(super) const TRANSPORT_DATAGRAM_BACKING_ESTIMATE: usize = 1500;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MAX_POOL_ENTRIES",
+    "scope": "native",
+    "units": "endpoints",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "960fb5fbbeeb830b6e2dcc43c4d31e18466042b8",
+    "motivation": "Bound native endpoint pooling.",
+    "justification": "native.MAX_POOL_ENTRIES — Bound native endpoint pooling. The exact threshold remains uncalibrated.",
+    "tradeoff": "Active leases can prevent eviction.",
+    "trigger": "Recheck after changes to native.MAX_POOL_ENTRIES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_pool.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_pool.rs",
+        "pub(super) const MAX_POOL_ENTRIES: usize = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MAX_SHARED_TLS_IDENTITIES",
+    "scope": "native",
+    "units": "identities",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "960fb5fbbeeb830b6e2dcc43c4d31e18466042b8",
+    "motivation": "Bound shared TLS identity state.",
+    "justification": "native.MAX_SHARED_TLS_IDENTITIES — Bound shared TLS identity state. The exact threshold remains uncalibrated.",
+    "tradeoff": "More identities cause churn.",
+    "trigger": "Recheck after changes to native.MAX_SHARED_TLS_IDENTITIES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/zero_rtt/shared_cache.rs",
+    "anchors": [
+      [
+        "crates/native/src/zero_rtt/shared_cache.rs",
+        "pub(super) const MAX_SHARED_TLS_IDENTITIES: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MAX_VAULTS",
+    "scope": "native",
+    "units": "vaults",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "960fb5fbbeeb830b6e2dcc43c4d31e18466042b8",
+    "motivation": "Bound resumption state.",
+    "justification": "native.MAX_VAULTS — Bound resumption state. The exact threshold remains uncalibrated.",
+    "tradeoff": "Eviction can force a full handshake.",
+    "trigger": "Recheck after changes to native.MAX_VAULTS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/zero_rtt/shared_cache.rs",
+    "anchors": [
+      [
+        "crates/native/src/zero_rtt/shared_cache.rs",
+        "pub(super) const MAX_VAULTS: usize = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MAX_QPACK_TABLE_CAPACITY",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "65536",
+    "kind": "invariant",
+    "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
+    "motivation": "Limit dynamic header table memory.",
+    "justification": "native.MAX_QPACK_TABLE_CAPACITY — Limit dynamic header table memory. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small tables reduce header reuse.",
+    "trigger": "Recheck after changes to native.MAX_QPACK_TABLE_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/config.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/config.rs",
+        "pub(crate) const MAX_QPACK_TABLE_CAPACITY: u64 = 65_536;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.QPACK_DYNAMIC_PRESET_CAPACITY",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "4096",
+    "kind": "invariant",
+    "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
+    "motivation": "Bound the opt-in dynamic QPACK preset.",
+    "justification": "native.QPACK_DYNAMIC_PRESET_CAPACITY — Bound the opt-in dynamic QPACK preset. The exact threshold remains uncalibrated.",
+    "tradeoff": "Table state adds memory and synchronization.",
+    "trigger": "Recheck after changes to native.QPACK_DYNAMIC_PRESET_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/config.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/config.rs",
+        "pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.DATAGRAM_BATCH_MAX",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "03010124130ab87e40b4c914bc57c133ae1fcb40",
+    "motivation": "Bound crossing batch size.",
+    "justification": "native.DATAGRAM_BATCH_MAX — Bound crossing batch size. The exact threshold remains uncalibrated.",
+    "tradeoff": "Smaller batches increase crossing frequency.",
+    "trigger": "Recheck after changes to native.DATAGRAM_BATCH_MAX, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/datagram_batch.rs",
+    "anchors": [
+      [
+        "crates/native/src/datagram_batch.rs",
+        "pub(crate) const DATAGRAM_BATCH_MAX: u32 = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.STREAM_BATCH_MAX_BYTES",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "1048576",
+    "kind": "invariant",
+    "origin": "d434470141f382bb7db542bbbd4f8f8c26ead8c6",
+    "motivation": "Limit the bytes marshalled in one stream batch.",
+    "justification": "native.STREAM_BATCH_MAX_BYTES — Limit the bytes marshalled in one stream batch. The exact threshold remains uncalibrated.",
+    "tradeoff": "Smaller batches need more crossings.",
+    "trigger": "Recheck after changes to native.STREAM_BATCH_MAX_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_stream/chunk.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_stream/chunk.rs",
+        "pub(crate) const STREAM_BATCH_MAX_BYTES: usize = 1024 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.STREAM_READ_BUFFER_BYTES",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "4096",
+    "kind": "invariant",
+    "origin": "92f008c66f475bd7b4af925bc4589e8a22be2535",
+    "motivation": "Bound discard scratch space.",
+    "justification": "native.STREAM_READ_BUFFER_BYTES — Bound discard scratch space. The exact threshold remains uncalibrated.",
+    "tradeoff": "Smaller chunks require more reads.",
+    "trigger": "Recheck after changes to native.STREAM_READ_BUFFER_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_stream/discard.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_stream/discard.rs",
+        "pub(crate) const STREAM_READ_BUFFER_BYTES: usize = 4 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.REFLECT_QUEUE_CAPACITY",
+    "scope": "native",
+    "units": "entries",
+    "effective": "65536",
+    "kind": "invariant",
+    "origin": "2bf8974959c24af2f41b6e8c94fc00d7b8362186",
+    "motivation": "Bound the internal diagnostic reflector queue.",
+    "justification": "native.REFLECT_QUEUE_CAPACITY — Bound the internal diagnostic reflector queue. The exact threshold remains uncalibrated.",
+    "tradeoff": "This path cannot establish JavaScript service capacity.",
+    "trigger": "Recheck after changes to native.REFLECT_QUEUE_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/datagram_reflector/queue.rs",
+    "anchors": [
+      [
+        "crates/native/src/datagram_reflector/queue.rs",
+        "const REFLECT_QUEUE_CAPACITY: usize = 65_536;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLUMP_MAX",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "0e8353996b2c26ff087d71e3733e6fbc1992ddf4",
+    "motivation": "Limit the largest permitted pacer clump.",
+    "justification": "native.CLUMP_MAX — Limit the largest permitted pacer clump. The exact threshold remains uncalibrated.",
+    "tradeoff": "Large clumps increase instantaneous bursts.",
+    "trigger": "Recheck after changes to native.CLUMP_MAX, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/egress_pacer.rs",
+    "anchors": [
+      [
+        "crates/native/src/egress_pacer.rs",
+        "const CLUMP_MAX: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.QUEUE_MS_MAX",
+    "scope": "native",
+    "units": "ms",
+    "effective": "5000",
+    "kind": "invariant",
+    "origin": "8d9420d7186229fc19a28538a3b2b601c4fd6d6d",
+    "motivation": "Bound the maximum permitted pacing delay.",
+    "justification": "native.QUEUE_MS_MAX — Bound the maximum permitted pacing delay. The exact threshold remains uncalibrated.",
+    "tradeoff": "Longer delays retain stale packets.",
+    "trigger": "Recheck after changes to native.QUEUE_MS_MAX, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/egress_pacer.rs",
+    "anchors": [
+      [
+        "crates/native/src/egress_pacer.rs",
+        "pub(crate) const QUEUE_MS_MAX: u64 = 5_000;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.DEFAULT_CLIENT_IDLE_TIMEOUT_MS",
+    "scope": "native raw client fallback, public default supplied separately",
+    "units": "ms",
+    "effective": "30000",
+    "kind": "invariant",
+    "origin": "0810a8c0ff6a2f30258fc5deda00910571e41da1",
+    "motivation": "Provide a finite fallback below the public options layer.",
+    "justification": "native.DEFAULT_CLIENT_IDLE_TIMEOUT_MS — Provide a finite fallback below the public options layer. The exact threshold remains uncalibrated.",
+    "tradeoff": "The public facade normally supplies its own idle timeout.",
+    "trigger": "Recheck after changes to native.DEFAULT_CLIENT_IDLE_TIMEOUT_MS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/config.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/config.rs",
+        "pub const DEFAULT_CLIENT_IDLE_TIMEOUT_MS: u64 = 30_000;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.KEEP_ALIVE_INTERVAL_MS",
+    "scope": "WASM",
+    "units": "ms",
+    "effective": "3000",
+    "kind": "invariant",
+    "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
+    "motivation": "Drive client liveness while the application is quiet.",
+    "justification": "The WASM client caps its interval at the lesser of 3000 ms and one third of idle, floored at 1 ms. The WASM server does not install this timer.",
+    "tradeoff": "More frequent pings increase background traffic.",
+    "trigger": "Recheck after changes to wasm.KEEP_ALIVE_INTERVAL_MS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/classify.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/classify.rs",
+        "pub(super) const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;"
+      ],
+      [
+        "crates/wasm/src/endpoint/build.rs",
+        "KEEP_ALIVE_INTERVAL_MS.min((idle_timeout_ms / 3).max(1))"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.MAX_READ_BATCHES_PER_PUMP",
+    "scope": "WASM",
+    "units": "batches",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
+    "motivation": "Bound work per receive pump.",
+    "justification": "wasm.MAX_READ_BATCHES_PER_PUMP — Bound work per receive pump. The exact threshold remains uncalibrated.",
+    "tradeoff": "Other sessions wait during a large batch.",
+    "trigger": "Recheck after changes to wasm.MAX_READ_BATCHES_PER_PUMP, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/classify.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/classify.rs",
+        "pub(super) const MAX_READ_BATCHES_PER_PUMP: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE",
+    "scope": "WASM",
+    "units": "waiters",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
+    "motivation": "Bound wakeups on capacity changes.",
+    "justification": "wasm.MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE — Bound wakeups on capacity changes. The exact threshold remains uncalibrated.",
+    "tradeoff": "Excess waiters need another wake.",
+    "trigger": "Recheck after changes to wasm.MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/classify.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/classify.rs",
+        "pub(super) const MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.MAX_PENDING_EVENTS",
+    "scope": "WASM",
+    "units": "events",
+    "effective": "65536",
+    "kind": "invariant",
+    "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
+    "motivation": "Limit pending WASM engine events.",
+    "justification": "wasm.MAX_PENDING_EVENTS — Limit pending WASM engine events. The exact threshold remains uncalibrated.",
+    "tradeoff": "Slow consumers risk overflow.",
+    "trigger": "Recheck after changes to wasm.MAX_PENDING_EVENTS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/classify.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/classify.rs",
+        "pub(super) const MAX_PENDING_EVENTS: usize = 65_536;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.MAX_H3_FRAME_SIZE",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "1048576",
+    "kind": "invariant",
+    "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
+    "motivation": "Limit accepted H3 frame size.",
+    "justification": "wasm.MAX_H3_FRAME_SIZE — Limit accepted H3 frame size. The exact threshold remains uncalibrated.",
+    "tradeoff": "Oversized frames cannot be buffered.",
+    "trigger": "Recheck after changes to wasm.MAX_H3_FRAME_SIZE, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/classify.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/classify.rs",
+        "pub(super) const MAX_H3_FRAME_SIZE: u64 = 1 << 20;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.DATAGRAM_RECEIVE_BUFFER_BYTES",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "invariant",
+    "origin": "84cb7eecd9be1dd54aea6392b64322a84f4fc784",
+    "motivation": "Bound received QUIC datagrams in WASM.",
+    "justification": "wasm.DATAGRAM_RECEIVE_BUFFER_BYTES — Bound received QUIC datagrams in WASM. The exact threshold remains uncalibrated.",
+    "tradeoff": "Bursts can displace buffered traffic.",
+    "trigger": "Recheck after changes to wasm.DATAGRAM_RECEIVE_BUFFER_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/build_transport.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/build_transport.rs",
+        "pub(super) const DATAGRAM_RECEIVE_BUFFER_BYTES: usize = 256 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.MIN_QUIC_STREAM_WINDOW",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "16384",
+    "kind": "invariant",
+    "origin": "0e02fb4288b6bc5d605c137578a31351b33fc1f7",
+    "motivation": "Maintain a lower bound for stream progress.",
+    "justification": "wasm.MIN_QUIC_STREAM_WINDOW — Maintain a lower bound for stream progress. The exact threshold remains uncalibrated.",
+    "tradeoff": "Each active stream has a minimum exposure.",
+    "trigger": "Recheck after changes to wasm.MIN_QUIC_STREAM_WINDOW, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/endpoint/build_transport.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/endpoint/build_transport.rs",
+        "pub(super) const MIN_QUIC_STREAM_WINDOW: u64 = 16 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.DEFAULT_MAX_POOL_SIZE",
+    "scope": "WASM",
+    "units": "endpoints",
+    "effective": "32",
+    "kind": "invariant",
+    "origin": "aef057e29523f82e19996b381ab8ed0379b6b434",
+    "motivation": "Limit WASM endpoint managers.",
+    "justification": "wasm.DEFAULT_MAX_POOL_SIZE — Limit WASM endpoint managers. The exact threshold remains uncalibrated.",
+    "tradeoff": "Active leases may delay turnover.",
+    "trigger": "Recheck after changes to wasm.DEFAULT_MAX_POOL_SIZE, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/client/wasm-endpoint-pool.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/client/wasm-endpoint-pool.ts",
+        "const DEFAULT_MAX_POOL_SIZE = 32;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "shared.DEFAULT_RING_BYTES",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "4194304",
+    "kind": "tunable",
+    "origin": "3b10aa33a6d0fdc7f5b11a8d3e457b7668844758",
+    "motivation": "Size the optional sink ring.",
+    "justification": "shared.DEFAULT_RING_BYTES — Size the optional sink ring. The exact threshold remains uncalibrated.",
+    "tradeoff": "Ring storage is outside the queue governor.",
+    "trigger": "Recheck after changes to shared.DEFAULT_RING_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/sink/sink.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/sink/sink.ts",
+        "const DEFAULT_RING_BYTES = 4 * 1024 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.READ_GROUP_MAX_ENTRIES",
+    "scope": "native",
+    "units": "streams",
+    "effective": "4096",
+    "kind": "invariant",
+    "origin": "f65e37df05286355cccf5e930b7e6acb615fb0c7",
+    "motivation": "Limit stream membership per read group.",
+    "justification": "native.READ_GROUP_MAX_ENTRIES — Limit stream membership per read group. The exact threshold remains uncalibrated.",
+    "tradeoff": "Smaller groups can increase crossing overhead.",
+    "trigger": "Recheck after changes to native.READ_GROUP_MAX_ENTRIES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/recv/read-group-diag.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/recv/read-group-diag.ts",
+        "const READ_GROUP_MAX_ENTRIES = 4096;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.clientWorkers",
+    "scope": "native",
+    "units": "workers",
+    "effective": "1",
+    "kind": "invariant",
+    "origin": "8aea57778d4ea084ba46f4fc80726bc13988643c",
+    "motivation": "Keep client progress isolated from the server runtime.",
+    "justification": "native.clientWorkers — Keep client progress isolated from the server runtime. The exact threshold remains uncalibrated.",
+    "tradeoff": "One worker bounds parallel client processing.",
+    "trigger": "Recheck after changes to native.clientWorkers, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/lib.rs",
+    "anchors": [
+      [
+        "crates/native/src/lib.rs",
+        ".worker_threads(1)"
+      ]
+    ],
+    "class": "performance"
+  },
+  {
+    "id": "native.node.send",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Apply Node backpressure to the send side.",
+    "justification": "native.node.send — Apply Node backpressure to the send side. The exact threshold remains uncalibrated.",
+    "tradeoff": "Node buffering overlaps transport queues.",
+    "trigger": "Recheck after changes to native.node.send, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/streams/stream-send.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/streams/stream-send.ts",
+        "highWaterMark: opts.highWaterMark ?? 256 * 1024"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.node.recv",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "tunable",
+    "origin": "23726b20dacec285f848b070e09fdd3b1477afd2",
+    "motivation": "Apply Node backpressure to the recv side.",
+    "justification": "native.node.recv — Apply Node backpressure to the recv side. The exact threshold remains uncalibrated.",
+    "tradeoff": "Node buffering overlaps transport queues.",
+    "trigger": "Recheck after changes to native.node.recv, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/streams/stream-recv.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/streams/stream-recv.ts",
+        "highWaterMark: opts.highWaterMark ?? 256 * 1024"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLIENT_LOG_CAPACITY",
+    "scope": "native",
+    "units": "records",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "fb9662b81692a01c31f4ba7d45977965c4df5e2f",
+    "motivation": "Bound client log retention.",
+    "justification": "native.CLIENT_LOG_CAPACITY — Bound client log retention. The exact threshold remains uncalibrated.",
+    "tradeoff": "A stalled listener may lose diagnostics.",
+    "trigger": "Recheck after changes to native.CLIENT_LOG_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_log.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_log.rs",
+        "pub(crate) const CLIENT_LOG_CAPACITY: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLIENT_LOG_MAX_BATCH",
+    "scope": "native",
+    "units": "records",
+    "effective": "32",
+    "kind": "invariant",
+    "origin": "fb9662b81692a01c31f4ba7d45977965c4df5e2f",
+    "motivation": "Bound log delivery work per crossing.",
+    "justification": "native.CLIENT_LOG_MAX_BATCH — Bound log delivery work per crossing. The exact threshold remains uncalibrated.",
+    "tradeoff": "Larger bursts require multiple crossings.",
+    "trigger": "Recheck after changes to native.CLIENT_LOG_MAX_BATCH, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_log.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_log.rs",
+        "pub(crate) const CLIENT_LOG_MAX_BATCH: usize = 32;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.CLIENT_LOG_FLUSH_MS",
+    "scope": "native",
+    "units": "ms",
+    "effective": "10",
+    "kind": "invariant",
+    "origin": "fb9662b81692a01c31f4ba7d45977965c4df5e2f",
+    "motivation": "Limit log batching latency.",
+    "justification": "native.CLIENT_LOG_FLUSH_MS — Limit log batching latency. The exact threshold remains uncalibrated.",
+    "tradeoff": "Frequent delivery adds scheduling overhead.",
+    "trigger": "Recheck after changes to native.CLIENT_LOG_FLUSH_MS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_log.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_log.rs",
+        "pub(crate) const CLIENT_LOG_FLUSH_MS: u64 = 10;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.STREAM_CHANNEL_CAPACITY",
+    "scope": "native",
+    "units": "entries",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "0464372010c9215d7661247cb3ad750b0c74f1d5",
+    "motivation": "Limit queued stream items.",
+    "justification": "native.STREAM_CHANNEL_CAPACITY — Limit queued stream items. The exact threshold remains uncalibrated.",
+    "tradeoff": "The item count does not bound total bytes.",
+    "trigger": "Recheck after changes to native.STREAM_CHANNEL_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_stream/discard.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_stream/discard.rs",
+        "pub(super) const STREAM_CHANNEL_CAPACITY: usize = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.DEFERRED_READ_BRIDGE_CAPACITY",
+    "scope": "native",
+    "units": "entries",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "0464372010c9215d7661247cb3ad750b0c74f1d5",
+    "motivation": "Bound deferred receive work.",
+    "justification": "native.DEFERRED_READ_BRIDGE_CAPACITY — Bound deferred receive work. The exact threshold remains uncalibrated.",
+    "tradeoff": "Busy readers can delay other streams.",
+    "trigger": "Recheck after changes to native.DEFERRED_READ_BRIDGE_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client_stream/discard.rs",
+    "anchors": [
+      [
+        "crates/native/src/client_stream/discard.rs",
+        "pub(super) const DEFERRED_READ_BRIDGE_CAPACITY: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.DATAGRAM_CHANNEL_CAPACITY_CEILING",
+    "scope": "native",
+    "units": "datagrams",
+    "effective": "2048",
+    "kind": "invariant",
+    "origin": "6a5d9ec76f7b5c4014a2121782eb200c43f4ea52",
+    "motivation": "Bound the number of pending receive records.",
+    "justification": "native.DATAGRAM_CHANNEL_CAPACITY_CEILING — Bound the number of pending receive records. The exact threshold remains uncalibrated.",
+    "tradeoff": "The session byte budget may lower this ceiling.",
+    "trigger": "Recheck after changes to native.DATAGRAM_CHANNEL_CAPACITY_CEILING, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        "pub(crate) const DATAGRAM_CHANNEL_CAPACITY_CEILING: usize = 2048;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MAX_SNI_ENTRIES",
+    "scope": "native",
+    "units": "names",
+    "effective": "1024",
+    "kind": "invariant",
+    "origin": "073b4ef48bd1a85a1ebbf37b92b845e820ab319e",
+    "motivation": "Bound certificate name lookup state.",
+    "justification": "native.MAX_SNI_ENTRIES — Bound certificate name lookup state. The exact threshold remains uncalibrated.",
+    "tradeoff": "Large deployments may require sharding.",
+    "trigger": "Recheck after changes to native.MAX_SNI_ENTRIES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/server_tls/refusal.rs",
+    "anchors": [
+      [
+        "crates/native/src/server_tls/refusal.rs",
+        "pub(crate) const MAX_SNI_ENTRIES: usize = 1024;"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "native.PRIORITY_CAPACITY",
+    "scope": "native",
+    "units": "entries",
+    "effective": "50000",
+    "kind": "invariant",
+    "origin": "ea3ce6c666db28fc433b5eaafd7deddd18c29790",
+    "motivation": "Bound internal reflector priority state.",
+    "justification": "native.PRIORITY_CAPACITY — Bound internal reflector priority state. The exact threshold remains uncalibrated.",
+    "tradeoff": "More flows increase turnover.",
+    "trigger": "Recheck after changes to native.PRIORITY_CAPACITY, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/datagram_reflector.rs",
+    "anchors": [
+      [
+        "crates/native/src/datagram_reflector.rs",
+        "const PRIORITY_CAPACITY: usize = 50_000;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MIN_SERVER_ID_LEN",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "1",
+    "kind": "invariant",
+    "origin": "5e857132a7a98b9d95f8100f2951c34b2087934f",
+    "motivation": "Require a nonempty routing identity.",
+    "justification": "native.MIN_SERVER_ID_LEN — Require a nonempty routing identity. The exact threshold remains uncalibrated.",
+    "tradeoff": "Longer IDs leave less space for the nonce.",
+    "trigger": "Recheck after changes to native.MIN_SERVER_ID_LEN, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/quic_lb.rs",
+    "anchors": [
+      [
+        "crates/native/src/quic_lb.rs",
+        "const MIN_SERVER_ID_LEN: usize = 1;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.MIN_NONCE_LEN",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "4",
+    "kind": "invariant",
+    "origin": "5e857132a7a98b9d95f8100f2951c34b2087934f",
+    "motivation": "Require nonce space in routing identifiers.",
+    "justification": "native.MIN_NONCE_LEN — Require nonce space in routing identifiers. The exact threshold remains uncalibrated.",
+    "tradeoff": "Less room remains for server identity.",
+    "trigger": "Recheck after changes to native.MIN_NONCE_LEN, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/quic_lb.rs",
+    "anchors": [
+      [
+        "crates/native/src/quic_lb.rs",
+        "const MIN_NONCE_LEN: usize = 4;"
+      ]
+    ],
+    "class": "security"
+  },
+  {
+    "id": "wasm.DATAGRAM_QUEUE_MAX_ITEMS",
+    "scope": "WASM",
+    "units": "datagrams",
+    "effective": "256",
+    "kind": "invariant",
+    "origin": "e9cb37b370e88860c85bacaf1ea8f5258af9ea4f",
+    "motivation": "Limit the WASM facade receive queue.",
+    "justification": "wasm.DATAGRAM_QUEUE_MAX_ITEMS — Limit the WASM facade receive queue. The exact threshold remains uncalibrated.",
+    "tradeoff": "A stalled consumer loses old datagrams.",
+    "trigger": "Recheck after changes to wasm.DATAGRAM_QUEUE_MAX_ITEMS, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+        "export const DATAGRAM_QUEUE_MAX_ITEMS = 256;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "wasm.DATAGRAM_QUEUE_MAX_BYTES",
+    "scope": "WASM",
+    "units": "bytes",
+    "effective": "262144",
+    "kind": "invariant",
+    "origin": "e9cb37b370e88860c85bacaf1ea8f5258af9ea4f",
+    "motivation": "Limit retained WASM datagram payload.",
+    "justification": "wasm.DATAGRAM_QUEUE_MAX_BYTES — Limit retained WASM datagram payload. The exact threshold remains uncalibrated.",
+    "tradeoff": "The per-session byte governor can lower this ceiling.",
+    "trigger": "Recheck after changes to wasm.DATAGRAM_QUEUE_MAX_BYTES, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+        "export const DATAGRAM_QUEUE_MAX_BYTES = 256 * 1024;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.DEMAND_CREDIT",
+    "scope": "native",
+    "units": "reads",
+    "effective": "1",
+    "kind": "invariant",
+    "origin": "e058808bea08920134f7ddec6efcd7d938dc0940",
+    "motivation": "Bound outstanding demand per grouped reader.",
+    "justification": "native.DEMAND_CREDIT — Bound outstanding demand per grouped reader. The exact threshold remains uncalibrated.",
+    "tradeoff": "A new read needs another credit.",
+    "trigger": "Recheck after changes to native.DEMAND_CREDIT, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "packages/webtransport/src/native/recv/read-group-diag.ts",
+    "anchors": [
+      [
+        "packages/webtransport/src/native/recv/read-group-diag.ts",
+        "export const DEMAND_CREDIT = 1;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.clientKeepAlive",
+    "scope": "native",
+    "units": "ms",
+    "effective": "idle / 3 by default (20000 at 60000), explicit 0 disables, maximum idle / 2",
+    "kind": "derived",
+    "origin": "0810a8c0ff6a2f30258fc5deda00910571e41da1",
+    "motivation": "Keep quiet client connections alive.",
+    "justification": "native.clientKeepAlive — Keep quiet client connections alive. The exact threshold remains uncalibrated.",
+    "tradeoff": "The timer adds background traffic.",
+    "trigger": "Recheck after changes to native.clientKeepAlive, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/connect.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/connect.rs",
+        ".unwrap_or(idle_timeout_ms / 3);"
+      ],
+      [
+        "crates/native/src/client/config.rs",
+        "keep_alive_interval_ms.min(idle_timeout_ms / 2)"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.serverKeepAlive",
+    "scope": "native",
+    "units": "ms",
+    "effective": "off unless positive, capped at max(1, idle / 3)",
+    "kind": "derived",
+    "origin": "c3b87c8a61732b7ab390119070acf10c18afb2b6",
+    "motivation": "Keep server pings opt-in.",
+    "justification": "native.serverKeepAlive — Keep server pings opt-in. The exact threshold remains uncalibrated.",
+    "tradeoff": "The peer may determine idle lifetime.",
+    "trigger": "Recheck after changes to native.serverKeepAlive, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/limits.rs",
+    "anchors": [
+      [
+        "crates/native/src/limits.rs",
+        "let cap = (self.idle_timeout_ms / 3).max(1);"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.streamReceiveWindow",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "262144 by default, derived from stream queue with payload floor",
+    "kind": "derived",
+    "origin": "1affb1f816214243ace3a4eddb819444091f60fc",
+    "motivation": "Bound transport read-ahead per stream.",
+    "justification": "native.streamReceiveWindow — Bound transport read-ahead per stream. The exact threshold remains uncalibrated.",
+    "tradeoff": "Larger windows add exposure beyond queued bytes.",
+    "trigger": "Recheck after changes to native.streamReceiveWindow, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        ".unwrap_or(limits.max_queued_bytes_per_stream)"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.receiveWindow",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "2097152 by default, max(session queue, stream receive window) when omitted",
+    "kind": "derived",
+    "origin": "1affb1f816214243ace3a4eddb819444091f60fc",
+    "motivation": "Bound aggregate transport receive exposure.",
+    "justification": "native.receiveWindow — Bound aggregate transport receive exposure. The exact threshold remains uncalibrated.",
+    "tradeoff": "A small connection window can constrain bulk throughput.",
+    "trigger": "Recheck after changes to native.receiveWindow, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        "limits.receive_window.unwrap_or(session_window)"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.sendWindow",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "2097152 by default, max(session queue, stream receive window) when omitted",
+    "kind": "derived",
+    "origin": "1affb1f816214243ace3a4eddb819444091f60fc",
+    "motivation": "Limit unacknowledged transport data.",
+    "justification": "native.sendWindow — Limit unacknowledged transport data. The exact threshold remains uncalibrated.",
+    "tradeoff": "Small send windows constrain long-delay paths.",
+    "trigger": "Recheck after changes to native.sendWindow, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/transport_memory.rs",
+    "anchors": [
+      [
+        "crates/native/src/transport_memory.rs",
+        "limits.send_window.unwrap_or(session_window)"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.qpack",
+    "scope": "native",
+    "units": "bytes",
+    "effective": "0 unless opted in, preset 4096, explicit capacity up to 65536",
+    "kind": "derived",
+    "origin": "85f7a05ab11cabf6e400294b1b3fc1a4104962b5",
+    "motivation": "Avoid dynamic compression state by default.",
+    "justification": "native.qpack — Avoid dynamic compression state by default. The exact threshold remains uncalibrated.",
+    "tradeoff": "Static headers may require more wire bytes.",
+    "trigger": "Recheck after changes to native.qpack, its caller, runtime or workload.",
+    "workload": "Source audit only",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/client/config.rs",
+    "anchors": [
+      [
+        "crates/native/src/client/config.rs",
+        "return Ok(QPACK_DYNAMIC_PRESET_CAPACITY);"
+      ]
+    ],
+    "class": "resource"
+  }
+]

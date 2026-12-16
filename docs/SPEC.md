@@ -1,5 +1,7 @@
 # SPEC.md
 
+The [production defaults register](defaults/README.md) tracks effective values, implementation references and calibration status.
+
 ## Package name (suggested)
 `@webtransport-bun/webtransport`
 

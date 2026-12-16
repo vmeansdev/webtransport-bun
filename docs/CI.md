@@ -27,6 +27,8 @@ Ubuntu WASM builds use `scripts/install-wasm-ubuntu.sh`. Both APT operations use
 
 ### test.yml (integration pushes, release tags, pull requests and manual dispatch)
 
+The Linux test job verifies the [production defaults register](defaults/README.md), exercises its mutation controls and uploads the reviewed inventory with the commit identifier.
+
 **test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`
 
 The test matrix runs `bun scripts/check-doc-truth.ts` against the checkout on every OS. This checks the production client datagram routes independently of the checker’s fixture tests.
