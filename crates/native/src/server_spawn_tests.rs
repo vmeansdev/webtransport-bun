@@ -557,3 +557,35 @@ fn unsupported_reuse_port_refuses_only_opted_in_binds() {
     let socket = super::bind_socket_with_options(addr, false, None).expect("plain bind");
     assert_ne!(socket.local_addr().unwrap().port(), 0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn receive_hint_respects_host_clamp_and_larger_defaults() {
+    use super::receive_buffer_request;
+    assert_eq!(receive_buffer_request(229376, 7500000), Some(4194304));
+    assert_eq!(receive_buffer_request(212992, 212992), Some(212992));
+    assert_eq!(receive_buffer_request(425984, 212992), None);
+    assert_eq!(receive_buffer_request(8388609, usize::MAX), None);
+    assert_eq!(receive_buffer_request(229376, 0), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_plain_and_reuse_sockets_receive_the_effective_kernel_budget() {
+    let max: usize = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
+        .expect("Linux receive limit")
+        .trim()
+        .parse()
+        .unwrap();
+    let default = socket2::Socket::from(std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
+        .recv_buffer_size()
+        .unwrap();
+    let expected = default.max(2 * max.min(4194304));
+    for reuse in [false, true] {
+        let socket =
+            super::bind_socket_with_options("127.0.0.1:0".parse().unwrap(), reuse, None).unwrap();
+        let actual = socket2::Socket::from(socket).recv_buffer_size().unwrap();
+        eprintln!("reuse={reuse} default={default} max={max} effective={actual}");
+        assert_eq!(actual, expected);
+    }
+}

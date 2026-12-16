@@ -10,6 +10,18 @@ Operational requirements:
 
 Canonical release truth: `docs/release-status.json`. This page describes operational guidance for the current candidate surfaces.
 
+## Linux UDP receive capacity
+
+On Linux the native server requests up to 4 MiB of `SO_RCVBUF` per UDP
+socket to absorb brief scheduling delays. It respects `net.core.rmem_max`
+and preserves larger existing defaults. If the limit cannot be read from
+procfs or the hint is denied, the server uses the system default. Linux
+reports twice the accepted request, up to 8 MiB including accounting
+overhead. This is a kernel queue limit per socket, shared across sessions.
+It does not preallocate that amount or change the application queue caps.
+Monitor socket drops in `/proc/net/udp` and `/proc/net/udp6` alongside
+process RSS. Sustained overload can still exhaust this queue.
+
 ## Recommended defaults
 - Keep maxSessions conservative initially (e.g., 200–500) until tested.
 - Keep per-session queued bytes low (<= 2 MiB).

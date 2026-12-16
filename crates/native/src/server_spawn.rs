@@ -58,7 +58,34 @@ pub(crate) fn binds_dual_stack(addr: &std::net::SocketAddr) -> bool {
     matches!(addr, std::net::SocketAddr::V6(v6) if v6.ip().is_unspecified())
 }
 
-/// Builds the server's UDP socket with `SO_REUSEPORT` set before `bind()`.
+// A Linux receive queue can overflow in one scheduler pause even when
+// the application is draining continuously. SO_RCVBUF takes a byte request
+// but getsockopt reports twice the clamped request, including kernel overhead.
+#[cfg(target_os = "linux")]
+fn receive_buffer_request(effective: usize, host_max: usize) -> Option<usize> {
+    let request = host_max.min(4 * 1024 * 1024);
+    (request * 2 > effective).then_some(request)
+}
+
+#[cfg(target_os = "linux")]
+fn allow_receive_bursts(socket: &socket2::Socket) {
+    // Missing procfs, restricted socket options and larger host defaults
+    // must not prevent the original bind from succeeding.
+    let Ok(current) = socket.recv_buffer_size() else {
+        return;
+    };
+    let Some(max) = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+    else {
+        return;
+    };
+    if let Some(request) = receive_buffer_request(current, max) {
+        let _ = socket.set_recv_buffer_size(request);
+    }
+}
+
+/// Builds the server UDP socket with optional reuse before binding.
 ///
 /// This mirrors what the plain `with_bind_address` path does: the IPv6
 /// wildcard is bound dual-stack (see [`binds_dual_stack`]) and every other
@@ -79,6 +106,8 @@ pub(crate) fn bind_socket_with_options(
         std::net::SocketAddr::V6(_) => Domain::IPV6,
     };
     let socket = Socket::new(domain, Type::DGRAM, Some(Protocol::UDP))?;
+    #[cfg(target_os = "linux")]
+    allow_receive_bursts(&socket);
     if binds_dual_stack(&addr) {
         socket.set_only_v6(false)?;
     }

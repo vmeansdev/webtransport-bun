@@ -197,6 +197,13 @@ fn build_server_endpoint(
                 .map_err(|e| format!("failed to bind socket: {}", e))?;
                 ServerConfig::builder().with_bind_socket(socket)
             }
+            #[cfg(target_os = "linux")]
+            None => {
+                let socket = server_spawn::bind_socket_with_options(bind_addr, false, None)
+                    .map_err(|e| format!("failed to bind socket: {}", e))?;
+                ServerConfig::builder().with_bind_socket(socket)
+            }
+            #[cfg(not(target_os = "linux"))]
             None => match bind_addr {
                 std::net::SocketAddr::V6(v6) if server_spawn::binds_dual_stack(&bind_addr) => {
                     ServerConfig::builder()
