@@ -277,6 +277,74 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs all six native browsers in bounded pairs and keeps failures and evidence independent", () => {
+		const job = parseWorkflow(RELEASE_WORKFLOW).jobs?.["native-browsers"];
+		expect(job).toMatchObject({
+			needs: "build",
+			"runs-on": "macos-latest",
+			"timeout-minutes": 10,
+			strategy: { "fail-fast": false },
+		});
+		expect(job).not.toHaveProperty("if");
+		expect(job).not.toHaveProperty("continue-on-error");
+		expect(job?.strategy?.matrix).toEqual({
+			include: [
+				{ installed: "chrome", downloaded: "edge" },
+				{ installed: "firefox", downloaded: "opera" },
+				{ installed: "safari", downloaded: "brave" },
+			],
+		});
+		const steps = job?.steps ?? [];
+		const download = requiredStep(steps, (step) =>
+			String(step.uses).startsWith("actions/download-artifact@"),
+		);
+		expect(steps[download]?.with).toEqual({
+			name: "prebuilds-darwin-arm64",
+			path: "${{ runner.temp }}/native-browser",
+		});
+		const verify = requiredStep(steps, (step) => step.id === "verify");
+		expect(verify).toBeGreaterThan(download);
+		expect(commands(steps[verify]?.run)).toEqual([
+			"set -euo pipefail",
+			'dir="$RUNNER_TEMP/native-browser"',
+			"name=webtransport-native.darwin-arm64.node",
+			'(cd "$dir" && grep -E "^[0-9a-f]{64}  $name\\$" SHA256SUMS | shasum -a 256 -c -)',
+			'echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"',
+		]);
+		const first = requiredStep(steps, (step) => step.id === "installed");
+		expect(first).toBeGreaterThan(verify);
+		const second = steps.findIndex((step) => step.id === "downloaded");
+		expect(second).toBeGreaterThan(first);
+		expect(steps[second]?.if).toBe(
+			"${{ !cancelled() && steps.verify.outcome == 'success' }}",
+		);
+		const uploads = steps
+			.slice(second + 1)
+			.filter((step) =>
+				String(step.uses).startsWith("actions/upload-artifact@"),
+			);
+		expect(uploads).toHaveLength(2);
+		for (const [index, slot] of ["installed", "downloaded"].entries()) {
+			const browser = "${{ matrix." + slot + " }}";
+			const probe = steps[index === 0 ? first : second];
+			expect(probe).toMatchObject({
+				env: { BROWSER: browser },
+				run: 'bash tools/interop/run-native-desktop.sh "$BROWSER"',
+				"timeout-minutes": index === 0 ? 2 : 5,
+			});
+			expect(probe).not.toHaveProperty("continue-on-error");
+			expect(uploads[index]).not.toHaveProperty("continue-on-error");
+			expect(uploads[index]?.if).toBe(
+				"${{ !cancelled() && steps." + slot + ".outcome == 'success' }}",
+			);
+			expect(uploads[index]?.with).toEqual({
+				name: `native-browser-${browser}`,
+				path: `.release-evidence/browsers/${browser}.json`,
+				"if-no-files-found": "error",
+			});
+		}
+	});
+
 	it("runs the WASM interop checks in the installed Safari, Firefox and Chrome on macOS", () => {
 		const { job, steps, download } = browserJob("wasm-installed-browsers");
 		expect(job?.strategy).toMatchObject({

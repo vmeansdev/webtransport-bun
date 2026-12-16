@@ -251,7 +251,7 @@ jobs:
           retention-days: 90
 
   native-browsers:
-    name: Native prebuild + ${{ matrix.browser }}
+    name: Native prebuild + ${{ matrix.installed }} + ${{ matrix.downloaded }}
     needs: build
     runs-on: macos-latest
     timeout-minutes: 10
@@ -260,7 +260,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chrome, firefox, edge, opera, safari, brave]
+        # One installed app and one pinned download per Mac. Run them
+        # sequentially so they never share a live server or browser profile.
+        include:
+          - installed: chrome
+            downloaded: edge
+          - installed: firefox
+            downloaded: opera
+          - installed: safari
+            downloaded: brave
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -273,20 +281,39 @@ jobs:
         with:
           name: prebuilds-darwin-arm64
           path: ${{ runner.temp }}/native-browser
-      - name: Verify and exercise the shipped addon
-        env:
-          BROWSER: ${{ matrix.browser }}
+      - name: Verify the shipped addon
+        id: verify
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/native-browser"
           name=webtransport-native.darwin-arm64.node
           (cd "$dir" && grep -E "^[0-9a-f]{64}  $name\$" SHA256SUMS | shasum -a 256 -c -)
-          export WEBTRANSPORT_NATIVE_ADDON_PATH="$dir/$name"
-          bash tools/interop/run-native-desktop.sh "$BROWSER"
+          echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"
+      - name: Exercise ${{ matrix.installed }}
+        id: installed
+        timeout-minutes: 2
+        env:
+          BROWSER: ${{ matrix.installed }}
+        run: bash tools/interop/run-native-desktop.sh "$BROWSER"
+      - name: Exercise ${{ matrix.downloaded }}
+        id: downloaded
+        # A failed first probe must not suppress the other browser.
+        if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          BROWSER: ${{ matrix.downloaded }}
+        run: bash tools/interop/run-native-desktop.sh "$BROWSER"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.installed.outcome == 'success' }}
         with:
-          name: native-browser-${{ matrix.browser }}
-          path: .release-evidence/browsers/*.json
+          name: native-browser-${{ matrix.installed }}
+          path: .release-evidence/browsers/${{ matrix.installed }}.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.downloaded.outcome == 'success' }}
+        with:
+          name: native-browser-${{ matrix.downloaded }}
+          path: .release-evidence/browsers/${{ matrix.downloaded }}.json
           if-no-files-found: error
 
   interop:
