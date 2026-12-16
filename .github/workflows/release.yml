@@ -415,11 +415,45 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  coverage-tools:
+    name: Build locked coverage tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      RUSTC_BOOTSTRAP: "1"
+    outputs:
+      artifact: ${{ steps.transfer.outputs.artifact-id }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+          components: llvm-tools-preview
+          targets: wasm32-unknown-unknown
+      - id: build
+        run: |
+          root=$(mktemp -d)
+          cargo install cargo-llvm-cov --version 0.8.7 --locked --root "$root"
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked --root "$root"
+          tar -C "$root" -cf "$RUNNER_TEMP/tools.tar" bin
+          digest=$(sha256sum "$RUNNER_TEMP/tools.tar")
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - id: transfer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: coverage-tools-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools.tar
+          if-no-files-found: error
+          retention-days: 1
+
   coverage:
     name: Coverage floors (blocking)
-    needs: [security, codeql]
-    # Body is coverage.yml's job verbatim (native + wasm + Bun coverage and the
-    # risk-module floor check), so the release gate enforces the same floors.
+    needs: [security, codeql, coverage-tools]
+    # Only CLI compilation runs separately. Keep the native, WASM and Bun
+    # coverage and risk-module floors aligned with coverage.yml.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -450,10 +484,26 @@ jobs:
           python-version: "3.12.10"
       - name: Install wasm C toolchain
         run: bash scripts/install-wasm-ubuntu.sh
-      - name: Install coverage tooling
-        run: cargo install cargo-llvm-cov --version 0.8.7 --locked
-      - name: Install wasm-bindgen-cli (pinned to crate version)
-        run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
+      - name: Require this run's coverage tools
+        env:
+          ARTIFACT: ${{ needs.coverage-tools.outputs.artifact }}
+        run: '[[ "$ARTIFACT" =~ ^[0-9]+$ ]]'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.coverage-tools.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - name: Verify the locked coverage tools
+        env:
+          DIGEST: ${{ needs.coverage-tools.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          echo "$DIGEST  $RUNNER_TEMP/tools.tar" | sha256sum --check -
+          root=$(mktemp -d)
+          tar -C "$root" -xf "$RUNNER_TEMP/tools.tar"
+          test "$("$root/bin/cargo-llvm-cov" llvm-cov --version)" = "cargo-llvm-cov 0.8.7"
+          test "$("$root/bin/wasm-bindgen" --version)" = "wasm-bindgen 0.2.121"
+          echo "$root/bin" >> "$GITHUB_PATH"
       - name: Install deps
         run: bun install --frozen-lockfile
       # The Bun coverage step runs the full packages/ suite, which loads the
