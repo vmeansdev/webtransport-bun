@@ -130,21 +130,24 @@ pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
 
 /// Force-return freed native allocator memory to the OS.
 ///
-/// Collect on the calling thread, then dispatch one collection task to each
-/// dedicated runtime. Each task collects on the worker that executes it.
+/// Collect on the calling thread, then request collection on distinct workers
+/// of each dedicated runtime. Coverage is best-effort.
 /// Each wait is bounded to 500 ms. The result reports the calling thread's
 /// collection. Runtime sampling and operators can request this after load.
 #[napi]
 pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {
         let relief = native_memory::release_drained_residency(true);
-        for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
-            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-            rt.spawn(async move {
-                native_memory::release_drained_residency(true);
-                let _ = tx.send(());
-            });
-            let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+        if relief.applied {
+            for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
+                let completed = native_memory::collect_workers(rt);
+                if completed < native_memory::collection_target(rt) {
+                    eprintln!(
+                        "webtransport-native: allocator relief reached {completed}/{} workers",
+                        native_memory::collection_target(rt)
+                    );
+                }
+            }
         }
         Ok(relief.applied)
     })

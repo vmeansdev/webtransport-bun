@@ -464,7 +464,11 @@ When `queuedBytesGlobal` rises and stays high:
 `releaseNativeMemory()` requests that glibc return free pages with `malloc_trim(0)`.
 On other targets the addon uses mimalloc, which can retain freed pages as
 reclaimable `MADV_FREE` arenas rather than returning them to the OS
-immediately. On a many-hour run this makes **raw RSS climb even when the
+immediately. Explicit relief attempts to collect on each distinct mimalloc
+worker in the server and client runtimes. Only the calling thread waits for
+completion, for up to 500 ms per runtime. A diagnostic reports incomplete
+worker coverage. The return value describes collection on the calling thread.
+On a many-hour run allocator retention makes **raw RSS climb even when the
 process's charged/working-set memory is flat** — harmless with headroom, but
 on a memory-constrained host the kernel OOM-killer counts raw RSS and can
 kill an otherwise-healthy server. Call `releaseNativeMemory()` to request allocator relief **periodically** — e.g. every

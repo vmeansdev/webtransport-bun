@@ -1,7 +1,7 @@
 //! Best-effort native allocator collection for explicit `releaseNativeMemory()` calls.
 //!
 //! Each call requests collection on the calling thread and dispatches
-//! one collection task to each of the server and client runtimes. The RSS campaign
+//! bounded collection tasks to the server and client runtimes. The RSS campaign
 //! invokes the export before each comparator sample. The cycle driver invokes it
 //! after each server close and records whether collection ran.
 //!
@@ -76,9 +76,99 @@ fn platform_name() -> &'static str {
     }
 }
 
+pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
+    // malloc_trim scans all arenas. Preserve the existing single dispatch.
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "aarch64",
+        target_env = "gnu"
+    )) {
+        1
+    } else {
+        rt.metrics().num_workers()
+    }
+}
+
+/// Mimalloc heaps belong to threads. An arbitrary spawn only collects one heap.
+/// Try bounded waves without making any runtime worker wait for another one.
+/// The caller counts only distinct workers which finished collecting.
+pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
+    use std::collections::HashSet;
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let target = collection_target(rt);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let visited = Arc::new(Mutex::new(HashSet::with_capacity(target)));
+    let mut completed = 0;
+    for wave in 0..32 {
+        if wave > 0 {
+            // Let the scheduler park between waves instead of repeatedly
+            // handing all requests to the same recently active worker.
+            std::thread::sleep(
+                Duration::from_micros(250).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        let (tx, rx) = mpsc::sync_channel(target);
+        for _ in 0..target {
+            let tx = tx.clone();
+            let visited = visited.clone();
+            rt.spawn(async move {
+                let id = std::thread::current().id();
+                if Instant::now() < deadline && visited.lock().unwrap().insert(id) {
+                    let applied = release_drained_residency(true).applied;
+                    let _ = tx.try_send(applied);
+                }
+            });
+        }
+        drop(tx);
+        while let Ok(applied) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            completed += usize::from(applied);
+        }
+        if completed == target || Instant::now() >= deadline {
+            break;
+        }
+    }
+    completed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_and_repeated_relief_counts_each_worker_once() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| collect_workers(&rt));
+            let first = collect_workers(&rt);
+            let second = other.join().unwrap();
+            // The scheduler need not use both workers in a bounded wave.
+            for count in [first, second, collect_workers(&rt)] {
+                assert!(
+                    (1..=2).contains(&count),
+                    "distinct completed workers: {count}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn stalled_runtime_does_not_report_collection_or_block_the_caller_indefinitely() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(collect_workers(&rt), 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    }
 
     #[test]
     fn relief_respects_the_drain_and_disable_controls() {
