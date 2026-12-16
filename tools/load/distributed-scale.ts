@@ -142,6 +142,7 @@ export type ClientSummary = {
 	okSessions: number;
 	sessionErrors: number;
 	datagramsSent: number;
+	skippedTicks?: number;
 	readerFinal?: string[];
 	datagramErrors: number;
 	streamsOpened: number;
@@ -1281,7 +1282,7 @@ export function warmupReceipt(timeoutMs = 5000) {
 async function drainSessionDatagramsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
-	onDatagram: () => void,
+	onDatagram: (count: number) => void,
 	requireNative = false,
 ): Promise<void> {
 	const discardDatagrams = (
@@ -1300,7 +1301,7 @@ async function drainSessionDatagramsBeforeDeadline(
 		if (result === null || result === undefined) return;
 		if (!Number.isSafeInteger(result) || result < 0)
 			throw new Error("invalid discard count");
-		for (let i = 0; i < result; i += 1) onDatagram();
+		if (result > 0) onDatagram(result);
 		return;
 	}
 
@@ -1323,7 +1324,7 @@ async function drainSessionDatagramsBeforeDeadline(
 			}
 			if (result === null || result === undefined) return;
 			if (result === false) continue;
-			onDatagram();
+			onDatagram(1);
 		}
 		if (!fallbackToPayloadReader) return;
 	}
@@ -1335,7 +1336,7 @@ async function drainSessionDatagramsBeforeDeadline(
 			const next = iterator.next();
 			const result = await nextBeforeDeadline(next, deadlineMs);
 			if (!result || result.done) break;
-			onDatagram();
+			onDatagram(1);
 		}
 	} finally {
 		await iterator.return?.();
@@ -2270,6 +2271,7 @@ function parseLoadClientOutput(
 		.filter((line) => line.startsWith("reader-final"));
 	const stderr = result.stderr;
 	const sessions = stdout.match(/sessions ok=(\d+) err=(\d+)/);
+	const skipped = stdout.match(/skipped ticks=(\d+)/);
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
 	const streams = stdout.match(/streams opened=(\d+) err=(\d+)/);
 	const okSessions = sessions ? Number(sessions[1]) : 0;
@@ -2287,6 +2289,7 @@ function parseLoadClientOutput(
 		okSessions,
 		sessionErrors,
 		datagramsSent,
+		skippedTicks: skipped ? Number(skipped[1]) : undefined,
 		datagramErrors,
 		streamsOpened,
 		loadStreamsOpened: loadStreams ? Number(loadStreams[1]) : undefined,
@@ -2345,6 +2348,35 @@ type ClientPlan = {
 	requestedSessions: number;
 	launch: ClientLaunchConfig;
 };
+
+// A connected generator can still miss most of its schedule. Keep the
+// admission result independent from the traffic produced after the ramp.
+export function rampWorkloadFailures(
+	config: ScaleCampaignConfig,
+	client: ClientSummary,
+): string[] {
+	const failures: string[] = [];
+	const seconds = client.requestedSessions * config.durationSec;
+	// Exactly one datagram echo probe per accepted session precedes the load.
+	const loadDatagrams = client.datagramsSent - client.okSessions;
+	for (const [label, actual, rate] of [
+		["datagrams", loadDatagrams, config.datagramsPerSec],
+		["streams", client.loadStreamsOpened, config.streamsPerSec],
+	] as const) {
+		const expected = seconds * rate;
+		if (
+			expected > 0 &&
+			(actual === undefined ||
+				!Number.isSafeInteger(actual) ||
+				actual < Math.ceil(expected * config.minDeliveryRatio))
+		) {
+			failures.push(
+				`load-client ${client.clientIndex} offered ${actual ?? "unknown"} of ${expected} scheduled ${label} after ramp`,
+			);
+		}
+	}
+	return failures;
+}
 
 export function scaleGeneratorCount(
 	sessions: number,
@@ -2669,8 +2701,8 @@ async function warmNativeServerForRssBaseline(
 								const task = drainSessionDatagramsBeforeDeadline(
 									session,
 									deadline,
-									() => {
-										datagramWarmupDatagramsReceived += 1;
+									(count) => {
+										datagramWarmupDatagramsReceived += count;
 										receipt.record();
 									},
 								);
@@ -2944,10 +2976,10 @@ async function runOneCampaign(
 							serverObservedPeerIps.add(session.peer.ip);
 							const port = servers[i]!.address.port;
 							const portKey = String(port);
-							const countDatagram = () => {
-								serverDatagramsReceived += 1;
+							const countDatagram = (count = 1) => {
+								serverDatagramsReceived += count;
 								serverDatagramsReceivedByPort[portKey] =
-									(serverDatagramsReceivedByPort[portKey] ?? 0) + 1;
+									(serverDatagramsReceivedByPort[portKey] ?? 0) + count;
 							};
 							const countStream = () => {
 								serverStreamsAccepted += 1;
@@ -2985,9 +3017,9 @@ async function runOneCampaign(
 										await drainSessionDatagramsBeforeDeadline(
 											session,
 											drainDeadline,
-											() => {
-												counts.discarded++;
-												countDatagram();
+											(count) => {
+												counts.discarded += count;
+												countDatagram(count);
 											},
 											true,
 										);
@@ -3294,6 +3326,7 @@ async function runOneCampaign(
 		const { admissionShedCount } = overloadResult.evidence;
 
 		for (const summary of clientSummaries) {
+			if (rampMs) failures.push(...rampWorkloadFailures(config, summary));
 			if (summary.exitCode !== 0) {
 				failures.push(
 					`load-client ${summary.clientIndex} against ${summary.serverPort} exited ${summary.exitCode}: ${summary.stderr || "no stderr"}`,

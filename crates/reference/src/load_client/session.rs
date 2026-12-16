@@ -3,18 +3,11 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::time::interval;
+use tokio::time::interval_at;
 
-pub(super) fn valid_echo(data: &[u8], id: &str, sent: u64, in_window: bool) -> bool {
-    in_window
-        && std::str::from_utf8(data)
-            .ok()
-            .and_then(|v| v.strip_prefix(id))
-            .and_then(|v| v.strip_prefix(':'))
-            .and_then(|v| v.parse::<u64>().ok().filter(|n| n.to_string() == v))
-            .is_some_and(|seq| seq < sent)
-}
 pub(super) struct SessionLoad {
+    pub(super) stream_phase: Duration,
+    pub(super) clock: Option<deadline::Clock>,
     pub(super) reader: Option<String>,
     pub(super) schedule: DatagramSchedule,
     pub(super) streams_per_sec: u64,
@@ -64,6 +57,8 @@ pub(super) async fn run_session(
     counters: &Counters,
 ) {
     let SessionLoad {
+        stream_phase,
+        clock,
         reader,
         mut schedule,
         streams_per_sec,
@@ -81,7 +76,8 @@ pub(super) async fn run_session(
         Duration::from_secs(3600)
     };
 
-    let mut st_ticker = interval(stream_interval);
+    // Do not release every ramped stream on the same initial tick.
+    let mut st_ticker = interval_at((start + stream_phase).into(), stream_interval);
     st_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     // Padded template for bandwidth runs; the per-datagram id is stamped over
@@ -93,13 +89,30 @@ pub(super) async fn run_session(
     };
 
     schedule.catch_up(start);
-    let mut first_datagram_due = Some(schedule.deadline().saturating_duration_since(start));
+    let end = start + duration;
+    let direct = if let Some(clock) = clock {
+        let Some(reg) = clock.start_session(schedule, end, conn.clone(), reader.clone()) else {
+            counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        Some(reg)
+    } else {
+        None
+    };
+    let mut first_datagram_due = direct
+        .is_none()
+        .then(|| schedule.deadline().saturating_duration_since(start));
     loop {
         let elapsed = start.elapsed();
         if !session_load_pending(elapsed, duration, first_datagram_due) {
             break;
         }
-        let deadline = schedule.deadline();
+
+        let next_wake = if direct.is_some() {
+            end
+        } else {
+            schedule.deadline()
+        };
         tokio::select! {
             reason = conn.closed() => {
                 if is_admission_refusal(&reason) {
@@ -108,7 +121,8 @@ pub(super) async fn run_session(
                 }
                 break;
             }
-            _ = tokio::time::sleep_until(deadline.into()) => {
+            _ = tokio::time::sleep_until(next_wake.into()) => {
+                if direct.is_some() { break; }
                 first_datagram_due = None;
                 let intended_ns = schedule.intended_ns();
                 if let Some(probe) = latency.as_ref() {
@@ -142,14 +156,7 @@ pub(super) async fn run_session(
                         let payload = format!("load:datagram:{}", next_probe_id());
                         conn.send_datagram(payload.as_bytes())
                     };
-                    if outcome.is_ok() {
-                        sent += 1;
-                        counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
-                        let len = if payload_bytes > 0 { payload_bytes as u64 } else { 0 };
-                        counters.datagram_bytes_sent.fetch_add(len, Ordering::Relaxed);
-                    } else {
-                        counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
-                    }
+                    record_datagram(counters, &mut sent, payload_bytes, outcome.is_ok());
                 }
                 if let Some(probe) = latency.as_ref() {
                     probe
@@ -159,6 +166,7 @@ pub(super) async fn run_session(
                 schedule.index += 1;
                 let skipped = schedule.catch_up(Instant::now());
                 if skipped > 0 {
+                    counters.skipped.fetch_add(skipped, Ordering::Relaxed);
                     if let Some(probe) = latency.as_ref() {
                         probe.ticks_skipped.fetch_add(skipped, Ordering::Relaxed);
                     }
@@ -168,6 +176,7 @@ pub(super) async fn run_session(
                 match received {
                     Ok(datagram) => {
                         if let Some(id) = &reader {
+                            if let Some(reg) = &direct { sent = reg.sent(); }
                             if selected || !valid_echo(&datagram, id, sent, start.elapsed() < duration) {
                                 counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
                             } else {
@@ -273,6 +282,9 @@ pub(super) async fn run_session(
     }
     if let Some(probe) = latency.as_ref() {
         probe.record_drive(start.elapsed().as_nanos() as u64);
+    }
+    if let Some(reg) = direct {
+        sent = reg.stop();
     }
     if let Some(id) = reader.filter(|_| selected) {
         println!("reader-final {id} {sent}");

@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct Counters {
     pub(super) sessions_ok: AtomicU64,
     pub(super) sessions_err: AtomicU64,
+    pub(super) skipped: AtomicU64,
     pub(super) datagrams_sent: AtomicU64,
     pub(super) datagrams_err: AtomicU64,
     pub(super) datagrams_received: AtomicU64,
@@ -53,4 +54,21 @@ pub(super) fn load_summary_json(mode: ClientMode, counters: &Counters) -> String
         counters.datagram_bytes_sent.load(Ordering::Relaxed),
         counters.datagram_bytes_received.load(Ordering::Relaxed),
     )
+}
+
+pub(super) fn record_datagram(
+    counters: &Counters,
+    sent: &mut u64,
+    payload_bytes: usize,
+    success: bool,
+) {
+    if success {
+        *sent += 1;
+        counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
+        counters
+            .datagram_bytes_sent
+            .fetch_add(payload_bytes as u64, Ordering::Relaxed);
+    } else {
+        counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
+    }
 }

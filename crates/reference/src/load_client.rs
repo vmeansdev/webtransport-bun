@@ -3,6 +3,8 @@
 
 #[path = "load_client/config.rs"]
 mod config;
+#[path = "load_client/deadline.rs"]
+mod deadline;
 mod latency_probe;
 #[path = "load_client/pacing.rs"]
 mod pacing;

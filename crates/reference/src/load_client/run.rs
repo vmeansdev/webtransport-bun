@@ -73,12 +73,19 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
 
     match mode {
         ClientMode::Load => {
+            let driver = (arrival == ArrivalProfile::Uniform
+                && !latency_stamp
+                && payload_bytes == 0
+                && datagrams_per_sec >= 1000)
+                .then(|| deadline::Driver::start(num_sessions, counters.clone()))
+                .transpose()?;
             let mut handles = Vec::with_capacity(num_sessions);
             for i in 0..num_sessions {
                 let url = url.to_string();
                 let endpoint = Arc::clone(&endpoint);
                 let counters = Arc::clone(&counters);
                 let latency = latency.clone();
+                let clock = driver.as_ref().map(|driver| driver.clock(i));
                 // Uniform spreads sessions evenly across one send period; tick
                 // deliberately does not.
                 let phase_ns = match arrival {
@@ -105,6 +112,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                 conn,
                                 duration,
                                 SessionLoad {
+                                    clock,
+                                    stream_phase: if !ramp.is_zero() && streams_per_sec > 0 {
+                                        Duration::from_nanos(
+                                            (1_000_000_000 / streams_per_sec) * i as u64
+                                                / num_sessions as u64,
+                                        )
+                                    } else {
+                                        Duration::ZERO
+                                    },
                                     reader: std::env::var("LOAD_READER_TOKEN")
                                         .ok()
                                         .filter(|s| {
@@ -142,6 +158,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             }
             tokio::time::sleep(duration).await;
             wait_for_handles(handles).await;
+            if let Some(driver) = driver {
+                driver.finish()?;
+            }
         }
         ClientMode::Reconnect => {
             let deadline = Instant::now() + duration;
@@ -176,6 +195,10 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         load_summary_json(mode, counters.as_ref())
     );
     println!("load-client: sessions ok={} err={}", ok, err);
+    println!(
+        "load-client: skipped ticks={}",
+        counters.skipped.load(Ordering::Relaxed)
+    );
     println!("load-client: datagrams sent={} err={}", dg_sent, dg_err);
     println!(
         "load-client: datagrams received={} bytes tx={} rx={}",

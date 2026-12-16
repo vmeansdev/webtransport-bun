@@ -21,6 +21,7 @@ import {
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	plannedWarmupSessions,
+	rampWorkloadFailures,
 	ReaderSequence,
 	type RunSummary,
 	recoveredToSteadyBaseline,
@@ -610,6 +611,36 @@ describe("Task 14 distributed scale evidence", () => {
 		);
 	});
 
+	test("ramp accounting excludes probes and rejects a connected but underdriven client", () => {
+		const config = {
+			...validConfig(),
+			durationSec: 60,
+			datagramsPerSec: 200,
+			streamsPerSec: 2,
+		};
+		const client = {
+			...validConfigClientSummary(),
+			requestedSessions: 1000,
+			okSessions: 1000,
+			datagramsSent: 11401000,
+			loadStreamsOpened: 114000,
+			streamsOpened: 118000,
+		};
+		expect(rampWorkloadFailures(config, client)).toEqual([]);
+		expect(
+			rampWorkloadFailures(config, { ...client, datagramsSent: 11400999 }),
+		).toEqual([
+			"load-client 0 offered 11399999 of 12000000 scheduled datagrams after ramp",
+		]);
+		expect(
+			rampWorkloadFailures(config, { ...client, loadStreamsOpened: 113999 }),
+		).toEqual([
+			"load-client 0 offered 113999 of 120000 scheduled streams after ramp",
+		]);
+		expect(
+			rampWorkloadFailures(config, { ...client, loadStreamsOpened: undefined }),
+		).toHaveLength(1);
+	});
 	test("10k defaults split the 10ms launch cadence across both ports without inventing identities", () => {
 		const clientCount = scaleGeneratorCount(10000, 1);
 		expect(clientCount).toBe(10);

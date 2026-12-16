@@ -105,6 +105,7 @@ pub(super) fn session_load_pending(
 /// is `(1/rate, 1)`, tick is `(1/tick_hz, rate/tick_hz)`. Keeping one
 /// implementation means the two arms cannot drift apart in some detail nobody
 /// looked at.
+#[derive(Clone, Copy)]
 pub(super) struct DatagramSchedule {
     pub(super) anchor: Instant,
     pub(super) anchor_ns: u64,

@@ -125,3 +125,13 @@ pub(super) async fn run_probe_suite(conn: &wtransport::Connection, counters: &Co
         }
     }
 }
+
+pub(super) fn valid_echo(data: &[u8], id: &str, sent: u64, in_window: bool) -> bool {
+    in_window
+        && std::str::from_utf8(data)
+            .ok()
+            .and_then(|v| v.strip_prefix(id))
+            .and_then(|v| v.strip_prefix(':'))
+            .and_then(|v| v.parse::<u64>().ok().filter(|n| n.to_string() == v))
+            .is_some_and(|seq| seq < sent)
+}

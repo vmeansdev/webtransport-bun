@@ -136,3 +136,26 @@ fn reader_echo_requires_this_session_and_an_already_sent_sequence_in_window() {
     }
     assert!(!super::valid_echo(b"run:2:3:0", id, 1, false));
 }
+
+#[test]
+fn failed_send_does_not_consume_a_reader_sequence_or_credit_bytes() {
+    let counters = Counters::default();
+    let mut sent = 0;
+    super::stats::record_datagram(&counters, &mut sent, 19, true);
+    super::stats::record_datagram(&counters, &mut sent, 31, false);
+    assert_eq!(sent, 1);
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.datagram_bytes_sent.load(Ordering::Relaxed), 19);
+    assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn delayed_wakes_preserve_uniform_offsets_without_catch_up_bursts() {
+    let base = Instant::now();
+    for offset in [0, 500] {
+        let mut grid = schedule(1_000_000, base + Duration::from_micros(offset));
+        grid.index += 1;
+        assert_eq!(grid.catch_up(base + Duration::from_micros(3750)), 2);
+        assert_eq!(grid.deadline(), base + Duration::from_micros(4000 + offset));
+    }
+}
