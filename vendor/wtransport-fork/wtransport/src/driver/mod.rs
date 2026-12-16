@@ -91,9 +91,11 @@ pub struct Driver {
     qpack_decoder_state: qpack::QpackDecoderState,
     qpack_encoder_state: qpack::QpackEncoderState,
     ready_settings: Mutex<(mpsc::Receiver<Settings>, Option<Settings>)>,
-    ready_sessions: BiChannelEndpoint<StreamSession>,
-    ready_uni_wt_streams: Mutex<mpsc::Receiver<StreamUniRemoteWT>>,
-    ready_bi_wt_streams: Mutex<mpsc::Receiver<StreamBiRemoteWT>>,
+    // A Tokio channel allocates a block of slots even at capacity one.
+    // Keep stream payloads off those idle slots, preserving all permits.
+    ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
+    ready_uni_wt_streams: Mutex<mpsc::Receiver<Box<StreamUniRemoteWT>>>,
+    ready_bi_wt_streams: Mutex<mpsc::Receiver<Box<StreamBiRemoteWT>>>,
     ready_datagrams: Mutex<mpsc::Receiver<Datagram>>,
     session_commands: SessionCommands,
     draining: watch::Receiver<bool>,
@@ -261,7 +263,7 @@ impl Driver {
 
     pub async fn accept_session(&self) -> Result<StreamSession, DriverError> {
         match self.ready_sessions.recv().await {
-            Some(session) => Ok(session),
+            Some(session) => Ok(*session),
             None => Err(self.result().await),
         }
     }
@@ -280,7 +282,7 @@ impl Driver {
     }
 
     pub async fn register_session(&self, stream_session: StreamSession) -> Result<(), DriverError> {
-        match self.ready_sessions.send(stream_session).await {
+        match self.ready_sessions.send(Box::new(stream_session)).await {
             Ok(()) => Ok(()),
             Err(SendError) => Err(self.result().await),
         }
@@ -298,7 +300,7 @@ impl Driver {
             };
 
             if stream.session_id() == session_id {
-                return Ok(stream);
+                return Ok(*stream);
             }
 
             debug!(
@@ -323,7 +325,7 @@ impl Driver {
             };
 
             if stream.session_id() == session_id {
-                return Ok(stream);
+                return Ok(*stream);
             }
 
             debug!(
@@ -508,9 +510,9 @@ mod worker {
     pub struct Worker {
         quic_connection: quinn::Connection,
         ready_settings: mpsc::Sender<Settings>,
-        ready_sessions: BiChannelEndpoint<StreamSession>,
-        ready_uni_wt_streams: mpsc::Sender<StreamUniRemoteWT>,
-        ready_bi_wt_streams: mpsc::Sender<StreamBiRemoteWT>,
+        ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
+        ready_uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
+        ready_bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         ready_datagrams: mpsc::Sender<Datagram>,
         driver_result: SharedResultSet<DriverError>,
         zero_rtt: ZeroRtt,
@@ -558,9 +560,9 @@ mod worker {
     /// The sending halves of everything the worker hands back to the [`Driver`].
     pub struct Ready {
         pub settings: mpsc::Sender<Settings>,
-        pub sessions: BiChannelEndpoint<StreamSession>,
-        pub uni_wt_streams: mpsc::Sender<StreamUniRemoteWT>,
-        pub bi_wt_streams: mpsc::Sender<StreamBiRemoteWT>,
+        pub sessions: BiChannelEndpoint<Box<StreamSession>>,
+        pub uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
+        pub bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         pub datagrams: mpsc::Sender<Datagram>,
     }
 
@@ -729,13 +731,14 @@ mod worker {
                     uni_h3_stream = ready_uni_h3_streams.1.recv() => {
                         uni_h3_stream
                             .expect("Sender cannot be dropped")
-                            .and_then(|stream| self.handle_uni_h3_stream(stream))
+                            .and_then(|stream| self.handle_uni_h3_stream(*stream))
                     }
 
                     bi_h3_stream = ready_bi_h3_streams.1.recv() => {
                         bi_h3_stream
                             .expect("Sender cannot be dropped")
-                            .and_then(|(stream, first_frame)| {
+                            .and_then(|pair| {
+                                let (stream, first_frame) = *pair;
                                 self.handle_bi_h3_stream(stream, first_frame)
                             })
                     }
@@ -750,7 +753,7 @@ mod worker {
                         match stream_session {
                             Some(stream_session) => {
                                 if self.connect_stream.is_empty() {
-                                    self.connect_stream.set_stream(stream_session);
+                                    self.connect_stream.set_stream(*stream_session);
                                 }
                                 Ok(())
                             }
@@ -856,7 +859,7 @@ mod worker {
         fn collect_registered_session(&mut self) {
             if self.connect_stream.is_empty() {
                 if let Some(stream_session) = self.ready_sessions.try_recv() {
-                    self.connect_stream.set_stream(stream_session);
+                    self.connect_stream.set_stream(*stream_session);
                 }
             }
         }
@@ -970,8 +973,8 @@ mod worker {
 
         async fn accept_uni(
             quic_connection: &quinn::Connection,
-            ready_uni_h3_streams: &mpsc::Sender<Result<StreamUniRemoteH3, DriverError>>,
-            ready_uni_wt_streams: &mpsc::Sender<StreamUniRemoteWT>,
+            ready_uni_h3_streams: &mpsc::Sender<Result<Box<StreamUniRemoteH3>, DriverError>>,
+            ready_uni_wt_streams: &mpsc::Sender<Box<StreamUniRemoteWT>>,
         ) -> Result<(), DriverError> {
             trace!("H3 uni queue capacity: {}", ready_uni_h3_streams.capacity());
             let h3_slot = ready_uni_h3_streams
@@ -1010,9 +1013,9 @@ mod worker {
 
                     if matches!(stream_kind, StreamKind::WebTransport) {
                         let stream_wt = stream_h3.upgrade();
-                        wt_slot.send(stream_wt);
+                        wt_slot.send(Box::new(stream_wt));
                     } else {
-                        h3_slot.send(Ok(stream_h3));
+                        h3_slot.send(Ok(Box::new(stream_h3)));
                     }
                 }
                 .instrument(debug_span!("Stream", "id={}", stream_id)),
@@ -1025,9 +1028,9 @@ mod worker {
             quic_connection: &quinn::Connection,
             qpack_decoder_state: QpackDecoderState,
             ready_bi_h3_streams: &mpsc::Sender<
-                Result<(StreamBiRemoteH3, Frame<'static>), DriverError>,
+                Result<Box<(StreamBiRemoteH3, Frame<'static>)>, DriverError>,
             >,
-            ready_bi_wt_streams: &mpsc::Sender<StreamBiRemoteWT>,
+            ready_bi_wt_streams: &mpsc::Sender<Box<StreamBiRemoteWT>>,
         ) -> Result<(), DriverError> {
             trace!("H3 bi queue capacity: {}", ready_bi_h3_streams.capacity());
             let h3_slot = ready_bi_h3_streams
@@ -1079,10 +1082,10 @@ mod worker {
                     match frame.session_id() {
                         Some(session_id) => {
                             let stream_wt = stream_h3.upgrade(session_id);
-                            wt_slot.send(stream_wt);
+                            wt_slot.send(Box::new(stream_wt));
                         }
                         None => {
-                            h3_slot.send(Ok((stream_h3, frame)));
+                            h3_slot.send(Ok(Box::new((stream_h3, frame))));
                         }
                     }
                 }
@@ -1198,7 +1201,7 @@ mod worker {
                         }
                     };
 
-                    match self.ready_sessions.try_send(stream_session) {
+                    match self.ready_sessions.try_send(Box::new(stream_session)) {
                         Ok(()) => {}
                         Err(TrySendError::Full(mut stream)) => {
                             debug!("Discarding session request: sessions queue is full");

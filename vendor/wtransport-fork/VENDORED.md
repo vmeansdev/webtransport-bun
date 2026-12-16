@@ -12,6 +12,7 @@ compiles this tree, not the pinned rev.
 
 | Commit | Change | Files |
 |---|---|---|
+| Local | Store queued CONNECT, H3 and WebTransport streams by pointer so unused Tokio channel slots no longer contain space for the entire stream. Channel capacities and datagram paths are unchanged. | `wtransport/src/driver/mod.rs` |
 | `1e5281d4` | Datagrams are read in a dedicated per-connection driver task (`WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path); `datagram_driver_stats()` | `wtransport/src/driver/mod.rs`, `wtransport/src/lib.rs`, `wtransport/tests/datagram_*` |
 | `7c5ca26a` | A `Cargo.lock` so the vendored crate tests run reproducibly | `Cargo.lock` |
 | `1495034f` | `ConnectionClose::is_connection_refused()`, so a refused dial maps to `E_LIMIT_EXCEEDED` by its QUIC error code | `wtransport/src/error.rs` |
