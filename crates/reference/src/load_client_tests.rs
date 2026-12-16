@@ -251,3 +251,22 @@ fn zero_datagram_rate_disables_both_arrival_profiles() {
         assert!(super::arrival_grid(profile, 64, 64, false).1 > 0);
     }
 }
+
+#[test]
+fn timer_cannot_send_a_sixty_first_datagram_after_the_window() {
+    let start = Instant::now();
+    let end = start + Duration::from_secs(60);
+    for phase in [0, 1, 500, 999] {
+        let due = |i: u64| start + Duration::from_millis(phase + 1000 * i);
+        assert_eq!(
+            (0..=60)
+                .filter(|&i| super::timer_send_allowed(due(i), end, due(i), i == 0))
+                .count(),
+            60
+        );
+    }
+    let late = end + Duration::from_millis(5);
+    assert!(!super::timer_send_allowed(start, end, late, false));
+    assert!(super::timer_send_allowed(end, end, late, true));
+    assert!(!super::timer_send_allowed(late, end, late, true));
+}

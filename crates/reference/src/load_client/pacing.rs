@@ -195,3 +195,9 @@ pub(super) fn arrival_grid(
         ),
     }
 }
+
+/// A select started before cutoff may wake after it. Only a first probe
+/// already due in this window may finish late (including a one-period run).
+pub(super) fn timer_send_allowed(due: Instant, end: Instant, now: Instant, first: bool) -> bool {
+    (first && due <= end) || (due < end && now < end)
+}

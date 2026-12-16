@@ -109,7 +109,7 @@ pub(super) async fn run_session(
         let next_wake = if direct.is_some() || schedule.burst == 0 {
             end
         } else {
-            schedule.deadline()
+            schedule.deadline().min(end)
         };
         tokio::select! {
             reason = conn.closed() => {
@@ -121,6 +121,9 @@ pub(super) async fn run_session(
             }
             _ = tokio::time::sleep_until(next_wake.into()) => {
                 if direct.is_some() || schedule.burst == 0 { break; }
+                if !timer_send_allowed(schedule.deadline(), end, Instant::now(), first_datagram_due.is_some()) {
+                    break;
+                }
                 first_datagram_due = None;
                 let intended_ns = schedule.intended_ns();
                 if let Some(probe) = latency.as_ref() {
@@ -227,6 +230,7 @@ pub(super) async fn run_session(
                 }
             }
             _ = st_ticker.tick(), if streams_per_sec > 0 && elapsed < duration => {
+                if Instant::now() >= end { continue; }
                 let result = if stream_sequence.is_multiple_of(2) {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     match conn.open_uni().await {
