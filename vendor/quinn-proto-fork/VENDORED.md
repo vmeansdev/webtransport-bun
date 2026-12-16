@@ -77,3 +77,7 @@ delivery, duplicate-reset handling and the required credit-sharing behavior.
 Verify both engines, the standalone suite and fairness before removing this
 directory and all four workspace patches and refreshing their lockfiles.
 Monitor advisories manually while Cargo resolves this path package.
+
+Local memory change: recycled receive state stays in the connection pool until
+a stream actually needs it. Extending peer credit no longer assigns an assembler
+to an unused ID. Preserve the sequential reset and reuse test on fork updates.

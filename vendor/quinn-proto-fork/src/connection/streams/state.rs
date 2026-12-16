@@ -280,11 +280,10 @@ impl StreamsState {
             debug!("received illegal STREAM frame");
         })?;
 
-        let rs = match self
-            .recv
-            .get_mut(&id)
-            .map(get_or_insert_recv(self.stream_receive_window))
-        {
+        let rs = match self.recv.get_mut(&id).map(get_or_insert_recv(
+            self.stream_receive_window,
+            &mut self.free_recv,
+        )) {
             Some(rs) => rs,
             None => {
                 trace!("dropping frame for closed stream");
@@ -333,11 +332,10 @@ impl StreamsState {
             debug!("received illegal RESET_STREAM frame");
         })?;
 
-        let rs = match self
-            .recv
-            .get_mut(&id)
-            .map(get_or_insert_recv(self.stream_receive_window))
-        {
+        let rs = match self.recv.get_mut(&id).map(get_or_insert_recv(
+            self.stream_receive_window,
+            &mut self.free_recv,
+        )) {
             Some(stream) => stream,
             None => {
                 trace!("received RESET_STREAM on closed stream");
@@ -1059,8 +1057,8 @@ impl StreamsState {
         }
         // bidirectional OR (unidirectional AND remote)
         if bi || remote {
-            let recv = self.free_recv.pop();
-            assert!(self.recv.insert(id, recv).is_none());
+            // Credit alone must not pin a previously used assembler.
+            assert!(self.recv.insert(id, None).is_none());
         }
     }
 
@@ -1139,9 +1137,10 @@ pub(super) fn get_or_insert_send(
 #[inline]
 pub(super) fn get_or_insert_recv(
     initial_max_data: u64,
-) -> impl FnMut(&mut Option<StreamRecv>) -> &mut Recv {
+    pool: &mut Vec<StreamRecv>,
+) -> impl FnMut(&mut Option<StreamRecv>) -> &mut Recv + '_ {
     move |opt| {
-        *opt = opt.take().map(|s| match s {
+        *opt = opt.take().or_else(|| pool.pop()).map(|s| match s {
             StreamRecv::Free(recv) => StreamRecv::Open(recv),
             s => s,
         });
@@ -1450,6 +1449,34 @@ mod tests {
         );
         assert_eq!(client.data_recvd, 4096);
         assert_eq!(client.local_max_data - initial_max, 4096);
+    }
+
+    #[test]
+    fn sequential_streams_reuse_one_receiver_without_replaying_a_reset() {
+        let mut client = make(Side::Client);
+        let mut pending = Retransmits::default();
+        for index in 0..260 {
+            let id = StreamId::new(Side::Server, Dir::Uni, index);
+            let code = VarInt::from_u32(index as u32);
+            client
+                .received_reset(frame::ResetStream {
+                    id,
+                    error_code: code,
+                    final_offset: 1u32.into(),
+                })
+                .unwrap();
+            assert!(client.free_recv.is_empty());
+            let mut stream = RecvStream {
+                id,
+                state: &mut client,
+                pending: &mut pending,
+            };
+            assert_eq!(stream.received_reset().unwrap(), Some(code));
+            assert!(stream.received_reset().is_err());
+            assert_eq!(client.free_recv.len(), 1);
+            assert_eq!(client.max_remote[Dir::Uni as usize], 129 + index);
+            assert_eq!(client.data_recvd, index + 1);
+        }
     }
 
     #[test]
