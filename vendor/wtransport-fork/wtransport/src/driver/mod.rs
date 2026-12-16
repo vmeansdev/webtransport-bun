@@ -90,7 +90,7 @@ pub struct Driver {
     quic_connection: quinn::Connection,
     qpack_decoder_state: qpack::QpackDecoderState,
     qpack_encoder_state: qpack::QpackEncoderState,
-    ready_settings: Mutex<(mpsc::Receiver<Settings>, Option<Settings>)>,
+    ready_settings: Mutex<(mpsc::Receiver<Box<Settings>>, Option<Settings>)>,
     // A Tokio channel allocates a block of slots even at capacity one.
     // Keep stream payloads off those idle slots, preserving all permits.
     ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
@@ -254,6 +254,7 @@ impl Driver {
 
         match lock.0.recv().await {
             Some(settings) => {
+                let settings = *settings;
                 lock.1 = Some(settings.clone());
                 Ok(settings)
             }
@@ -509,7 +510,7 @@ mod worker {
 
     pub struct Worker {
         quic_connection: quinn::Connection,
-        ready_settings: mpsc::Sender<Settings>,
+        ready_settings: mpsc::Sender<Box<Settings>>,
         ready_sessions: BiChannelEndpoint<Box<StreamSession>>,
         ready_uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
         ready_bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
@@ -539,13 +540,13 @@ mod worker {
         pub decoder_state: QpackDecoderState,
 
         /// Instructions waiting to go out on this endpoint's decoder stream.
-        pub decoder_instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+        pub decoder_instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
 
         /// Encoder state, also used by whoever encodes outside the worker.
         pub encoder_state: QpackEncoderState,
 
         /// Instructions waiting to go out on this endpoint's encoder stream.
-        pub encoder_instructions: mpsc::UnboundedReceiver<Vec<u8>>,
+        pub encoder_instructions: mpsc::UnboundedReceiver<Box<[u8]>>,
     }
 
     /// What the worker publishes about the peer winding the session down.
@@ -559,7 +560,7 @@ mod worker {
 
     /// The sending halves of everything the worker hands back to the [`Driver`].
     pub struct Ready {
-        pub settings: mpsc::Sender<Settings>,
+        pub settings: mpsc::Sender<Box<Settings>>,
         pub sessions: BiChannelEndpoint<Box<StreamSession>>,
         pub uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
         pub bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
@@ -805,7 +806,7 @@ mod worker {
             session_command: SessionCommand,
         ) -> Result<(), DriverError> {
             match session_command {
-                SessionCommand::Close(close) => self.close_session(close).await,
+                SessionCommand::Close(close) => self.close_session(*close).await,
                 SessionCommand::Drain => {
                     self.write_capsule(DrainWebTransportSession::new().to_capsule().into_frame())
                         .await;
@@ -1262,7 +1263,7 @@ mod worker {
                     .configure(peer_max_table_capacity, MAX_QPACK_TABLE_CAPACITY);
             }
 
-            match self.ready_settings.try_send(settings) {
+            match self.ready_settings.try_send(Box::new(settings)) {
                 Ok(()) => Ok(()),
                 Err(mpsc::error::TrySendError::Closed(_)) => Err(DriverError::NotConnected),
                 Err(mpsc::error::TrySendError::Full(_)) => {

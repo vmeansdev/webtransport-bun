@@ -19,7 +19,7 @@ use wtransport_proto::qpack::Encoder;
 #[derive(Debug, Clone)]
 pub struct QpackDecoderState {
     state: Arc<Mutex<State>>,
-    instructions: mpsc::UnboundedSender<Vec<u8>>,
+    instructions: mpsc::UnboundedSender<Box<[u8]>>,
 }
 
 #[derive(Debug)]
@@ -32,7 +32,7 @@ struct State {
 impl QpackDecoderState {
     /// Builds the state for a table of `max_table_capacity` bytes, together with the
     /// receiver of the instructions to write on this endpoint's decoder stream.
-    pub fn new(max_table_capacity: u64) -> (Self, mpsc::UnboundedReceiver<Vec<u8>>) {
+    pub fn new(max_table_capacity: u64) -> (Self, mpsc::UnboundedReceiver<Box<[u8]>>) {
         let instructions = mpsc::unbounded_channel();
 
         let state = Self {
@@ -107,7 +107,7 @@ impl QpackDecoderState {
     fn send(&self, instruction: Vec<u8>) {
         // A closed receiver means the connection is going away; there is nothing left
         // to tell the peer.
-        let _ = self.instructions.send(instruction);
+        let _ = self.instructions.send(instruction.into_boxed_slice());
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -123,7 +123,7 @@ impl QpackDecoderState {
 #[derive(Debug, Clone)]
 pub struct QpackEncoderState {
     state: Arc<Mutex<EncoderState>>,
-    instructions: mpsc::UnboundedSender<Vec<u8>>,
+    instructions: mpsc::UnboundedSender<Box<[u8]>>,
 }
 
 #[derive(Debug)]
@@ -137,7 +137,7 @@ struct EncoderState {
 impl QpackEncoderState {
     /// Builds the state, together with the receiver of the instructions to write on
     /// this endpoint's encoder stream.
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<Vec<u8>>) {
+    pub fn new() -> (Self, mpsc::UnboundedReceiver<Box<[u8]>>) {
         let instructions = mpsc::unbounded_channel();
 
         let state = Self {
@@ -215,7 +215,7 @@ impl QpackEncoderState {
     }
 
     fn send(&self, instruction: Vec<u8>) {
-        let _ = self.instructions.send(instruction);
+        let _ = self.instructions.send(instruction.into_boxed_slice());
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, EncoderState> {
@@ -227,7 +227,7 @@ impl QpackEncoderState {
 mod tests {
     use super::*;
 
-    fn instructions(receiver: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> DecoderInstructions {
+    fn instructions(receiver: &mut mpsc::UnboundedReceiver<Box<[u8]>>) -> DecoderInstructions {
         let mut data = Vec::new();
 
         while let Ok(instruction) = receiver.try_recv() {
@@ -306,7 +306,7 @@ mod tests {
 
     /// Drains an encoder stream into a peer's decoder, returning what it consumed.
     fn deliver(
-        from: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+        from: &mut mpsc::UnboundedReceiver<Box<[u8]>>,
         to: &QpackDecoderState,
     ) -> Result<usize, ErrorCode> {
         let mut data = Vec::new();
@@ -335,7 +335,7 @@ mod tests {
         encoder.configure(4096, 65536);
 
         assert_eq!(
-            instructions.try_recv().unwrap(),
+            instructions.try_recv().unwrap().as_ref(),
             Encoder::encode_set_capacity(4096)
         );
 
@@ -344,7 +344,7 @@ mod tests {
         encoder.configure(65536, 4096);
 
         assert_eq!(
-            instructions.try_recv().unwrap(),
+            instructions.try_recv().unwrap().as_ref(),
             Encoder::encode_set_capacity(4096)
         );
     }

@@ -25,7 +25,7 @@ impl CloseDeadline {
 #[derive(Debug)]
 pub(super) enum SessionCommand {
     /// Terminate the session, telling the peer why.
-    Close(CloseWebTransportSession),
+    Close(Box<CloseWebTransportSession>),
 
     /// Tell the peer the session is going away soon, without ending it.
     Drain,
@@ -101,9 +101,9 @@ impl SessionCommands {
         let mut state = CommandState::lock(&self.state);
         if let Some(first_close) = state.first_close.take() {
             let _ = first_close.send(Instant::now() + CLOSE_FLUSH_TIMEOUT);
-            self.enqueue(SessionCommand::Close(CloseWebTransportSession::new(
+            self.enqueue(SessionCommand::Close(Box::new(CloseWebTransportSession::new(
                 error_code, reason,
-            )));
+            ))));
         }
     }
 
