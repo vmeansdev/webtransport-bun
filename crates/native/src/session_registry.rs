@@ -233,6 +233,10 @@ struct SessionState {
 
 static REGISTRY: Lazy<DashMap<String, SessionEntry>> = Lazy::new(DashMap::new);
 
+pub(crate) fn release_empty_shards() {
+    crate::native_memory::release_empty_shards(&REGISTRY);
+}
+
 fn with_live<T>(id: &str, f: impl FnOnce(&SessionEntry, &SessionState) -> T) -> Option<T> {
     let entry = REGISTRY.get(id)?;
     Some(f(&entry, entry.live.as_ref()?))

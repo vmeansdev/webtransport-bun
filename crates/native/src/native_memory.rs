@@ -23,6 +23,36 @@ pub struct ResidencyRelief {
 /// workload can pass its drain result here. The explicit N-API operation also
 /// supports live traffic and requests collection unconditionally.
 pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
+    release_with(drained, || {})
+}
+
+// Only the explicit caller visits the registries. Runtime workers collect
+// their own allocator caches without repeating this pass.
+pub(crate) fn release_requested_memory() -> ResidencyRelief {
+    release_with(true, || {
+        crate::session_registry::release_empty_shards();
+        crate::spawn_tracked::release_empty_shards();
+    })
+}
+
+pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
+    registry: &once_cell::sync::Lazy<dashmap::DashMap<K, V>>,
+) {
+    let Some(map) = once_cell::sync::Lazy::get(registry) else {
+        return;
+    };
+    for shard in map.shards() {
+        // Check and replace under the same guard. Skip busy shards even if
+        // the calling thread itself owns a read guard.
+        if let Some(mut table) = shard.try_write() {
+            if table.is_empty() && table.capacity() != 0 {
+                *table = Default::default();
+            }
+        }
+    }
+}
+
+fn release_with(drained: bool, before_collect: impl FnOnce()) -> ResidencyRelief {
     if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
         return ResidencyRelief {
             platform: platform_name(),
@@ -39,6 +69,7 @@ pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
             refused_reason: Some("not-drained"),
         };
     }
+    before_collect();
     apply_relief()
 }
 
@@ -200,7 +231,8 @@ mod tests {
         const DISABLE: &str = "WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF";
         if let Ok(mode) = std::env::var(CHILD) {
             for drained in [false, true, true] {
-                let report = release_drained_residency(drained);
+                let mut ran = false;
+                let report = release_with(drained, || ran = true);
                 let refusal = match (mode.as_str(), drained) {
                     ("disabled", _) => Some("disabled"),
                     ("enabled", false) => Some("not-drained"),
@@ -208,6 +240,7 @@ mod tests {
                     _ => panic!("unexpected child mode {mode}"),
                 };
                 assert_eq!(report.refused_reason, refusal);
+                assert_eq!(ran, refusal.is_none());
                 assert_eq!(report.applied, refusal.is_none());
                 assert_eq!(report.reported_bytes_released, None);
                 let platform = match std::env::consts::OS {
@@ -247,3 +280,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "registry_relief_tests.rs"]
+mod registry_relief_tests;

@@ -137,7 +137,7 @@ pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
 #[napi]
 pub fn release_native_memory() -> bool {
     panic_guard::catch_panic(|| {
-        let relief = native_memory::release_drained_residency(true);
+        let relief = native_memory::release_requested_memory();
         if relief.applied {
             for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
                 let completed = native_memory::collect_workers(rt);

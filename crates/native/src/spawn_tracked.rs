@@ -12,6 +12,11 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 static TRACKED_TASK_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static OWNER_ABORTS: Lazy<DashMap<(u64, u64), AbortHandle>> = Lazy::new(DashMap::new);
+
+pub(crate) fn release_empty_shards() {
+    crate::native_memory::release_empty_shards(&OWNER_ABORTS);
+}
+
 #[cfg(any(test, feature = "webtransport_test_seams"))]
 static TEST_STALL_STREAM_EXIT_ONCE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);

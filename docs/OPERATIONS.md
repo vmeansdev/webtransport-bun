@@ -460,6 +460,8 @@ When `queuedBytesGlobal` rises and stays high:
 2. Check `queuedBytesGlobal` in metrics—high queue can inflate RSS.
 3. Run `bun run test:soak-addon` with `SOAK_DURATION=300`; if RSS grows linearly, suspect leak.
 
+**Explicit memory relief.** `releaseNativeMemory()` first frees unused table storage in empty session and tracked-task registry shards. It skips busy or occupied shards and leaves uninitialized registries alone. A later insertion can allocate storage again. This best-effort step runs once per explicit request, before allocator collection. Setting `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1` disables both steps. Ordinary server shutdown does not request relief.
+
 **Raw RSS vs charged memory on long-running servers.** On glibc Linux arm64 and x64, the addon uses private anonymous mappings for the Quinn receive batch layout (1472 × 64 × 32 bytes, alignment 1). Any Rust allocation with that exact layout follows this path. Closing and dropping an endpoint releases the mapping. Other layouts use the system allocator. This avoids changing process-wide glibc thresholds.
 `releaseNativeMemory()` requests that glibc return free pages with `malloc_trim(0)`.
 On other targets the addon uses mimalloc, which can retain freed pages as
