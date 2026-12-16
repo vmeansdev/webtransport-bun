@@ -17,6 +17,8 @@ import {
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 
+import { type LinuxRollup, parseRollup } from "./linux-residency.ts";
+
 const ROOT = process.cwd();
 // Override for containerized lanes where the repo mount carries a foreign
 // platform's binary at the default path.
@@ -204,6 +206,7 @@ export type FinalGauges = {
 };
 
 export type MemorySample = {
+	linuxRollup?: LinuxRollup;
 	rssMb: number;
 	heapUsedMb: number;
 	externalMb: number;
@@ -2140,7 +2143,7 @@ function sourceMetadata() {
 	};
 	return {
 		sha: gitValue(["rev-parse", "HEAD"]),
-		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1"
+		...(process.env.LOAD_SCALE_H7_EVIDENCE === "1" || residencyAudit()
 			? { dirty: gitValue(["status", "--porcelain"]) !== "" }
 			: {}),
 		branch: gitValue(["branch", "--show-current"]),
@@ -2159,13 +2162,19 @@ function getRssMb() {
  * moment, so it overstates process cost after page-in-heavy load. Returns
  * null off-macOS or if the syscall is unavailable.
  */
-export const readPhysFootprintMb: () => number | null = (() => {
+export const readPhysFootprintMb: (
+	capture?: (raw: LinuxRollup) => void,
+) => number | null = (() => {
 	if (process.platform === "linux") {
 		// Linux charged analog: Rss minus LazyFree (MADV_FREE'd pages stay in
 		// Rss until reclaim but are not charged; smaps_rollup reports them).
-		return () => {
+		return (capture?: (raw: LinuxRollup) => void) => {
 			try {
 				const rollup = readFileSync("/proc/self/smaps_rollup", "utf8");
+				if (capture) {
+					const raw = parseRollup(rollup, Date.now());
+					if (raw) capture(raw);
+				}
 				const field = (name: string): number | null => {
 					const match = rollup.match(new RegExp(`^${name}:\\s+(\\d+) kB`, "m"));
 					return match?.[1] != null ? Number(match[1]) : null;
@@ -2208,16 +2217,27 @@ export const readPhysFootprintMb: () => number | null = (() => {
 	}
 })();
 
-function getMemorySample(): MemorySample {
+function residencyAudit() {
+	return process.env.LOAD_SCALE_RESIDENCY_AUDIT === "1";
+}
+
+function getMemorySample(comparator = false): MemorySample {
 	const memory = process.memoryUsage();
 	const toMb = (bytes: number) => Number((bytes / (1024 * 1024)).toFixed(3));
-	return {
+	const sample: MemorySample = {
 		rssMb: toMb(memory.rss),
 		heapUsedMb: toMb(memory.heapUsed),
 		externalMb: toMb(memory.external),
 		arrayBuffersMb: toMb(memory.arrayBuffers),
-		physFootprintMb: readPhysFootprintMb(),
 	};
+	sample.physFootprintMb = readPhysFootprintMb(
+		comparator && residencyAudit()
+			? (raw) => {
+					sample.linuxRollup = raw;
+				}
+			: undefined,
+	);
+	return sample;
 }
 
 /**
@@ -2234,7 +2254,7 @@ async function sampleComparatorMemory(): Promise<MemorySample> {
 	const samples: MemorySample[] = [];
 	for (let i = 0; i < 3; i++) {
 		if (i > 0) await Bun.sleep(100);
-		samples.push(getMemorySample());
+		samples.push(getMemorySample(true));
 	}
 	samples.sort((a, b) => chargedMb(a) - chargedMb(b));
 	return samples[1] as MemorySample;
@@ -3888,12 +3908,50 @@ export function acknowledgedReviewRequested(): boolean {
 	return process.env.LOAD_SCALE_ACK_REVIEW === "1";
 }
 
+// Record provenance after sampling. Never export unrelated environment data.
+function residencyHost() {
+	const e = process.env;
+	let isolatedTcache = false;
+	let glibc: string | null = null;
+	if (process.platform === "linux") {
+		try {
+			const startup = readFileSync("/proc/self/environ", "utf8")
+				.split("\0")
+				.filter((v) => v.startsWith("GLIBC_TUNABLES="));
+			isolatedTcache = isDeepStrictEqual(startup, [
+				"GLIBC_TUNABLES=glibc.malloc.tcache_count=0",
+			]);
+			if (readFileSync("/proc/self/maps", "utf8").includes("/libc.so.6")) {
+				glibc =
+					spawnSync("getconf", ["GNU_LIBC_VERSION"], {
+						encoding: "utf8",
+						timeout: 2000,
+					}).stdout?.trim() || null;
+			}
+		} catch {
+			glibc = null;
+		}
+	}
+	return {
+		platform: process.platform,
+		arch: process.arch,
+		glibc,
+		isolatedTcache,
+		pid: process.pid,
+		serverWorkers: e.WEBTRANSPORT_NATIVE_SERVER_WORKERS,
+		tokioWorkers: e.TOKIO_WORKER_THREADS,
+		batch: e.WEBTRANSPORT_DATAGRAM_BATCH,
+		addonOverride: !!e.WEBTRANSPORT_NATIVE_ADDON_PATH,
+	};
+}
+
 export function buildArtifactDocument(
 	config: ScaleCampaignConfig,
 	summary: RunSummary,
 ) {
 	return {
 		createdAt: new Date().toISOString(),
+		...(residencyAudit() ? { residencyHost: residencyHost() } : {}),
 		bunVersion: Bun.version,
 		serverReceiveRuntimeRequested:
 			process.env.WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME ?? null,
@@ -3937,7 +3995,7 @@ export function buildArtifactDocument(
 	};
 }
 
-function configFromEnv(): ScaleCampaignConfig {
+export function configFromEnv(): ScaleCampaignConfig {
 	const launches: ClientLaunchConfig[] = (() => {
 		const raw = process.env.LOAD_SCALE_CLIENT_LAUNCHES_JSON?.trim();
 		if (!raw) {
