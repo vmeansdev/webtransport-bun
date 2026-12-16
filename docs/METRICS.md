@@ -230,12 +230,16 @@ Per-connection `has0Rtt` / `accepted0Rtt` remain on connection getters (not roll
 
 ## Latency histograms (P3.1)
 
-Histograms are emitted as Prometheus `histogram` type (`_bucket`, `_count`, `_sum`). Buckets (seconds): 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, +Inf.
+Histograms are emitted as Prometheus `histogram` type (`_bucket`, `_count`, `_sum`). Inclusive bounds in seconds are 0.000001, 0.000005, 0.00001, 0.000025, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.25, 0.3, 0.5, 1.0, 2.5, 5.0, 10.0 and +Inf.
+
+The distribution keeps every previous boundary. Group by version or restrict aggregation to shared boundaries during a rolling upgrade. Earlier snapshots cannot resolve sub-millisecond values or distinguish 10–20 ms from 20–25 ms and 250–300 ms from 300–500 ms. The distributed harness uses the worst per-port p99 bucket upper bound. An expected port with absent, empty, invalid or overflowing p99 evidence fails the check. A null upper bound beyond the last finite bucket is censored. Each artifact records per-port counts and p50, p95, p99 and p99.9 bounds in milliseconds. These cover the server lifetime through the pre-close snapshot, including probes. Prometheus quantiles can interpolate within a bucket.
+
+The operational objectives below originated in `5af8e5c8`. The scale harness adopted the same numbers in `87ee9783` and fails when the measured bound exceeds 300, 10 or 20 ms respectively. These thresholds have no established workload-specific calibration.
 
 | Field | Description | SLO target (in-region) |
 |-------|-------------|------------------------|
 | handshakeLatency | Server side, from the connection's first Initial packet reaching the accept loop to its CONNECT request being accepted: QUIC + TLS handshake, the CONNECT exchange and the client's round trips. Only successful handshakes are recorded; refused and timed-out ones are not. | p99 < 300ms |
-| datagramEnqueueLatency | Server send_datagram() duration | p99 < 10ms |
+| datagramEnqueueLatency | Successful server native submission through capacity release, starting after capacity acquisition. Excludes waiting for a send slot, JS Promise settlement and peer receipt | p99 < 10ms |
 | streamOpenLatency | createBidiStream / createUniStream duration | p99 < 20ms |
 
 Use `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket[5m]))` for p99.

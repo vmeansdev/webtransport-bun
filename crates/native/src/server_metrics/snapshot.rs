@@ -157,14 +157,11 @@ impl ServerMetrics {
 }
 
 pub(super) fn histogram_to_snapshot(h: &LatencyHistogram) -> HistogramSnapshot {
+    let (buckets, count) = h.snapshot_counts();
     HistogramSnapshot {
         le: histogram::BUCKETS.to_vec(),
-        cumulative_count: h
-            .cumulative_counts()
-            .iter()
-            .map(|&c| c as f64)
-            .collect::<Vec<_>>(),
-        count: h.count() as f64,
+        cumulative_count: buckets.iter().map(|&c| c as f64).collect::<Vec<_>>(),
+        count: count as f64,
         sum_secs: h.sum_secs(),
     }
 }

@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { __TESTING__ } from "../../packages/webtransport/src/index.ts";
-
 import {
 	assertWarmupNotLoaded,
 	awaitWithTimeout,
@@ -44,6 +43,7 @@ import {
 	parseProcessRssMb,
 } from "./isolated-rss-wrapper.ts";
 import { type CycleSample, evaluateCycleRepeat } from "./rss-cycle-repeat.ts";
+import { latencyEvidence, portLatency } from "./scale-latency.ts";
 
 const TEMP_ROOTS: string[] = [];
 const expectedHostCap = process.platform === "linux" ? 13.1 : 6.1;
@@ -1565,6 +1565,66 @@ describe("workload drain barrier", () => {
 			fail(failure);
 			schedule.mockRestore();
 			clear.mockRestore();
+		}
+	});
+});
+
+describe("per-port latency evidence", () => {
+	const valid = {
+		le: [0.000001, 0.01, 0.02, 0.3],
+		cumulativeCount: [500, 950, 990, 999],
+		count: 1000,
+		sumSecs: 10,
+	};
+	test("upper bounds include sub-ms, exact gates and the last fraction of a percentile", () => {
+		expect(latencyEvidence(valid)).toEqual({
+			status: "observed",
+			count: 1000,
+			overflow: 1,
+			p50Ms: 0.001,
+			p95Ms: 10,
+			p99Ms: 20,
+			p999Ms: 300,
+		});
+		const tail = { ...valid, count: 1001 };
+		expect(latencyEvidence(tail)).toMatchObject({
+			p99Ms: 300,
+			p999Ms: null,
+			overflow: 2,
+		});
+		expect(portLatency([1, 2], [valid, tail]).worst).toBe(300);
+	});
+	test("missing, empty and overflowing ports cannot disappear behind a healthy peer", () => {
+		const empty = {
+			...valid,
+			count: 0,
+			sumSecs: 0,
+			cumulativeCount: [0, 0, 0, 0],
+		};
+		for (const [sample, status] of [
+			[undefined, "absent"],
+			[empty, "empty"],
+			[{ ...valid, count: 1100 }, "overflow"],
+		] as const) {
+			const result = portLatency([1, 2], [valid, sample]);
+			expect(result.worst).toBeNull();
+			expect(result.evidence[1]).toMatchObject({ port: 2, status });
+		}
+		expect(() => portLatency([1, 1], [valid, valid])).toThrow("distinct");
+		expect(() => portLatency([1, 2], [valid])).toThrow("distinct");
+	});
+	test("reject malformed or inconsistent cumulative evidence", () => {
+		for (const patch of [
+			{ count: NaN },
+			{ count: -1 },
+			{ sumSecs: Infinity },
+			{ cumulativeCount: [1] },
+			{ cumulativeCount: [0, 4, 3, 7] },
+			{ cumulativeCount: [1, 2, 3, 1001] },
+			{ le: [1, 2, 2, 3] },
+			{ le: [1, 2, 3, Infinity] },
+		]) {
+			expect(latencyEvidence({ ...valid, ...patch }).status).toBe("invalid");
 		}
 	});
 });

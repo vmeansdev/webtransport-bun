@@ -19,6 +19,8 @@ import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/
 
 import { type LinuxRollup, parseRollup } from "./linux-residency.ts";
 
+import { portLatency } from "./scale-latency.ts";
+
 const ROOT = process.cwd();
 // Override for containerized lanes where the repo mount carries a foreign
 // platform's binary at the default path.
@@ -675,6 +677,10 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	latencyByPort?: Record<
+		"handshake" | "datagramEnqueue" | "streamOpen",
+		ReturnType<typeof portLatency>["evidence"]
+	>;
 	rampMs?: number;
 	label: string;
 	sessions: number;
@@ -2286,28 +2292,6 @@ function processIsolatedRssTelemetry(): unknown {
 	}
 }
 
-function percentileFromHistogram(
-	snapshot: MetricsSnapshot[keyof Pick<
-		MetricsSnapshot,
-		"handshakeLatency" | "datagramEnqueueLatency" | "streamOpenLatency"
-	>],
-	percentile: number,
-) {
-	if (!snapshot || snapshot.count <= 0) return null;
-	const target = snapshot.count * percentile;
-	for (let i = 0; i < snapshot.cumulativeCount.length; i++) {
-		const cumulative = snapshot.cumulativeCount[i];
-		const upperSecs = snapshot.le[i];
-		if (cumulative == null || upperSecs == null) {
-			continue;
-		}
-		if (cumulative >= target) {
-			return Number((upperSecs * 1000).toFixed(3));
-		}
-	}
-	return null;
-}
-
 function aggregateGauges(snapshots: MetricsSnapshot[]): FinalGauges {
 	return snapshots.reduce<FinalGauges>(
 		(sum, snapshot) => ({
@@ -3441,30 +3425,22 @@ async function runOneCampaign(
 
 		const preCloseSnapshots = servers.map((server) => server.metricsSnapshot());
 		nativeOwnerTelemetry = buildNativeOwnerTelemetry(preCloseSnapshots, []);
-		const p99HandshakeMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.handshakeLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
-		const p99DatagramEnqueueMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.datagramEnqueueLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
-		const p99StreamOpenMs = preCloseSnapshots
-			.map((snapshot) =>
-				percentileFromHistogram(snapshot.streamOpenLatency, 0.99),
-			)
-			.filter((value): value is number => value != null);
-
-		const p99Handshake =
-			p99HandshakeMs.length > 0 ? Math.max(...p99HandshakeMs) : null;
-		const p99Datagram =
-			p99DatagramEnqueueMs.length > 0
-				? Math.max(...p99DatagramEnqueueMs)
-				: null;
-		const p99Stream =
-			p99StreamOpenMs.length > 0 ? Math.max(...p99StreamOpenMs) : null;
+		const ports = servers.map((server) => server.address.port);
+		const handshake = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.handshakeLatency),
+		);
+		const enqueue = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.datagramEnqueueLatency),
+		);
+		const opening = portLatency(
+			ports,
+			preCloseSnapshots.map((s) => s.streamOpenLatency),
+		);
+		const p99Handshake = handshake.worst;
+		const p99Datagram = enqueue.worst;
+		const p99Stream = opening.worst;
 
 		const drainSettledBeforeEvidence = await settleWorkloadDrains(
 			drainTasks,
@@ -3732,6 +3708,11 @@ async function runOneCampaign(
 			finalGauges,
 			memory,
 			nativeOwnerTelemetry,
+			latencyByPort: {
+				handshake: handshake.evidence,
+				datagramEnqueue: enqueue.evidence,
+				streamOpen: opening.evidence,
+			},
 			p99HandshakeMs: p99Handshake,
 			p99DatagramEnqueueMs: p99Datagram,
 			p99StreamOpenMs: p99Stream,

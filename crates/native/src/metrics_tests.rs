@@ -75,20 +75,23 @@ fn quic_aggregate_sums_every_stage_over_two_sessions() {
 fn latency_histogram_includes_each_bound_and_keeps_overflow_in_total() {
     use crate::histogram::LatencyHistogram;
     use std::time::Duration;
-    // docs/METRICS.md in milliseconds. One sample exactly at each le, then
-    // one nanosecond above. Only the total includes the final overflow.
-    let ms = [1u64, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+    // Independent METRICS.md contract in microseconds.
+    let us = [
+        1u64, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 10000, 20000, 25000, 50000, 100000, 250000,
+        300000, 500000, 1000000, 2500000, 5000000, 10000000,
+    ];
+    assert_eq!(crate::histogram::BUCKETS, us.map(|n| n as f64 / 1e6));
     let h = LatencyHistogram::default();
-    for bound in ms {
-        h.observe(Duration::from_millis(bound));
-        h.observe(Duration::from_nanos(bound * 1_000_000 + 1));
+    assert_eq!(h.snapshot_counts(), ([0; 22], 0));
+    for bound in us {
+        for ns in [bound * 1000 - 1, bound * 1000, bound * 1000 + 1] {
+            h.observe(Duration::from_nanos(ns));
+        }
     }
-    assert_eq!(
-        h.cumulative_counts(),
-        [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]
-    );
-    assert_eq!(h.count(), 24);
-    let sum = ms.iter().sum::<u64>() * 2_000_000 + 12;
+    let expected = std::array::from_fn(|i| 3 * i as u64 + 2);
+    assert_eq!(h.snapshot_counts(), (expected, 66));
+    assert_eq!(h.count(), 66);
+    let sum = us.iter().sum::<u64>() * 3000;
     assert_eq!(h.sum_nanos(), sum);
     assert_eq!(h.sum_secs(), sum as f64 / 1e9);
 }
