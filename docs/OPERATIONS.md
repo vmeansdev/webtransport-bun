@@ -502,6 +502,41 @@ When `queuedBytesGlobal` rises and stays high:
 
 ## RSS trend analysis
 
+### Linux x64 server memory after drain
+
+For a dedicated Bun server on glibc Linux x64, compare a fresh process
+with the same launch using `glibc.malloc.tcache_count=0`. This disables
+glibc's per-thread allocation cache for that process. Use it only when
+measured recovery improves and throughput and latency still pass. It can
+increase allocator contention. The addon leaves the host allocator settings
+alone. Never set this system-wide. If the service already sets
+`GLIBC_TUNABLES`, review the existing configuration first.
+
+```bash
+# Dedicated service only. Start from an environment without existing tunables.
+test -z "${GLIBC_TUNABLES+x}" &&
+  env GLIBC_TUNABLES=glibc.malloc.tcache_count=0 bun server.ts
+```
+
+Restart without the prefix to roll back. Child processes inherit the variable.
+Keep generators outside this environment. With a previously unset variable,
+prefix local generator commands with `env -u GLIBC_TUNABLES`. Verify the
+server and clients separately. Leave the workload, warmup and sampling
+unchanged.
+
+On revision `fe7ff448` with glibc 2.44 and Bun 1.4.5, a Linux host ran
+nine generators and the server on separate CPU groups. A Mac on the LAN
+ran the tenth generator. Each generator owned 1,000 sessions. The server
+used six native workers, dedicated receive, two Tokio workers and batch
+size 64. Post-close charged memory was 1.464–1.481× service-ready with
+default glibc caching and 1.206–1.218× with the server-only setting.
+The latter two runs peaked at 1,010.309 and 1,012.488 MiB. One Mac run
+skipped 242,388 of its 12 million slots. The two cold deltas of 20.125
+and 19.414 MiB still exceeded the 13.1 MiB Linux limit. These measurements
+do not qualify the release. See [the full acceptance criteria](TESTPLAN.md).
+
+### Short-run RSS triage
+
 `bun run test:load-addon` writes RSS samples to `tools/load/rss-trend.json` and `rss-trend.csv` (override with `RSS_TREND_OUT`). Format: `ts_ms,rss_mb,sessions,streams`.
 
 **Acceptable growth heuristics** (short load, ~15–30s):
