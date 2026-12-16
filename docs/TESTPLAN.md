@@ -268,6 +268,12 @@ receives separately to the scheduled count. A pass at 95% does not prove
 zero shortfall. On Linux the load client requests up to 4 MiB of receive
 buffer for shared QUIC feedback, subject to the kernel limit.
 Latency-stamped, padded and tick workloads keep their existing timing path.
+A timer wake after cutoff cannot add another datagram or stream. Preserve
+the first datagram already due in a one-period run. Internal native load
+probes assemble up to 128 bytes across transport chunks within five seconds.
+Echo and reset requests wait for FIN. A uni stop request keeps its send half
+open, so respond when the complete `probe:uni-stop:` prefix arrives.
+
 Zero rates disable that workload even on the first timer tick. For idle
 controls use both zero rates and `--skip-probes` to exclude setup traffic.
 The single-reader arm requires 95% of the scheduled workload to be sent per
