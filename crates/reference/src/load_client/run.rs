@@ -36,12 +36,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
 
     match mode {
         ClientMode::Load => {
-            let driver = (arrival == ArrivalProfile::Uniform
-                && !latency_stamp
-                && payload_bytes == 0
-                && datagrams_per_sec >= 1000)
-                .then(|| deadline::Driver::start(num_sessions, counters.clone()))
-                .transpose()?;
+            let driver = deadline::eligible(
+                arrival,
+                latency_stamp,
+                payload_bytes,
+                datagrams_per_sec,
+                streams_per_sec,
+            )
+            .then(|| deadline::Driver::start(num_sessions, counters.clone()))
+            .transpose()?;
             let mut handles = Vec::with_capacity(num_sessions);
             for i in 0..num_sessions {
                 let url = url.to_string();

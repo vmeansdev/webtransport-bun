@@ -250,8 +250,11 @@ native discard. Each selected reader must receive at least 95% of its scheduled
 datagrams (rate × duration). The per-port `readerCounts` records report that
 target, JS deliveries and completed native discards separately. The client
 skips missed ticks, so the scheduled rate is distinct from the offered rate.
-For uniform unpadded workloads of at least 1,000 datagrams per second per
-session without latency stamps, one dedicated thread per load-client process
+For uniform unpadded workloads without latency stamps, the independent clock
+applies at 1,000 datagrams/s per session, or 200/s when streams also run.
+Stream acknowledgements cannot pause that clock. Failed registration counts
+an error and all omitted slots. Cancellation also charges the unsent tail
+exactly once. One dedicated thread per load-client process
 starts the session window on its next assigned phase. The clock parks while
 idle, yields during sub-millisecond waits and can spin for the final 150
 microseconds. Budget one CPU core for it. Submissions never precede their

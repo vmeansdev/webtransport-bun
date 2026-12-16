@@ -1,13 +1,27 @@
 //! One clock per generator for tiny, high-rate uniform datagrams. Tokio's
 //! millisecond timers cannot reliably deliver a 1 ms period. Only nonblocking
 //! datagram submission runs here. Stream and receive work stays on Tokio.
-use super::{record_datagram, Counters, DatagramSchedule};
+use super::{record_datagram, ArrivalProfile, Counters, DatagramSchedule};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+// Waiting for stream FIN acknowledgements must not stop mixed-load sends.
+pub(super) fn eligible(
+    arrival: ArrivalProfile,
+    stamped: bool,
+    payload: usize,
+    rate: u64,
+    streams: u64,
+) -> bool {
+    arrival == ArrivalProfile::Uniform
+        && !stamped
+        && payload == 0
+        && (rate >= 1000 || (rate >= 200 && streams > 0))
+}
 
 #[derive(Default)]
 struct State {
@@ -17,23 +31,23 @@ struct State {
 }
 
 #[derive(Default)]
-pub(super) struct Registration(Arc<Mutex<State>>);
+pub(super) struct Registration(Arc<Mutex<State>>, Arc<Counters>);
 
 impl Registration {
     pub(super) fn sent(&self) -> u64 {
         self.0.lock().unwrap().sent
     }
-    pub(super) fn complete(self, counters: &Counters) -> u64 {
-        let mut state = self.0.lock().unwrap();
-        state.stopped = true;
-        let tail = state.outstanding;
-        counters.skipped.fetch_add(tail, Ordering::Relaxed);
-        counters.expired.fetch_add(tail, Ordering::Relaxed);
-        state.sent
+    pub(super) fn complete(self) -> u64 {
+        self.stop()
     }
     fn stop(&self) -> u64 {
         let mut state = self.0.lock().unwrap();
         state.stopped = true;
+        let tail = std::mem::take(&mut state.outstanding);
+        if tail != 0 {
+            self.1.skipped.fetch_add(tail, Ordering::Relaxed);
+            self.1.expired.fetch_add(tail, Ordering::Relaxed);
+        }
         state.sent
     }
 }
@@ -105,9 +119,10 @@ fn park_duration(left: Duration) -> Duration {
 
 pub(super) struct Driver {
     tx: SyncSender<Request>,
+    counters: Arc<Counters>,
     worker: thread::JoinHandle<()>,
 }
-pub(super) struct Clock(SyncSender<Request>, usize);
+pub(super) struct Clock(SyncSender<Request>, usize, Arc<Counters>);
 
 impl Clock {
     pub(super) fn start_session(
@@ -132,7 +147,7 @@ impl Clock {
         end: Instant,
         send: impl FnMut(u64) -> bool + Send + 'static,
     ) -> Option<Registration> {
-        let reg = Registration::default();
+        let reg = Registration(Default::default(), self.2.clone());
         let first = schedule.deadline();
         reg.0.lock().unwrap().outstanding =
             end.saturating_duration_since(first)
@@ -145,7 +160,10 @@ impl Clock {
             state: reg.0.clone(),
             send: Box::new(send),
         };
-        self.0.try_send(Some((self.1, lane))).ok()?;
+        if self.0.try_send(Some((self.1, lane))).is_err() {
+            self.2.datagrams_err.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         Some(reg)
     }
 }
@@ -154,6 +172,7 @@ impl Driver {
     pub(super) fn start(sessions: usize, counters: Arc<Counters>) -> std::io::Result<Self> {
         // Exactly one registration per session plus one reserved stop slot.
         let (tx, rx) = mpsc::sync_channel::<Request>(sessions.saturating_add(1));
+        let totals = counters.clone();
         let worker = thread::Builder::new()
             .name("load-clock".into())
             .spawn(move || {
@@ -208,11 +227,15 @@ impl Driver {
                     queue.insert((lane.eligible, id), lane);
                 }
             })?;
-        Ok(Self { tx, worker })
+        Ok(Self {
+            tx,
+            worker,
+            counters: totals,
+        })
     }
 
     pub(super) fn clock(&self, id: usize) -> Clock {
-        Clock(self.tx.clone(), id)
+        Clock(self.tx.clone(), id, self.counters.clone())
     }
     pub(super) fn finish(self) -> Result<(), &'static str> {
         let _ = self.tx.try_send(None);

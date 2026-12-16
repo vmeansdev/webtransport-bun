@@ -51,7 +51,7 @@ fn late_send_skips_only_the_slot_that_cannot_fit_before_end() {
             us < 5900
         );
     }
-    assert_eq!(reg.complete(&counters), 4);
+    assert_eq!(reg.complete(), 4);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
         assert!(lane.eligible >= at + Duration::from_micros(800));
     }
     assert_eq!(lane.eligible, lane.end);
-    assert_eq!(reg.complete(&counters), 20);
+    assert_eq!(reg.complete(), 20);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
     assert_eq!(counters.max_lag_ns.load(Ordering::Relaxed), 2_000_000);
     assert_eq!(counters.late_sends.load(Ordering::Relaxed), 6);
@@ -132,15 +132,15 @@ fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
 fn end_before_dispatch_accounts_for_every_pending_slot() {
     let (tx, rx) = mpsc::sync_channel(1);
     let start = Instant::now();
-    let counters = Counters::default();
+    let counters = Arc::new(Counters::default());
     let end = start + Duration::from_millis(6);
-    let reg = Clock(tx, 0)
+    let reg = Clock(tx, 0, counters.clone())
         .register(schedule(start), end, |_| true)
         .unwrap();
     let (_, mut lane) = rx.try_recv().unwrap().unwrap();
     assert!(lane.drive(&counters, || start + Duration::from_millis(1)));
     assert!(!lane.drive(&counters, || end));
-    assert_eq!(reg.complete(&counters), 1);
+    assert_eq!(reg.complete(), 1);
     assert_eq!(counters.expired.load(Ordering::Relaxed), 4);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 4);
     assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
@@ -150,15 +150,71 @@ fn end_before_dispatch_accounts_for_every_pending_slot() {
 fn completing_last_submission_at_cutoff_cannot_invent_an_extra_skip() {
     let (tx, rx) = mpsc::sync_channel(1);
     let start = Instant::now();
-    let counters = Counters::default();
+    let counters = Arc::new(Counters::default());
     let end = start + Duration::from_millis(2);
-    let reg = Clock(tx, 0)
+    let reg = Clock(tx, 0, counters.clone())
         .register(schedule(start), end, |_| true)
         .unwrap();
     let (_, mut lane) = rx.try_recv().unwrap().unwrap();
     let mut times = [start + Duration::from_micros(1500), end].into_iter();
     assert!(!lane.drive(&counters, || times.next().unwrap()));
-    assert_eq!(reg.complete(&counters), 1);
+    assert_eq!(reg.complete(), 1);
     assert_eq!(counters.max_submit_ns.load(Ordering::Relaxed), 500_000);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn mixed_clock_preserves_other_arrival_contracts() {
+    use ArrivalProfile::*;
+    assert!(eligible(Uniform, false, 0, 200, 2));
+    assert!(eligible(Uniform, false, 0, 1000, 0));
+    assert!(!eligible(Uniform, false, 0, 199, 2));
+    assert!(!eligible(Uniform, false, 0, 200, 0));
+    assert!(!eligible(Uniform, true, 0, 200, 2));
+    assert!(!eligible(Uniform, false, 32, 200, 2));
+    assert!(!eligible(Tick, false, 0, 200, 2));
+}
+
+#[test]
+fn rejected_registration_charges_the_whole_window_and_one_error() {
+    let (tx, _rx) = mpsc::sync_channel(0);
+    let counters = Arc::new(Counters::default());
+    let start = Instant::now();
+    assert!(Clock(tx, 0, counters.clone())
+        .register(
+            schedule(start),
+            start + Duration::from_millis(6),
+            |_| panic!("unexpected send")
+        )
+        .is_none());
+    assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 5);
+    assert_eq!(counters.expired.load(Ordering::Relaxed), 5);
+}
+
+#[test]
+fn mixed_clock_runs_while_session_waits_for_stream_and_accounts_cancel() {
+    let counters = Arc::new(Counters::default());
+    let driver = Driver::start(1, counters.clone()).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let start = Instant::now();
+    let mut grid = schedule(start);
+    grid.period_ns = 5_000_000;
+    let reg = driver
+        .clock(0)
+        .register(grid, start + Duration::from_millis(5005), move |seq| {
+            if seq == 2 {
+                tx.send(seq).unwrap();
+            }
+            true
+        })
+        .unwrap();
+    // The session thread cannot poll sends while awaiting the simulated FIN.
+    assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+    drop(reg);
+    let sent = counters.datagrams_sent.load(Ordering::Relaxed);
+    driver.finish().unwrap();
+    assert!(sent >= 3);
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), sent);
+    assert_eq!(sent + counters.skipped.load(Ordering::Relaxed), 1000);
 }

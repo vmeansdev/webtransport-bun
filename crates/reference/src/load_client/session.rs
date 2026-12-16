@@ -91,7 +91,7 @@ pub(super) async fn run_session(
     let end = start + duration;
     let direct = if let Some(clock) = clock {
         let Some(reg) = clock.start_session(schedule, end, conn.clone(), reader.clone()) else {
-            counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
+            conn.close(0u32.into(), b"load clock unavailable");
             return;
         };
         Some(reg)
@@ -286,7 +286,7 @@ pub(super) async fn run_session(
         probe.record_drive(start.elapsed().as_nanos() as u64);
     }
     if let Some(reg) = direct {
-        sent = reg.complete(counters);
+        sent = reg.complete();
     }
     if let Some(id) = reader.filter(|_| selected) {
         println!("reader-final {id} {sent}");
