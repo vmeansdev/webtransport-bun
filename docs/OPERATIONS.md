@@ -910,11 +910,14 @@ release candidate can be redone.
   buffer drops is counted in `datagramsDroppedTransportBuffer` (and
   `datagramsDropped`) on both engines, live, by a counter the vendored
   quinn-proto adds (`vendor/quinn-proto-fork/`, docs/FORK_MAINTENANCE.md).
-- **The wtransport fork reads datagrams in a dedicated per-connection pump
-  task** (was: inline in the connection driver's `select!`). A datagram now
-  wakes only that task instead of re-polling the driver's accept and
-  control-stream futures under the connection lock. Same capacity-1
-  backpressure and error path. Costs one extra Tokio task per connection.
+- **The wtransport fork uses one datagram pump per connection.** The pump
+  reserves the only channel slot before waiting on QUIC. After the first
+  handoff, the serialized consumer can take a buffered datagram directly
+  when the slot is empty and the pump is outside the read gate. It polls
+  once and never waits on QUIC. The pump holds the same gate through
+  publication so direct reads cannot overtake queued data. A decode error
+  stops direct reads until the driver handles the error and a new pump
+  publishes. This adds no queue capacity or per-packet tasks.
   `WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path. It is an unsupported
   knob (see below), kept for paired A/B measurement.
 

@@ -36,7 +36,7 @@ from this repository.
   0.7.1-zerortt-qpack.1` (and `wtransport-proto`) as **path** packages with no
   `source` line; the git rev is not in the lockfile.
 - The vendored tree starts at `c1888a89`. Its local patches cover datagram
-  delivery, TLS and refusal errors, CONNECT stream lifecycle, and endpoint
+  delivery (including the single-slot receive handoff), TLS and refusal errors, CONNECT stream lifecycle, and endpoint
   shutdown. Reapply the changes recorded in the [wtransport patch ledger](../vendor/wtransport-fork/VENDORED.md)
   when updating the fork.
 

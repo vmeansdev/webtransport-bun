@@ -97,6 +97,7 @@ pub struct Driver {
     ready_uni_wt_streams: Mutex<mpsc::Receiver<Box<StreamUniRemoteWT>>>,
     ready_bi_wt_streams: Mutex<mpsc::Receiver<Box<StreamBiRemoteWT>>>,
     ready_datagrams: Mutex<mpsc::Receiver<Datagram>>,
+    handoff: Arc<Handoff>,
     session_commands: SessionCommands,
     draining: watch::Receiver<bool>,
     peer_goaway_id: watch::Receiver<Option<VarInt>>,
@@ -115,6 +116,7 @@ impl Driver {
         let ready_uni_wt_streams = mpsc::channel(4);
         let ready_bi_wt_streams = mpsc::channel(1);
         let ready_datagrams = mpsc::channel(1);
+        let handoff = Arc::new(Handoff::default());
         let (session_commands, command_receiver, close_deadline) = SessionCommands::channel();
         let draining = Arc::new(watch::channel(false).0);
         let peer_goaway_id = Arc::new(watch::channel(None).0);
@@ -132,6 +134,7 @@ impl Driver {
                     uni_wt_streams: ready_uni_wt_streams.0,
                     bi_wt_streams: ready_bi_wt_streams.0,
                     datagrams: ready_datagrams.0,
+                    handoff: handoff.clone(),
                 },
                 command_receiver,
                 worker::Draining {
@@ -161,6 +164,7 @@ impl Driver {
             ready_uni_wt_streams: Mutex::new(ready_uni_wt_streams.1),
             ready_bi_wt_streams: Mutex::new(ready_bi_wt_streams.1),
             ready_datagrams: Mutex::new(ready_datagrams.1),
+            handoff,
             session_commands,
             draining: draining.subscribe(),
             peer_goaway_id: peer_goaway_id.subscribe(),
@@ -347,7 +351,16 @@ impl Driver {
         let mut lock = self.ready_datagrams.lock().await;
 
         loop {
-            let Some(datagram) = lock.recv().await else {
+            // A stream of foreign session IDs must still yield to other tasks.
+            tokio::task::consume_budget().await;
+            let datagram = if let Some(ready) = self
+                .handoff
+                .try_read(&lock, self.quic_connection.read_datagram())
+            {
+                ready
+            } else if let Some(published) = lock.recv().await {
+                published
+            } else {
                 return Err(self.result().await);
             };
 
@@ -415,6 +428,9 @@ impl Driver {
     }
 }
 
+mod datagram_handoff;
+use datagram_handoff::Handoff;
+
 mod worker {
     use super::*;
     use crate::driver::qpack::QpackDecoderState;
@@ -448,12 +464,14 @@ mod worker {
     /// aborts the task, so no reader outlives its driver.
     pub(super) struct DatagramPump {
         handle: JoinHandle<DriverError>,
+        _owner: Arc<()>,
     }
 
     impl DatagramPump {
         fn spawn(
             quic_connection: &quinn::Connection,
             ready_datagrams: &mpsc::Sender<Datagram>,
+            handoff: Arc<Handoff>,
         ) -> Self {
             let quic_connection = quic_connection.clone();
             let ready_datagrams = ready_datagrams.clone();
@@ -462,17 +480,28 @@ mod worker {
             // Owned by the future, so it is dropped (and the gauge decremented) even
             // when the task is aborted before its first poll.
             let live = PumpLiveGuard;
+            // Invalidate direct reads synchronously on drop, even if abort
+            // has not yet been polled by the runtime.
+            let live_owner = Arc::new(());
+            let owner = Arc::downgrade(&live_owner);
             let handle = tokio::spawn(async move {
                 let _live = live;
                 loop {
-                    if let Err(error) =
-                        Worker::accept_datagram(&quic_connection, &ready_datagrams).await
+                    if let Err(error) = Worker::accept_datagram(
+                        &quic_connection,
+                        &ready_datagrams,
+                        Some((&handoff, &owner)),
+                    )
+                    .await
                     {
                         return error;
                     }
                 }
             });
-            Self { handle }
+            Self {
+                handle,
+                _owner: live_owner,
+            }
         }
 
         /// Resolves with the pump's error; never resolves when there is no pump.
@@ -515,6 +544,7 @@ mod worker {
         ready_uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
         ready_bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         ready_datagrams: mpsc::Sender<Datagram>,
+        handoff: Arc<Handoff>,
         driver_result: SharedResultSet<DriverError>,
         zero_rtt: ZeroRtt,
         local_settings_stream: LocalSettingsStream,
@@ -565,6 +595,7 @@ mod worker {
         pub uni_wt_streams: mpsc::Sender<Box<StreamUniRemoteWT>>,
         pub bi_wt_streams: mpsc::Sender<Box<StreamBiRemoteWT>>,
         pub datagrams: mpsc::Sender<Datagram>,
+        pub handoff: Arc<Handoff>,
     }
 
     impl Worker {
@@ -584,6 +615,7 @@ mod worker {
                 ready_uni_wt_streams: ready.uni_wt_streams,
                 ready_bi_wt_streams: ready.bi_wt_streams,
                 ready_datagrams: ready.datagrams,
+                handoff: ready.handoff,
                 driver_result,
                 zero_rtt,
                 local_settings_stream: LocalSettingsStream::empty(qpack.max_table_capacity),
@@ -695,8 +727,13 @@ mod worker {
             // every pass re-polls the accept and control-stream futures under the
             // connection lock.
             let pump_enabled = datagram_pump_enabled();
-            let mut datagram_pump = pump_enabled
-                .then(|| DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
+            let mut datagram_pump = pump_enabled.then(|| {
+                DatagramPump::spawn(
+                    &self.quic_connection,
+                    &self.ready_datagrams,
+                    self.handoff.clone(),
+                )
+            });
 
             loop {
                 // Registration hands CONNECT to the worker before exposing Connection.
@@ -717,7 +754,7 @@ mod worker {
                     }
 
                     result = Self::accept_datagram(&self.quic_connection,
-                                                   &self.ready_datagrams), if !pump_enabled => {
+                                                   &self.ready_datagrams, None), if !pump_enabled => {
                         result
                     }
 
@@ -725,7 +762,7 @@ mod worker {
                         // The pump ended: hand its error to the same rebuild path the
                         // inline accept uses, and restart it so a recovered connection
                         // keeps reading exactly where the inline accept would retry.
-                        datagram_pump = Some(DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
+                        datagram_pump = Some(DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams, self.handoff.clone()));
                         Err(error)
                     }
 
@@ -1099,12 +1136,19 @@ mod worker {
         async fn accept_datagram(
             quic_connection: &quinn::Connection,
             ready_datagrams: &mpsc::Sender<Datagram>,
+            pump: Option<(&Handoff, &std::sync::Weak<()>)>,
         ) -> Result<(), DriverError> {
             let slot = match ready_datagrams.reserve().await {
                 Ok(slot) => slot,
                 Err(mpsc::error::SendError(_)) => return Err(DriverError::NotConnected),
             };
 
+            // Reserve before locking: the consumer may still need to take the
+            // queued item. Hold ownership through publication for FIFO.
+            let mut gate = match pump {
+                Some((handoff, _)) => Some(handoff.acquire().await?),
+                None => None,
+            };
             let quic_dgram = quic_connection
                 .read_datagram()
                 .await
@@ -1120,7 +1164,11 @@ mod worker {
                 datagram.session_id()
             );
 
+            if let (Some(state), Some((_, owner))) = (&mut gate, pump) {
+                state.owner = owner.clone();
+            }
             slot.send(datagram);
+            drop(gate);
 
             Ok(())
         }

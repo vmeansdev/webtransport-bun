@@ -13,6 +13,7 @@ compiles this tree, not the pinned rev.
 | Commit | Change | Files |
 |---|---|---|
 | Local | Store queued CONNECT, H3 and WebTransport streams by pointer so unused Tokio channel slots no longer contain space for the entire stream. Settings and close messages use boxed payloads. Queued QPACK instructions use boxed slices instead of growable buffers. Channel capacities and datagram paths are unchanged. | `wtransport/src/driver/{mod,session_commands,qpack,streams/qpack}.rs` |
+| Local | Serialize ready-only consumer reads with pump publication. Keep the one-slot reservation, FIFO, cancellation and pump error handling. | `wtransport/src/driver/{mod,datagram_handoff}.rs` |
 | `1e5281d4` | Datagrams are read in a dedicated per-connection driver task (`WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path); `datagram_driver_stats()` | `wtransport/src/driver/mod.rs`, `wtransport/src/lib.rs`, `wtransport/tests/datagram_*` |
 | `7c5ca26a` | A `Cargo.lock` so the vendored crate tests run reproducibly | `Cargo.lock` |
 | `1495034f` | `ConnectionClose::is_connection_refused()`, so a refused dial maps to `E_LIMIT_EXCEEDED` by its QUIC error code | `wtransport/src/error.rs` |
