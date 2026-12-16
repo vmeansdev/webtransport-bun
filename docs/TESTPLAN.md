@@ -55,7 +55,55 @@ terminated before fixture cleanup. A timed-out child cannot supply a passing res
 
   The recovery gate uses the charged-memory metric recorded in each artifact. On macOS it reads `phys_footprint` via `proc_pid_rusage`. On Linux it reads `Rss - LazyFree` from `smaps_rollup`, which includes clean, resident executable pages. Other platforms and failed samples use RSS. Each artifact identifies its source in `chargedMetric` and records both raw RSS ratios in `coldStartRecoveryRatioRss` and `serviceReadyRecoveryRatioRss`. On glibc Linux arm64 and x64 the addon uses the system allocator and requests relief with `malloc_trim(0)`. It maps the 3,014,656-byte, byte-aligned UDP batch layout separately so that endpoint teardown returns those pages directly. Run `cargo test -p native --lib arm64_allocator` there and repeat both cycle arms when changing Quinn receive geometry. Other targets route Rust allocations through mimalloc (the macOS system malloc never returns freed small-zone pages; `malloc_zone_pressure_relief` is a measured no-op — see `crates/native/src/native_memory.rs`; caveat: vmmap labels mimalloc arenas "IOAccelerator" via an OS-tag collision), and `releaseNativeMemory()` purges freed pages across the runtime threads as a best-effort, bounded, delivery-safe product API.
 
-  Sampling is symmetric by contract: every comparator sample (cold-start, service-ready, pre-close, post-close) is taken after one identical purge+GC settle as the median of three readings by charged memory; the peak sample is a raw high-water mark and is never purged, and the `maxRssMb` peak cap stays enforced on rss. Before the measured workload the same Bun process performs one bounded warmup pass with a fixed workload-independent shape — exactly 1 session, 1 stream/sec, 1 datagram/sec per server slot — so `serviceReady` excludes one-time initialization only and can never absorb load-proportional residual (an earlier revision warmed at the campaign session count; that was a loaded baseline and its passes are not comparable). The authoritative comparator is `chargedMb(postClose) <= chargedMb(serviceReady) * maxRecoveryRssRatio` (default `1.25`, unchanged). The cold-start diagnostic is an absolute residency delta — `chargedMb(postClose) - chargedMb(coldStart)` at most **6.1 MB on macOS** and **13.1 MB on Linux**, caps pre-registered from platform-floor accounting (macOS: page tables, pool-thread stacks, allocator metadata, JSC steady growth, one-time init; Linux additionally charges demand-paged executable and addon text, which its metric counts; derivations in `COLD_RESIDENCY_DELTA_CAP_MB_DARWIN` / `_LINUX` in `tools/load/distributed-scale.ts`; other platforms get the smaller cap) — because the previous ratio's ~20 MB denominator flipped its verdict on cold-sample noise; the ratio stays recorded as informational. A `review-required` diagnostic blocks promotion (`promotable: false`, non-zero exit; `LOAD_SCALE_ACK_REVIEW=1` acknowledges diagnostics-only runs and is refused for `.release-evidence/` paths) and is never hidden or converted into a pass; `tools/load/sign-cold-disposition.ts` records an auditable human disposition in a separate file that never mutates the artifact, never flips `promotable`, and reconciles to the distinct status "promotable-with-reviewed-cold-diagnostic". Evidence acceptance additionally requires `coldToServiceReadyDeltaMb` to agree within 1.0 MB (median) across 4-session and 200-session lanes (un-loaded-warmup proof), the 3-cycle in-process repeat (`tools/load/rss-cycle-repeat.ts`, cycle-3 ≤ cycle-1 × 1.05) plus one purge-disabled repeat arm (`WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1`) as the leak falsifier, three fresh strict smoke repetitions, the 20-session localization controls, and the release-shaped scale run plus matching `drain-all` control. On macOS, load testing verified the charged metric and allocator purge. Linux uses `smaps-lazyfree`. The historical Ubuntu x64 audit used a prebuild that bound `mi_collect` locally. Current glibc x64 builds use `malloc_trim`. Verify the loaded binary and record any process-level tuning separately. The [Linux x64 comparison](OPERATIONS.md#linux-x64-server-memory-after-drain) measured a lower recovery ratio with server thread caching disabled, but mixed-load cold residency still crossed the cap. [Historical Linux results](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) `bun tools/load/load-scale-addon.ts` is the loopback rehearsal wrapper over the same assertions and artifact shape and writes `.release-evidence/load/load-scale-artifact.json`.
+  Sampling is symmetric by contract: every comparator sample (cold-start, service-ready, pre-close, post-close) is taken after one identical purge+GC settle as the median of three readings by charged memory; the peak sample is the largest observed raw RSS (the workload loop sleeps one second between observations and can miss brief peaks) and is never purged, and the `maxRssMb` peak cap stays enforced on rss. Before the measured workload the same Bun process performs one bounded warmup pass with a fixed workload-independent shape — exactly 1 session, 1 stream/sec, 1 datagram/sec per server slot — so `serviceReady` excludes one-time initialization only and can never absorb load-proportional residual (an earlier revision warmed at the campaign session count; that was a loaded baseline and its passes are not comparable). The authoritative comparator is `chargedMb(postClose) <= chargedMb(serviceReady) * maxRecoveryRssRatio` (default `1.25`, unchanged). The cold-start diagnostic is an absolute residency delta — `chargedMb(postClose) - chargedMb(coldStart)` at most **6.1 MB on macOS** and **13.1 MB on Linux**, caps pre-registered from platform-floor accounting (macOS: page tables, pool-thread stacks, allocator metadata, JSC steady growth, one-time init; Linux additionally charges demand-paged executable and addon text, which its metric counts; derivations in `COLD_RESIDENCY_DELTA_CAP_MB_DARWIN` / `_LINUX` in `tools/load/distributed-scale.ts`; other platforms get the smaller cap) — because the previous ratio's ~20 MB denominator flipped its verdict on cold-sample noise; the ratio stays recorded as informational. A `review-required` diagnostic blocks promotion (`promotable: false`, non-zero exit; `LOAD_SCALE_ACK_REVIEW=1` acknowledges diagnostics-only runs and is refused for `.release-evidence/` paths) and is never hidden or converted into a pass; `tools/load/sign-cold-disposition.ts` records an auditable human disposition in a separate file that never mutates the artifact, never flips `promotable`, and reconciles to the distinct status "promotable-with-reviewed-cold-diagnostic". Evidence acceptance additionally requires `coldToServiceReadyDeltaMb` to agree within 1.0 MB (median) across 4-session and 200-session lanes (un-loaded-warmup proof), the 3-cycle in-process repeat (`tools/load/rss-cycle-repeat.ts`, cycle-3 ≤ cycle-1 × 1.05) plus one purge-disabled repeat arm (`WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1`) as the leak falsifier, three fresh strict smoke repetitions, the 20-session localization controls, and the release-shaped scale run plus matching `drain-all` control. On macOS, load testing verified the charged metric and allocator purge. Linux uses `smaps-lazyfree`. The historical Ubuntu x64 audit used a prebuild that bound `mi_collect` locally. Current glibc x64 builds use `malloc_trim`. Verify the loaded binary and record any process-level tuning separately. The [Linux x64 comparison](OPERATIONS.md#linux-x64-server-memory-after-drain) measured a lower recovery ratio with server thread caching disabled, but mixed-load cold residency still crossed the cap. [Historical Linux results](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) `bun tools/load/load-scale-addon.ts` is the loopback rehearsal wrapper over the same assertions and artifact shape and writes `.release-evidence/load/load-scale-artifact.json`.
+
+### Linux mixed-load memory calibration
+
+The Linux 13.1 MiB cold-growth threshold originated with a 20-session,
+1,000-datagram/s per session, 10-second drain-all exercise on arm64. It
+remains in force, including for mixed workloads. The 1,024 MiB total raw
+RSS ceiling and 1.25× charged service-ready recovery limit are independent
+engineering constraints. Neither has a demonstrated historical calibration
+for a fully driven 10,000-session mixed campaign. A passing recovery ratio
+can coexist with a peak overrun.
+
+Set `LOAD_SCALE_RESIDENCY_AUDIT=1` on the existing distributed-scale command
+to retain the selected Linux rollup in KiB at each comparator and the server
+runtime and allocator settings. Sampling and release decisions stay unchanged.
+For a separate **diagnostic** assessment, run
+`bun tools/load/scale-residency-report.ts fresh A.json B.json C.json`
+on three predeclared fresh campaigns. Use `cycles` for three ordered campaigns
+in one process. A malformed record, inconsistent workload or failed check
+causes a nonzero exit. The report cannot approve release evidence.
+
+The profile covers Linux x64, Bun 1.4.5, glibc 2.44 with the server cache
+setting in [Operations](OPERATIONS.md), six native workers, dedicated receive,
+two Tokio workers and batch 64. Use nine Linux generators and one Mac on a
+second LAN IP, two server ports and the default 10k probe workload with
+a 16-second ramp, then 60 seconds at 200 datagrams and two streams per
+session per second. Verify the same builds, independent process environments,
+observed addresses, real generator offers and per-port receipts. Exclude one
+probe per session from load counts. Require all existing hard checks and
+zero remaining transport owners. Smaller, stock and underdriven runs supply
+diagnostics only.
+
+Split charged KiB into clean backing (the smaller of shared plus private
+clean pages and non-anonymous RSS) and the residual. This proxy cannot
+establish reclaimability by itself. Check mappings independently. Count
+positive growth from cold for each component without offsetting decreases.
+For three qualifying trials, reject a spread above 2 MiB per component.
+Round each maximum up to whole MiB and freeze both limits and their sum
+before validation. Reconcile independent smaps within 150 ms and 512 KiB,
+require unexplained positive growth at most 512 KiB and live JS heap growth
+at most 1 MiB. Check the process high-water mark alongside sampled RSS.
+
+Require three new fresh runs and three complete cycles in one process.
+Keep the first cold and ready references, also check each cycle's own
+recovery and require each subsequent charged post-close value at most
+1.05× the first. Reject unexplained accumulation, incomplete observations
+or any failed attempt. No numeric mixed-load limit is active. The first
+training campaign on `e9e0ae1a` missed the generator floor and exceeded
+1,024 MiB in independent RSS samples. Later trials cannot replace it.
 
 ### Interop
 - `cd tools/interop && bun run playwright test` — Chromium WebTransport client connects to addon server: session establishment with cert hash pinning, datagram round-trip, bidi stream echo. P3.3: reconnect storms, mixed stream/datagram concurrency, close/reset semantics; `INTEROP_EVIDENCE=1` produces `interop-evidence.json` for per-release artifacts.
