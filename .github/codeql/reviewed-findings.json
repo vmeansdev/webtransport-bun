@@ -1,6 +1,6 @@
 {
   "expiresOn": "2027-01-12",
-  "napiCargoLockSha256": "266eefb7567c84036ff680788e53cdf2919cc0f1d5f3a12c2540774e802501d6",
+  "napiCargoLockSha256": "219d7c61845a4bf3d8367756a06b02051955b0706b5aafef8859add60097a041",
   "findings": [
     {
       "alert": 49,
