@@ -152,3 +152,46 @@ impl DatagramSchedule {
         }
     }
 }
+
+pub(super) fn arrival_grid(
+    arrival: ArrivalProfile,
+    datagrams_per_sec: u64,
+    tick_hz: u64,
+    latency_stamp: bool,
+) -> (u64, u64) {
+    if datagrams_per_sec == 0 {
+        return (1_000_000_000, 0);
+    }
+    match arrival {
+        // A per-datagram timer cannot outrun the OS timer wheel: asking tokio
+        // for a 0.9 ms period on a ~1 ms granularity clock silently halves the
+        // offered rate. So the uniform arm keeps its period at or above
+        // MIN_UNIFORM_PERIOD_NS and sends the smallest whole burst that still
+        // hits the requested rate exactly. Below ~500/s/session that is one
+        // datagram per wake, exactly as before; above it the arm becomes
+        // mildly bursty (at most a handful of datagrams), which is disclosed
+        // rather than hidden — and sessions stay phase-staggered, so aggregate
+        // arrivals remain spread.
+        ArrivalProfile::Uniform => {
+            // The floor applies to latency runs only. Every other caller keeps
+            // the historical one-datagram-per-wake shape, because changing the
+            // arrival process of an existing gate would silently invalidate
+            // comparisons against every stamp already taken with it.
+            let min_period_ns = if latency_stamp {
+                MIN_UNIFORM_PERIOD_NS
+            } else {
+                1
+            };
+            let burst = (datagrams_per_sec * min_period_ns)
+                .div_ceil(1_000_000_000)
+                .max(1);
+            ((burst * 1_000_000_000 / datagrams_per_sec).max(1), burst)
+        }
+        ArrivalProfile::Tick => (
+            (1_000_000_000 / tick_hz.max(1)).max(1),
+            (datagrams_per_sec as f64 / tick_hz.max(1) as f64)
+                .round()
+                .max(1.0) as u64,
+        ),
+    }
+}

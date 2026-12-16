@@ -6,6 +6,7 @@ pub(super) struct Counters {
     pub(super) sessions_ok: AtomicU64,
     pub(super) sessions_err: AtomicU64,
     pub(super) expired: AtomicU64,
+    pub(super) max_submit_ns: AtomicU64,
     pub(super) max_lag_ns: AtomicU64,
     pub(super) late_sends: AtomicU64,
     pub(super) skipped: AtomicU64,

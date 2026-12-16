@@ -146,6 +146,7 @@ export type ClientSummary = {
 	expiredTicks?: number;
 	lateSends?: number;
 	maxScheduleLagNs?: number;
+	maxSubmissionNs?: number;
 	readerFinal?: string[];
 	datagramErrors: number;
 	streamsOpened: number;
@@ -2304,7 +2305,9 @@ function parseLoadClientOutput(
 		.filter((line) => line.startsWith("reader-final"));
 	const stderr = result.stderr;
 	const sessions = stdout.match(/sessions ok=(\d+) err=(\d+)/);
-	const clock = stdout.match(/clock expired=(\d+) late=(\d+) maxLagNs=(\d+)/);
+	const clock = stdout.match(
+		/clock expired=(\d+) late=(\d+) maxLagNs=(\d+)(?: maxSubmitNs=(\d+))?/,
+	);
 	const skipped = stdout.match(/skipped ticks=(\d+)/);
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
 	const streams = stdout.match(/streams opened=(\d+) err=(\d+)/);
@@ -2328,6 +2331,7 @@ function parseLoadClientOutput(
 					expiredTicks: Number(clock[1]),
 					lateSends: Number(clock[2]),
 					maxScheduleLagNs: Number(clock[3]),
+					maxSubmissionNs: clock[4] ? Number(clock[4]) : undefined,
 				}
 			: {}),
 		skippedTicks: skipped ? Number(skipped[1]) : undefined,

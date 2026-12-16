@@ -22,7 +22,7 @@ fn long_waits_park_until_the_last_150_microseconds() {
 }
 
 #[test]
-fn one_late_send_skips_missed_ticks_and_stops_before_end() {
+fn late_send_skips_only_the_slot_that_cannot_fit_before_end() {
     let start = Instant::now();
     let reg = Registration::default();
     let counters = Counters::default();
@@ -33,7 +33,7 @@ fn one_late_send_skips_missed_ticks_and_stops_before_end() {
         end: start + Duration::from_millis(6),
         state: reg.0.clone(),
         send: Box::new(|sequence| {
-            assert_eq!(sequence, 0);
+            assert!(sequence < 4);
             true
         }),
     };
@@ -42,11 +42,16 @@ fn one_late_send_skips_missed_ticks_and_stops_before_end() {
     let late = start + Duration::from_micros(3500);
     assert!(lane.drive(&counters, || late));
     assert_eq!(reg.sent(), 1);
-    assert_eq!(counters.skipped.load(Ordering::Relaxed), 2);
-    assert_eq!(lane.schedule.deadline(), start + Duration::from_millis(4));
-    let end = lane.end;
-    assert!(!lane.drive(&counters, || end));
-    assert_eq!(reg.sent(), 1);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 1);
+    assert_eq!(lane.schedule.deadline(), start + Duration::from_millis(3));
+    for us in [4300, 5100, 5900] {
+        assert_eq!(lane.eligible, start + Duration::from_micros(us));
+        assert_eq!(
+            lane.drive(&counters, || start + Duration::from_micros(us)),
+            us < 5900
+        );
+    }
+    assert_eq!(reg.complete(&counters), 4);
 }
 
 #[test]
@@ -154,5 +159,6 @@ fn completing_last_submission_at_cutoff_cannot_invent_an_extra_skip() {
     let mut times = [start + Duration::from_micros(1500), end].into_iter();
     assert!(!lane.drive(&counters, || times.next().unwrap()));
     assert_eq!(reg.complete(&counters), 1);
+    assert_eq!(counters.max_submit_ns.load(Ordering::Relaxed), 500_000);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
 }

@@ -257,15 +257,19 @@ idle, yields during sub-millisecond waits and can spin for the final 150
 microseconds. Budget one CPU core for it. Submissions never precede their
 absolute deadlines. After a stall the clock returns to phase gradually with
 at least 80% of a period between one submission finishing and the next
-starting on that session. It skips stale slots when lag exceeds 250 periods
-or one fifth of the remaining window. It never sends a catch-up burst,
+starting on that session. At more than 250 periods of lag it skips stale
+slots. Otherwise it drops only the excess over the number of spaced
+submissions that still fit strictly before cutoff. It never sends a catch-up burst,
 extends the window or credits a failed send. Client summaries report
-`lateSends` (at least one period late), `maxScheduleLagNs`, and `skippedTicks`
+`lateSends` (at least one period late), `maxScheduleLagNs`,
+`maxSubmissionNs` (elapsed time across submission and accounting), and `skippedTicks`
 including the unsent tail (`expiredTicks`). Compare successful sends and
 receives separately to the scheduled count. A pass at 95% does not prove
 zero shortfall. On Linux the load client requests up to 4 MiB of receive
 buffer for shared QUIC feedback, subject to the kernel limit.
 Latency-stamped, padded and tick workloads keep their existing timing path.
+Zero rates disable that workload even on the first timer tick. For idle
+controls use both zero rates and `--skip-probes` to exclude setup traffic.
 The single-reader arm requires 95% of the scheduled workload to be sent per
 port and by the selected session. It also checks 95% delivery against actual
 successful sends independently for the reader and the remaining sessions.

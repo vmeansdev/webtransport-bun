@@ -31,39 +31,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     // In uniform mode each session is phase-offset off it, so arrivals spread.
     let anchor = Instant::now();
     let anchor_ns = monotonic_ns();
-    let (period_ns, burst) = match arrival {
-        // A per-datagram timer cannot outrun the OS timer wheel: asking tokio
-        // for a 0.9 ms period on a ~1 ms granularity clock silently halves the
-        // offered rate. So the uniform arm keeps its period at or above
-        // MIN_UNIFORM_PERIOD_NS and sends the smallest whole burst that still
-        // hits the requested rate exactly. Below ~500/s/session that is one
-        // datagram per wake, exactly as before; above it the arm becomes
-        // mildly bursty (at most a handful of datagrams), which is disclosed
-        // rather than hidden — and sessions stay phase-staggered, so aggregate
-        // arrivals remain spread.
-        ArrivalProfile::Uniform if datagrams_per_sec > 0 => {
-            // The floor applies to latency runs only. Every other caller keeps
-            // the historical one-datagram-per-wake shape, because changing the
-            // arrival process of an existing gate would silently invalidate
-            // comparisons against every stamp already taken with it.
-            let min_period_ns = if latency_stamp {
-                MIN_UNIFORM_PERIOD_NS
-            } else {
-                1
-            };
-            let burst = (datagrams_per_sec * min_period_ns)
-                .div_ceil(1_000_000_000)
-                .max(1);
-            ((burst * 1_000_000_000 / datagrams_per_sec).max(1), burst)
-        }
-        ArrivalProfile::Uniform => (3_600_000_000_000, 1),
-        ArrivalProfile::Tick => (
-            (1_000_000_000 / tick_hz.max(1)).max(1),
-            (datagrams_per_sec as f64 / tick_hz.max(1) as f64)
-                .round()
-                .max(1.0) as u64,
-        ),
-    };
+    let (period_ns, burst) = arrival_grid(arrival, datagrams_per_sec, tick_hz, latency_stamp);
     let effective_rate = burst as f64 * (1e9 / period_ns.max(1) as f64);
 
     match mode {
@@ -195,10 +163,11 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         counters.skipped.load(Ordering::Relaxed)
     );
     println!(
-        "load-client: clock expired={} late={} maxLagNs={}",
+        "load-client: clock expired={} late={} maxLagNs={} maxSubmitNs={}",
         counters.expired.load(Ordering::Relaxed),
         counters.late_sends.load(Ordering::Relaxed),
-        counters.max_lag_ns.load(Ordering::Relaxed)
+        counters.max_lag_ns.load(Ordering::Relaxed),
+        counters.max_submit_ns.load(Ordering::Relaxed)
     );
     println!("load-client: datagrams sent={} err={}", dg_sent, dg_err);
     println!(

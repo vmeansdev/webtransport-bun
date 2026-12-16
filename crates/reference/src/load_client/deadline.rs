@@ -71,17 +71,23 @@ impl Lane {
             self.schedule.index += 1;
             // Recover phase gradually, never in a burst. Preserve absolute
             // deadlines and skip stale work that cannot fit in the window.
-            let finished = now().min(self.end);
-            let remaining = self.end.duration_since(finished);
+            let finished = now();
+            counters.max_submit_ns.fetch_max(
+                finished.duration_since(at).as_nanos() as u64,
+                Ordering::Relaxed,
+            );
+            let remaining = self.end.saturating_duration_since(finished);
             let spacing = Duration::from_nanos(period - period / 5);
-            let stale =
-                lag > period.saturating_mul(250) || Duration::from_nanos(lag) > remaining / 5;
-            let skipped = if stale {
-                self.schedule
-                    .catch_up(finished)
-                    .min(state.outstanding.saturating_sub(1))
+            // The cutoff is exclusive. A late lane can still use every slot
+            // strictly before it, even when it cannot fully regain its phase.
+            let capacity = remaining.as_nanos().saturating_sub(1) / spacing.as_nanos();
+            let pending = state.outstanding.saturating_sub(1);
+            let skipped = if lag > period.saturating_mul(250) {
+                self.schedule.catch_up(finished).min(pending)
             } else {
-                0
+                let excess = (pending as u128).saturating_sub(capacity) as u64;
+                self.schedule.index += excess;
+                excess
             };
             self.eligible = self.schedule.deadline().max(finished + spacing);
             state.outstanding = state.outstanding.saturating_sub(1 + skipped);

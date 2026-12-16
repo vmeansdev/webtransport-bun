@@ -199,3 +199,55 @@ fn direct_window_starts_on_phase_and_leaves_one_period_for_final_dispatch() {
         assert_eq!(grid.window_start(ready, false), ready);
     }
 }
+
+#[tokio::test]
+async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick() {
+    use wtransport::{Endpoint, Identity, ServerConfig};
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let server = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_default(0)
+                .with_identity(Identity::self_signed(["localhost"]).unwrap())
+                .build(),
+        )
+        .unwrap();
+        let client = Endpoint::client(super::socket::client_config()).unwrap();
+        let url = format!("https://127.0.0.1:{}", server.local_addr().unwrap().port());
+        let (conn, peer) = tokio::join!(client.connect(&url), async {
+            server.accept().await.await.unwrap().accept().await.unwrap()
+        });
+        let counters = Counters::default();
+        let mut grid = schedule(1_000_000, Instant::now());
+        grid.burst = 0;
+        super::run_session(
+            conn.unwrap(),
+            Duration::from_millis(50),
+            super::SessionLoad {
+                stream_phase: Duration::ZERO,
+                clock: None,
+                reader: None,
+                schedule: grid,
+                streams_per_sec: 0,
+                payload_bytes: 0,
+                latency: None,
+            },
+            &counters,
+        )
+        .await;
+        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 0);
+        assert_eq!(counters.streams_opened.load(Ordering::Relaxed), 0);
+        assert_eq!(counters.streams_err.load(Ordering::Relaxed), 0);
+        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 0);
+        drop(peer);
+    })
+    .await
+    .expect("idle session did not finish within the watchdog");
+}
+
+#[test]
+fn zero_datagram_rate_disables_both_arrival_profiles() {
+    for profile in [ArrivalProfile::Uniform, ArrivalProfile::Tick] {
+        assert_eq!(super::arrival_grid(profile, 0, 64, false).1, 0);
+        assert!(super::arrival_grid(profile, 64, 64, false).1 > 0);
+    }
+}

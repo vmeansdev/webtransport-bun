@@ -98,8 +98,7 @@ pub(super) async fn run_session(
     } else {
         None
     };
-    let mut first_datagram_due = direct
-        .is_none()
+    let mut first_datagram_due = (direct.is_none() && schedule.burst > 0)
         .then(|| schedule.deadline().saturating_duration_since(start));
     loop {
         let elapsed = start.elapsed();
@@ -107,7 +106,7 @@ pub(super) async fn run_session(
             break;
         }
 
-        let next_wake = if direct.is_some() {
+        let next_wake = if direct.is_some() || schedule.burst == 0 {
             end
         } else {
             schedule.deadline()
@@ -121,7 +120,7 @@ pub(super) async fn run_session(
                 break;
             }
             _ = tokio::time::sleep_until(next_wake.into()) => {
-                if direct.is_some() { break; }
+                if direct.is_some() || schedule.burst == 0 { break; }
                 first_datagram_due = None;
                 let intended_ns = schedule.intended_ns();
                 if let Some(probe) = latency.as_ref() {
@@ -227,7 +226,7 @@ pub(super) async fn run_session(
                     }
                 }
             }
-            _ = st_ticker.tick(), if elapsed < duration => {
+            _ = st_ticker.tick(), if streams_per_sec > 0 && elapsed < duration => {
                 let result = if stream_sequence.is_multiple_of(2) {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     match conn.open_uni().await {
