@@ -43,13 +43,21 @@ pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
 }
 
 fn apply_relief() -> ResidencyRelief {
-    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        target_env = "gnu"
+    ))]
     unsafe {
         // glibc scans its arenas. The return value only says whether any
         // memory was released; this API reports whether collection ran.
         libc::malloc_trim(0);
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        target_env = "gnu"
+    )))]
     {
         unsafe extern "C" {
             fn mi_collect(force: bool);
@@ -80,7 +88,7 @@ pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
     // malloc_trim scans all arenas. Preserve the existing single dispatch.
     if cfg!(all(
         target_os = "linux",
-        target_arch = "aarch64",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
         target_env = "gnu"
     )) {
         1
@@ -140,6 +148,22 @@ pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
 mod tests {
     use super::*;
 
+    #[cfg(all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    #[test]
+    fn mapped_linux_addon_uses_one_process_wide_trim_per_runtime() {
+        let _: crate::NativeAllocator = crate::arm64_allocator::NativeAllocator;
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .build()
+            .unwrap();
+        assert_eq!(collection_target(&rt), 1);
+        assert_eq!(collect_workers(&rt), 1);
+    }
+
     #[test]
     fn concurrent_and_repeated_relief_counts_each_worker_once() {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -153,7 +177,7 @@ mod tests {
             // The scheduler need not use both workers in a bounded wave.
             for count in [first, second, collect_workers(&rt)] {
                 assert!(
-                    (1..=2).contains(&count),
+                    (1..=collection_target(&rt)).contains(&count),
                     "distinct completed workers: {count}"
                 );
             }

@@ -12,7 +12,7 @@ pub(super) struct NativeAllocator;
 const BATCH: usize = 1472 * 64 * 32;
 
 fn mapped(layout: Layout) -> bool {
-    // All supported Linux arm64 base pages are at least 4096 bytes.
+    // All supported Linux arm64 and x64 base pages are at least 4096 bytes.
     layout.size() == BATCH && layout.align() == 1
 }
 

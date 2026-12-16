@@ -4,18 +4,25 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-// Use glibc plus separately mapped UDP receive batches on Linux arm64
+// Use glibc plus separately mapped UDP receive batches on Linux arm64 and x64
 // and mimalloc on other targets.
-#[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    target_env = "gnu"
+)))]
 use mimalloc::MiMalloc as NativeAllocator;
-// Exercise the adapter on Linux x64 CI too, without installing it there.
 #[cfg(all(
     target_os = "linux",
     target_env = "gnu",
-    any(target_arch = "aarch64", test)
+    any(target_arch = "aarch64", target_arch = "x86_64")
 ))]
 mod arm64_allocator;
-#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64"),
+    target_env = "gnu"
+))]
 use arm64_allocator::NativeAllocator;
 
 #[cfg(not(test))]
