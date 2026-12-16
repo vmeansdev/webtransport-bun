@@ -5,7 +5,7 @@ campaign: one row per scenario gate (G1–G11), the hardware each figure belongs
 to, and what each result does and does not license. The
 [scenario guides](scenarios/README.md) turn each row into a working setup.
 
-**Release ruling (2026-10-28): G1–G11 are passed for 1.0**, each with the
+**Historical release ruling (2026-10-28)** recorded G1–G11 as passed for 1.0, each with the
 figure and placement stated in its row below. G10 carries a remark: its
 original shape has no verdict and is superseded by the paced-broadcast gate.
 
@@ -23,9 +23,12 @@ original shape has no verdict and is superseded by the paced-broadcast gate.
   to it costs less, by an unknown amount.
 - **A pass is a statement about the stated shape**, not about neighbouring
   shapes. Where a gate was narrowed, the narrowing is part of the result.
-- **The harnesses are not in this repository.** The campaign's conductors,
-  registrations and raw evidence were moved to the maintainer's archive on
-  2026-10-29. The [scenario examples](https://github.com/vmeansdev/webtransport-bun/tree/main/examples/scenarios) reproduce each
+- **The October 29 archive covers tracked files only.** Its 1,916 entries
+  match the manifest and the Git tree. Additional probe branches contain
+  registrations and conductors. The [recovery tool](../tools/capacity/README.md)
+  checks their source identities. Some raw runs and stamps remain unavailable,
+  so this table cannot establish a fresh baseline for a new build.
+  The [scenario examples](../examples/scenarios) reproduce each
   workload's shape at a scale you can run, and the guides name the in-repo
   drivers that still exist.
 

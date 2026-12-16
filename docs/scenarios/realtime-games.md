@@ -26,6 +26,16 @@ The other two gates measured narrower shapes:
 | G1 session scale | 10,000 concurrent sessions sending small periodic upstream datagrams, phases staggered |
 | G2 tail latency | 100 sessions × 150 datagrams/s × 1,150 B echoed back (15,000/s each way) |
 
+## Reading the G1 memory figure
+
+The August 19 registration uses staggered 100-byte payloads every five seconds,
+64 loopback sources, a 120-second steady period and a 30-second idle tail.
+Its conductor calculates the slope of median idle `RssAnon + VmSwap` between
+session counts, in KiB per added session. The table retains the historical
+unit label. The later bare-metal stamp is still needed to verify that exact
+measurement. Neither the slope nor the 1 Hz application screen establishes
+compliance with the mixed stress gate’s 1,024 MiB total peak RSS limit.
+
 ## What was measured
 
 | Gate | Result | Hardware and topology |
