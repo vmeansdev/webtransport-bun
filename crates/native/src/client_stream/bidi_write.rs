@@ -67,15 +67,11 @@ impl ClientBidiStreamHandle {
     /// this helper is only used by the internal native probe harness.
     pub(crate) async fn handle_native_probe(&self) -> Result<()> {
         let result = async {
-            let payload = self.read_deferred_direct().await?.flatten();
-            let Some(payload) = payload else {
-                self.reset(0)?;
-                return Ok(());
-            };
-            if payload.as_ref().starts_with(b"probe:bidi-reset:") {
+            let payload = probe::request(|| self.read_deferred_direct(), false).await?;
+            if payload.starts_with(b"probe:bidi-reset:") {
                 self.reset(42)?;
-            } else if payload.as_ref().starts_with(b"probe:bidi-echo:") {
-                self.write_bytes(payload.into_vec()).await?;
+            } else if payload.starts_with(b"probe:bidi-echo:") {
+                self.write_bytes(payload).await?;
                 self.finish_wait_inner().await?;
             } else {
                 self.reset(0)?;

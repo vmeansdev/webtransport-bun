@@ -115,17 +115,12 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> Result<u32> {
         return Ok(0);
     };
     let payload = stream.read_native_probe().await?;
-    let result = if let Some(payload) = payload {
-        if payload.as_ref().starts_with(b"probe:uni-echo:") {
-            let send = create_uni_stream_for_session(id).await?;
-            send.write_bytes(payload.into_vec()).await?;
-            send.finish_wait_inner().await?;
-            let _ = send.dispose();
-            2
-        } else {
-            let _ = stream.stop_sending(0);
-            1
-        }
+    let result = if payload.starts_with(b"probe:uni-echo:") {
+        let send = create_uni_stream_for_session(id).await?;
+        send.write_bytes(payload).await?;
+        send.finish_wait_inner().await?;
+        let _ = send.dispose();
+        2
     } else {
         let _ = stream.stop_sending(0);
         1

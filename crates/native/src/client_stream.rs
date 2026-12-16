@@ -12,6 +12,7 @@ mod chunk;
 mod discard;
 mod guard;
 mod idle_send;
+mod probe;
 mod read_batch;
 mod read_direct;
 mod read_single;

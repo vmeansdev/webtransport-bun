@@ -199,10 +199,8 @@ impl ClientUniRecvHandle {
     }
 
     /// Read one ordered load/evidence uni probe without creating a JS wrapper.
-    pub(crate) async fn read_native_probe(
-        &self,
-    ) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
-        Ok(self.read_deferred_direct().await?.flatten())
+    pub(crate) async fn read_native_probe(&self) -> Result<Vec<u8>> {
+        probe::request(|| self.read_deferred_direct(), true).await
     }
 
     /// See `ClientBidiStreamHandle::pending_delivery`.

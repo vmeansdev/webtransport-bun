@@ -1920,6 +1920,32 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
         .expect("read echo");
     assert_eq!(echoed, b"probe:bidi-echo:ok");
 
+    // Force a partial header while the handler owns the receive half.
+    // A single chunk is not a complete probe, and disposing before FIN
+    // can stop the peer's still-active send.
+    let (mut tx, mut rx) = conn.open_bi().await.unwrap().await.unwrap();
+    tx.write_all(b"probe:").await.unwrap();
+    let handler = handle_bidi_probe_for_session(&id);
+    tokio::pin!(handler);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut handler)
+            .await
+            .is_err(),
+        "probe resolved before header and FIN"
+    );
+    tx.write_all(b"bidi-echo:split").await.unwrap();
+    tx.finish().await.unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(5), &mut handler)
+        .await
+        .unwrap()
+        .unwrap());
+    let mut echoed = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), rx.read_to_end(&mut echoed))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(echoed, b"probe:bidi-echo:split");
+
     // Uni probe: unknown -> 0; echo prefix -> 2; non-echo -> 1; empty -> 1.
     assert_eq!(
         handle_uni_probe_for_session("missing-session")
