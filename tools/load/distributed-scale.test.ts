@@ -1,3 +1,4 @@
+import { __TESTING__ } from "../../packages/webtransport/src/index.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ import {
 	buildSourceIdentityProof,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
+	echoProbeAndDrain,
 	evaluateOverloadEvidence,
 	evaluateSourceIdentityProof,
 	evaluateWorkloadEvidence,
@@ -1443,4 +1445,57 @@ test("warmup requires the server's own receipt even if the child has exited", as
 	const early = warmupReceipt(1000);
 	early.record();
 	await expect(early.wait()).resolves.toBeUndefined();
+});
+
+test("probe handoff counts the entire first batch once and echoes only the first item", async () => {
+	const seen: number[] = [];
+	const echoes: number[][] = [];
+	const tails: number[] = [];
+	const size = __TESTING__.datagramBatchConfigForTests().batchSize;
+	const batch = [
+		new Uint8Array([9, 2]),
+		new Uint8Array([1]),
+		new Uint8Array([7]),
+	].slice(0, Math.max(1, size));
+	const expected = batch.map(() => 1);
+	const session = __TESTING__.createNativeServerSessionForTests({
+		readDatagram: async () => {
+			expect(size).toBe(0);
+			return batch[0];
+		},
+		readDatagramBatch: async (max: number) => {
+			expect(max).toBe(size);
+			return batch;
+		},
+		sendDatagram: async (b: Uint8Array) => {
+			echoes.push([...b]);
+		},
+		discardDatagrams: async () => {
+			expect(seen).toEqual(expected);
+			return 17;
+		},
+	});
+	await echoProbeAndDrain(
+		session,
+		Date.now() + 1000,
+		(n) => seen.push(n),
+		(n) => tails.push(n),
+	);
+	expect(seen).toEqual([...expected, 17]);
+	expect(echoes).toEqual([[9, 2]]);
+	expect(tails).toEqual([expected.length - 1]);
+});
+test("EOF before a probe cannot create delivery or echo credit", async () => {
+	const session = __TESTING__.createNativeServerSessionForTests({
+		readDatagramBatch: async () => null,
+		readDatagram: async () => null,
+	});
+	const seen: number[] = [];
+	await echoProbeAndDrain(
+		session,
+		Date.now() + 1000,
+		(n) => seen.push(n),
+		(n) => seen.push(n),
+	);
+	expect(seen).toEqual([]);
 });

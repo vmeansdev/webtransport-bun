@@ -687,6 +687,7 @@ export type RunSummary = {
 	peakRssMb: number;
 	finalRssMb: number;
 	serverDatagramSends: number;
+	probeBatchTail?: number;
 	serverDatagramsReceived: number;
 	readerCounts?: ReaderCounts;
 	serverDatagramsReceivedByPort: Record<string, number>;
@@ -1280,6 +1281,35 @@ export function warmupReceipt(timeoutMs = 5000) {
 				timeoutMs,
 			),
 	};
+}
+
+// Closing a batched iterator after one yield abandons the other items
+// already removed from the native queue. Consume the entire probe batch.
+export async function echoProbeAndDrain(
+	session: ServerSession,
+	deadlineMs: number,
+	count: (n: number) => void,
+	echoed: (prefetched: number) => void,
+) {
+	const probe = session as ServerSession & {
+		__readDatagramProbeBatch(): Promise<Uint8Array[] | null>;
+	};
+	const batch = await nextBeforeDeadline(
+		probe.__readDatagramProbeBatch(),
+		deadlineMs,
+	);
+	if (!batch?.length) return;
+	for (const [index, datagram] of batch.entries()) {
+		count(1);
+		if (index === 0)
+			await awaitWithTimeout(
+				"probe echo",
+				session.sendDatagram(datagram),
+				Math.max(1, deadlineMs - Date.now()),
+			);
+	}
+	echoed(batch.length - 1);
+	await drainSessionDatagramsBeforeDeadline(session, deadlineMs, count);
 }
 
 async function drainSessionDatagramsBeforeDeadline(
@@ -2921,6 +2951,7 @@ async function runOneCampaign(
 	let peakStreams = 0;
 	let peakQueuedBytesGlobal = 0;
 	let serverDatagramSends = 0;
+	let probeBatchTail = 0;
 	let serverDatagramsReceived = 0;
 	const readerCounts: ReaderCounts = {};
 	const readerRun = crypto.randomUUID();
@@ -2992,6 +3023,10 @@ async function runOneCampaign(
 								serverDatagramsReceivedByPort[portKey] =
 									(serverDatagramsReceivedByPort[portKey] ?? 0) + count;
 							};
+							const recordEcho = (tail: number) => {
+								serverDatagramSends++;
+								probeBatchTail += tail;
+							};
 							const countStream = () => {
 								serverStreamsAccepted += 1;
 								serverStreamsAcceptedByPort[portKey] =
@@ -3037,27 +3072,11 @@ async function runOneCampaign(
 										return;
 									}
 									if (config.workloadMode === "drain-all") {
-										const iterator = session
-											.incomingDatagrams()
-											[Symbol.asyncIterator]();
-										try {
-											const next = iterator.next();
-											const result = await nextBeforeDeadline(
-												next,
-												drainDeadline,
-											);
-											if (!result || result.done) return;
-											countDatagram();
-											await session.sendDatagram(result.value);
-											serverDatagramSends += 1;
-											sessionDatagramProbeSent = true;
-										} finally {
-											await iterator.return?.();
-										}
-										await drainSessionDatagramsBeforeDeadline(
+										await echoProbeAndDrain(
 											session,
 											drainDeadline,
 											countDatagram,
+											recordEcho,
 										);
 										return;
 									}
@@ -3121,29 +3140,12 @@ async function runOneCampaign(
 								config.workloadMode === "probe" &&
 								config.datagramsPerSec > 0
 							) {
-								const task = (async () => {
-									const iterator = session
-										.incomingDatagrams()
-										[Symbol.asyncIterator]();
-									try {
-										const result = await nextBeforeDeadline(
-											iterator.next(),
-											drainDeadline,
-										);
-										if (!result || result.done) return;
-										countDatagram();
-										const data = result.value;
-										await session.sendDatagram(data);
-										serverDatagramSends += 1;
-									} finally {
-										await iterator.return?.();
-									}
-									await drainSessionDatagramsBeforeDeadline(
-										session,
-										drainDeadline,
-										countDatagram,
-									);
-								})();
+								const task = echoProbeAndDrain(
+									session,
+									drainDeadline,
+									countDatagram,
+									recordEcho,
+								);
 								drainTasks.push(task);
 								task.catch((error) => {
 									serverDatagramErrors += 1;
@@ -3664,6 +3666,7 @@ async function runOneCampaign(
 			peakQueuedBytesGlobal,
 			peakRssMb: Number(peakRssMb.toFixed(3)),
 			finalRssMb: Number(finalRssMb.toFixed(3)),
+			probeBatchTail,
 			serverDatagramSends,
 			serverDatagramsReceived,
 			serverDatagramsReceivedByPort,

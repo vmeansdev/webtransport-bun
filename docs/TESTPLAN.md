@@ -241,7 +241,10 @@ and no positive delta for `WtSession`, `ClientSessionHandle`, `Promise`, or
 
 ### Default-path scale arms
 
-Both arms drain streams on every session. In `single-reader` one session per
+Both arms drain streams on every session. When switching from an echo
+probe to native discard, consume the whole first receive batch, echo its
+first datagram once, and record the other items in `probeBatchTail`. They
+are part of the received total and cannot be counted again by discard. In `single-reader` one session per
 server continuously reads datagrams in JavaScript. The other sessions use
 native discard. Each selected reader must receive at least 95% of its scheduled
 datagrams (rate × duration). The per-port `readerCounts` records report that

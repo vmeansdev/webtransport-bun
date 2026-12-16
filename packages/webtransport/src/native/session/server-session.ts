@@ -176,6 +176,15 @@ export class NativeServerSession implements ServerSession {
 		return this.#incomingDatagramsCache;
 	}
 
+	/** @internal Read the whole probe batch before switching to native discard. */
+	async __readDatagramProbeBatch(): Promise<Uint8Array[] | null> {
+		if (this.#closed) return null;
+		if (datagramBatchSize > 0)
+			return this.#nativeHandle.readDatagramBatch(datagramBatchSize);
+		const item = await this.#nativeHandle.readDatagram();
+		return item ? [item] : null;
+	}
+
 	/** @internal */
 	discardIncomingDatagram(timeoutMs?: number) {
 		const h = this.#nativeHandle;
