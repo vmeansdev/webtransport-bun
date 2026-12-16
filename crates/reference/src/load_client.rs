@@ -32,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mode = ClientMode::Load;
     let mut url = DEFAULT_URL.to_string();
     let mut sessions = DEFAULT_SESSIONS;
+    let mut ramp = Duration::ZERO;
     let mut duration_secs = DEFAULT_DURATION_SECS;
     let mut datagrams_per_sec = DEFAULT_DATAGRAMS_PER_SEC;
     let mut streams_per_sec = DEFAULT_STREAMS_PER_SEC;
@@ -51,6 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--url" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),
             "--sessions" => {
                 sessions = parse_or_default("--sessions", args.next(), DEFAULT_SESSIONS)
+            }
+            "--ramp-ms" => {
+                let ms = args.next().ok_or("missing --ramp-ms")?.parse::<u64>()?;
+                if ms > 20_000 {
+                    return Err("--ramp-ms exceeds 20000".into());
+                }
+                ramp = Duration::from_millis(ms);
             }
             "--duration" => {
                 duration_secs = parse_or_default("--duration", args.next(), DEFAULT_DURATION_SECS)
@@ -143,6 +151,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
         url: &url,
         num_sessions: sessions,
+        ramp,
         duration: Duration::from_secs(duration_secs),
         datagrams_per_sec,
         streams_per_sec,

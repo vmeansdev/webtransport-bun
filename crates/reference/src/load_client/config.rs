@@ -134,6 +134,7 @@ pub(super) struct RunOptions<'a> {
     pub(super) mode: ClientMode,
     pub(super) url: &'a str,
     pub(super) num_sessions: usize,
+    pub(super) ramp: Duration,
     pub(super) duration: Duration,
     pub(super) datagrams_per_sec: u64,
     pub(super) streams_per_sec: u64,

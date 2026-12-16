@@ -651,6 +651,7 @@ export type SourceIdentityProof = {
 };
 
 export type OverloadEvidence = {
+	recoverySamples?: { elapsedMs: number; gauges: FinalGauges }[];
 	attemptedSessions: number;
 	acceptedSessions: number;
 	rejectedSessions: number;
@@ -666,6 +667,7 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	rampMs?: number;
 	label: string;
 	sessions: number;
 	durationSec: number;
@@ -1170,14 +1172,25 @@ export function evaluateSourceIdentityProof(
 	return failures;
 }
 
-function recoveredToSteadyBaseline(
+export function recoveredToSteadyBaseline(
 	baseline: FinalGauges,
 	current: FinalGauges,
 ): boolean {
+	// session_driver.rs starts two accept loops, two create loops and one
+	// datagram loop. stream_accept.rs also charges each short-lived discard
+	// to streamTasksActive. Only credit a decrease when the corresponding
+	// streams have finished AND every persistent owner remains accounted for.
+	const persistent = 5 * baseline.sessionsActive;
+	const finished = baseline.streamTasksActive - current.streamTasksActive;
+	const discarded =
+		baseline.sessionsActive > 0 &&
+		current.streamTasksActive === persistent &&
+		finished > 0 &&
+		finished <= baseline.streamsActive - current.streamsActive;
 	return (
 		current.sessionsActive === baseline.sessionsActive &&
 		current.sessionTasksActive === baseline.sessionTasksActive &&
-		current.streamTasksActive === baseline.streamTasksActive &&
+		(current.streamTasksActive === baseline.streamTasksActive || discarded) &&
 		current.handshakesInFlight === baseline.handshakesInFlight &&
 		// Streams are transient work and may finish naturally while the rejected
 		// admission attempts are being measured. A lower count is recovered; any
@@ -2290,23 +2303,23 @@ function parseLoadClientOutput(
 	};
 }
 
-async function ensureClientBinary() {
+async function ensureClientBinary(release: boolean) {
 	let clientBin = CLIENT_BIN_RELEASE;
-	if (!existsSync(clientBin) && existsSync(CLIENT_BIN_DEBUG)) {
+	if (!release && !existsSync(clientBin) && existsSync(CLIENT_BIN_DEBUG)) {
 		clientBin = CLIENT_BIN_DEBUG;
 	}
-	if (existsSync(clientBin)) {
+	if (existsSync(clientBin) && (!release || CLIENT_BIN_OVERRIDE)) {
 		return clientBin;
 	}
-	const proc = Bun.spawn(
-		["cargo", "build", "-p", "reference", "--bin", "load-client"],
-		{
-			cwd: ROOT,
-			stdout: "pipe",
-			stderr: "pipe",
-			env: { ...process.env, CARGO_TARGET_DIR: `${ROOT}/target` },
-		},
-	);
+	// Rebuild the scale generator incrementally so an old binary cannot silently ignore --ramp-ms.
+	const command = ["cargo", "build", "-p", "reference", "--bin", "load-client"];
+	if (release) command.push("--release", "--locked");
+	const proc = Bun.spawn(command, {
+		cwd: ROOT,
+		stdout: "pipe",
+		stderr: "pipe",
+		env: { ...process.env, CARGO_TARGET_DIR: `${ROOT}/target` },
+	});
 	const [stdout, stderr, exitCode] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
@@ -2314,15 +2327,15 @@ async function ensureClientBinary() {
 	]);
 	if (exitCode !== 0) {
 		throw new Error(
-			`cargo build -p reference --bin load-client exited ${exitCode}\n${stdout}\n${stderr}`,
+			`${command.join(" ")} exited ${exitCode}\n${stdout}\n${stderr}`,
 		);
 	}
-	if (!existsSync(CLIENT_BIN_DEBUG)) {
+	const built = release ? CLIENT_BIN_RELEASE : CLIENT_BIN_DEBUG;
+	if (!existsSync(built))
 		throw new Error(
-			"load-client build reported success but target/debug/load-client is missing",
+			`load-client build reported success but ${built} is missing`,
 		);
-	}
-	return CLIENT_BIN_DEBUG;
+	return built;
 }
 
 type ClientPlan = {
@@ -2333,7 +2346,18 @@ type ClientPlan = {
 	launch: ClientLaunchConfig;
 };
 
-function buildMainClientPlans(
+export function scaleGeneratorCount(
+	sessions: number,
+	launches: number,
+	explicit?: string,
+): number {
+	// A single generator serially spaces connection attempts by 10 ms.
+	return explicit === undefined
+		? Math.max(launches, sessions >= 10000 ? 10 : 1)
+		: Number(explicit);
+}
+
+export function buildMainClientPlans(
 	config: ScaleCampaignConfig,
 ): Omit<ClientPlan, "serverPort">[] {
 	const launches = normalizedClientLaunches(config);
@@ -2354,6 +2378,7 @@ async function runLoadClient(
 	clientBin: string,
 	plan: ClientPlan,
 	options: {
+		rampMs?: number;
 		durationSec: number;
 		datagramsPerSec: number;
 		streamsPerSec: number;
@@ -2373,6 +2398,7 @@ async function runLoadClient(
 		String(plan.requestedSessions),
 		"--duration",
 		String(options.durationSec),
+		...(options.rampMs ? ["--ramp-ms", String(options.rampMs)] : []),
 		"--datagrams-per-sec",
 		String(options.datagramsPerSec),
 		"--streams-per-sec",
@@ -2513,10 +2539,18 @@ async function runOverloadPhase(
 	// meaningless: every session gauge would already be zero before recovery is
 	// measured.
 	const recoveryStartedAt = performance.now();
+	const recoverySamples: NonNullable<OverloadEvidence["recoverySamples"]> = [];
 	const postOverloadGauges = await waitForGauges(
 		servers,
 		config.overloadRecoveryTimeoutMs,
-		(gauges) => recoveredToSteadyBaseline(steadyState, gauges),
+		(gauges) => {
+			if (recoverySamples.length === 256) recoverySamples.shift();
+			recoverySamples.push({
+				elapsedMs: performance.now() - recoveryStartedAt,
+				gauges,
+			});
+			return recoveredToSteadyBaseline(steadyState, gauges);
+		},
 	);
 	const acceptedSessions = clientSummaries.reduce(
 		(sum, summary) => sum + summary.okSessions,
@@ -2539,6 +2573,7 @@ async function runOverloadPhase(
 			rateLimitedDelta,
 			admissionShedCount: limitExceededDelta + rateLimitedDelta,
 			steadyStateBeforeOverload: steadyState,
+			recoverySamples,
 			postOverloadGauges,
 			recoveredGauges: recoveredToSteadyBaseline(
 				steadyState,
@@ -2807,7 +2842,6 @@ async function warmNativeServerForRssBaseline(
 async function runOneCampaign(
 	config: ScaleCampaignConfig,
 ): Promise<RunSummary> {
-	const clientBin = await ensureClientBinary();
 	const cert = generateLocalhostCert();
 	if (!cert) {
 		throw new Error("distributed-scale: failed to generate localhost TLS cert");
@@ -2819,6 +2853,9 @@ async function runOneCampaign(
 
 	const failures: string[] = [];
 	const mainClientPlans = buildMainClientPlans(config);
+	const rampMs =
+		config.sessions >= 10000 && config.workloadMode === "probe" ? 16000 : 0;
+	const clientBin = await ensureClientBinary(rampMs > 0);
 	const serverSessionCaps = Array.from(
 		{ length: config.serverCount },
 		(_, serverIndex) =>
@@ -2919,6 +2956,7 @@ async function runOneCampaign(
 							};
 							const drainDeadline =
 								Date.now() +
+								rampMs +
 								Math.max(5_000, config.durationSec * 1_000 + 5_000);
 							let sessionDatagramProbeSent = false;
 							if (
@@ -3123,13 +3161,16 @@ async function runOneCampaign(
 
 		await Bun.sleep(1_500);
 
+		let measureFrom = Number.POSITIVE_INFINITY;
 		let polling = true;
 		const poller = (async () => {
 			while (polling) {
 				const snapshots = servers.map((server) => server.metricsSnapshot());
 				const gauges = aggregateGauges(snapshots);
 				finalGauges = gauges;
-				peakLiveSessions = Math.max(peakLiveSessions, gauges.sessionsActive);
+				const measuring = performance.now() >= measureFrom;
+				if (measuring)
+					peakLiveSessions = Math.max(peakLiveSessions, gauges.sessionsActive);
 				peakStreams = Math.max(peakStreams, gauges.streamsActive);
 				peakQueuedBytesGlobal = Math.max(
 					peakQueuedBytesGlobal,
@@ -3140,7 +3181,7 @@ async function runOneCampaign(
 					peakMemory = memorySample;
 				}
 				peakRssMb = Math.max(peakRssMb, memorySample.rssMb);
-				if (gauges.sessionsActive >= config.minLiveSessions) {
+				if (measuring && gauges.sessionsActive >= config.minLiveSessions) {
 					if (liveSetStartedAt == null) {
 						liveSetStartedAt = Date.now();
 					}
@@ -3190,6 +3231,7 @@ async function runOneCampaign(
 				}))
 				.map((plan) =>
 					runLoadClient(clientBin, plan, {
+						rampMs,
 						durationSec: config.durationSec,
 						datagramsPerSec: config.datagramsPerSec,
 						streamsPerSec: config.streamsPerSec,
@@ -3217,12 +3259,12 @@ async function runOneCampaign(
 					}),
 				),
 		);
-		const overloadPromise = runOverloadPhase(
-			config,
-			clientBin,
-			servers,
-			serverSessionCaps,
-		);
+		// Count live sessions only during the workload, never during the connection ramp.
+		measureFrom = performance.now() + rampMs;
+		const overloadPromise = (async () => {
+			if (rampMs) await Bun.sleep(rampMs);
+			return runOverloadPhase(config, clientBin, servers, serverSessionCaps);
+		})();
 		const [clientSummaries, overloadResult] = await Promise.all([
 			clientPromise,
 			overloadPromise,
@@ -3564,6 +3606,7 @@ async function runOneCampaign(
 
 		return {
 			label: config.label,
+			rampMs,
 			sessions: config.sessions,
 			durationSec: config.durationSec,
 			serverCount: config.serverCount,
@@ -3841,8 +3884,10 @@ function configFromEnv(): ScaleCampaignConfig {
 		}));
 	})();
 	const sessions = Number(process.env.LOAD_SCALE_SESSIONS ?? "10000");
-	const clientCount = Number(
-		process.env.LOAD_SCALE_CLIENT_COUNT ?? String(launches.length || 1),
+	const clientCount = scaleGeneratorCount(
+		sessions,
+		launches.length,
+		process.env.LOAD_SCALE_CLIENT_COUNT,
 	);
 	return {
 		label: process.env.LOAD_SCALE_LABEL ?? "distributed-scale",
@@ -3880,7 +3925,10 @@ function configFromEnv(): ScaleCampaignConfig {
 			process.env.LOAD_SCALE_MIN_LIVE_SET_HOLD_MS ?? "1000",
 		),
 		minSourceIdentityCount: Number(
-			process.env.LOAD_SCALE_MIN_SOURCE_IDENTITIES ?? String(clientCount),
+			process.env.LOAD_SCALE_MIN_SOURCE_IDENTITIES ??
+				(sessions >= 10000 && !process.env.LOAD_SCALE_CLIENT_COUNT
+					? Math.max(2, launches.length)
+					: clientCount),
 		),
 		overloadSessionsPerServer: Number(
 			process.env.LOAD_SCALE_OVERLOAD_SESSIONS_PER_SERVER ?? "32",

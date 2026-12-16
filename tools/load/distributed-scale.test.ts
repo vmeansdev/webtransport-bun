@@ -7,6 +7,7 @@ import {
 	assertWarmupNotLoaded,
 	awaitWithTimeout,
 	buildArtifactDocument,
+	buildMainClientPlans,
 	buildMemoryTelemetry,
 	buildNativeOwnerTelemetry,
 	buildSourceIdentityProof,
@@ -22,9 +23,11 @@ import {
 	plannedWarmupSessions,
 	ReaderSequence,
 	type RunSummary,
+	recoveredToSteadyBaseline,
 	runCommandWithBoundedOutput,
 	runScaleCampaign,
 	type ScaleCampaignConfig,
+	scaleGeneratorCount,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
 	warmupReceipt,
@@ -605,6 +608,61 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(failures).toContain(
 			"server observed 2 loopback-only peer identities; external source addresses are required to prove source diversity",
 		);
+	});
+
+	test("10k defaults split the 10ms launch cadence across both ports without inventing identities", () => {
+		const clientCount = scaleGeneratorCount(10000, 1);
+		expect(clientCount).toBe(10);
+		const plans = buildMainClientPlans({
+			...validConfig(),
+			sessions: 10000,
+			clientCount,
+			serverCount: 2,
+		});
+		expect(plans.map((p) => p.requestedSessions)).toEqual(Array(10).fill(1000));
+		expect(plans.map((p) => p.serverIndex)).toEqual([
+			0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+		]);
+		expect(new Set(plans.map((p) => p.launch.label)).size).toBe(1);
+		expect(scaleGeneratorCount(200, 1)).toBe(1);
+		expect(scaleGeneratorCount(10000, 12)).toBe(12);
+		expect(scaleGeneratorCount(10000, 2, "4")).toBe(4);
+	});
+
+	test("a finished discard can leave the recovery baseline only with all persistent tasks intact", () => {
+		const baseline = {
+			...ZERO_GAUGES,
+			sessionsActive: 20,
+			streamTasksActive: 101,
+			streamsActive: 1,
+			queuedBytesGlobal: 18,
+		};
+		const recovered = {
+			...ZERO_GAUGES,
+			sessionsActive: 20,
+			streamTasksActive: 100,
+			limitExceededCount: 32,
+		};
+		expect(recoveredToSteadyBaseline(baseline, recovered)).toBe(true);
+		for (const change of [
+			{ streamTasksActive: 99 },
+			{ streamTasksActive: 102 },
+			{ streamsActive: 1 },
+			{ sessionsActive: 19 },
+			{ sessionTasksActive: 1 },
+			{ handshakesInFlight: 1 },
+			{ queuedBytesGlobal: 19 },
+		]) {
+			expect(
+				recoveredToSteadyBaseline(baseline, { ...recovered, ...change }),
+			).toBe(false);
+		}
+		expect(
+			recoveredToSteadyBaseline(
+				{ ...baseline, streamTasksActive: 102 },
+				recovered,
+			),
+		).toBe(false);
 	});
 
 	test("requires overload rejection counters and recovery to the steady baseline", () => {

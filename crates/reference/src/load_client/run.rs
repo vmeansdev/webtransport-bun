@@ -11,6 +11,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         mode,
         url,
         num_sessions,
+        ramp,
         duration,
         datagrams_per_sec,
         streams_per_sec,
@@ -96,6 +97,10 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                             if !skip_probes {
                                 run_probe_suite(&conn, counters.as_ref()).await;
                             }
+                            // Keep earlier connections from saturating the server during later handshakes.
+                            if !ramp.is_zero() {
+                                tokio::time::sleep_until((anchor + ramp).into()).await;
+                            }
                             run_session(
                                 conn,
                                 duration,
@@ -131,6 +136,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                     }
                 });
                 handles.push(handle);
+            }
+            if !ramp.is_zero() {
+                tokio::time::sleep_until((anchor + ramp).into()).await;
             }
             tokio::time::sleep(duration).await;
             wait_for_handles(handles).await;
