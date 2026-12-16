@@ -159,3 +159,43 @@ fn delayed_wakes_preserve_uniform_offsets_without_catch_up_bursts() {
         assert_eq!(grid.deadline(), base + Duration::from_micros(4000 + offset));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn feedback_socket_keeps_dual_stack_and_respects_linux_limits() {
+    use socket2::{Domain, Socket, Type};
+    let default = Socket::new(Domain::IPV6, Type::DGRAM, None)
+        .unwrap()
+        .recv_buffer_size()
+        .unwrap();
+    let max: usize = std::fs::read_to_string("/proc/sys/net/core/rmem_max")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let socket = Socket::from(super::socket::feedback_socket().unwrap());
+    assert!(!socket.only_v6().unwrap());
+    assert_ne!(socket.local_addr().unwrap().as_socket().unwrap().port(), 0);
+    assert_eq!(
+        socket.recv_buffer_size().unwrap(),
+        default.max(2 * max.min(4194304))
+    );
+}
+
+#[test]
+fn direct_window_starts_on_phase_and_leaves_one_period_for_final_dispatch() {
+    let anchor = Instant::now();
+    for offset in [0, 500, 999] {
+        let mut grid = schedule(1_000_000, anchor + Duration::from_micros(offset));
+        let ready = anchor + Duration::from_micros(1001);
+        let start = grid.window_start(ready, true);
+        assert!(start > ready && start <= ready + Duration::from_millis(1));
+        assert_eq!((start - anchor).as_micros() % 1000, offset as u128);
+        grid.index += 179_999;
+        assert_eq!(
+            grid.deadline() + Duration::from_millis(1),
+            start + Duration::from_secs(180)
+        );
+        assert_eq!(grid.window_start(ready, false), ready);
+    }
+}

@@ -140,3 +140,15 @@ impl DatagramSchedule {
         }
     }
 }
+
+impl DatagramSchedule {
+    pub(super) fn window_start(&mut self, ready: Instant, direct: bool) -> Instant {
+        self.catch_up(ready);
+        // Use the next assigned phase so the last release gets a full period.
+        if direct {
+            self.deadline()
+        } else {
+            ready
+        }
+    }
+}

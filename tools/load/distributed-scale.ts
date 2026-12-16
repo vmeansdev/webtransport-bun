@@ -143,6 +143,9 @@ export type ClientSummary = {
 	sessionErrors: number;
 	datagramsSent: number;
 	skippedTicks?: number;
+	expiredTicks?: number;
+	lateSends?: number;
+	maxScheduleLagNs?: number;
 	readerFinal?: string[];
 	datagramErrors: number;
 	streamsOpened: number;
@@ -2271,6 +2274,7 @@ function parseLoadClientOutput(
 		.filter((line) => line.startsWith("reader-final"));
 	const stderr = result.stderr;
 	const sessions = stdout.match(/sessions ok=(\d+) err=(\d+)/);
+	const clock = stdout.match(/clock expired=(\d+) late=(\d+) maxLagNs=(\d+)/);
 	const skipped = stdout.match(/skipped ticks=(\d+)/);
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
 	const streams = stdout.match(/streams opened=(\d+) err=(\d+)/);
@@ -2289,6 +2293,13 @@ function parseLoadClientOutput(
 		okSessions,
 		sessionErrors,
 		datagramsSent,
+		...(clock
+			? {
+					expiredTicks: Number(clock[1]),
+					lateSends: Number(clock[2]),
+					maxScheduleLagNs: Number(clock[3]),
+				}
+			: {}),
 		skippedTicks: skipped ? Number(skipped[1]) : undefined,
 		datagramErrors,
 		streamsOpened,
@@ -3857,6 +3868,8 @@ export function buildArtifactDocument(
 	return {
 		createdAt: new Date().toISOString(),
 		bunVersion: Bun.version,
+		serverReceiveRuntimeRequested:
+			process.env.WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME ?? null,
 		rustcVersion: rustcVersion(),
 		source: sourceMetadata(),
 		...(summary.readerCounts

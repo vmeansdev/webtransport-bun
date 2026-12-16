@@ -1386,3 +1386,12 @@ yarn add @webtransport-bun/webtransport@0.3.0
 - Open an issue to track the regression and fix
 - Consider deprecating the bad release on npm: `npm deprecate @webtransport-bun/webtransport@<bad_version> "Critical regression; use <known_good_version>"`
 - Cut a patch release once the fix is merged and tested
+
+### Sustained high-rate UDP reception
+
+For a busy server where the shared runtime falls behind on socket reads,
+set `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME=dedicated` before startup.
+This gives each endpoint a reader thread. Connection work stays on the
+existing server runtime. Budget the additional thread per endpoint and
+compare UDP drops, actual delivery and process memory under the same load.
+A larger kernel queue alone cannot compensate for sustained reader starvation.

@@ -249,10 +249,19 @@ target, JS deliveries and completed native discards separately. The client
 skips missed ticks, so the scheduled rate is distinct from the offered rate.
 For uniform unpadded workloads of at least 1,000 datagrams per second per
 session without latency stamps, one dedicated thread per load-client process
-submits datagrams on the absolute session grid. It parks while idle and can
-spin for the final 150 microseconds before a deadline. At high aggregate rates
-budget a CPU core for this thread. The generator records skipped datagram
-ticks in `clientSummaries[].skippedTicks` and never replays missed bursts.
+starts the session window on its next assigned phase. The clock parks while
+idle, yields during sub-millisecond waits and can spin for the final 150
+microseconds. Budget one CPU core for it. Submissions never precede their
+absolute deadlines. After a stall the clock returns to phase gradually with
+at least 80% of a period between one submission finishing and the next
+starting on that session. It skips stale slots when lag exceeds 250 periods
+or one fifth of the remaining window. It never sends a catch-up burst,
+extends the window or credits a failed send. Client summaries report
+`lateSends` (at least one period late), `maxScheduleLagNs`, and `skippedTicks`
+including the unsent tail (`expiredTicks`). Compare successful sends and
+receives separately to the scheduled count. A pass at 95% does not prove
+zero shortfall. On Linux the load client requests up to 4 MiB of receive
+buffer for shared QUIC feedback, subject to the kernel limit.
 Latency-stamped, padded and tick workloads keep their existing timing path.
 The single-reader arm requires 95% of the scheduled workload to be sent per
 port and by the selected session. It also checks 95% delivery against actual

@@ -65,7 +65,7 @@ pub(super) async fn run_session(
         payload_bytes,
         latency,
     } = load;
-    let start = Instant::now();
+    let start = schedule.window_start(Instant::now(), clock.is_some());
     let mut sent = 0u64;
     let mut selected = false;
     let mut stream_sequence = 0u64;
@@ -88,7 +88,6 @@ pub(super) async fn run_session(
         Vec::new()
     };
 
-    schedule.catch_up(start);
     let end = start + duration;
     let direct = if let Some(clock) = clock {
         let Some(reg) = clock.start_session(schedule, end, conn.clone(), reader.clone()) else {
@@ -284,7 +283,7 @@ pub(super) async fn run_session(
         probe.record_drive(start.elapsed().as_nanos() as u64);
     }
     if let Some(reg) = direct {
-        sent = reg.stop();
+        sent = reg.complete(counters);
     }
     if let Some(id) = reader.filter(|_| selected) {
         println!("reader-final {id} {sent}");

@@ -3,7 +3,6 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wtransport::ClientConfig;
 use wtransport::Endpoint;
 
 pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::error::Error>> {
@@ -23,11 +22,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         latency_stamp,
         budgets,
     } = options;
-    let config = ClientConfig::builder()
-        .with_bind_default()
-        .with_no_cert_validation()
-        .build();
-
+    let config = super::socket::client_config();
     let endpoint = Arc::new(Endpoint::client(config)?);
     let counters = Arc::new(Counters::default());
     let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));
@@ -198,6 +193,12 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     println!(
         "load-client: skipped ticks={}",
         counters.skipped.load(Ordering::Relaxed)
+    );
+    println!(
+        "load-client: clock expired={} late={} maxLagNs={}",
+        counters.expired.load(Ordering::Relaxed),
+        counters.late_sends.load(Ordering::Relaxed),
+        counters.max_lag_ns.load(Ordering::Relaxed)
     );
     println!("load-client: datagrams sent={} err={}", dg_sent, dg_err);
     println!(

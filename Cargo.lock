@@ -1009,6 +1009,7 @@ dependencies = [
  "libc",
  "quinn-udp",
  "serde_json",
+ "socket2",
  "tokio",
  "wtransport",
 ]

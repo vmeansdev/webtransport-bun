@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 struct State {
     sent: u64,
     stopped: bool,
+    outstanding: u64,
 }
 
 #[derive(Default)]
@@ -22,7 +23,15 @@ impl Registration {
     pub(super) fn sent(&self) -> u64 {
         self.0.lock().unwrap().sent
     }
-    pub(super) fn stop(&self) -> u64 {
+    pub(super) fn complete(self, counters: &Counters) -> u64 {
+        let mut state = self.0.lock().unwrap();
+        state.stopped = true;
+        let tail = state.outstanding;
+        counters.skipped.fetch_add(tail, Ordering::Relaxed);
+        counters.expired.fetch_add(tail, Ordering::Relaxed);
+        state.sent
+    }
+    fn stop(&self) -> u64 {
         let mut state = self.0.lock().unwrap();
         state.stopped = true;
         state.sent
@@ -38,25 +47,47 @@ impl Drop for Registration {
 struct Lane {
     schedule: DatagramSchedule,
     end: Instant,
+    eligible: Instant,
     state: Arc<Mutex<State>>,
     send: Box<dyn FnMut(u64) -> bool + Send>,
 }
 
 impl Lane {
-    fn drive(&mut self, counters: &Counters, now: impl Fn() -> Instant) -> bool {
+    fn drive(&mut self, counters: &Counters, mut now: impl FnMut() -> Instant) -> bool {
         let mut state = self.state.lock().unwrap();
         let at = now();
         if state.stopped || at >= self.end {
             return false;
         }
-        if at >= self.schedule.deadline() {
+        if at >= self.eligible {
+            let period = self.schedule.period_ns;
+            let lag = at.duration_since(self.schedule.deadline()).as_nanos() as u64;
+            counters.max_lag_ns.fetch_max(lag, Ordering::Relaxed);
+            if lag >= period {
+                counters.late_sends.fetch_add(1, Ordering::Relaxed);
+            }
             let success = (self.send)(state.sent);
             record_datagram(counters, &mut state.sent, 0, success);
             self.schedule.index += 1;
-            let skipped = self.schedule.catch_up(now().min(self.end));
+            // Recover phase gradually, never in a burst. Preserve absolute
+            // deadlines and skip stale work that cannot fit in the window.
+            let finished = now().min(self.end);
+            let remaining = self.end.duration_since(finished);
+            let spacing = Duration::from_nanos(period - period / 5);
+            let stale =
+                lag > period.saturating_mul(250) || Duration::from_nanos(lag) > remaining / 5;
+            let skipped = if stale {
+                self.schedule
+                    .catch_up(finished)
+                    .min(state.outstanding.saturating_sub(1))
+            } else {
+                0
+            };
+            self.eligible = self.schedule.deadline().max(finished + spacing);
+            state.outstanding = state.outstanding.saturating_sub(1 + skipped);
             counters.skipped.fetch_add(skipped, Ordering::Relaxed);
         }
-        self.schedule.deadline() < self.end
+        self.eligible < self.end
     }
 }
 
@@ -96,7 +127,13 @@ impl Clock {
         send: impl FnMut(u64) -> bool + Send + 'static,
     ) -> Option<Registration> {
         let reg = Registration::default();
+        let first = schedule.deadline();
+        reg.0.lock().unwrap().outstanding =
+            end.saturating_duration_since(first)
+                .as_nanos()
+                .div_ceil(schedule.period_ns as u128) as u64;
         let lane = Lane {
+            eligible: first,
             schedule,
             end,
             state: reg.0.clone(),
@@ -123,6 +160,19 @@ impl Driver {
                             // spin only inside the final bounded precision window.
                             let left = at.saturating_duration_since(Instant::now());
                             let park = park_duration(left);
+                            // After a stall even staggered lanes can cluster. A
+                            // sub-ms kernel sleep can then overshoot the next
+                            // full period and keep every lane clustered.
+                            if !park.is_zero() && left <= Duration::from_millis(1) {
+                                match rx.try_recv() {
+                                    Ok(Some((id, lane))) => {
+                                        queue.insert((lane.eligible, id), lane);
+                                    }
+                                    Ok(None) | Err(mpsc::TryRecvError::Disconnected) => break,
+                                    Err(mpsc::TryRecvError::Empty) => thread::yield_now(),
+                                }
+                                continue;
+                            }
                             if park.is_zero() {
                                 while Instant::now() < *at {
                                     std::hint::spin_loop();
@@ -137,7 +187,7 @@ impl Driver {
                                     }
                                     let ((_, id), mut lane) = queue.pop_first().unwrap();
                                     if lane.drive(&counters, Instant::now) {
-                                        queue.insert((lane.schedule.deadline(), id), lane);
+                                        queue.insert((lane.eligible, id), lane);
                                     }
                                     continue;
                                 }
@@ -149,7 +199,7 @@ impl Driver {
                         },
                     };
                     let Some((id, lane)) = request else { break };
-                    queue.insert((lane.schedule.deadline(), id), lane);
+                    queue.insert((lane.eligible, id), lane);
                 }
             })?;
         Ok(Self { tx, worker })
@@ -166,94 +216,5 @@ impl Driver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    fn schedule(start: Instant) -> DatagramSchedule {
-        DatagramSchedule {
-            anchor: start,
-            anchor_ns: 0,
-            period_ns: 1_000_000,
-            burst: 1,
-            index: 1,
-        }
-    }
-
-    #[test]
-    fn long_waits_park_until_the_last_150_microseconds() {
-        assert_eq!(
-            park_duration(Duration::from_millis(1)),
-            Duration::from_micros(850)
-        );
-        assert_eq!(park_duration(Duration::from_micros(150)), Duration::ZERO);
-        assert_eq!(park_duration(Duration::ZERO), Duration::ZERO);
-    }
-
-    #[test]
-    fn one_late_send_skips_missed_ticks_and_stops_before_end() {
-        let start = Instant::now();
-        let reg = Registration::default();
-        let counters = Counters::default();
-        let mut lane = Lane {
-            schedule: schedule(start),
-            end: start + Duration::from_millis(6),
-            state: reg.0.clone(),
-            send: Box::new(|sequence| {
-                assert_eq!(sequence, 0);
-                true
-            }),
-        };
-        assert!(lane.drive(&counters, || start));
-        assert_eq!(reg.sent(), 0);
-        let late = start + Duration::from_micros(3500);
-        assert!(lane.drive(&counters, || late));
-        assert_eq!(reg.sent(), 1);
-        assert_eq!(counters.skipped.load(Ordering::Relaxed), 2);
-        assert_eq!(lane.schedule.deadline(), start + Duration::from_millis(4));
-        let end = lane.end;
-        assert!(!lane.drive(&counters, || end));
-        assert_eq!(reg.sent(), 1);
-    }
-
-    #[test]
-    fn failure_reuses_sequence_and_dropped_registration_prevents_more_sends() {
-        let start = Instant::now();
-        let reg = Registration::default();
-        let counters = Counters::default();
-        let mut retry = false;
-        let mut lane = Lane {
-            schedule: schedule(start),
-            end: start + Duration::from_millis(6),
-            state: reg.0.clone(),
-            send: Box::new(move |sequence| {
-                assert_eq!(sequence, 0);
-                std::mem::replace(&mut retry, true)
-            }),
-        };
-        assert!(lane.drive(&counters, || start + Duration::from_millis(1)));
-        assert_eq!(reg.sent(), 0);
-        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
-        assert!(lane.drive(&counters, || start + Duration::from_millis(2)));
-        assert_eq!(reg.sent(), 1);
-        drop(reg);
-        assert!(!lane.drive(&counters, || start + Duration::from_millis(3)));
-        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn shutdown_joins_without_waiting_for_live_clocks_or_pending_deadlines() {
-        let driver = Driver::start(1, Arc::new(Counters::default())).unwrap();
-        let clock = driver.clock(0);
-        let start = Instant::now() + Duration::from_secs(60);
-        let reg = driver
-            .clock(0)
-            .register(schedule(start), start + Duration::from_secs(1), |_| {
-                panic!("early send")
-            })
-            .unwrap();
-        driver.finish().unwrap();
-        assert_eq!(reg.sent(), 0);
-        assert!(clock.register(schedule(start), start, |_| true).is_none());
-    }
-}
+#[path = "deadline_tests.rs"]
+mod tests;
