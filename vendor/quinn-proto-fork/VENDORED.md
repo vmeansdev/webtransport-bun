@@ -81,3 +81,8 @@ Monitor advisories manually while Cargo resolves this path package.
 Local memory change: recycled receive state stays in the connection pool until
 a stream actually needs it. Extending peer credit no longer assigns an assembler
 to an unused ID. Preserve the sequential reset and reuse test on fork updates.
+
+Unused remote credit is an implicit suffix per direction. Accessing a valid
+remote ID materializes the prefix through that ID, including skipped streams.
+Absent halves below the frontier remain closed. Preserve this distinction in
+both direct stream accessors and frame processing, including control frames.

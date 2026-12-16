@@ -68,7 +68,7 @@ impl StreamRecv {
 #[allow(unreachable_pub)] // fuzzing only
 pub struct StreamsState {
     pub(super) side: Side,
-    // Set of streams that are currently open, or could be immediately opened by the peer
+    // Materialized streams. Unused remote credit has no map entries.
     pub(super) send: FxHashMap<StreamId, Option<Box<Send>>>,
     pub(super) recv: FxHashMap<StreamId, Option<StreamRecv>>,
     pub(super) free_recv: Vec<StreamRecv>,
@@ -90,6 +90,9 @@ pub struct StreamsState {
     flow_control_adjusted: bool,
     /// Lowest remotely-initiated stream index that haven't actually been opened by the peer
     pub(super) next_remote: [u64; 2],
+    // First remote ID never inserted. Missing halves below this point
+    // are closed and must never be recreated by delayed frames.
+    materialized: [u64; 2],
     /// Whether the remote endpoint has opened any streams the application doesn't know about yet,
     /// per directionality
     opened: [bool; 2],
@@ -160,7 +163,7 @@ impl StreamsState {
         receive_window: VarInt,
         stream_receive_window: VarInt,
     ) -> Self {
-        let mut this = Self {
+        Self {
             side,
             send: FxHashMap::default(),
             recv: FxHashMap::default(),
@@ -173,6 +176,7 @@ impl StreamsState {
             max_concurrent_remote_count: [max_remote_bi.into(), max_remote_uni.into()],
             flow_control_adjusted: false,
             next_remote: [0, 0],
+            materialized: [0, 0],
             opened: [false, false],
             next_reported_remote: [0, 0],
             send_streams: 0,
@@ -196,15 +200,24 @@ impl StreamsState {
             initial_max_stream_data_bidi_remote: 0u32.into(),
             receive_window_shrink_debt: 0,
             data_blocked_limit: None,
-        };
-
-        for dir in Dir::iter() {
-            for i in 0..this.max_remote[dir as usize] {
-                this.insert(true, StreamId::new(!side, dir, i));
-            }
         }
+    }
 
-        this
+    /// Opening a high ID implicitly opens all lower IDs in its direction.
+    /// The peer cannot materialize anything beyond advertised credit.
+    pub(crate) fn materialize_remote(&mut self, id: StreamId) {
+        let dir = id.dir();
+        let d = dir as usize;
+        if id.initiator() == self.side
+            || id.index() >= self.max_remote[d]
+            || id.index() < self.materialized[d]
+        {
+            return;
+        }
+        for index in self.materialized[d]..=id.index() {
+            self.insert(true, StreamId::new(!self.side, dir, index));
+        }
+        self.materialized[d] = id.index() + 1;
     }
 
     pub(crate) fn set_params(&mut self, params: &TransportParameters) {
@@ -227,10 +240,6 @@ impl StreamsState {
     fn ensure_remote_streams(&mut self, dir: Dir) {
         let new_count = self.max_concurrent_remote_count[dir as usize]
             .saturating_sub(self.allocated_remote_count[dir as usize]);
-        for i in 0..new_count {
-            let id = StreamId::new(!self.side, dir, self.max_remote[dir as usize] + i);
-            self.insert(true, id);
-        }
         self.allocated_remote_count[dir as usize] += new_count;
         self.max_remote[dir as usize] += new_count;
     }
@@ -380,6 +389,9 @@ impl StreamsState {
     /// Process incoming `STOP_SENDING` frame
     #[allow(unreachable_pub)] // fuzzing only
     pub fn received_stop_sending(&mut self, id: StreamId, error_code: VarInt) {
+        if id.dir() == Dir::Bi {
+            self.materialize_remote(id);
+        }
         let max_send_data = self.max_send_data(id);
         let stream = match self
             .send
@@ -1008,6 +1020,7 @@ impl StreamsState {
             if id.index() >= limit {
                 return Err(TransportError::STREAM_LIMIT_ERROR(""));
             }
+            self.materialize_remote(id);
         }
         Ok(())
     }
@@ -1458,13 +1471,16 @@ mod tests {
         for index in 0..260 {
             let id = StreamId::new(Side::Server, Dir::Uni, index);
             let code = VarInt::from_u32(index as u32);
-            client
-                .received_reset(frame::ResetStream {
-                    id,
-                    error_code: code,
-                    final_offset: 1u32.into(),
-                })
-                .unwrap();
+            assert_eq!(
+                client
+                    .received_reset(frame::ResetStream {
+                        id,
+                        error_code: code,
+                        final_offset: 1u32.into(),
+                    })
+                    .unwrap(),
+                ShouldTransmit(false)
+            );
             assert!(client.free_recv.is_empty());
             let mut stream = RecvStream {
                 id,
@@ -2251,12 +2267,126 @@ mod tests {
     }
 
     #[test]
+    fn implicit_credit_is_replenished_once_in_either_half_close_order() {
+        for recv_first in [true, false] {
+            let mut s = StreamsState::new(
+                Side::Client,
+                0u32.into(),
+                1u32.into(),
+                1024,
+                1024u32.into(),
+                1024u32.into(),
+            );
+            let mut pending = Retransmits::default();
+            let state = ConnState::Established;
+            let id = StreamId::new(Side::Server, Dir::Bi, 0);
+            let d = Dir::Bi as usize;
+            let reset = || frame::ResetStream {
+                id,
+                error_code: 3u32.into(),
+                final_offset: 1u32.into(),
+            };
+            assert_eq!(s.received_reset(reset()).unwrap(), ShouldTransmit(false));
+            assert_eq!(
+                Streams {
+                    state: &mut s,
+                    conn_state: &state
+                }
+                .accept(Dir::Bi),
+                Some(id)
+            );
+            SendStream {
+                id,
+                state: &mut s,
+                pending: &mut pending,
+                conn_state: &state,
+            }
+            .reset(2u32.into())
+            .unwrap();
+            for receive in [recv_first, !recv_first] {
+                if receive {
+                    assert_eq!(
+                        RecvStream {
+                            id,
+                            state: &mut s,
+                            pending: &mut pending
+                        }
+                        .received_reset()
+                        .unwrap(),
+                        Some(3u32.into())
+                    );
+                } else {
+                    s.reset_acked(id);
+                }
+                let closed = receive != recv_first;
+                assert_eq!(s.max_remote[d], if closed { 2 } else { 1 });
+                assert_eq!(s.queue_max_stream_id(&mut pending), closed);
+                assert_eq!(pending.max_stream_id[d], closed);
+                assert_eq!(s.allocated_remote_count[d], 1);
+            }
+            s.reset_acked(id);
+            assert_eq!(s.received_reset(reset()).unwrap(), ShouldTransmit(false));
+            s.received_stop_sending(id, 7u32.into());
+            s.received_max_stream_data(id, 99).unwrap();
+            assert!(s.send.is_empty() && s.recv.is_empty());
+            assert_eq!(s.data_recvd, 1);
+            assert_eq!(s.max_remote[d], 2);
+            assert_eq!(s.free_recv.len(), 1);
+        }
+    }
+
+    #[test]
+    fn remote_controls_open_skipped_ids_only_within_credit() {
+        let mut s = make(Side::Client);
+        let id = |i| StreamId::new(Side::Server, Dir::Bi, i);
+        assert!(s.received_max_stream_data(id(128), 100).is_err());
+        s.received_stop_sending(id(128), 1u32.into());
+        assert!(s.recv.is_empty() && s.send.is_empty());
+        s.received_stop_sending(id(2), 1u32.into());
+        assert_eq!(s.recv.len(), 3);
+        s.received_max_stream_data(id(4), 100).unwrap();
+        assert_eq!(s.send.len(), 5);
+        let mut streams = Streams {
+            state: &mut s,
+            conn_state: &ConnState::Established,
+        };
+        for i in 0..5 {
+            assert_eq!(streams.accept(Dir::Bi), Some(id(i)));
+        }
+        assert_eq!(streams.accept(Dir::Bi), None);
+    }
+
+    #[test]
+    fn rejected_early_data_discards_local_ids_without_changing_remote_credit() {
+        let mut s = make(Side::Client);
+        s.max = [1, 1];
+        let mut streams = Streams {
+            state: &mut s,
+            conn_state: &ConnState::Established,
+        };
+        let bi = streams.open(Dir::Bi).unwrap();
+        let uni = streams.open(Dir::Uni).unwrap();
+        s.zero_rtt_rejected();
+        assert!(s.send.is_empty() && s.recv.is_empty());
+        assert_eq!(s.max_remote, [128, 128]);
+        assert_eq!(s.materialized, [0, 0]);
+        let mut streams = Streams {
+            state: &mut s,
+            conn_state: &ConnState::Established,
+        };
+        assert_eq!(streams.open(Dir::Bi), Some(bi));
+        assert_eq!(streams.open(Dir::Uni), Some(uni));
+    }
+
+    #[test]
     fn remote_stream_capacity() {
         let mut client = make(Side::Client);
         for _ in 0..2 {
             client.set_max_concurrent(Dir::Uni, 200u32.into());
             client.set_max_concurrent(Dir::Bi, 201u32.into());
-            assert_eq!(client.recv.len(), 200 + 201);
+            assert!(client.recv.is_empty() && client.send.is_empty());
+            assert_eq!(client.allocated_remote_count[Dir::Uni as usize], 200);
+            assert_eq!(client.allocated_remote_count[Dir::Bi as usize], 201);
             assert_eq!(client.max_remote[Dir::Uni as usize], 200);
             assert_eq!(client.max_remote[Dir::Bi as usize], 201);
         }
