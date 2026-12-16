@@ -127,6 +127,21 @@ describe("CI compatibility and release gates", () => {
 			steps
 				.filter((step) => String(step.uses).startsWith("github/codeql-action/"))
 				.map(({ uses, with: options }) => ({ uses, options }));
+		const extraction = workflow("codeql.yml").jobs?.["rust-database"];
+		expect(extraction).toEqual(
+			parseWorkflow(RELEASE_WORKFLOW).jobs?.["rust-database"],
+		);
+		expect(
+			extraction?.steps?.some(
+				(step) => step.run === "bash scripts/codeql-transfer.sh pack",
+			),
+		).toBe(true);
+		for (const job of [regular, tagged, extraction]) {
+			expect(job).not.toHaveProperty("if");
+			expect(job).not.toHaveProperty("continue-on-error");
+			for (const step of job?.steps ?? [])
+				expect(step).not.toHaveProperty("continue-on-error");
+		}
 		const steps = codeql(regular?.steps);
 		expect(codeql(tagged?.steps)).toEqual(steps);
 		expect(steps).toHaveLength(2);
@@ -158,7 +173,18 @@ describe("CI compatibility and release gates", () => {
 						'python3 scripts/check-codeql-results.py "$SARIF_DIRECTORY" "$CODEQL_LANGUAGE"',
 					),
 			);
-			expect(analyze).toBeGreaterThanOrEqual(0);
+			expect(job).toHaveProperty("needs", "rust-database");
+			const restore = ordered.findIndex(
+				(step) => step.run === "bash scripts/codeql-transfer.sh restore",
+			);
+			expect(restore).toBeGreaterThan(0);
+			expect(ordered[restore]?.if).toBe("matrix.language == 'rust'");
+			expect(ordered[restore - 1]?.with).toHaveProperty(
+				"artifact-ids",
+				gh("needs.rust-database.outputs.artifact"),
+			);
+			expect(ordered[analyze]).not.toHaveProperty("if");
+			expect(analyze).toBeGreaterThan(restore);
 			expect(gate).toBeGreaterThan(analyze);
 			expect(ordered[gate]?.env).toEqual({
 				CODEQL_LANGUAGE: gh("matrix.language"),
