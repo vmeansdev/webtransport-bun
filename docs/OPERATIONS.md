@@ -10,6 +10,60 @@ Operational requirements:
 
 Canonical release truth: `docs/release-status.json`. This page describes operational guidance for the current candidate surfaces.
 
+## Private UDP preflight for distributed tests
+
+Check the data path from the actual generator to the server's private address.
+An SSH session proves access to the management port only. For each client,
+check its route and source address. On the Linux server, check the return
+route with `ip route get "$CLIENT"`, the ingress zone with
+`firewall-cmd --get-zone-of-interface="$IFACE"` and the bound socket with
+`ss -Hulnp "sport = :$PORT"`. Use the UDP port assigned by the OS to the
+running test server. Confirm its PID and local address before admitting traffic.
+
+If firewalld blocks the path and you administer the test machines, a
+short-lived runtime rule can admit just the generator and test socket. Run the
+following in a dedicated Bash subshell on the server. Set `ZONE` to the
+verified ingress zone, `CLIENT` and `SERVER` to the approved private IPv4
+addresses, and `PORT` to the verified UDP port. Pass the generator control
+command as the subshell's arguments. This assumes one rule
+owner per port and a workload shorter than 210 seconds.
+
+```bash
+set -eu
+test "$#" -gt 0
+rule="rule family=\"ipv4\" source address=\"$CLIENT/32\" destination address=\"$SERVER/32\" port port=\"$PORT\" protocol=\"udp\" accept"
+fw() { sudo -n firewall-cmd --zone="$ZONE" "$@"; }
+if fw --query-rich-rule="$rule"; then
+  echo "Existing rule left untouched" >&2
+  exit 1
+else
+  test "$?" -eq 1
+fi
+fw --add-rich-rule="$rule" --timeout=210
+cleanup() {
+  fw --remove-rich-rule="$rule" || exit 1
+  if fw --query-rich-rule="$rule"; then exit 1; else test "$?" -eq 1; fi
+}
+trap cleanup EXIT
+fw --query-rich-rule="$rule"
+"$@"
+```
+
+For a causal check, use a temporary nonce echo listener and a fresh client
+source port for each attempt. Verify refusal or timeout before admission,
+a matching response from the bound peer during admission, then refusal or
+timeout after cleanup. An established UDP flow can survive rule removal.
+Repeat admission on the actual campaign port. Share that rule across the
+main and overload clients using the same address pair and port. Keep the
+port bound while the rule is active. Never open an ephemeral range or
+make the test rule permanent.
+
+A successful echo does not establish capacity. Send the workload directly
+over UDP, then check the artifact's server-observed peer addresses, offered
+traffic, deliveries, overload recovery and memory. Compare Linux UDP
+`RcvbufErrors` before and after the run. Kernel packet counts and application
+datagram counts are different units.
+
 ## Linux UDP receive capacity
 
 On Linux the native server requests up to 4 MiB of `SO_RCVBUF` per UDP
