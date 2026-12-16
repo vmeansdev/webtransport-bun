@@ -1206,6 +1206,26 @@ export function recoveredToSteadyBaseline(
 	);
 }
 
+// Each task already records its own failures. Only race a completion flag:
+// the losing timer can otherwise retain one result object per drain through
+// the post-close memory sample, even after drainTasks has been cleared.
+export async function settleWorkloadDrains(
+	tasks: readonly Promise<void>[],
+	timeoutMs: number,
+): Promise<true | null> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			Promise.allSettled(tasks).then(() => true as const),
+			new Promise<null>((resolve) => {
+				timer = setTimeout(() => resolve(null), timeoutMs);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
 export async function awaitWithTimeout<T>(
 	label: string,
 	promise: Promise<T>,
@@ -3426,10 +3446,10 @@ async function runOneCampaign(
 		const p99Stream =
 			p99StreamOpenMs.length > 0 ? Math.max(...p99StreamOpenMs) : null;
 
-		const drainSettledBeforeEvidence = await Promise.race([
-			Promise.allSettled(drainTasks),
-			Bun.sleep(5_000).then(() => null),
-		]);
+		const drainSettledBeforeEvidence = await settleWorkloadDrains(
+			drainTasks,
+			5_000,
+		);
 		if (drainSettledBeforeEvidence === null && drainTasks.length > 0) {
 			failures.push("server workload drains did not settle within 5000ms");
 		}

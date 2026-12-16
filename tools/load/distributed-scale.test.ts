@@ -1,8 +1,8 @@
-import { __TESTING__ } from "../../packages/webtransport/src/index.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { __TESTING__ } from "../../packages/webtransport/src/index.ts";
 
 import {
 	assertWarmupNotLoaded,
@@ -23,14 +23,15 @@ import {
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	plannedWarmupSessions,
-	rampWorkloadFailures,
 	ReaderSequence,
 	type RunSummary,
+	rampWorkloadFailures,
 	recoveredToSteadyBaseline,
 	runCommandWithBoundedOutput,
 	runScaleCampaign,
 	type ScaleCampaignConfig,
 	scaleGeneratorCount,
+	settleWorkloadDrains,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
 	warmupReceipt,
@@ -1498,4 +1499,72 @@ test("EOF before a probe cannot create delivery or echo credit", async () => {
 		(n) => seen.push(n),
 	);
 	expect(seen).toEqual([]);
+});
+
+describe("workload drain barrier", () => {
+	test("returns only completion for empty and fulfilled drains", async () => {
+		expect(await settleWorkloadDrains([], 5000)).toBe(true);
+		expect(await settleWorkloadDrains([Promise.resolve()], 5000)).toBe(true);
+	});
+
+	test("accounts for rejection but waits for the remaining drain and clears the deadline", async () => {
+		const schedule = spyOn(globalThis, "setTimeout");
+		const clear = spyOn(globalThis, "clearTimeout");
+		const errors: unknown[] = [];
+		const failure = new Error("failed drain");
+		const failed = Promise.reject(failure);
+		failed.catch((error) => errors.push(error));
+		let finish!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			finish = resolve;
+		});
+		try {
+			const barrier = settleWorkloadDrains([failed, pending], 5000);
+			const timer = schedule.mock.results[0]?.value;
+			expect(schedule.mock.calls[0]?.[1]).toBe(5000);
+			expect(timer).toBeDefined();
+			const state = await Promise.race([
+				barrier,
+				Bun.sleep(1).then(() => "pending"),
+			]);
+			expect(state).toBe("pending");
+			expect(errors).toEqual([failure]);
+			expect(clear).not.toHaveBeenCalledWith(timer);
+			finish();
+			expect(await barrier).toBe(true);
+			expect(clear).toHaveBeenCalledWith(timer);
+		} finally {
+			finish();
+			schedule.mockRestore();
+			clear.mockRestore();
+		}
+	});
+
+	test("returns null on timeout and preserves late rejection accounting", async () => {
+		const schedule = spyOn(globalThis, "setTimeout");
+		const clear = spyOn(globalThis, "clearTimeout");
+		let fail!: (error: Error) => void;
+		const pending = new Promise<void>((_, reject) => {
+			fail = reject;
+		});
+		const failure = new Error("late drain");
+		const errors: unknown[] = [];
+		pending.catch((error) => errors.push(error));
+		try {
+			const barrier = settleWorkloadDrains([pending], 10);
+			const timer = schedule.mock.results[0]?.value;
+			expect(timer).toBeDefined();
+			expect(schedule.mock.calls[0]?.[1]).toBe(10);
+			expect(await barrier).toBeNull();
+			expect(clear).toHaveBeenCalledWith(timer);
+			expect(errors).toEqual([]);
+			fail(failure);
+			await Promise.resolve();
+			expect(errors).toEqual([failure]);
+		} finally {
+			fail(failure);
+			schedule.mockRestore();
+			clear.mockRestore();
+		}
+	});
 });
