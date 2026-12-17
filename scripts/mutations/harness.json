@@ -8438,5 +8438,45 @@
     "packages/webtransport/test/repo-gates/internal-doc-truth.test.ts",
     "a scheduler worker count derived from the host",
     "host scheduler worker detection"
+  ],
+  "3370": [
+    "crates/native/src/datagram_batch.rs",
+    "for item in prepared.items {",
+    "for item in prepared.items.into_iter().rev() {",
+    "native",
+    "datagram_batch::tests::a_prepared_batch_reports_full_success",
+    "submit each batch payload in order"
+  ],
+  "3371": [
+    "crates/native/src/datagram_batch.rs",
+    ".map(|item| item.as_ref().to_vec())",
+    ".rev().map(|item| item.as_ref().to_vec())",
+    "native",
+    "datagram_batch::tests::truncation_is_reported_only_after_every_prepared_item_is_sent",
+    "retain original ordered bytes after reuse"
+  ],
+  "3372": [
+    "crates/native/src/datagram_mirror.rs",
+    "SessionClosed = 1,",
+    "SessionClosed = 9,",
+    "native",
+    "datagram_mirror::tests::every_target_is_attempted_and_a_failure_does_not_stop_the_fan_out",
+    "wire id for closed session"
+  ],
+  "3373": [
+    "crates/native/src/datagram_mirror.rs",
+    "WouldBlock = 3,",
+    "WouldBlock = 8,",
+    "native",
+    "datagram_mirror::tests::failures_carry_their_own_index_and_code_in_target_order",
+    "wire ids distinguish contention from oversize"
+  ],
+  "3374": [
+    "crates/native/src/datagram_mirror.rs",
+    "DATAGRAM_MIRROR_MAX: u32 = 10_000;",
+    "DATAGRAM_MIRROR_MAX: u32 = 9_999;",
+    "native",
+    "datagram_mirror::tests::the_cap_is_the_only_bound_on_the_attempted_prefix",
+    "native mirror target cap"
   ]
 }

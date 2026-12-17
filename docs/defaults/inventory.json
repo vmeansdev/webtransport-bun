@@ -699,7 +699,7 @@
     ]
   },
   "crates/native/src/datagram_batch.rs": {
-    "sha256": "d769985b884b1663421236390b0909ae2736fe3508c5409e85d11372c0c6f60e",
+    "sha256": "b9c031199ff0aae27ea4f0c14edf2ecef6c74f2841f1d898112ce996c6a43d3d",
     "candidates": [
       "pub(crate) const DATAGRAM_BATCH_MAX: u32 = 256;"
     ]
@@ -721,7 +721,7 @@
     ]
   },
   "crates/native/src/datagram_mirror_tests.rs": {
-    "sha256": "9cff494be44d027472172a74f81003555918bf1e1b18b6a7caa03d86c3dfcf26"
+    "sha256": "58de78cf84bc982ef4edf2ca301cde420d86a129097e23583304d44048509df2"
   },
   "crates/native/src/datagram_reflector.rs": {
     "sha256": "6e2b3c1de7831b88b866ea7a2e9f03f3895575d9d02624c75b189308c2cfb0ed",

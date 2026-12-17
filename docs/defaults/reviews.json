@@ -658,5 +658,15 @@
     "decision": "no-default",
     "digest": "f8caf35598287db57c2a97103d82e5786066f58f3d533185243b2f7e0ee204d9",
     "reason": "Inspect actual argument forwarding through each wrapper and distinguish binding shadowing from use."
+  },
+  "file/crates/native/src/datagram_batch.rs": {
+    "decision": "no-default",
+    "digest": "5e463ad211bdacecf3a807f956f40e554a46f7446ffbec7ce4a08b36dcfce43a",
+    "reason": "Exercise the actual bounded preparation algorithm with borrowed byte slices to verify order and truncation."
+  },
+  "file/crates/native/src/datagram_mirror_tests.rs": {
+    "decision": "no-default",
+    "digest": "bdd92ac185731d32f5c91fa9031bfee984d2bd29068125524a8d4aae02b64b94",
+    "reason": "Check failure identifiers and target limit against independent numeric expectations."
   }
 }

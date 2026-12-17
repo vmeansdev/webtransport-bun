@@ -993,6 +993,9 @@ See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait
   its original error and cannot authorize deletion of an unclaimed file.
 - The native mirror failure table reserves index zero. Codes one through
   four represent session closed, queue full, would block and excess targets.
+  Native encoding maps an unrecognized internal send refusal to queue full
+  without claiming that the session closed. A consumer receiving an unknown
+  numeric code reports `E_INTERNAL`.
 - Taking a host reservation diagnostic returns and clears the last error.
   A subsequent take returns an empty string until a new error is recorded.
 

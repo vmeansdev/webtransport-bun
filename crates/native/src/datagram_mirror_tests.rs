@@ -26,13 +26,13 @@ fn every_target_is_attempted_and_a_failure_does_not_stop_the_fan_out() {
     );
     assert_eq!(result.sent, 4);
     assert_eq!(result.failed, &[0]);
-    assert_eq!(result.codes, &[MirrorFailure::SessionClosed as u8]);
+    assert_eq!(result.codes, &[1], "wire id for closed session");
 }
 
 #[test]
 fn failures_carry_their_own_index_and_code_in_target_order() {
     let result = fan_out(4, |index| match index {
-        1 => Some(crate::session::WOULD_BLOCK),
+        1 => Some("E_WOULD_BLOCK"),
         3 => Some("E_QUEUE_FULL"),
         _ => None,
     });
@@ -40,10 +40,8 @@ fn failures_carry_their_own_index_and_code_in_target_order() {
     assert_eq!(result.failed, &[1, 3]);
     assert_eq!(
         result.codes,
-        &[
-            MirrorFailure::WouldBlock as u8,
-            MirrorFailure::QueueFull as u8
-        ]
+        &[3, 2],
+        "wire ids distinguish contention from oversize"
     );
 }
 
@@ -59,10 +57,7 @@ fn sent_and_failed_always_account_for_every_target() {
         });
         assert_eq!(result.sent, 8 - failing);
         assert_eq!(result.failed, (0..failing as u32).collect::<Vec<_>>());
-        assert_eq!(
-            result.codes,
-            vec![MirrorFailure::SessionClosed as u8; failing]
-        );
+        assert_eq!(result.codes, vec![1; failing]);
         assert_eq!(
             result.sent + result.failed.len(),
             8,
@@ -82,28 +77,33 @@ fn an_unmapped_code_degrades_to_queue_full_rather_than_panicking() {
         MirrorFailure::SessionClosed
     );
     assert_eq!(
-        MirrorFailure::from_code(crate::session::WOULD_BLOCK),
+        MirrorFailure::from_code("E_WOULD_BLOCK"),
         MirrorFailure::WouldBlock
     );
 }
 
 #[test]
 fn the_over_cap_tail_is_reported_rather_than_dropped() {
-    let cap = DATAGRAM_MIRROR_MAX as usize;
-    let mut attempted = 0usize;
-    let result = fan_out(cap + 3, |_| {
-        attempted += 1;
+    let cap = 10_000;
+    let mut attempted = Vec::new();
+    let result = fan_out(cap + 3, |index| {
+        attempted.push(index);
         None
     });
-    assert_eq!(attempted, cap, "only the in-cap prefix is attempted");
+    assert_eq!(
+        attempted,
+        (0..cap).collect::<Vec<_>>(),
+        "only the in-cap prefix is attempted"
+    );
     assert_eq!(result.sent, cap);
     assert_eq!(result.failed, &[cap as u32, cap as u32 + 1, cap as u32 + 2]);
-    assert_eq!(result.codes, [MirrorFailure::TooManyTargets as u8; 3]);
+    assert_eq!(result.codes, [4; 3]);
 }
 
 #[test]
 fn the_cap_is_the_only_bound_on_the_attempted_prefix() {
-    let cap = DATAGRAM_MIRROR_MAX as usize;
+    let cap = 10_000;
+    assert_eq!(DATAGRAM_MIRROR_MAX, 10_000, "native mirror target cap");
     assert_eq!(split_at_cap(0), 0);
     assert_eq!(split_at_cap(1), 1);
     assert_eq!(split_at_cap(cap), cap);
