@@ -2463,6 +2463,102 @@
     "residency rejects incomplete primary statistics",
     "null client cannot certify a transcript"
   ],
+  "2232": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.note === \"complete\" &&\n\t\t\t\titem.got === 25165824",
+    "item.got === 25165824",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "bulk FIN is required"
+  ],
+  "2233": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.got === 25165824 &&\n\t\t\t\titem.want === 25165824",
+    "item.got === item.want",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "bulk size is independent"
+  ],
+  "2234": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.got === 25165824 &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "bulk count is exact"
+  ],
+  "2235": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (outcome?.ok !== true)",
+    "if (!outcome)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "browser verdict is required"
+  ],
+  "2236": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.got === 150 && item.want === 150",
+    "item.got === item.want",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "burst size is independent"
+  ],
+  "2237": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.opened === 450 &&\n\t\t\t\titem.want === 450",
+    "item.opened === item.want",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "stream target is independent"
+  ],
+  "2238": [
+    "tools/interop/installed-browser-proof.ts",
+    "browser === \"firefox\" &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "Chrome never retries"
+  ],
+  "2239": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.reopened <= 900",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "Firefox retries are bounded"
+  ],
+  "2240": [
+    "tools/interop/installed-browser-proof.ts",
+    "browser === \"safari\" &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture binds",
+    "reset zero is Safari only"
+  ],
+  "2241": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.closeCode === 4001",
+    "Number(item.closeCode) === 4001",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture binds",
+    "close code must be a number"
+  ],
+  "2242": [
+    "tools/interop/installed-browser-proof.ts",
+    "value === \"Uni stream echo test!\"",
+    "String(value).startsWith(\"Uni stream echo test!\")",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture binds",
+    "trailing echo data fails"
+  ],
+  "2243": [
+    "tools/interop/installed-browser-proof.ts",
+    "value === 8",
+    "value === 8 || value === 7",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture binds",
+    "all reconnects required"
+  ],
   "2251": [
     "crates/native/src/client_stream/budget.rs",
     "(cap / 2).max(u64::from(cap != 0))",
