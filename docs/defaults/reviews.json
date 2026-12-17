@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "39de1a9eca00cbc8f7183378d07da8dea07ebafef8a2ed1bcb4ca10a8553545f",
-    "reason": "Exercise a post-recovery write, observe its ACK and verify exact stream payload in the Quinn congestion fixture."
+    "digest": "239471fb9749d8b17fca7c751aae7bea61fad821dab3dd7b91c95e5ee38fd7e7",
+    "reason": "Exercise a post-recovery write, observe its ACK and verify exact stream payload in the Quinn congestion fixture. Allow immediate ACK transmission by dropping all queued server-to-client packets in the close fixture. Assert the selected server closes before delivery and preserve the closing ACK and ping identity checks. No transport defaults change."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

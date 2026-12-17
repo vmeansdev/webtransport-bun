@@ -2041,11 +2041,17 @@ fn connection_close_sends_acks() {
     let ping = pair.client_conn_mut(client_ch).test_last_ack_eliciting();
     pair.client.capture_inbound_packets = true;
     pair.drive_server();
-    assert!(pair.client.inbound.is_empty(), "PING ACK still pending");
+    // Drop all queued server-to-client packets, including any immediate ACK,
+    // so the closing packet must independently acknowledge the ping.
+    pair.client.inbound.clear();
 
     let time = pair.time;
     pair.server_conn_mut(server_ch)
         .close(time, VarInt(42), Bytes::new());
+    assert!(
+        pair.server_conn_mut(server_ch).is_closed(),
+        "server close must close the selected server connection"
+    );
 
     pair.drive();
 

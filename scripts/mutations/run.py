@@ -205,7 +205,7 @@ def kind(number):
             return "rust-tunnel"
         if suite == "native" and 3600 <= number <= 3604:
             return "rust-reexec"
-        if suite == "quinn-proto" and 3590 <= number <= 3597:
+        if suite == "quinn-proto" and (3590 <= number <= 3597 or number == 5500):
             return "rust-handles"
         if suite == "early-data":
             return "rust-early"

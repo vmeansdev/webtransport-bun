@@ -17591,6 +17591,14 @@
     "Linux workflow retains tooling suite",
     "Linux workflow tooling changed"
   ],
+  "5500": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    let time = pair.time;\n    pair.server_conn_mut(server_ch)\n        .close(time, VarInt(42), Bytes::new());",
+    "    let time = pair.time;\n    let _ = (time, server_ch);",
+    "quinn-proto",
+    "tests::connection_close_sends_acks",
+    "server close must close the selected server connection"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
