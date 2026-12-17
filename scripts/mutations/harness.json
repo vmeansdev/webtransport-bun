@@ -8614,5 +8614,29 @@
     "native",
     "session::tests::a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing",
     "accepted mirror session count"
+  ],
+  "3403": [
+    "crates/native/src/egress_pacer_tests.rs",
+    "credit %= 1000;",
+    "credit = 0;",
+    "native",
+    "egress_pacer::tests::paced_queue_latency_depends_on_actual_service_and_arrivals",
+    "fractional service credit was lost"
+  ],
+  "3404": [
+    "crates/native/src/egress_pacer/reports.rs",
+    "let room = admit_count(pending, wanted, max_pending);",
+    "let room = admit_count(pending, wanted, max_pending); if pending==0 && wanted==10 { return (0..wanted).map(|index|index>=wanted-room).collect(); }",
+    "native",
+    "egress_pacer::tests::admission_answers_per_index_and_agrees_with_the_count",
+    "paced prefix at pending 0"
+  ],
+  "3405": [
+    "crates/native/src/egress_pacer/reports.rs",
+    "target: Arc::from(target),",
+    "target: Arc::from(if target==\"t2048\" { \"t2047\" } else { target }),",
+    "native",
+    "egress_pacer::tests::the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure",
+    "incorrect surviving report at 2047"
   ]
 }

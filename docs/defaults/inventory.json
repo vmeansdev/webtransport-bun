@@ -24,7 +24,7 @@
     "sha256": "aa7d2ac01ee024deb2df8891a498123bb7c15d9303fb767f6085a9aac92f0d4f"
   },
   "crates/native/docs/egress-pacer.md": {
-    "sha256": "e1494925d9da6dc81c24ffab62ee966d95adea1697fcd67edfa3d0a948774bcd"
+    "sha256": "752f999da2f0d825c89cc7c33c6d273617c481f87f1a39768e50be3e36772bbd"
   },
   "crates/native/index.d.ts": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -824,7 +824,7 @@
     ]
   },
   "crates/native/src/egress_pacer/reports.rs": {
-    "sha256": "32e685a22a54d5b400563ee657c2cd15df81aa93ef646e052183ce6fece55a01",
+    "sha256": "fa9161ee3dce0e93ec8b698eac624206b3488d78b1a69627c0eb3c0272b484ce",
     "candidates": [
       "pub(super) const MIRROR_REPORTS_CAP: usize = 4_096;",
       "REPORTS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MIRROR_REPORTS_CAP)))"
@@ -849,7 +849,7 @@
     ]
   },
   "crates/native/src/egress_pacer_tests.rs": {
-    "sha256": "a0b91b61fdf46f35207fd665e24056d14c0cd5a9f391b9d11b040c307e5e9bb6",
+    "sha256": "22f4a8595aeda625d2278daca6e2c44e8ee676ab30d12e1974b106dba43ff3b6",
     "candidates": [
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",

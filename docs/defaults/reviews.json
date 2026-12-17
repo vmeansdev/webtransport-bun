@@ -671,7 +671,17 @@
   },
   "file/crates/native/src/egress_pacer_tests.rs": {
     "decision": "no-default",
-    "digest": "e53b80b0a73e808038859ce2cd3a5ca5b480a9619b205278a83696786eea35c0",
-    "reason": "Isolate default, explicit and paced settings in bounded subprocesses to separate environment effects on admission."
+    "digest": "5fc2328bd4867bd78b5ec2d9dc3517c67fc601c061fb8d2d7a5dc353312437fd",
+    "reason": "Preserve fractional throughput in the queue model and reconcile refusals, completed waits and remaining backlog."
+  },
+  "file/crates/native/src/egress_pacer/reports.rs": {
+    "decision": "no-default",
+    "digest": "bf50b0497f895359fdd46857dfc274cce3059ba99e3e353708c09886cd72ee05",
+    "reason": "Describe existing prefix admission with per-index reporting without changing any admission decision."
+  },
+  "file/crates/native/docs/egress-pacer.md": {
+    "decision": "no-default",
+    "digest": "d2d485ffa1f635b041f5487d4bebfc4794de37394dcb936e2b3d9f2f9129f0c2",
+    "reason": "Separate configured service time from measured latency and describe existing byte accounting and public refusals."
   }
 }

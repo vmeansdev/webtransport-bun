@@ -42,21 +42,9 @@ pub(crate) fn admit_count(pending: u64, wanted: usize, max_pending: u64) -> usiz
 
 /// The same rule as [`admit_count`], answered **per index**.
 ///
-/// The mirror envelope is a *set, not a prefix* — design M4,
-/// `tools/bench/mirror-send/mirror-send-design.md:203-214`: subscriber 4 being
-/// refused says nothing about subscriber 5, so every target carries its own
-/// decision and a refusal is reported at its own index. The earlier
-/// `targets[..admitted]` slice reintroduced exactly the prefix shape M4
-/// rejected: which targets travelled was decided by position, and the job held a
-/// range rather than a set.
-///
-/// The bound itself stays one number — there is one queue and one count of room
-/// in it — but the *decision* is per index, and [`submit`] gathers the job from
-/// the admitted indices and reports each refusal at its own. That is the whole
-/// difference from the `targets[..admitted]` slice, and it is the difference
-/// between a set and a prefix: a per-target rule added here (a duplicate
-/// suppressor, a per-session bound) changes only this map, and the envelope
-/// stays a set without anything downstream moving.
+/// Paced admission accepts the prefix that fits both bounds. Each
+/// remaining position is reported independently. Only the synchronous
+/// mirror can accept later targets after an earlier refusal.
 pub(crate) fn admit_per_index(pending: u64, wanted: usize, max_pending: u64) -> Vec<bool> {
     let room = admit_count(pending, wanted, max_pending);
     (0..wanted).map(|index| index < room).collect()

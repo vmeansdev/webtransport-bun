@@ -113,7 +113,7 @@ def kind(number):
             return "rust-batch"
         if suite == "native" and 3330 <= number <= 3336:
             return "rust-route"
-        if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312):
+        if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312 or 3403 <= number <= 3405):
             return "rust-lifecycle"
         if suite == "native" and (2871 <= number <= 2873 or 3172 <= number <= 3175):
             return "rust-discard"
