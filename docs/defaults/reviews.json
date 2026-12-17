@@ -51,8 +51,8 @@
   },
   "file/crates/native/src/server_tests.rs": {
     "decision": "no-default",
-    "digest": "b23f73458c9de940dff88d5cdfbab5521998311dd29cd9b09f04a5d780f0e845",
-    "reason": "Exercise accept-task shutdown, slot reuse and virtual-time watchdog cadence in isolated tests."
+    "digest": "b7a5329679f4511da3debf82e3391e8f93dc2b3eb2389a03ae5c44f0f52b2e0a",
+    "reason": "Report failed SNI fixture identities without echoing private keys. Preserve accept-task shutdown, slot reuse and virtual-time watchdog tests."
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "15cc1cecaa8848e2b8ec0218ef788c6a8060f332437c49e733e6f22beb8baffa",
-    "reason": "Use feasible sparse histograms to separate malformed edges and counts from sum diagnostics, alongside actual close and worker deadlines."
+    "digest": "1e72a01fd5ca30d2ccb10a58ca2aca596bf70ecde7d0a24b0ad49e75150fc44c",
+    "reason": "Add executable client termination, incomplete pipe and transcript rejection controls while retaining operation latency probes."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "f6436a440664eafc8635aebed4f613891574afc85c5f204b32840d885c8ac6cd",
-    "reason": "Separate operation-class setup from sustained workload counts and exercise the real close and child control paths."
+    "digest": "f766d731cad746eb2251164b75faf3c10b3ef9c15af892bc7c34101d94187ca7",
+    "reason": "Keep every stress threshold and require complete primary and overload child status, pipe completion and explicit evidence of each policy refusal."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -146,13 +146,13 @@
   },
   "file/tools/load/load-profiles-addon.test.ts": {
     "decision": "no-default",
-    "digest": "0d522dceeeaeab7ef3261383634019edb88eef33bb50a88e216f76cd6b0aaf8b",
-    "reason": "Reject silent client crashes, starvation, missing FIN and underdrive using controlled profile reports."
+    "digest": "bfb3be3106bf3e0496345bd37feed7e4c0ecbbd32d1b8fbb4d4d5cad87c63b50",
+    "reason": "Exercise canonical traffic records and malformed output independently of child exit and progress checks."
   },
   "file/tools/load/load-profiles-addon.ts": {
     "decision": "no-default",
-    "digest": "a7fbfcadeb06fc1aa8731f1c9f8036f4c7849340e19f4ddbbd9985bc7efebc8e",
-    "reason": "Preserve existing profile rates and budgets while checking eligibility, policy attribution, delivery and companion integrity."
+    "digest": "9a1f47b82fbb646cbb17e7217230cb75c45b210a9fbf8f40782be50948bf5d15",
+    "reason": "Read complete ordered load-client output with exact session, byte and operation accounting for existing profiles."
   },
   "file/tools/load/overload-addon.ts": {
     "decision": "no-default",
@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "61829639577e0c8872d5186213df10bc2445919e58f6b363c2e9c600b123a217",
-    "reason": "Reject impossible cold and ready baselines and partial target occupancy in residency fixtures."
+    "digest": "0d16323875cdc8c07aa0fe3a32d39dc7f3b545ec0e49db50f08a2ea1eeb3f97d",
+    "reason": "Use complete primary and excess client records in the evidence fixture, then independently break each required field."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "5e25a2c3c2b643532c389e1d76c43e48b4d4d2f14cb52a70597d7f444c5f5382",
-    "reason": "Require a complete steady-session cohort and internally consistent peak samples before memory qualification."
+    "digest": "68c70b25693359fbf0abf52e4994267b73baa548a27facb4796e57dd8418698e",
+    "reason": "Reject unsubstantiated overload attempts and incomplete process records before accepting the unchanged memory measurements."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "d3a4917532438cff3bd7d36c0e314d7453ac3cbde947a2ccba11540c4dc1b11b",
-    "reason": "Exercise 4 KiB test stream limits and renewal of the progress deadline with paused time. The shipped queue size is unchanged."
+    "digest": "8e480a9c40caa8b928236cd75cb20bb91aa0e68ad71c6341fa43b82e38ea4a96",
+    "reason": "Exercise zero and positive one-byte session and global budgets separately, alongside the 4 KiB progress and renewal fixtures."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -341,8 +341,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/frames_qpack.rs": {
     "decision": "no-default",
-    "digest": "7761f916f5f00e0e272d98507f068e4572051996b37445a53a43b0b6a26274fe",
-    "reason": "Initialize synthetic request state and preserve the original QPACK test capacity."
+    "digest": "d1b6db6f0072b62f26ecd0f2269b4d43c81d23dcffa9de59d99b8ea705eef13f",
+    "reason": "Exercise QPACK byte limits with valid repeated instructions so parser errors cannot mask missing guards. No engine setting changes."
   },
   "file/crates/wasm/src/endpoint_tests/qpack_peer_settings.rs": {
     "decision": "no-default",
@@ -361,12 +361,32 @@
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
-    "digest": "737ba31669a1c48ef17fc555ed5104504f9b6e4273245f6c9d4e0656cf8d9519",
-    "reason": "Initialize synthetic ingress phase in stream I/O tests. No buffer sizes changed."
+    "digest": "6608241c96e16fe2f440f71fdd62c29f09070b9646515f4d31419bc2d3e17f75",
+    "reason": "Drive a live control stream to distinguish CONNECT exclusion from an absent connection, preserving the existing ingress state fixtures."
   },
   "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
     "decision": "no-default",
     "digest": "269630a488aad7d7174e5faee3006f72648509b08f16afc15bf7abdee769917e",
     "reason": "Initialize request state in boundary fixtures. The measured stream count remains unchanged."
+  },
+  "file/crates/native/src/client_stream/budget.rs": {
+    "decision": "no-default",
+    "digest": "bb7f40ebd791fc18c46bb5847d80fd0bca128dbd611e5c1fc3f3ffd6d0088460",
+    "reason": "Respect an explicitly disabled global or session stream queue. Keep the existing minimum share for every positive budget and all shipped byte limits."
+  },
+  "file/crates/native/src/client_stream/write_admit.rs": {
+    "decision": "no-default",
+    "digest": "14b537b26513da33d739dd6b2cdc2e58c5b8060a258b533537f0b40b35c35693",
+    "reason": "Reject a nonempty write with zero attainable credit before scheduling a waiter. Preserve error priority, existing deadlines and FIFO policy for positive grants."
+  },
+  "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
+    "decision": "no-default",
+    "digest": "a011daf204ef08b94a145f7881fe5ff59fe2efc858bcded3ce7f1731b9fddf73",
+    "reason": "Require a real secondary establishment before teardown. Fixture only, lifecycle defaults unchanged."
+  },
+  "file/tools/load/client-transcript.ts": {
+    "decision": "no-default",
+    "digest": "25e59bc73671ebe4f1521ef8c51a7b83b5530155ba10bc9f14bb1a3cc7f312b5",
+    "reason": "Reconcile child exit and output against actual work and refusals, rejecting incomplete evidence. No admission or traffic profile changes."
   }
 }

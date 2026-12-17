@@ -17,6 +17,7 @@ import {
 } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 
+import { checkPrimary, overloadClientFailures } from "./client-transcript.ts";
 import { type LinuxRollup, parseRollup } from "./linux-residency.ts";
 
 import { portLatency } from "./scale-latency.ts";
@@ -140,6 +141,8 @@ export type ScaleCampaignConfig = {
 };
 
 export type ClientSummary = {
+	stdout?: string;
+	evidenceError?: string;
 	clientIndex: number;
 	serverPort: number;
 	requestedSessions: number;
@@ -1499,7 +1502,7 @@ async function drainSessionStreamsBeforeDeadline(
 	]);
 }
 
-function captureReadable(
+export function captureReadable(
 	stream: NodeJS.ReadableStream & {
 		on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
 		on(event: "end", listener: () => void): unknown;
@@ -1529,7 +1532,7 @@ function captureReadable(
 		text += typeof chunk === "string" ? chunk : chunk.toString("utf8");
 	};
 	const onEnd = () => settle(true);
-	const onError = () => settle(true);
+	const onError = () => settle(false);
 	stream.on("data", onData);
 	stream.on("end", onEnd);
 	stream.on("error", onError);
@@ -1544,16 +1547,20 @@ function captureReadable(
 	};
 }
 
+export function windowsTreeSignal(pid: number, signal: "SIGTERM" | "SIGKILL") {
+	const args = ["/pid", String(pid), "/t"];
+	if (signal === "SIGKILL") args.push("/f");
+	return { args, timeout: CHILD_TERMINATE_GRACE_MS };
+}
+
 function signalProcessGroup(
 	pid: number,
 	signal: "SIGTERM" | "SIGKILL",
 ): boolean {
 	if (process.platform === "win32") {
-		const args =
-			signal === "SIGTERM"
-				? ["/pid", String(pid), "/t"]
-				: ["/pid", String(pid), "/t", "/f"];
+		const { args, timeout } = windowsTreeSignal(pid, signal);
 		const result = spawnSync("taskkill", args, {
+			timeout,
 			cwd: ROOT,
 			stdio: "ignore",
 		});
@@ -1573,6 +1580,8 @@ async function terminateProcessTree(
 	terminateGraceMs: number,
 ): Promise<boolean> {
 	if (pid <= 0) return false;
+	// forceKilled records escalation, not OS confirmation. Only an observed
+	// exit event supplies a termination signal.
 	let forceKilled = false;
 	signalProcessGroup(pid, "SIGTERM");
 	const exitedAfterTerm =
@@ -1598,7 +1607,7 @@ async function reapPipeHolders(
 	return true;
 }
 
-async function awaitCaptureWithinTimeout(
+export async function awaitCaptureWithinTimeout(
 	controller: StreamCaptureController,
 	drainTimeoutMs: number,
 ): Promise<{ text: string; ended: boolean; timedOut: boolean }> {
@@ -1609,7 +1618,10 @@ async function awaitCaptureWithinTimeout(
 		})),
 		Bun.sleep(drainTimeoutMs).then(() => null),
 	]);
-	if (outcome) return outcome;
+	if (outcome) {
+		if (!outcome.ended) throw new Error("client output pipe failed before EOF");
+		return outcome;
+	}
 	controller.abort();
 	const aborted = await controller.promise;
 	return {
@@ -1678,38 +1690,30 @@ export async function runCommandWithBoundedOutput(
 		exit = {
 			kind: "exit",
 			value: await awaitTerminatedChild(exitPromise, terminateGraceMs).catch(
-				() => ({ code: -1, signal: "SIGKILL" }),
+				() => ({ code: -1, signal: null }),
 			),
 		};
 	}
 
-	let stdoutResult = await awaitCaptureWithinTimeout(
-		stdoutCapture,
-		drainTimeoutMs,
-	);
-	let stderrResult = await awaitCaptureWithinTimeout(
-		stderrCapture,
-		drainTimeoutMs,
-	);
+	// Both readers are already consuming bytes. Settle both even when one
+	// fails, then reap any surviving pipe holders before reporting the error.
+	const [stdoutDrain, stderrDrain] = await Promise.allSettled([
+		awaitCaptureWithinTimeout(stdoutCapture, drainTimeoutMs),
+		awaitCaptureWithinTimeout(stderrCapture, drainTimeoutMs),
+	]);
+	if (stdoutDrain.status === "rejected" || stderrDrain.status === "rejected") {
+		await reapPipeHolders(child.pid ?? 0, terminateGraceMs);
+		if (stdoutDrain.status === "rejected") throw stdoutDrain.reason;
+		if (stderrDrain.status === "rejected") throw stderrDrain.reason;
+	}
+	const stdoutResult = stdoutDrain.value;
+	const stderrResult = stderrDrain.value;
 	if (stdoutResult.timedOut || stderrResult.timedOut) {
 		timedOut = true;
 		forceKilled =
 			(await reapPipeHolders(child.pid ?? 0, terminateGraceMs)) || forceKilled;
-		// Re-drain whatever the reaped holders released, but PRESERVE the
-		// drain-timeout flag — the settled controller resolves instantly with
-		// timedOut:false on the second await, which must not mask the first.
-		stdoutResult = stdoutResult.timedOut
-			? {
-					...(await awaitCaptureWithinTimeout(stdoutCapture, 0)),
-					timedOut: true,
-				}
-			: stdoutResult;
-		stderrResult = stderrResult.timedOut
-			? {
-					...(await awaitCaptureWithinTimeout(stderrCapture, 0)),
-					timedOut: true,
-				}
-			: stderrResult;
+		// Abort already detached the readers. Preserve their original timeout
+		// flags and partial diagnostics instead of treating abort as EOF.
 	}
 
 	return {
@@ -2379,7 +2383,7 @@ function aggregateGauges(snapshots: MetricsSnapshot[]): FinalGauges {
 	);
 }
 
-function parseLoadClientOutput(
+export function parseLoadClientOutput(
 	result: BoundedCommandResult,
 	clientIndex: number,
 	serverPort: number,
@@ -2398,7 +2402,8 @@ function parseLoadClientOutput(
 	const datagrams = stdout.match(/datagrams sent=(\d+) err=(\d+)/);
 	const streams = stdout.match(/streams opened=(\d+) err=(\d+)/);
 	const okSessions = sessions ? Number(sessions[1]) : 0;
-	const sessionErrors = sessions ? Number(sessions[2]) : requestedSessions;
+	// Absent output is incomplete evidence, never a successful refusal.
+	const sessionErrors = sessions ? Number(sessions[2]) : 0;
 	const datagramsSent = datagrams ? Number(datagrams[1]) : 0;
 	const datagramErrors = datagrams ? Number(datagrams[2]) : 0;
 	const streamsOpened = streams ? Number(streams[1]) : 0;
@@ -2406,6 +2411,7 @@ function parseLoadClientOutput(
 	const streamErrors = streams ? Number(streams[2]) : 0;
 	return {
 		clientIndex,
+		stdout,
 		...(readerFinal.length ? { readerFinal } : {}),
 		serverPort,
 		requestedSessions,
@@ -2589,12 +2595,33 @@ async function runLoadClient(
 		terminateGraceMs: CHILD_TERMINATE_GRACE_MS,
 		drainTimeoutMs: CHILD_DRAIN_TIMEOUT_MS,
 	});
-	return parseLoadClientOutput(
+	const summary = parseLoadClientOutput(
 		result,
 		plan.clientIndex,
 		plan.serverPort,
 		plan.requestedSessions,
 	);
+	// Excess clients are graded against their exact denial transcript and
+	// server deltas in runOverloadPhase. Retain all other failed transcripts
+	// in the artifact instead of discarding evidence on the first failure.
+	if (options.maxSessionErrors === 0) {
+		try {
+			checkPrimary(summary, {
+				url: `https://${targetHost}:${plan.serverPort}`,
+				sessions: plan.requestedSessions,
+				duration: options.durationSec,
+				dg: options.datagramsPerSec,
+				st: options.streamsPerSec,
+				maxErr: 0,
+				maxStreamErrors: options.maxStreamErrors ?? 0,
+				skipProbes: !!options.skipProbes,
+				reader: !!options.readerRun,
+			});
+		} catch (error) {
+			summary.evidenceError = String(error);
+		}
+	}
+	return summary;
 }
 
 function currentGauges(
@@ -2727,29 +2754,37 @@ async function runOverloadPhase(
 		(sum, plan) => sum + plan.requestedSessions,
 		0,
 	);
+	const evidence: OverloadEvidence = {
+		attemptedSessions,
+		acceptedSessions,
+		rejectedSessions,
+		limitExceededDelta,
+		rateLimitedDelta,
+		admissionShedCount: limitExceededDelta + rateLimitedDelta,
+		steadyStateBeforeOverload: steadyState,
+		recoverySamples,
+		postOverloadGauges,
+		recoveredGauges: recoveredToSteadyBaseline(steadyState, postOverloadGauges)
+			? postOverloadGauges
+			: null,
+		recoveryDurationMs: Number(
+			(performance.now() - recoveryStartedAt).toFixed(3),
+		),
+	};
 	return {
-		evidence: {
-			attemptedSessions,
-			acceptedSessions,
-			rejectedSessions,
-			limitExceededDelta,
-			rateLimitedDelta,
-			admissionShedCount: limitExceededDelta + rateLimitedDelta,
-			steadyStateBeforeOverload: steadyState,
-			recoverySamples,
-			postOverloadGauges,
-			recoveredGauges: recoveredToSteadyBaseline(
-				steadyState,
-				postOverloadGauges,
-			)
-				? postOverloadGauges
-				: null,
-			recoveryDurationMs: Number(
-				(performance.now() - recoveryStartedAt).toFixed(3),
-			),
-		},
+		evidence,
 		clientSummaries,
-		failures: [],
+		failures: overloadClientFailures(
+			clientSummaries,
+			plans.map((plan) => ({
+				clientIndex: plan.clientIndex,
+				serverPort: plan.serverPort,
+				requestedSessions: plan.requestedSessions,
+				duration: overloadDurationSec,
+				url: `https://${plan.launch.urlHost?.trim() || DEFAULT_CLIENT_TARGET_HOST}:${plan.serverPort}`,
+			})),
+			evidence,
+		),
 	};
 }
 
@@ -2889,6 +2924,7 @@ async function warmNativeServerForRssBaseline(
 				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
 					await receipt.wait();
 				if (
+					warmupSummary.evidenceError ||
 					warmupSummary.okSessions !== warmupSessions ||
 					(warmupSummary.loadStreamsOpened ?? warmupSummary.streamsOpened) <=
 						0 ||
@@ -2931,6 +2967,7 @@ async function warmNativeServerForRssBaseline(
 				if (config.datagramsPerSec > 0 && warmupSummary.datagramsSent > 0)
 					await receipt.wait();
 				if (
+					warmupSummary.evidenceError ||
 					warmupSummary.okSessions !== warmupSessions ||
 					warmupSummary.datagramsSent <= 0 ||
 					warmupSummary.datagramErrors > 0 ||
@@ -3429,6 +3466,10 @@ async function runOneCampaign(
 		const { admissionShedCount } = overloadResult.evidence;
 
 		for (const summary of clientSummaries) {
+			if (summary.evidenceError)
+				failures.push(
+					`load-client ${summary.clientIndex}: ${summary.evidenceError}`,
+				);
 			if (rampMs) failures.push(...rampWorkloadFailures(config, summary));
 			if (summary.exitCode !== 0) {
 				failures.push(

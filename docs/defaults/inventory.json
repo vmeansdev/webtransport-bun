@@ -404,7 +404,7 @@
     ]
   },
   "crates/native/src/client_stream/budget.rs": {
-    "sha256": "1c8479137520147409df6ea598f04bc589819c34fbcdccc9a7eb4034f7b9de43"
+    "sha256": "d33d8a4da75923ccdd5a7a1ee2286ebd4a05c4941f0a18c30bfe821d76226311"
   },
   "crates/native/src/client_stream/chunk.rs": {
     "sha256": "8b04024e6c5070dde02916245c6f38229cb217c971df84cb7ed5d828c7de4745",
@@ -551,7 +551,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "afd63a451c865ad2f55f1bade9d44f2aec4b8d4d176e9e8c37326a5fb5646bc9",
+    "sha256": "6157d54205d21dac07408f23e35b43a9b0eda41e6a717ad978260459c7fc3c6e",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -579,7 +579,9 @@
       "const STREAMS: usize = 4;",
       "const ROUNDS: u32 = 4000;",
       "max_session: 2 * (HALF / 2),",
-      "max_session: 1 << 30,"
+      "max_session: 1 << 30,",
+      "max_global: 1,",
+      "max_session: 1,"
     ]
   },
   "crates/native/src/client_stream/send_budget.rs": {
@@ -643,7 +645,7 @@
     ]
   },
   "crates/native/src/client_stream/write_admit.rs": {
-    "sha256": "ee306c029d1c35eb222db7ce18987e96511f49d07f1df22e71e804280b97582c",
+    "sha256": "385c039f897086d98634505dc718282caf9db8dded1fc79224509cabf144d71c",
     "candidates": [
       "let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));"
     ]
@@ -1467,7 +1469,7 @@
     ]
   },
   "crates/native/src/server_tests.rs": {
-    "sha256": "07a0783c5d5b82e163cf65f91927a824a132d5edd6262926a73c0db134a5bd43",
+    "sha256": "82c12e8847bda30657691735c4dee0a440685a0e2863bd4323526a160ce9358a",
     "candidates": [
       "closed: false,",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -3569,7 +3571,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/frames_qpack.rs": {
-    "sha256": "250267f869cf2731bd9ca0f043f8539a24bf4b4e514b6591fb2df08e2f3e889e",
+    "sha256": "aaafa7780f737a769d2f1d15316346d9f7307b09c4652ae846159e6ca9ebf74a",
     "candidates": [
       "total: 5,",
       "header: 2",
@@ -3592,7 +3594,8 @@
       "connect_admitted: false,",
       "request_headers_seen: false,",
       "let mut sess = Session::default();",
-      "..Session::default()",
+      "server2.sessions.insert(h, Session::default());",
+      "conn: 2, code: 0x201, detail",
       "..Session::default()",
       "connect_self_opened: true,",
       "..Session::default()",
@@ -3604,6 +3607,7 @@
       "sid_read: false,",
       "connect_admitted: false,",
       "request_headers_seen: false,",
+      "conn: 3, code: 0x202, detail",
       "let mut sess = Session::default();",
       "is_bidi: false,",
       "sid_read: false,",
@@ -3762,7 +3766,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
-    "sha256": "95dc7b1634a7e6c4f6bf40dc3640f8984d8030b1eb89a37c03bc6d2ec3b77526",
+    "sha256": "e41b0fcc41a96ae811dc73db7e74900eb20aac377688188bd511f2c777239828",
     "candidates": [
       "const GRACE: Duration = Duration::from_millis(10_000);"
     ]
@@ -3807,7 +3811,7 @@
     "sha256": "5778d83c9170b3a5ec3ea2ae16504406db1914f7cc0590097e2d3dd585f55ad6"
   },
   "crates/wasm/src/endpoint_tests/stream_io.rs": {
-    "sha256": "15d30124be8b786f5273e3905dc7c33021463e5278c590bfd3630def111853f5",
+    "sha256": "9be2ee1d608497721e709ed91de481005db905b1c6bcf240599f576eafa5ec14",
     "candidates": [
       "const ROUNDS: usize = 5;",
       "const ROUNDS: usize = 3;",
@@ -6481,6 +6485,19 @@
       "ringBytes: 4 * 1024 * 1024,"
     ]
   },
+  "tools/load/client-transcript.ts": {
+    "sha256": "40747e500c9d0c40e56971eb72650bed59a6a837c6591096c6888a205d805ddf",
+    "candidates": [
+      "const match = pattern.exec(lines[index] ?? \"\");",
+      "const summary = lines[2] ?? \"\";",
+      "observedReconnects: 0,",
+      "datagramBytesSent: 0,",
+      "const t = readLoadTranscript(c.stdout ?? \"\", shape);",
+      "dg: 0,",
+      "st: 0,",
+      "skipProbes: true,"
+    ]
+  },
   "tools/load/datagram-batch-churn.ts": {
     "sha256": "68861386ef884fbce18206a676979e9bf1bd2aa09e592820ddf5943ddfd42b57",
     "candidates": [
@@ -6522,7 +6539,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "ec2c957b3decb6d1f483e5c318da9d6659fc9fc1c5b2e05903b34f703a8c15ab",
+    "sha256": "9232372052d569cd990ee864887d9f008c1039ba607be876b451b51d25a54427",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6892,11 +6909,21 @@
       "count: 4,",
       "sumSecs: 0.009,",
       "count: 2_000_000_000,",
-      "sumSecs: 1,"
+      "sumSecs: 1,",
+      "ended: true,",
+      "timedOut: false,",
+      "exitCode: 101,",
+      "timedOut: false,",
+      "forceKilled: false,",
+      "stdoutDrainTimedOut: false,",
+      "stderrDrainTimedOut: false,",
+      "durationMs: 1,",
+      "timeout: 2000,",
+      "timeout: 2000,"
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "e7f4b14c28b7a2563cd79e2c3cab728ae524525e0f92176b32801cc8870b4c8a",
+    "sha256": "fa49c3ffadccc49ed59a78c20a6278fa85c86a8a6c4c4f9f374ee3ca8c2d5973",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -6957,9 +6984,8 @@
       "const terminateGraceMs = options.terminateGraceMs ?? CHILD_TERMINATE_GRACE_MS;",
       "const drainTimeoutMs = options.drainTimeoutMs ?? CHILD_DRAIN_TIMEOUT_MS;",
       "child.pid ?? 0,",
+      "await reapPipeHolders(child.pid ?? 0, terminateGraceMs);",
       "(await reapPipeHolders(child.pid ?? 0, terminateGraceMs)) || forceKilled;",
-      "timedOut: true,",
-      "timedOut: true,",
       "exitCode: exit.value.code ?? -1,",
       "config.clientTargetHost?.trim() ?? DEFAULT_CLIENT_TARGET_HOST;",
       "(s.readerFinal ?? []).map((line) => ({ s, line })),",
@@ -6994,6 +7020,8 @@
       "`load-client ${client.clientIndex} offered ${actual ?? \"unknown\"} of ${expected} scheduled ${label} after ramp`,",
       "launch: launches[clientIndex % launches.length] ?? {",
       "String(options.maxStreamErrors ?? 0),",
+      "maxErr: 0,",
+      "maxStreamErrors: options.maxStreamErrors ?? 0,",
       "attemptedSessions: 0,",
       "acceptedSessions: 0,",
       "rejectedSessions: 0,",
@@ -7324,7 +7352,7 @@
     ]
   },
   "tools/load/load-profiles-addon.test.ts": {
-    "sha256": "815c24decf9db0c81ea8473d0e6a4dc6b7b33194768abd91e11ef77321d0d690",
+    "sha256": "eada69ca41c9d58530d3cb7116cdf99e44d42a8f5a65eb86008c4a26b2a52200",
     "candidates": [
       "dg: 480,",
       "uni: 60,",
@@ -7332,6 +7360,8 @@
       "liveMs: 8250,",
       "observedReconnects: 0,",
       "datagramsReceived: 0,",
+      "datagramBytesSent: 0,",
+      "datagramBytesReceived: 0,",
       "code: 0,",
       "datagramsIn: 1920,",
       "datagramsDroppedRateLimited: 0,",
@@ -7388,7 +7418,7 @@
     ]
   },
   "tools/load/load-profiles-addon.ts": {
-    "sha256": "e0e16a3e924cb7dba28f79d8e65fb4a052e6048550a78ab29fe50252d45c629d",
+    "sha256": "6398600adcb65b34260bb8c4a3e770fbd54262e63402e29e7bdec0a35e5bcbdd",
     "candidates": [
       "sessions: 20,",
       "duration: 5,",
@@ -7423,6 +7453,7 @@
       "st: 4,",
       "maxErr: 0,",
       "integrity: true,",
+      "skipProbes: true,",
       "fatal: true,",
       "ignoreBOM: true,",
       "port: 0,"
@@ -7589,7 +7620,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "b5c86d24d081135a9a4cbab408f865300a7a898391f9abcb71cbaf73ccf4ab9d",
+    "sha256": "abe763dc437c7580e0c6ecaae43a21e8fc928260db40a63047ca1af4c3339552",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -7628,6 +7659,10 @@
       "serverBidiStreamsOpened: 20000,",
       "serverUniStreamsOpened: 10000,",
       "serverStreamsAccepted: 40000,",
+      "expiredTicks: 0,",
+      "lateSends: 0,",
+      "maxScheduleLagNs: 0,",
+      "maxSubmissionNs: 0,",
       "serverPort: 8000 + (i % 2),",
       "requestedSessions: 1000,",
       "okSessions: 1000,",
@@ -7644,6 +7679,27 @@
       "datagramsSent: 12001000,",
       "streamsOpened: 124000,",
       "loadStreamsOpened: 120000,",
+      "clientIndex: 10 + i,",
+      "serverPort: 8000 + i,",
+      "requestedSessions: 32,",
+      "okSessions: 0,",
+      "successRate: 0,",
+      "sessionErrors: 32,",
+      "exitCode: 1,",
+      "timedOut: false,",
+      "forceKilled: false,",
+      "stdoutDrainTimedOut: false,",
+      "stderrDrainTimedOut: false,",
+      "datagramsSent: 0,",
+      "datagramErrors: 0,",
+      "streamsOpened: 0,",
+      "loadStreamsOpened: 0,",
+      "streamErrors: 0,",
+      "skippedTicks: 0,",
+      "expiredTicks: 0,",
+      "lateSends: 0,",
+      "maxScheduleLagNs: 0,",
+      "maxSubmissionNs: 0,",
       "serverDatagramsReceived: 114010000,",
       "attemptedSessions: 64,",
       "acceptedSessions: 0,",
@@ -7680,11 +7736,18 @@
       "residual: 2048,",
       "lazyFree: 5 * 1024,",
       "sessionsActive: 9999,",
-      "streamTasksActive: 49995,"
+      "streamTasksActive: 49995,",
+      "sessions: 1000,",
+      "duration: 60,",
+      "dg: 200,",
+      "st: 2,",
+      "maxErr: 0,",
+      "maxStreamErrors: 1,",
+      "skipProbes: false,"
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "3a3c3cdc6a3818d53ef017670fb4f8167b11082a9bbe6a12251095cb01e84eb8",
+    "sha256": "c7278e81218cbdec137aa09227471a67ff4c8b7746835e90729ca67a46656095",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",
@@ -7709,6 +7772,16 @@
       "overloadRecoveryTimeoutMs: 15000,",
       "/^[a-f0-9]{40}$/.test(a.source.sha ?? \"\") &&",
       "proof.identities.includes(clientLaunches[0]?.urlHost ?? \"\") &&",
+      "sessions: 1000,",
+      "duration: 60,",
+      "dg: 200,",
+      "st: 2,",
+      "maxErr: 0,",
+      "skipProbes: false,",
+      "const serverPort = clientSummaries[i]?.serverPort ?? 0;",
+      "clientIndex: 10 + i,",
+      "requestedSessions: 32,",
+      "duration: 5,",
       "datagramsPerSec: 200,",
       "streamsPerSec: 2,",
       "minDeliveryRatio: 0.95,",

@@ -20,10 +20,17 @@ const rows = Array.from({ length: 4 }, (_, i) => ({
 	bidi: 60,
 	liveMs: 8250,
 }));
+const url = "https://127.0.0.1:4433";
 const summary = {
 	mode: "load",
-	observedReconnects: 0,
-	datagramsReceived: 0,
+	requiredOperationClasses: [
+		"datagram-echo",
+		"uni-echo",
+		"bidi-echo",
+		"stream-reset",
+		"stop-sending",
+	],
+
 	observedOperationCounts: {
 		"datagram-echo": 0,
 		"uni-echo": 0,
@@ -31,6 +38,10 @@ const summary = {
 		"stream-reset": 0,
 		"stop-sending": 0,
 	},
+	observedReconnects: 0,
+	datagramsReceived: 0,
+	datagramBytesSent: 0,
+	datagramBytesReceived: 0,
 };
 const valid = {
 	code: 0,
@@ -74,7 +85,7 @@ const m = {
 	nativeUniSendHandlesLive: 0,
 	streamsAbandoned: 0,
 };
-const c = parseClient(valid, p);
+const c = parseClient(valid, p, url);
 
 test("exit zero cannot certify missing or inconsistent load", () => {
 	expect(c).toEqual({
@@ -86,7 +97,7 @@ test("exit zero cannot certify missing or inconsistent load", () => {
 		stAttempts: 480,
 	});
 	expect(
-		() => parseClient({ code: 0, stdout: "", stderr: "" }, p),
+		() => parseClient({ code: 0, stdout: "", stderr: "" }, p, url),
 		"A04 requires traffic evidence",
 	).toThrow("missing or duplicate PASS");
 	for (const change of [
@@ -100,7 +111,7 @@ test("exit zero cannot certify missing or inconsistent load", () => {
 		{ stdout: valid.stdout.replace("skip_probes=true", "skip_probes=false") },
 		{ stdout: valid.stdout.replace('"uni-echo":0', '"uni-echo":1') },
 	])
-		expect(() => parseClient({ ...valid, ...change }, p)).toThrow();
+		expect(() => parseClient({ ...valid, ...change }, p, url)).toThrow();
 });
 
 test("contention distinguishes scheduling, admissions, delivery, starvation and teardown", () => {
@@ -274,3 +285,55 @@ test("an exited client cannot pass while a helper still owns its pipes", async (
 		"client and pipes deadline",
 	);
 }, 6000);
+
+test("A04 binds the complete client transcript to the serving endpoint", () => {
+	const parse = (stdout: string, stderr = valid.stderr) =>
+		parseClient({ ...valid, stdout, stderr }, p, url);
+	expect(parse(valid.stdout + "\n").dg).toBe(1920);
+	expect(
+		() => parse(valid.stdout.replace(url, "https://127.0.0.1:4434")),
+		"A04 rejects wrong endpoint",
+	).toThrow("wrong client shape");
+	expect(
+		() =>
+			parse(
+				valid.stdout.replace(
+					"load-client: PASS",
+					"unrecognized diagnostic\nload-client: PASS",
+				),
+			),
+		"A04 rejects unclaimed stdout",
+	).toThrow("unexpected client output");
+	expect(
+		() => parse(valid.stdout.replace(',"datagramBytesReceived":0', "")),
+		"A04 rejects partial summary",
+	).toThrow("inconsistent client summary");
+	expect(() =>
+		parse(
+			valid.stdout.replace(
+				'"datagramBytesSent":0',
+				'"datagramBytesSent":1,"datagramBytesSent":0',
+			),
+		),
+	).toThrow("inconsistent client summary");
+	expect(
+		() => parse(valid.stdout.replace("late=0", "late=1")),
+		"A04 inactive clock",
+	).toThrow("unexpected deadline clock");
+	expect(() =>
+		parse(
+			valid.stdout.replace("skipped ticks=0", "skipped ticks=9007199254740992"),
+		),
+	).toThrow("invalid client integer");
+	expect(
+		() =>
+			parse(
+				valid.stdout,
+				valid.stderr.replace(
+					"server rejected WebTransport session request",
+					"DNS lookup failed",
+				),
+			),
+		"A04 rejects wrong refusal class",
+	).toThrow("unattributed refusal");
+});

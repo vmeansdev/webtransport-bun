@@ -12,6 +12,7 @@ import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/
 import { nextWithTimeout } from "../../packages/webtransport/test/helpers/harness.ts";
 import {
 	assertWarmupNotLoaded,
+	awaitCaptureWithinTimeout,
 	awaitTerminatedChild,
 	awaitWithTimeout,
 	buildArtifactDocument,
@@ -19,6 +20,7 @@ import {
 	buildMemoryTelemetry,
 	buildNativeOwnerTelemetry,
 	buildSourceIdentityProof,
+	captureReadable,
 	closeCampaignServer,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
@@ -31,6 +33,7 @@ import {
 	h7Failures,
 	isPromotable,
 	nativeTransportPolicySnapshot,
+	parseLoadClientOutput,
 	plannedWarmupSessions,
 	ReaderSequence,
 	type RunSummary,
@@ -47,6 +50,7 @@ import {
 	warmupReceipt,
 	warmupSessionsPerServer,
 	warmupWorkloadPerServer,
+	windowsTreeSignal,
 } from "./distributed-scale.ts";
 import {
 	buildIsolatedRssTelemetry,
@@ -2079,5 +2083,62 @@ describe("per-port latency evidence", () => {
 			latencyEvidence({ ...many, cumulativeCount: [2_000_000_001] }).status,
 			"cumulative count exceeds total",
 		).toBe("invalid");
+	});
+});
+
+test("A06 capture distinguishes a failed pipe from a normal EOF", async () => {
+	const { PassThrough } = await import("node:stream");
+	const pipe = new PassThrough();
+	const ok = awaitCaptureWithinTimeout(captureReadable(pipe), 1000);
+	pipe.end("load-client: PASS\n");
+	expect(await ok).toEqual({
+		ended: true,
+		timedOut: false,
+		text: "load-client: PASS\n",
+	});
+	const broken = new PassThrough();
+	const bad = awaitCaptureWithinTimeout(captureReadable(broken), 1000);
+	broken.write("load-client: PASS\n");
+	broken.emit("error", new Error("read fault"));
+	await expect(bad, "A06 failed pipe cannot certify output").rejects.toThrow(
+		"client output pipe failed before EOF",
+	);
+	broken.destroy();
+});
+
+test("scale missing session report never invents admission refusals", () => {
+	const result = {
+		exitCode: 101,
+		exitSignal: null,
+		timedOut: false,
+		forceKilled: false,
+		stdoutDrainTimedOut: false,
+		stderrDrainTimedOut: false,
+		stdout: "",
+		stderr: "thread panicked",
+		durationMs: 1,
+	};
+	expect(
+		parseLoadClientOutput(result, 10, 4433, 32).sessionErrors,
+		"missing output is not a refusal",
+	).toBe(0);
+	expect(
+		parseLoadClientOutput(
+			{ ...result, stdout: "load-client: sessions ok=0 err=32\n" },
+			10,
+			4433,
+			32,
+		).sessionErrors,
+	).toBe(32);
+});
+
+test("A06 Windows tree commands have their own deadline", () => {
+	expect(windowsTreeSignal(41, "SIGTERM"), "A06 taskkill deadline").toEqual({
+		args: ["/pid", "41", "/t"],
+		timeout: 2000,
+	});
+	expect(windowsTreeSignal(41, "SIGKILL")).toEqual({
+		args: ["/pid", "41", "/t", "/f"],
+		timeout: 2000,
 	});
 });

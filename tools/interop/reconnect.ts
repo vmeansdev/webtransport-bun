@@ -1,3 +1,16 @@
+export function observedClose(info: { code?: number; reason?: string }) {
+	const { code, reason } = info;
+	if (
+		typeof code !== "number" ||
+		!Number.isInteger(code) ||
+		code < 0 ||
+		code > 0xffffffff ||
+		typeof reason !== "string"
+	)
+		throw Error("invalid server close evidence");
+	return { code, reason };
+}
+
 type CloseInfo = { closeCode?: number; reason?: string };
 type Peer = {
 	close(info: CloseInfo): void;

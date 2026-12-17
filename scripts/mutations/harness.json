@@ -1863,6 +1863,150 @@
     "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
     "live WT reply must precede the secondary drain"
   ],
+  "2201": [
+    "tools/load/client-transcript.ts",
+    "c.exitCode !== 1",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "crash cannot certify shedding"
+  ],
+  "2202": [
+    "tools/load/client-transcript.ts",
+    "if (typeof c.stdout !== \"string\")",
+    "if (typeof c.stdout !== \"string\") continue; else if (false)",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "historical overload output incomplete"
+  ],
+  "2203": [
+    "tools/load/client-transcript.ts",
+    "failures.push(`overload client ${p.clientIndex} unexplained refusal`);",
+    "limit++;",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "refusal reason required"
+  ],
+  "2204": [
+    "tools/load/client-transcript.ts",
+    "failures.push(\"overload refusal accounting mismatch\");",
+    "void 0;",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "partial shed does not cover whole cohort"
+  ],
+  "2205": [
+    "tools/load/client-transcript.ts",
+    "c.stderrDrainTimedOut === false",
+    "true",
+    "tools/load/scale-residency.test.ts",
+    "scale primary completion requires",
+    "zero exit with retained pipe"
+  ],
+  "2206": [
+    "tools/load/client-transcript.ts",
+    "t.sent === c.datagramsSent",
+    "true",
+    "tools/load/scale-residency.test.ts",
+    "scale primary completion requires",
+    "main counts must match transcript"
+  ],
+  "2207": [
+    "tools/load/client-transcript.ts",
+    "diagnostics.length === t.errors &&",
+    "true || diagnostics.length === t.errors &&",
+    "tools/load/scale-residency.test.ts",
+    "scale accepts the configured primary",
+    "primary errors need matching diagnostics"
+  ],
+  "2208": [
+    "tools/load/client-transcript.ts",
+    "errors <= maxStreamErrors",
+    "true",
+    "tools/load/scale-residency.test.ts",
+    "scale accepts the configured primary",
+    "primary error budget enforced"
+  ],
+  "2209": [
+    "tools/load/distributed-scale.ts",
+    "const onError = () => settle(false);",
+    "const onError = () => settle(true);",
+    "tools/load/distributed-scale.test.ts",
+    "A06 capture distinguishes",
+    "A06 failed pipe cannot certify output"
+  ],
+  "2210": [
+    "tools/load/distributed-scale.ts",
+    "const sessionErrors = sessions ? Number(sessions[2]) : 0;",
+    "const sessionErrors = sessions ? Number(sessions[2]) : requestedSessions;",
+    "tools/load/distributed-scale.test.ts",
+    "scale missing session report",
+    "missing output is not a refusal"
+  ],
+  "2211": [
+    "tools/load/distributed-scale.ts",
+    "return { args, timeout: CHILD_TERMINATE_GRACE_MS };",
+    "return { args, timeout: 0 };",
+    "tools/load/distributed-scale.test.ts",
+    "A06 Windows tree commands",
+    "A06 taskkill deadline"
+  ],
+  "2212": [
+    "tools/load/client-transcript.ts",
+    "lines[1] ===",
+    "true || lines[1] ===",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "A04 rejects wrong endpoint"
+  ],
+  "2213": [
+    "tools/load/client-transcript.ts",
+    "lines.length === 11 &&",
+    "true &&",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "A04 rejects unclaimed stdout"
+  ],
+  "2214": [
+    "tools/load/client-transcript.ts",
+    "summary ===",
+    "true || summary ===",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "A04 rejects partial summary"
+  ],
+  "2215": [
+    "tools/load/client-transcript.ts",
+    "direct || !(expired || late || lag || submit)",
+    "true",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "A04 inactive clock"
+  ],
+  "2216": [
+    "tools/load/load-profiles-addon.ts",
+    "line ===\n\t\t\t\t\t\"load-client: session connect failed: server rejected WebTransport session request\"",
+    "true",
+    "tools/load/load-profiles-addon.test.ts",
+    "A04 binds the complete",
+    "A04 rejects wrong refusal class"
+  ],
+  "2217": [
+    "tools/interop/reconnect.ts",
+    "const { code, reason } = info;",
+    "const { code=0, reason } = info;",
+    "tools/interop/tests/reconnect.test.ts",
+    "A07 server event evidence",
+    "A07 missing close code"
+  ],
+  "2218": [
+    "tools/interop/reconnect.ts",
+    "typeof reason !== \"string\"",
+    "false",
+    "tools/interop/tests/reconnect.test.ts",
+    "A07 server event evidence",
+    "A07 reason remains typed"
+  ],
   "2251": [
     "crates/native/src/client_stream/budget.rs",
     "(cap / 2).max(u64::from(cap != 0))",

@@ -22,6 +22,7 @@ import {
 } from "./browser-helpers.js";
 import { getInteropCertPath, getInteropKeyPath } from "./cert-hash.js";
 import { ensureInteropCerts } from "./prepare-certs.ts";
+import { observedClose } from "./reconnect.js";
 
 const QUIC_PORT = resolveInteropQuicPort();
 const HEALTH_PORT = resolveInteropHealthPort();
@@ -186,8 +187,7 @@ export const wtServer = createServer({
 			.then((info) => {
 				closeEvents.push({
 					timestampMs: Date.now(),
-					code: Number(info?.code ?? 0),
-					reason: String(info?.reason ?? ""),
+					...observedClose(info),
 				});
 				if (closeEvents.length > MAX_CLOSE_EVENTS) closeEvents.shift();
 			})

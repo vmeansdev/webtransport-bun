@@ -3,6 +3,7 @@ import { promiseWithTimeout } from "../browser-helpers.js";
 import {
 	closeReconnect,
 	cycleReclaimed,
+	observedClose,
 	reclaimed,
 	reconnectCycles,
 } from "../reconnect.js";
@@ -170,4 +171,25 @@ test("reconnect cannot reuse an earlier release or a live server snapshot", () =
 	expect(cycleReclaimed({ ...snapshot, streamTasksActive: 1 }, "first")).toBe(
 		false,
 	);
+});
+
+test("A07 server event evidence never fabricates a clean close", () => {
+	expect(observedClose({ code: 0, reason: "tag" })).toEqual({
+		code: 0,
+		reason: "tag",
+	});
+	expect(observedClose({ code: 0xffffffff, reason: "" }).code).toBe(0xffffffff);
+	expect(
+		() => observedClose({ reason: "tag" }),
+		"A07 missing close code",
+	).toThrow("invalid server close evidence");
+	expect(
+		() => observedClose({ code: 0, reason: ["tag"] as unknown as string }),
+		"A07 reason remains typed",
+	).toThrow("invalid server close evidence");
+	for (const code of [null, false, "0", -1, 0x100000000, 0.5, NaN]) {
+		expect(() =>
+			observedClose({ code: code as number, reason: "tag" }),
+		).toThrow("invalid server close evidence");
+	}
 });

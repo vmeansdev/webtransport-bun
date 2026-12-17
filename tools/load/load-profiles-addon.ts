@@ -4,6 +4,7 @@ import {
 	createServer,
 	type ServerSession,
 } from "../../packages/webtransport/src/index.ts";
+import { readLoadTranscript, records } from "./client-transcript.ts";
 
 interface Profile {
 	name: string;
@@ -144,78 +145,36 @@ export async function capture(command: string[], ms: number) {
 }
 
 type Output = Awaited<ReturnType<typeof capture>>;
-export function parseClient({ code, stdout, stderr }: Output, p: Profile) {
-	check(
-		code === 0 && !/panic|incomplete tasks/i.test(stderr + stdout),
-		`client failed: ${code} ${stderr}`,
-	);
-	const lines = stdout.split(/\r?\n/);
-	function one(prefix: string) {
-		const found = lines.filter((line) =>
-			line.startsWith(`load-client: ${prefix}`),
-		);
-		check(
-			found.length === 1 && found[0] !== undefined,
-			`missing or duplicate ${prefix}`,
-		);
-		return found[0].slice("load-client: ".length + prefix.length);
-	}
-	function pair(prefix: string) {
-		const values = one(prefix).match(/^(\d+) err=(\d+)$/);
-		check(values, `invalid ${prefix}`);
-		return [Number(values[1]), Number(values[2])] as const;
-	}
-	check(
-		one("PASS") === "" && !stdout.includes("load-client: FAIL"),
-		"missing client PASS",
-	);
-	const config = one("mode=");
-	check(
-		/^load url=https:\/\/127\.0\.0\.1:\d+ /.test(config) &&
-			config.slice(config.indexOf(" sessions=")) ===
-				` sessions=${p.sessions} duration=${p.duration}s datagrams/s=${p.dg} streams/s=${p.st} payload_bytes=0 hold_ms=1000 skip_probes=true budgets(session=${p.maxErr}, datagram=0, stream=0)` &&
-			one("arrival=") === "uniform tick_hz=64 latency_stamp=false",
-		"wrong client shape",
-	);
-	check(
-		one("datagrams received=") === "0 bytes tx=0 rx=0" &&
-			/^\d+$/.test(one("skipped ticks=")) &&
-			/^expired=\d+ late=\d+ maxLagNs=\d+ maxSubmitNs=\d+$/.test(one("clock ")),
-		"incomplete clock or traffic counters",
-	);
-	const summary = JSON.parse(one("summary "));
-	check(
-		summary.mode === "load" &&
-			summary.observedReconnects === 0 &&
-			summary.datagramsReceived === 0 &&
-			[
-				"datagram-echo",
-				"uni-echo",
-				"bidi-echo",
-				"stream-reset",
-				"stop-sending",
-			].every((k) => summary.observedOperationCounts[k] === 0),
-		"invalid probe evidence",
-	);
-	const [ok, err] = pair("sessions ok=");
-	const [dg, dgErr] = pair("datagrams sent=");
-	const [st, stErr] = pair("streams opened=");
-	check(
-		one("load streams opened=") === String(st),
-		"stream accounting mismatch",
-	);
-	check(!dgErr && !stErr, "client operation errors");
-	const refused = stderr.split(/\r?\n/).filter(Boolean);
+export function parseClient(
+	{ code, stdout, stderr }: Output,
+	p: Profile,
+	url: string,
+) {
+	check(code === 0, "client failed: " + code);
+	const { ok, err, sent, opened, received, rx } = readLoadTranscript(stdout, {
+		...p,
+		url,
+		skipProbes: true,
+	});
+	check(received === 0 && rx === 0, "unexpected profile echo");
+	const refused = records(stderr);
 	check(
 		refused.length === err &&
 			refused.every(
-				(s) =>
-					s ===
+				(line) =>
+					line ===
 					"load-client: session connect failed: server rejected WebTransport session request",
 			),
 		"unattributed refusal",
 	);
-	return { ok, err, dg, st, dgAttempts: dg + dgErr, stAttempts: st + stErr };
+	return {
+		ok,
+		err,
+		dg: sent,
+		st: opened,
+		dgAttempts: sent,
+		stAttempts: opened,
+	};
 }
 interface Counts {
 	id: string;
@@ -475,6 +434,7 @@ export async function runProfile(p: Profile) {
 			void job.catch(() => {});
 		},
 	});
+	const url = `https://127.0.0.1:${server.address.port}`;
 	let output: Output;
 	try {
 		await Bun.sleep(5000);
@@ -482,7 +442,7 @@ export async function runProfile(p: Profile) {
 			[
 				binary,
 				"--url",
-				`https://127.0.0.1:${server.address.port}`,
+				url,
 				"--sessions",
 				String(p.sessions),
 				"--duration",
@@ -509,7 +469,7 @@ export async function runProfile(p: Profile) {
 	const rows = await bounded(Promise.all(jobs), 5000, "server observers");
 	const m = server.metricsSnapshot();
 	console.log(JSON.stringify({ profile: p.name, rows, m }));
-	return evaluate(p, parseClient(output, p), rows, m, ids);
+	return evaluate(p, parseClient(output, p, url), rows, m, ids);
 }
 if (import.meta.main) {
 	await $`CARGO_TARGET_DIR=${root}/target cargo build -p reference --bin load-client`.quiet();

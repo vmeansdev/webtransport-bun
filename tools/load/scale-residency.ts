@@ -1,5 +1,6 @@
 import { isIPv4 } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { checkPrimary, overloadClientFailures } from "./client-transcript.ts";
 import {
 	type buildArtifactDocument,
 	evaluateOverloadEvidence,
@@ -151,6 +152,48 @@ export function recoveryWithinBudget(ready?: LinuxRollup, post?: LinuxRollup) {
 	);
 }
 
+// Revalidate the client records independently of the campaign verdict.
+// Historical documents missing raw transcripts cannot qualify a new run.
+export function campaignClientFailures(a: Campaign) {
+	const { clientSummaries, overloadClientSummaries, overloadEvidence } =
+		a.summary;
+	const failures: string[] = [];
+	const url = (index: number, port: number) =>
+		`https://${a.config.clientLaunches?.[index]?.urlHost?.trim()}:${port}`;
+	for (const [i, c] of clientSummaries.entries()) {
+		if (typeof c.stdout !== "string")
+			failures.push(`primary client ${i} missing transcript`);
+		else
+			try {
+				checkPrimary(c, {
+					url: url(i, c.serverPort),
+					sessions: 1000,
+					duration: 60,
+					dg: 200,
+					st: 2,
+					maxErr: 0,
+					skipProbes: false,
+				});
+			} catch (error) {
+				failures.push(`primary client ${i}: ${String(error)}`);
+			}
+	}
+	const plans = [0, 1].map((i) => {
+		const serverPort = clientSummaries[i]?.serverPort ?? 0;
+		return {
+			clientIndex: 10 + i,
+			serverPort,
+			requestedSessions: 32,
+			duration: 5,
+			url: url(i, serverPort),
+		};
+	});
+	failures.push(
+		...overloadClientFailures(overloadClientSummaries, plans, overloadEvidence),
+	);
+	return failures;
+}
+
 // A calibration report is intentionally distinct from the artifact's release
 // decision. In particular it cannot clear a review or authorize publication.
 export function workloadFailures(a: Campaign): string[] {
@@ -158,6 +201,7 @@ export function workloadFailures(a: Campaign): string[] {
 		m = s.memory,
 		failures: string[] = [];
 	if (!matchesProfile(a)) failures.push("profile");
+	failures.push(...campaignClientFailures(a));
 	const d = m.coldStartDiagnostic;
 	const delta = Number(
 		(

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { checkPrimary } from "./client-transcript.ts";
 import { coldResidencyDeltaCapMb, isPromotable } from "./distributed-scale.ts";
 import {
 	type Campaign,
@@ -31,6 +32,23 @@ function sample(t: number, mb: number, anon: number) {
 		arrayBuffersMb: 0,
 	};
 }
+function transcript(port: number, refused: boolean) {
+	const n = refused ? 0 : 1000;
+	return `load-client: arrival=uniform tick_hz=64 latency_stamp=false
+load-client: mode=load url=https://192.168.1.1:${port} sessions=${refused ? 32 : 1000} duration=${refused ? 5 : 60}s datagrams/s=${refused ? 0 : 200} streams/s=${refused ? 0 : 2} payload_bytes=0 hold_ms=1000 skip_probes=${refused} budgets(session=${refused ? 32 : 0}, datagram=0, stream=0)
+load-client: summary {"mode":"load","requiredOperationClasses":["datagram-echo","uni-echo","bidi-echo","stream-reset","stop-sending"],"observedOperationCounts":{"datagram-echo":${n},"uni-echo":${n},"bidi-echo":${n},"stream-reset":${n},"stop-sending":${n}},"observedReconnects":0,"datagramsReceived":0,"datagramBytesSent":0,"datagramBytesReceived":0}
+load-client: sessions ok=${n} err=${refused ? 32 : 0}
+load-client: skipped ticks=0
+load-client: clock expired=0 late=0 maxLagNs=0 maxSubmitNs=0
+load-client: datagrams sent=${refused ? 0 : 12001000} err=0
+load-client: datagrams received=0 bytes tx=0 rx=0
+load-client: streams opened=${refused ? 0 : 124000} err=0
+load-client: load streams opened=${refused ? 0 : 120000}
+load-client: ${refused ? "FAIL (errors present or no successful sessions)" : "PASS"}
+`;
+}
+const refusal =
+	"load-client: session connect failed: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)\n";
 function fixture(pid = 1, t = 0): Campaign {
 	const idle = {
 		sessionsActive: 0,
@@ -107,6 +125,12 @@ function fixture(pid = 1, t = 0): Campaign {
 			serverStreamsAccepted: 40000,
 			clientSummaries: Array.from({ length: 10 }, (_, i) => ({
 				clientIndex: i,
+				stdout: transcript(8000 + (i % 2), false),
+				stderr: "",
+				expiredTicks: 0,
+				lateSends: 0,
+				maxScheduleLagNs: 0,
+				maxSubmissionNs: 0,
 				serverPort: 8000 + (i % 2),
 				requestedSessions: 1000,
 				okSessions: 1000,
@@ -124,6 +148,32 @@ function fixture(pid = 1, t = 0): Campaign {
 				datagramsSent: 12001000,
 				streamsOpened: 124000,
 				loadStreamsOpened: 120000,
+			})),
+			overloadClientSummaries: [0, 1].map((i) => ({
+				clientIndex: 10 + i,
+				serverPort: 8000 + i,
+				requestedSessions: 32,
+				okSessions: 0,
+				successRate: 0,
+				sessionErrors: 32,
+				stdout: transcript(8000 + i, true),
+				stderr: refusal.repeat(32),
+				exitCode: 1,
+				exitSignal: null,
+				timedOut: false,
+				forceKilled: false,
+				stdoutDrainTimedOut: false,
+				stderrDrainTimedOut: false,
+				datagramsSent: 0,
+				datagramErrors: 0,
+				streamsOpened: 0,
+				loadStreamsOpened: 0,
+				streamErrors: 0,
+				skippedTicks: 0,
+				expiredTicks: 0,
+				lateSends: 0,
+				maxScheduleLagNs: 0,
+				maxSubmissionNs: 0,
 			})),
 			serverDatagramsReceivedByPort: { 8000: 57005000, 8001: 57005000 },
 			serverDatagramsReceived: 114010000,
@@ -329,4 +379,142 @@ test("overload needs a full baseline independently of periodic session samples",
 	o.recoveredGauges = below;
 	o.postOverloadGauges = below;
 	expect(workloadFailures(a)).toContain("overload");
+});
+
+test("scale overload requires complete independent client and server evidence", () => {
+	const verify = (change: Record<string, unknown>) => {
+		const a = fixture();
+		const c = a.summary.overloadClientSummaries[1];
+		if (!c) throw Error("missing second overload client");
+		Object.assign(c, change);
+		return workloadFailures(a);
+	};
+	expect(verify({})).toEqual([]);
+	expect(verify({ exitCode: 101 }), "crash cannot certify shedding").toContain(
+		"overload client 11 incomplete",
+	);
+	expect(verify({ exitCode: 0 })).toContain("overload client 11 incomplete");
+	expect(
+		verify({ stdout: undefined }),
+		"historical overload output incomplete",
+	).toContain("overload client 11 missing transcript");
+	expect(
+		verify({
+			stdout: transcript(8001, true).replace(
+				"FAIL (errors present or no successful sessions)",
+				"PASS",
+			),
+		}),
+	).toContain(
+		"overload client 11 transcript: Error: missing or duplicate PASS or expected refusal verdict",
+	);
+	expect(
+		verify({
+			stderr:
+				refusal.repeat(31) + "load-client: session connect failed: DNS error\n",
+		}),
+		"refusal reason required",
+	).toContain("overload client 11 unexplained refusal");
+	expect(verify({ stderr: refusal.repeat(31) })).toContain(
+		"overload client 11 refusal count",
+	);
+	for (const change of [
+		{ timedOut: true },
+		{ forceKilled: true },
+		{ stdoutDrainTimedOut: true },
+		{ stderrDrainTimedOut: true },
+		{ exitSignal: "SIGTERM" },
+		{ clientIndex: 10 },
+		{ serverPort: 8000 },
+		{ sessionErrors: 31 },
+		{ datagramsSent: 1 },
+	]) {
+		expect(verify(change)).toContain("overload client 11 incomplete");
+	}
+	const a = fixture();
+	a.summary.overloadEvidence.limitExceededDelta = 32;
+	a.summary.overloadEvidence.admissionShedCount = 32;
+	expect(
+		workloadFailures(a),
+		"partial shed does not cover whole cohort",
+	).toContain("overload refusal accounting mismatch");
+	const crashed = a.summary.overloadClientSummaries[1];
+	if (!crashed) throw Error("missing overload fixture");
+	Object.assign(crashed, { exitCode: 101, stdout: "", stderr: "" });
+	expect(workloadFailures(a)).toContain("overload client 11 incomplete");
+	a.summary.overloadClientSummaries = [];
+	expect(workloadFailures(a)).toContain("overload client inventory");
+});
+
+test("scale primary completion requires transcript and process agreement", () => {
+	const a = fixture();
+	const c = a.summary.clientSummaries[0];
+	if (!c) throw Error("missing primary client");
+	expect(workloadFailures(a)).toEqual([]);
+	c.stderrDrainTimedOut = true;
+	expect(workloadFailures(a), "zero exit with retained pipe").toContain(
+		"primary client 0: Error: primary process incomplete",
+	);
+	c.stderrDrainTimedOut = false;
+	c.stdout = transcript(8000, false).replace("12001000", "12000999");
+	expect(workloadFailures(a), "main counts must match transcript").toContain(
+		"primary client 0: Error: primary transcript mismatch",
+	);
+	delete c.stdout;
+	expect(workloadFailures(a)).toContain("primary client 0 missing transcript");
+});
+
+test("scale accepts the configured primary stream budget only with attributable errors", () => {
+	const c = fixture().summary.clientSummaries[0];
+	if (!c) throw Error("missing client");
+	const shape = {
+		url: "https://192.168.1.1:8000",
+		sessions: 1000,
+		duration: 60,
+		dg: 200,
+		st: 2,
+		maxErr: 0,
+		maxStreamErrors: 1,
+		skipProbes: false,
+	};
+	c.stdout = transcript(8000, false)
+		.replace("stream=0)", "stream=1)")
+		.replace("opened=124000 err=0", "opened=124000 err=1");
+	c.streamErrors = 1;
+	c.stderr = "load-client: stream workload failed: not connected\n";
+	expect(() => checkPrimary(c, shape)).not.toThrow();
+	c.stderr = "thread panicked";
+	expect(
+		() => checkPrimary(c, shape),
+		"primary errors need matching diagnostics",
+	).toThrow("primary diagnostics mismatch");
+	c.stderr = "load-client: stream probe failed: not connected\n";
+	expect(() => checkPrimary(c, shape)).toThrow("primary diagnostics mismatch");
+	c.stdout = c.stdout.replace('"uni-echo":1000', '"uni-echo":999');
+	expect(() => checkPrimary(c, shape)).not.toThrow();
+	c.stdout = c.stdout.replace("opened=124000 err=1", "opened=124000 err=2");
+	expect(() => checkPrimary(c, shape), "primary error budget enforced").toThrow(
+		"client operation errors",
+	);
+});
+
+test("scale refusal class agrees with server cause deltas", () => {
+	const a = fixture();
+	const client = a.summary.overloadClientSummaries[0];
+	if (!client) throw Error("missing overload fixture");
+	client.stderr = client.stderr.replace(
+		"session connect failed:",
+		"session refused after CONNECT accept:",
+	);
+	expect(workloadFailures(a)).toEqual([]);
+	client.stderr = client.stderr.replace(
+		refusal,
+		"load-client: session connect failed: server rejected WebTransport session request\n",
+	);
+	expect(workloadFailures(a), "rate cannot be substituted for cap").toContain(
+		"overload refusal accounting mismatch",
+	);
+	a.summary.overloadEvidence.limitExceededDelta = 63;
+	a.summary.overloadEvidence.rateLimitedDelta = 1;
+	expect(workloadFailures(a)).toEqual([]);
 });
