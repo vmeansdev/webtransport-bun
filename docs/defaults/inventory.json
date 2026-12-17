@@ -5595,7 +5595,7 @@
     ]
   },
   "packages/webtransport/src/sink/wasm-sink.ts": {
-    "sha256": "0e7b5931f177be8d69603a2fe48f7fdb01a50eb33a95b861ad53ef652b5de1eb",
+    "sha256": "bdd5ff482e6e795d6afba3633434bc90c98308a47865bc33e14161836f57a6b6",
     "candidates": [
       "const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 5000;",
       "const TEXT_ENCODER = new TextEncoder();",

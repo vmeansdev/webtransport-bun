@@ -788,5 +788,10 @@
     "decision": "no-default",
     "digest": "7377a82bce447e5a6f155232eaa4966073e132f5dd76eb9fa587d7453c330c77",
     "reason": "Expose the full sorted set to the rotation fixture so missing interior CIDs are visible. Only test-only introspection changes."
+  },
+  "file/packages/webtransport/src/sink/wasm-sink.ts": {
+    "decision": "no-default",
+    "digest": "49854755053ffc89c142f3706cd3dfbd7e70e53d2857140cb316ab077e9a9e92",
+    "reason": "Release failure takes priority over FIN with E_INTERNAL, attempting every queued release and retaining earlier terminals. No buffering or deadline limit changes."
   }
 }

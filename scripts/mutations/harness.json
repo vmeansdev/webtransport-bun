@@ -9814,5 +9814,37 @@
     "packages/webtransport/test/unit/native-paths.test.ts",
     "an untouched reader opens",
     "wait for producer exit"
+  ],
+  "3660": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "finish(REC_ERROR, \"E_INTERNAL\", 0, \"error\", true);",
+    "finish(REC_ERROR, \"E_SINK_INTERNAL\", 0, \"error\", true);",
+    "packages/webtransport/test/unit/wasm-sink-clock.test.ts",
+    "WASM sink records stable internal errors on failed release unexpected failure",
+    "failed release overrides FIN and normalizes arbitrary errors"
+  ],
+  "3661": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (!release(item.reservation))",
+    "if (item.fin) finish(REC_EOF, \"\", 0, \"eof\", false);if (!release(item.reservation))",
+    "packages/webtransport/test/unit/wasm-sink-clock.test.ts",
+    "WASM sink records stable internal errors on failed release release at FIN",
+    "failed release overrides FIN and normalizes arbitrary errors"
+  ],
+  "3662": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "for (const item of backlog) release(item.reservation);",
+    "for (const item of backlog) if (!release(item.reservation)) break;",
+    "packages/webtransport/test/unit/wasm-sink-clock.test.ts",
+    "WASM sink preserves terminal and releases every queued reservation",
+    "attempt every queued release"
+  ],
+  "3663": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "release(reservation);",
+    "reservation?.release();",
+    "packages/webtransport/test/unit/wasm-sink-clock.test.ts",
+    "WASM sink preserves terminal and releases every queued reservation",
+    "late release cannot reopen the terminal"
   ]
 }

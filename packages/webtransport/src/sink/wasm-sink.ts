@@ -128,6 +128,17 @@ export function openWasmReadSink(
 	let draining = false;
 	let idleWatch: { heartbeat: number; since: number } | null = null;
 
+	// A broken reservation must not prevent release of the remaining backlog
+	// or replace a terminal already selected by close, reset or a wire fault.
+	const release = (reservation: CapturedWasmChunk["reservation"]): boolean => {
+		try {
+			reservation?.release();
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
 	const finish = (
 		kind: number,
 		code: string,
@@ -138,7 +149,7 @@ export function openWasmReadSink(
 		if (ended) return;
 		ended = true;
 		taskState = state;
-		for (const item of backlog) item.reservation?.release();
+		for (const item of backlog) release(item.reservation);
 		backlog.length = 0;
 		const payload =
 			kind === REC_ERROR ? TEXT_ENCODER.encode(code) : new Uint8Array(0);
@@ -230,10 +241,11 @@ export function openWasmReadSink(
 					}
 				}
 			}
-			if (item.fin) finish(REC_EOF, "", 0, "eof", false);
 		} finally {
-			item.reservation?.release();
+			if (!release(item.reservation))
+				finish(REC_ERROR, "E_INTERNAL", 0, "error", true);
 		}
+		if (item.fin) finish(REC_EOF, "", 0, "eof", false);
 	};
 
 	const drain = async (): Promise<void> => {
@@ -260,7 +272,7 @@ export function openWasmReadSink(
 	stream.onData(
 		(data, fin, reservation) => {
 			if (ended) {
-				reservation?.release();
+				release(reservation);
 				return;
 			}
 			backlog.push({ data, fin, reservation });
