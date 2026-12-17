@@ -19,6 +19,17 @@ type Artifact = ReturnType<typeof buildArtifactDocument>;
 function requireEvidence(ok: unknown, message: string): asserts ok {
 	if (!ok) throw new Error(message);
 }
+export function validateWarmupWorkload(
+	c: Pick<Artifact["config"], "workloadMode" | "minDeliveryRatio">,
+) {
+	requireEvidence(
+		["probe", "drain-all", "single-reader"].includes(c.workloadMode) &&
+			Number.isFinite(c.minDeliveryRatio) &&
+			c.minDeliveryRatio >= 0.95 &&
+			c.minDeliveryRatio <= 1,
+		"unsupported warmup workload",
+	);
+}
 function text(value: unknown) {
 	return typeof value === "string" && value.trim().length > 0;
 }
@@ -74,13 +85,7 @@ function checkCampaign(a: Artifact) {
 			].every((x) => x === 0),
 		"incomplete campaign cleanup or live set",
 	);
-	requireEvidence(
-		["probe", "drain-all", "single-reader"].includes(c.workloadMode) &&
-			Number.isFinite(c.minDeliveryRatio) &&
-			c.minDeliveryRatio >= 0.95 &&
-			c.minDeliveryRatio <= 1,
-		"unsupported warmup workload",
-	);
+	validateWarmupWorkload(c);
 	const endpoints = s.serverEndpoints;
 	requireEvidence(
 		Array.isArray(endpoints) &&

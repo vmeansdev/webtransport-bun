@@ -956,13 +956,13 @@
   },
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
-    "digest": "94a4efa17d4d8237049ec32c5ede3e0622d70be6f5dbb86c1d638005b4d1c72b",
-    "reason": "Recompute workload and per-port latency evidence from raw observations before accepting matched warmup campaigns."
+    "digest": "1effb9352981877002624444098279abdfb0964488c8789e636d5a37f41515b8",
+    "reason": "Validate supported warmup workload modes before replaying traffic and latency evidence."
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "d1f1fec2547597c932b61763f116d0bfc2aca64098e8fb0ce1b2b4107192ca39",
-    "reason": "Replay coherent traffic and malformed per-port histogram fixtures against the unchanged warmup evidence limits."
+    "digest": "eabc1a70fbc435f1ce872ff7001dfbc0cb0077f97d13bbdcd7ea289460e9009d",
+    "reason": "Test unsupported warmup modes directly and retain coherent server stream totals at the scheduled threshold."
   },
   "file/tools/load/soak-workflow-probes.test.ts": {
     "decision": "no-default",

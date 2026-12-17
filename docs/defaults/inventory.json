@@ -8833,7 +8833,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "8a2ace75c53d4dbde5d57f14e82ef75b71a5170341f06b1200f97de84593e99c",
+    "sha256": "939f044b4843be0f4fe6cc0f30cb1109c976b880ff215d7f70637880fd680bcd",
     "candidates": [
       "count: 1,",
       "sumSecs: 0.001,",
@@ -8960,7 +8960,7 @@
     ]
   },
   "tools/load/verify-warmup.ts": {
-    "sha256": "766446bddab73d413d30d7e309583174989165f25af1bedbab5a78f26900f1f9",
+    "sha256": "16ed0fb1825d45106d24bef3712d08909810d25dd13931e6a7100f63505048f2",
     "candidates": [
       "(client.datagramsSent ?? -1) >= (c.datagramsPerSec > 0 ? 1 : 0) &&",
       "(client.streamsOpened ?? -1) >= (c.streamsPerSec > 0 ? 1 : 0),",

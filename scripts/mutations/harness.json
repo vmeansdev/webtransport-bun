@@ -17237,7 +17237,7 @@
     "true",
     "tools/load/verify-warmup.test.ts",
     "warmup rejects pressure mode",
-    "Expected substring: \"unsupported warmup workload\"\n\nReceived function did not throw"
+    "Received function did not throw"
   ],
   "5297": [
     "tools/load/verify-warmup.ts",

@@ -3,7 +3,7 @@ import {
 	buildMemoryTelemetry,
 	nativeTransportPolicySnapshot,
 } from "./distributed-scale.ts";
-import { verifyWarmup } from "./verify-warmup.ts";
+import { validateWarmupWorkload, verifyWarmup } from "./verify-warmup.ts";
 
 // A one-observation native histogram with an inclusive 1 ms bound.
 const histogram = {
@@ -575,6 +575,10 @@ test("warmup rejects pressure mode", () => {
 		b = campaign(200, 2, 0);
 	a.config.workloadMode = "unread-pressure";
 	b.config.workloadMode = "unread-pressure";
+	expect(
+		() => validateWarmupWorkload(b.config),
+		"unsupported workload must be rejected before traffic replay",
+	).toThrow("unsupported warmup workload");
 	expect(() => verifyWarmup([a, b])).toThrow("unsupported warmup workload");
 });
 test("warmup requires load stream count", () => {
@@ -712,10 +716,14 @@ test("warmup validates coherent stream boundary", () => {
 		c = b.summary.clientSummaries[0]!;
 	c.streamsOpened = 1900;
 	c.loadStreamsOpened = 1900;
+	b.summary.serverStreamsAccepted = 1900;
+	b.summary.serverStreamsAcceptedByPort["40000"] = 1900;
 	c.stdout = c.stdout.replaceAll("opened=2000", "opened=1900");
 	expect(() => verifyWarmup([a, b])).not.toThrow();
 	c.streamsOpened--;
 	c.loadStreamsOpened--;
+	b.summary.serverStreamsAccepted--;
+	b.summary.serverStreamsAcceptedByPort["40000"]!--;
 	c.stdout = c.stdout.replaceAll("opened=1900", "opened=1899");
 	expect(() => verifyWarmup([a, b])).toThrow("insufficient scheduled workload");
 });
