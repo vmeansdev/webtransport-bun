@@ -560,7 +560,7 @@ for (const [entry, valid] of [
 		if (valid)
 			expect(result, "valid export must import successfully").toBeUndefined();
 		else {
-			expect(result?.message, "missing export must fail import").toContain(
+			expect(result?.message ?? "", "missing export must fail import").toContain(
 				"fixture import exited with code 1",
 			);
 			expect(result?.message).toContain("ERR_MODULE_NOT_FOUND");
