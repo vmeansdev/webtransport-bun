@@ -11842,7 +11842,7 @@
   "4070": [
     "crates/wasm/src/endpoint/stream_read.rs",
     "self.read_one(h, cid, now);",
-    "self.read_one(h, self.sessions[&h].connect_stream.unwrap_or(cid), now);",
+    "let actual = if self.sessions[&h].self_bidi.contains_key(&cid) { self.sessions[&h].connect_stream.unwrap_or(cid) } else { cid }; self.read_one(h, actual, now);",
     "wasm",
     "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
     "duplicate CONNECT read"
