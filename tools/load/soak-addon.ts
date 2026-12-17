@@ -3056,11 +3056,8 @@ async function runSegment(): Promise<void> {
 										),
 										"--max-datagram-errors",
 										String(MAX_DATAGRAM_ERRORS * 2),
-										// Overload offers ~2x the per-peer stream budget from one
-										// IP on purpose; the limiter shedding the excess with
-										// reset(0) is the server doing its job, and the client
-										// budget must absorb that shed instead of failing the
-										// phase for it.
+										// Depending on the profile, one source may exceed the
+										// stream rate. Allow shedding without assuming it occurs.
 										"--max-stream-errors",
 										String(
 											Math.ceil(
@@ -3073,11 +3070,8 @@ async function runSegment(): Promise<void> {
 									],
 									phase.durationMs + 60_000,
 								);
-								// Deliberate-overload contract: sessions must stay healthy
-								// (10% budget unchanged) and the server may shed up to 60%
-								// of offered streams via the per-peer limiter; a collapse
-								// beyond that, or any session/datagram degradation, still
-								// fails. Recovery phases keep the strict 5% stream SLO.
+								// Keep session and datagram limits at 10% and 5%. Only
+								// this phase permits up to 60% stream errors.
 								pass = assertLoadSlo(load, notes, {
 									streamErrorRateLimit: 0.6,
 								});

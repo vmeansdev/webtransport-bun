@@ -1,9 +1,7 @@
 /**
- * A native root `connect()` session counts the inbound datagrams it drops
- * before the application reads them in `metricsSnapshot()
- * .datagramsDroppedIncoming`, so every datagram delivered to this client is either
- * read or counted, as the facade's `getStats()` already reports; the count is
- * kept after close. Until 1.0.0 the root session had no such counter.
+ * Count refused incoming datagrams at the byte and slot limits. The facade
+ * and root session retain the overflow count after close. Discarding unread
+ * data at teardown is separate from overflow.
  */
 import { describe, expect, test } from "bun:test";
 import {
