@@ -1662,5 +1662,69 @@
     "wasm",
     "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
     "live WT reply must precede the secondary drain"
+  ],
+  "2251": [
+    "crates/native/src/client_stream/budget.rs",
+    "(cap / 2).max(u64::from(cap != 0))",
+    "(cap / 2).max(1)",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "disabled shared cap 0/4"
+  ],
+  "2252": [
+    "crates/native/src/client_stream/budget.rs",
+    "(cap / 2).max(u64::from(cap != 0))",
+    "cap / 2",
+    "native",
+    "client_stream::send_admission_tests::one_byte_shared_caps_still_admit_one_byte_per_direction",
+    "positive receive cap lost its minimum"
+  ],
+  "2253": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "if whole == 0 {",
+    "if whole == 0 && line.is_empty() {",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "disabled writes never park"
+  ],
+  "2254": [
+    "crates/native/src/client_stream/budget.rs",
+    "if !Self::try_counter(global, n, Self::half(self.max_global)) {",
+    "if !Self::try_counter(global, n, Self::half(self.max_global).max(1)) {",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "receive charged a disabled tier"
+  ],
+  "2255": [
+    "crates/native/src/client_stream/budget.rs",
+    "if !Self::try_counter(session, n, Self::half(self.max_session)) {",
+    "if !Self::try_counter(session, n, Self::half(self.max_session).max(1)) {",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "receive charged a disabled tier"
+  ],
+  "2256": [
+    "crates/native/src/client_stream/send_budget.rs",
+    "if !take(global, n, Self::half(self.max_global)) {",
+    "if !take(global, n, Self::half(self.max_global).max(1)) {",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "wrong disabled send tier"
+  ],
+  "2257": [
+    "crates/native/src/client_stream/send_budget.rs",
+    "if !take(session, n, Self::half(self.max_session)) {",
+    "if !take(session, n, Self::half(self.max_session).max(1)) {",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "wrong disabled send tier"
+  ],
+  "2258": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "crate::error::WtCode::ELimitExceeded,",
+    "crate::error::WtCode::EQueueFull,",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte"
   ]
 }

@@ -921,7 +921,12 @@ that has to wait for budget takes at least one step each time its turn
 comes. A step is the smallest of 16 KiB, the remaining write length and
 the largest reservation allowed by the stream cap and the session and
 global send halves. Each send half is half its configured byte cap rounded
-down, with a minimum of one byte. For example, a 4 KiB stream cap limits
+down, with a minimum of one byte for positive caps only. A zero global or
+session byte cap leaves both directions at zero. On an open stream it
+refuses a nonempty native write immediately with `E_LIMIT_EXCEEDED`.
+An incoming byte that needs queue space waits for the bounded receive
+deadline (`E_BACKPRESSURE_TIMEOUT`) unless the read ends first.
+For example, a 4 KiB stream cap limits
 the step to 4 KiB even for a 256 KiB write. Temporary occupancy does not
 shrink the step. A native stream write fails with `E_BACKPRESSURE_TIMEOUT`
 only after `backpressureTimeoutMs` with no progress. Admitting at least one

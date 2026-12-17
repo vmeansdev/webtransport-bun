@@ -757,3 +757,83 @@ async fn a_place_short_of_room_on_its_own_stream_does_not_hold_back_the_line_r3(
         .await
         .expect("admitted once its stream drains");
 }
+
+#[tokio::test(start_paused = true)]
+async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line() {
+    for (global, session, refusal) in [
+        (0, 4, Tier::Global),
+        (4, 0, Tier::Session),
+        (0, 0, Tier::Session),
+    ] {
+        let s = Session::new();
+        let recv = StreamBudget {
+            max_global: global,
+            max_session: session,
+            ..s.budget(100)
+        };
+        assert_eq!(
+            recv.max_reservation(),
+            0,
+            "disabled shared cap {global}/{session}"
+        );
+        assert!(!recv.try_reserve(1), "receive charged a disabled tier");
+        assert_eq!(recv.global_counter().load(Ordering::SeqCst), 0);
+        assert_eq!(recv.session_counter().load(Ordering::SeqCst), 0);
+        assert_eq!(recv.stream_queued.load(Ordering::SeqCst), 0);
+        let send = recv.for_send();
+        assert_eq!(
+            send.try_reserve_send(1).err(),
+            Some(refusal),
+            "wrong disabled send tier"
+        );
+        assert_eq!(send.stream_queued.load(Ordering::SeqCst), 0);
+        assert_eq!(s.queued(), 0);
+
+        let half = s.half_with(recv);
+        let ahead = s.line().join(stream(0), 1);
+        let write =
+            |bytes| poll_once(half.handle.write_bytes(bytes)).expect("disabled writes never park");
+        write(Vec::new()).expect("empty write");
+        assert_eq!(
+            write(vec![42]).unwrap_err().reason,
+            "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte"
+        );
+        assert!(
+            !woken(&ahead),
+            "a disabled write disturbed an existing waiter"
+        );
+        assert_eq!(s.line().len(), 1);
+        assert!(s.server.stream_send_line.is_empty());
+        assert_eq!(s.session.stream_write_wait_count.load(Ordering::SeqCst), 0);
+        assert!(half.rx.is_empty());
+        assert_eq!(s.queued(), 0);
+        s.session.lifecycle.close();
+        assert_eq!(write(vec![42]).unwrap_err().reason, "E_SESSION_CLOSED");
+        half.handle.reset(0).expect("local reset");
+        assert_eq!(write(vec![42]).unwrap_err().reason, "E_STREAM_RESET");
+    }
+}
+
+#[tokio::test]
+async fn one_byte_shared_caps_still_admit_one_byte_per_direction() {
+    let s = Session::new();
+    let recv = StreamBudget {
+        max_global: 1,
+        max_session: 1,
+        ..s.budget(100)
+    };
+    assert!(recv.try_reserve(1), "positive receive cap lost its minimum");
+    assert!(!recv.try_reserve(1));
+    let mut half = s.half_with(recv.clone());
+    poll_once(half.handle.write_bytes(vec![42]))
+        .expect("immediate send")
+        .expect("one byte fits");
+    assert_eq!(s.queued(), 1);
+    assert_eq!(recv.session_counter().load(Ordering::SeqCst), 1);
+    drop(half.chunk());
+    assert_eq!(s.queued(), 0);
+    assert_eq!(recv.global_counter().load(Ordering::SeqCst), 1);
+    recv.release(1);
+    assert_eq!(recv.session_counter().load(Ordering::SeqCst), 0);
+    assert_eq!(recv.global_counter().load(Ordering::SeqCst), 0);
+}

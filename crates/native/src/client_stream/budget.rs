@@ -189,7 +189,8 @@ impl StreamBudget {
 
     /// Each direction's share of a session or global cap.
     pub(super) fn half(cap: u64) -> u64 {
-        (cap / 2).max(1)
+        // A positive cap always allows a single byte. Zero disables queueing.
+        (cap / 2).max(u64::from(cap != 0))
     }
 
     pub(super) fn global_counter(&self) -> &AtomicU64 {

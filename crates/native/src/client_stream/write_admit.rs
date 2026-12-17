@@ -75,11 +75,6 @@ async fn admit_pieces(
         let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
         let (reservation, n) =
             reserve_piece(&target, turn, b, (len - offset) as u64, deadline).await?;
-        if n == 0 {
-            return Err(crate::error::from_reason(
-                "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte",
-            ));
-        }
         let n = n as usize;
         // A write admitted whole is moved, not copied.
         let data = if n == len {
@@ -163,6 +158,14 @@ async fn reserve_piece(
     let line = &b.session_metrics.stream_send_line;
     let server = &b.server_metrics.stream_send_line;
     let whole = remaining.min(b.max_reservation());
+    // A disabled budget can never make progress. Refuse before joining or
+    // waking either line, including when another stream is already waiting.
+    if whole == 0 {
+        return Err(crate::error::from_code(
+            crate::error::WtCode::ELimitExceeded,
+            "stream write budget cannot admit a byte",
+        ));
+    }
     // A fast path refused for any reason joins the line, even when the refusal
     // came from another write's bytes on their way back: the join wakes the
     // first ready place, so no refusal goes unannounced.

@@ -18,6 +18,7 @@ REQUIRED = {
     *range(1801, 1833), *range(1835, 1846), *range(1850, 1859), *range(1860, 1896), *range(1901, 2004),
     *range(2101, 2109),
     *range(2151, 2160),
+    *range(2251, 2259),
 } | LINUX | WINDOWS
 
 
