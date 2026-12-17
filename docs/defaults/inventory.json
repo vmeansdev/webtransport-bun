@@ -7661,13 +7661,17 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "c6578fa90b8a776d78a27570e0dab70bc982c5c231fa881c4535b855fecf7ff0",
+    "sha256": "1eb1cbac0cc3fc1825a7198668a4e0c0f03ef10e319ca5a1e9fce83e3d9f7470",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
       "heapUsedMb: 2,",
       "externalMb: 1,",
       "arrayBuffersMb: 0,",
+      "count: 5000,",
+      "overflow: 0,",
+      "p50Ms: 1,",
+      "p95Ms: 1,",
       "sessionsActive: 0,",
       "sessionTasksActive: 0,",
       "streamTasksActive: 0,",
@@ -7684,6 +7688,8 @@
       "durationSec: 60,",
       "rampMs: 16000,",
       "sourceIdentityCount: 2,",
+      "sourcePrefixCount: 1,",
+      "sourcePrefixCount: 1,",
       "sourceIdentityCount: 2,",
       "totalRequestedSessions: 10000,",
       "totalOkSessions: 10000,",
@@ -7700,6 +7706,9 @@
       "serverBidiStreamsOpened: 20000,",
       "serverUniStreamsOpened: 10000,",
       "serverStreamsAccepted: 40000,",
+      "port: 8000 + (i % 2),",
+      "datagrams: 12000000,",
+      "streams: 120000,",
       "expiredTicks: 0,",
       "lateSends: 0,",
       "maxScheduleLagNs: 0,",
@@ -7760,6 +7769,7 @@
       "capMb: 13.1,",
       "threshold: 1.25,",
       "deltaMb: 20,",
+      "ratio: 1.3333,",
       "streamStackWarmed: true,",
       "datagramStackWarmed: true,",
       "streamWarmupStreamsOpened: 2,",
@@ -7790,7 +7800,7 @@
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "eb64a8f4530e772bf69025e9ce92da4f2df86f82c06947c300feac5675d37e05",
+    "sha256": "264f063cc42b4a2ac660398b319890e34ecf222dd94dbc6703a1e18a733cb3f9",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",

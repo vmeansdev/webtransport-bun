@@ -2783,6 +2783,86 @@
     "lib_tests::isolated_child_requires_one_matching_libtest_result",
     "duplicate child selection header"
   ],
+  "2290": [
+    "tools/load/scale-residency.ts",
+    "s.fairnessGap !== 0 ||",
+    "!between(s.fairnessGap, 0, 0.05) ||",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "uniform success implies zero gap"
+  ],
+  "2291": [
+    "tools/load/scale-residency.ts",
+    "!Number.isSafeInteger(s.peakLiveSessions)",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "live sessions are whole"
+  ],
+  "2292": [
+    "tools/load/scale-residency.ts",
+    "evaluateSourceIdentityProof(proof, 2).length === 0",
+    "true",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "observed prefixes must agree"
+  ],
+  "2293": [
+    "tools/load/scale-residency.ts",
+    "failures.push(\"probe ports\");",
+    "void 0;",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "all four probe streams on each slot"
+  ],
+  "2294": [
+    "tools/load/scale-residency.ts",
+    "datagrams: c.datagramsSent - 1000,",
+    "datagrams: s.trafficAttribution?.clientWorkload[c.clientIndex]?.datagrams,",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "attribution excludes setup datagrams"
+  ],
+  "2295": [
+    "tools/load/scale-residency.ts",
+    "streams: c.loadStreamsOpened,",
+    "streams: s.trafficAttribution?.clientWorkload[c.clientIndex]?.streams,",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "attribution excludes setup streams"
+  ],
+  "2296": [
+    "tools/load/scale-residency.ts",
+    "worst !== maximum",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "p99 agrees with worst port"
+  ],
+  "2297": [
+    "tools/load/scale-residency.ts",
+    "failures.push(\"assignment\");",
+    "void 0;",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "two distinct overload targets required"
+  ],
+  "2298": [
+    "tools/load/scale-residency.ts",
+    "!between(m.postClose.heapUsedMb, 0, Infinity) ||",
+    "false ||",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects inconsistent charged-memory",
+    "negative heap cannot certify recovery"
+  ],
+  "2299": [
+    "tools/load/scale-residency.ts",
+    "(delta > 13.1 &&",
+    "(false &&",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects inconsistent charged-memory",
+    "cold diagnostic text must agree"
+  ],
   "2301": [
     "packages/webtransport/src/wasm/session/stream.ts",
     "this.send.acked();",

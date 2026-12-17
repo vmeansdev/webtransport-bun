@@ -4,6 +4,7 @@ import { checkPrimary, overloadClientFailures } from "./client-transcript.ts";
 import {
 	type buildArtifactDocument,
 	evaluateOverloadEvidence,
+	evaluateSourceIdentityProof,
 	evaluateWorkloadEvidence,
 	isPromotable,
 	recoveredToSteadyBaseline,
@@ -89,6 +90,8 @@ export function matchesProfile(a: Campaign): boolean {
 		s.clientCount === 10 &&
 		s.serverCount === 2 &&
 		s.sourceIdentityCount === 2 &&
+		evaluateSourceIdentityProof(proof, 2).length === 0 &&
+		s.sourcePrefixCount === proof.sourcePrefixCount &&
 		proof.kind === "server-observed-peer-ip" &&
 		proof.environment === "external-observed" &&
 		proof.sourceIdentityCount === 2 &&
@@ -212,6 +215,16 @@ export function workloadFailures(a: Campaign): string[] {
 	);
 	if (
 		d.capMb !== 13.1 ||
+		d.ratio !==
+			Number(
+				(
+					Number(m.postClose.physFootprintMb) /
+					Number(m.coldStart.physFootprintMb)
+				).toFixed(4),
+			) ||
+		(delta > 13.1 &&
+			s.reviewRequired?.[0] !==
+				`cold-start residency delta requires review: delta=${delta.toFixed(2)}MB cap=13.1MB (informational ratio=${d.ratio?.toFixed(3)})`) ||
 		d.threshold !== 1.25 ||
 		d.deltaMb !== delta ||
 		d.status !== (delta > 13.1 ? "review-required" : "pass") ||
@@ -233,9 +246,10 @@ export function workloadFailures(a: Campaign): string[] {
 		s.totalRequestedSessions !== 10000 ||
 		s.totalOkSessions !== 10000 ||
 		s.globalSuccessRate !== 1 ||
+		!Number.isSafeInteger(s.peakLiveSessions) ||
 		!between(s.peakLiveSessions, 9000, 10000) ||
 		!between(s.liveSetHeldMs, 1000, Infinity) ||
-		!between(s.fairnessGap, 0, 0.05) ||
+		s.fairnessGap !== 0 || // All ten successful generators must report 100%.
 		!between(s.p99HandshakeMs, 0, 300) ||
 		!between(s.p99DatagramEnqueueMs, 0, 10) ||
 		!between(s.p99StreamOpenMs, 0, 20) ||
@@ -324,6 +338,8 @@ export function workloadFailures(a: Campaign): string[] {
 	}
 	if (
 		m.chargedMetric !== "smaps-lazyfree" ||
+		!between(m.coldStart.heapUsedMb, 0, Infinity) ||
+		!between(m.postClose.heapUsedMb, 0, Infinity) ||
 		!between(m.postClose.heapUsedMb - m.coldStart.heapUsedMb, -Infinity, 1)
 	)
 		failures.push("heap");
@@ -362,6 +378,67 @@ function checkClientTraffic(s: Campaign["summary"], failures: string[]) {
 		failures.push("traffic");
 	const clients = s.clientSummaries;
 	const ports = new Set(clients.map((c) => c.serverPort));
+	const targets = [clients[0]?.serverPort, clients[1]?.serverPort];
+	if (
+		targets[0] === targets[1] ||
+		clients.some((c, i) => c.serverPort !== targets[i % 2])
+	)
+		failures.push("assignment");
+	if (
+		!isDeepStrictEqual(
+			s.serverStreamsAcceptedByPort,
+			Object.fromEntries([...ports].map((port) => [port, 20000])),
+		)
+	)
+		failures.push("probe ports");
+	if (
+		!isDeepStrictEqual(s.trafficAttribution, {
+			serverLatencyScope: "campaign-including-setup",
+			clientWorkload: clients.map((c) => ({
+				clientIndex: c.clientIndex,
+				port: c.serverPort,
+				datagrams: c.datagramsSent - 1000,
+				streams: c.loadStreamsOpened,
+			})),
+		})
+	)
+		failures.push("attribution");
+	for (const [entries, maximum] of [
+		[s.latencyByPort?.handshake, s.p99HandshakeMs],
+		[s.latencyByPort?.datagramEnqueue, s.p99DatagramEnqueueMs],
+		[s.latencyByPort?.streamOpen, s.p99StreamOpenMs],
+	] as const) {
+		let worst = 0;
+		const unseen = new Set(ports);
+		if (
+			!Array.isArray(entries) ||
+			entries.length !== 2 ||
+			entries.some((row) => {
+				if (
+					!row ||
+					!unseen.delete(row.port) ||
+					row.status !== "observed" ||
+					!Number.isSafeInteger(row.count) ||
+					row.count <= 0 ||
+					!Number.isSafeInteger(row.overflow) ||
+					row.overflow < 0 ||
+					row.overflow > Math.floor(row.count / 100) ||
+					!between(row.p50Ms, 0, Infinity) ||
+					!between(row.p95Ms, row.p50Ms, Infinity) ||
+					!between(row.p99Ms, row.p95Ms, Infinity) ||
+					(row.overflow > Math.floor(row.count / 1000)
+						? row.p999Ms !== null
+						: !between(row.p999Ms, row.p99Ms, Infinity))
+				)
+					return true;
+				worst = Math.max(worst, row.p99Ms);
+				return false;
+			}) ||
+			unseen.size ||
+			worst !== maximum
+		)
+			failures.push("latency ports");
+	}
 	if (
 		clients.length !== 10 ||
 		ports.size !== 2 ||

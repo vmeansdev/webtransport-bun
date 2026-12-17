@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "7dbd6eccd0df2b8abd502597b106ac988a72fda4a99f916e5190e0203df55676",
-    "reason": "Negative controls for missing primary measurements and incomplete traffic statistics, no deployment changes."
+    "digest": "a1a7d6a717a865a07f70b64d66a4728df5d9dd2a09215da0e1118e0835ae3108",
+    "reason": "Exercise inconsistent source identities, port assignment, histogram evidence and memory samples in shadow calibration."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "3edd5f32b1c7e23a06ded01f578e0e07f3a06215a662c5f41d75c16aa88af861",
-    "reason": "Reject incomplete primary client transcripts and nullable traffic before evaluating existing calibration limits."
+    "digest": "68ea132e8981516dae80d9b263b4239fccd222f5e77c0fd2f276c1efaed9bc96",
+    "reason": "Cross-check per-port lag and operation totals, overload routing and memory arithmetic against the same stress thresholds."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",

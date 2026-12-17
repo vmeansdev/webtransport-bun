@@ -432,7 +432,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 491 probes from the
+The manifest in `scripts/mutations/targets.py` selects 501 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -491,6 +491,7 @@ failure fails the suite.
 | 2391–2392 | Observe the withheld server reply independently on both stalled handshake paths. |
 | 2331–2366 | Check actual stream ownership, payload, completion, teardown, and TLS rejection paths. |
 | 2280–2280 | Reject duplicate child selection even when the result and test name remain unique. |
+| 2290–2299 | Cross-check residency sources, ports, per-phase work, overload and memory arithmetic. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -545,14 +546,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 490 detected mutations and this one equivalent case.
+The combined expected result is 500 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 489 IDs, including 389,
-390 and 535. macOS covers 486. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 499 IDs, including 389,
+390 and 535. macOS covers 496. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

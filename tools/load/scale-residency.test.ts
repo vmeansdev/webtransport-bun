@@ -49,6 +49,18 @@ load-client: ${refused ? "FAIL (errors present or no successful sessions)" : "PA
 }
 const refusal =
 	"load-client: session connect failed: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)\n";
+function latencyPair(p99Ms: number) {
+	return [8000, 8001].map((port) => ({
+		port,
+		status: "observed",
+		count: 5000,
+		overflow: 0,
+		p50Ms: 1,
+		p95Ms: 1,
+		p99Ms,
+		p999Ms: p99Ms,
+	}));
+}
 function fixture(pid = 1, t = 0): Campaign {
 	const idle = {
 		sessionsActive: 0,
@@ -98,7 +110,10 @@ function fixture(pid = 1, t = 0): Campaign {
 			durationSec: 60,
 			rampMs: 16000,
 			sourceIdentityCount: 2,
+			sourcePrefixCount: 1,
 			sourceIdentityProof: {
+				sourcePrefixCount: 1,
+				prefixes: ["192.168.1.0/24"],
 				kind: "server-observed-peer-ip",
 				environment: "external-observed",
 				sourceIdentityCount: 2,
@@ -123,6 +138,21 @@ function fixture(pid = 1, t = 0): Campaign {
 			serverBidiStreamsOpened: 20000,
 			serverUniStreamsOpened: 10000,
 			serverStreamsAccepted: 40000,
+			serverStreamsAcceptedByPort: { 8000: 20000, 8001: 20000 },
+			latencyByPort: {
+				handshake: latencyPair(300),
+				datagramEnqueue: latencyPair(10),
+				streamOpen: latencyPair(20),
+			},
+			trafficAttribution: {
+				serverLatencyScope: "campaign-including-setup",
+				clientWorkload: Array.from({ length: 10 }, (_, i) => ({
+					clientIndex: i,
+					port: 8000 + (i % 2),
+					datagrams: 12000000,
+					streams: 120000,
+				})),
+			},
 			clientSummaries: Array.from({ length: 10 }, (_, i) => ({
 				clientIndex: i,
 				stdout: transcript(8000 + (i % 2), false),
@@ -213,6 +243,7 @@ function fixture(pid = 1, t = 0): Campaign {
 					capMb: 13.1,
 					threshold: 1.25,
 					deltaMb: 20,
+					ratio: 1.3333,
 					status: "review-required",
 				},
 				chargedMetric: "smaps-lazyfree",
@@ -604,4 +635,85 @@ test("residency rejects incomplete primary statistics even after failure labels 
 		workloadFailures(attributed),
 		"unknown workload datagram attribution",
 	).toContain("incomplete primary statistics");
+});
+
+test("residency reconciles source, server slots, client offers and latency", () => {
+	const a = fixture(),
+		s = a.summary;
+	expect(workloadFailures(a)).toEqual([]);
+	s.fairnessGap = 0.04;
+	expect(workloadFailures(a), "uniform success implies zero gap").toContain(
+		"service",
+	);
+	s.fairnessGap = 0;
+	s.peakLiveSessions = 9999.5;
+	expect(workloadFailures(a), "live sessions are whole").toContain("service");
+	s.peakLiveSessions = 10000;
+	s.sourceIdentityProof.prefixes = ["127.0.0.0/24"];
+	expect(workloadFailures(a), "observed prefixes must agree").toContain(
+		"profile",
+	);
+	s.sourceIdentityProof.prefixes = ["192.168.1.0/24"];
+	s.serverStreamsAcceptedByPort[8000] = 19999;
+	expect(workloadFailures(a), "all four probe streams on each slot").toContain(
+		"probe ports",
+	);
+	s.serverStreamsAcceptedByPort[8000] = 20000;
+	const first = s.trafficAttribution?.clientWorkload[0];
+	if (!first) throw Error("missing attribution");
+	first.datagrams = 12001000;
+	expect(workloadFailures(a), "attribution excludes setup datagrams").toContain(
+		"attribution",
+	);
+	first.datagrams = 12000000;
+	first.streams = 124000;
+	expect(workloadFailures(a), "attribution excludes setup streams").toContain(
+		"attribution",
+	);
+	first.streams = 120000;
+	const firstPort = s.latencyByPort?.handshake[0];
+	if (!firstPort || firstPort.status !== "observed")
+		throw Error("missing handshake evidence");
+	firstPort.p99Ms = 301;
+	firstPort.p999Ms = 301;
+	expect(workloadFailures(a), "p99 agrees with worst port").toContain(
+		"latency ports",
+	);
+	firstPort.p99Ms = 300;
+	firstPort.p999Ms = 300;
+	expect(workloadFailures(a)).toEqual([]);
+	for (const client of [
+		s.clientSummaries[1],
+		s.clientSummaries[2],
+		s.overloadClientSummaries[1],
+	]) {
+		if (!client?.stdout) throw Error("missing client");
+		const port = client.serverPort === 8000 ? 8001 : 8000;
+		client.stdout = client.stdout.replace(
+			":" + client.serverPort + " ",
+			":" + port + " ",
+		);
+		client.serverPort = port;
+	}
+	expect(
+		workloadFailures(a),
+		"two distinct overload targets required",
+	).toContain("assignment");
+});
+
+test("residency rejects inconsistent charged-memory evidence", () => {
+	const a = fixture(),
+		s = a.summary;
+	expect(workloadFailures(a)).toEqual([]);
+	s.memory.postClose.heapUsedMb = -1;
+	expect(
+		workloadFailures(a),
+		"negative heap cannot certify recovery",
+	).toContain("heap");
+	s.memory.postClose.heapUsedMb = 2;
+	s.reviewRequired[0] =
+		"cold-start residency delta requires review: delta=1.00MB cap=13.1MB (informational ratio=1.333)";
+	expect(workloadFailures(a), "cold diagnostic text must agree").toContain(
+		"legacy",
+	);
 });
