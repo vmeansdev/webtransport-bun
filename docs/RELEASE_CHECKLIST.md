@@ -65,6 +65,10 @@ v2 producer to obtain fresh evidence.
 Playwright selects its default Chromium and the `chrome-beta` channel for the
 release pair. Setting `WT_IWA_BROWSER_EXECUTABLE` records a `custom-executable`
 local diagnostic, including when a channel was also supplied.
+For either signed browser record, schemas v1 and v2 allow the
+`browserExecutable` field to be absent or JSON `null`. Both represent
+Playwright selection without an override. Any other value, including an
+empty string or redacted path, invalidates the release pair.
 
 ### Content is allowlisted
 

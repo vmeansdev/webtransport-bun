@@ -8046,5 +8046,29 @@
     "native",
     "session::tests::batch_read_stops_at_the_clamped_cap_and_leaves_the_rest_queued",
     "zero must take one live item"
+  ],
+  "3199": [
+    "scripts/release-evidence/content/interop-parity.ts",
+    "browserExecutable: nul,",
+    "browserExecutable: oneOf(nul, lit(\"\")),",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-iwa.test.ts",
+    "IWA v[12] accepts only missing",
+    "reject Chromium override metadata"
+  ],
+  "3200": [
+    "scripts/release-evidence/content/interop-parity.ts",
+    "\"browserExecutable\",\n\t\t\"localNetworkPermission\",",
+    "\"localNetworkPermission\",",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-iwa.test.ts",
+    "IWA v[12] accepts only missing",
+    "accept missing and null overrides"
+  ],
+  "3201": [
+    "scripts/release-evidence/content/interop-parity.ts",
+    "browserExecutable: nul,",
+    "browserExecutable: lit(\"forbidden\"),",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-iwa.test.ts",
+    "IWA v[12] accepts only missing",
+    "accept missing and null overrides"
   ]
 }
