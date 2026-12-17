@@ -11639,6 +11639,38 @@
     "binds each hosted segment count",
     "reversed hosted durations"
   ],
+  "4020": [
+    "tools/load/distributed-scale.ts",
+    "const sessionErrors = sessions ? Number(sessions[2]) : 0;",
+    "const sessionErrors = sessions ? requestedSessions : 0;",
+    "tools/load/distributed-scale.test.ts",
+    "scale missing session report",
+    "reported partial refusal count"
+  ],
+  "4021": [
+    "tools/load/distributed-scale.ts",
+    "if (clients.length && !invalid.size) return summary;",
+    "if (clients.length && !invalid.size) {summary.totalOkSessions=0;return summary;}",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "complete statistics snapshot"
+  ],
+  "4022": [
+    "tools/load/distributed-scale.ts",
+    "const source = summary.trafficAttribution;",
+    "if(clients[0] && !invalid.has(clients[0].clientIndex)) clients[0].datagramsSent=0; const source = summary.trafficAttribution;",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "valid peer snapshot"
+  ],
+  "4023": [
+    "tools/load/distributed-scale.ts",
+    "const [bidiReady, uniReady] = await Promise.all([bidiProbes, uniProbes]);\n\tif (!bidiReady || !uniReady) {\n\t\tthrow new Error(\n\t\t\t`native ordered probe phase incomplete (bidi=${bidiReady}, uni=${uniReady})`,\n\t\t);\n\t}\n\tsession.__enableIncomingBidiDiscard();\n\tsession.__enableIncomingUniDiscard();",
+    "session.__enableIncomingBidiDiscard();\n\tsession.__enableIncomingUniDiscard();\n\tconst [bidiReady, uniReady] = await Promise.all([bidiProbes, uniProbes]);\n\tif (!bidiReady || !uniReady) {\n\t\tthrow new Error(\n\t\t\t`native ordered probe phase incomplete (bidi=${bidiReady}, uni=${uniReady})`,\n\t\t);\n\t}\n\t",
+    "tools/load/distributed-scale.test.ts",
+    "A09 ordered native setup",
+    "A09 ordered setup"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

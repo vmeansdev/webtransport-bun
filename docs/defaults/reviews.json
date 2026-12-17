@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "52b0e443e824070b8a043f34ceff278a729374aa8d8103388570b4b75e3eb270",
-    "reason": "Place the setup-only refusal before mixed-rate acceptance to isolate the original setup-credit mutation. Both expectations and all traffic gates are unchanged."
+    "digest": "1713b73e3f52c3e1f22684e0309493601effe82766ffe3d9eb92fbbcaa373e81",
+    "reason": "Capture independent summary snapshots, observe both discard transitions at the fourth setup completion, and verify partial session refusal counts. No production settings changed."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",

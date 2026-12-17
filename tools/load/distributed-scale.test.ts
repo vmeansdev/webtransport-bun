@@ -36,12 +36,12 @@ import {
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	parseLoadClientOutput,
-	reportedSummary,
 	plannedWarmupSessions,
 	ReaderSequence,
 	type RunSummary,
 	rampWorkloadFailures,
 	recoveredToSteadyBaseline,
+	reportedSummary,
 	runCommandWithBoundedOutput,
 	runProbeStreamHandlers,
 	runScaleCampaign,
@@ -62,8 +62,8 @@ import {
 	parseProcessRssMb,
 } from "./isolated-rss-wrapper.ts";
 import {
-	checkCyclePayload,
 	type CycleSample,
+	checkCyclePayload,
 	evaluateCycleRepeat,
 	readCycleStream,
 	verifyCycleTasks,
@@ -665,8 +665,10 @@ describe("Task 14 distributed scale evidence", () => {
 			const session = {
 				__handleIncomingBidiProbe: async () => bidi.shift() ?? false,
 				__handleIncomingUniProbe: async () => uni.shift() ?? 0,
-				__enableIncomingBidiDiscard: () => phase.discard.push("bidi"),
-				__enableIncomingUniDiscard: () => phase.discard.push("uni"),
+				__enableIncomingBidiDiscard: () =>
+					phase.discard.push(`bidi@${phase.handled}`),
+				__enableIncomingUniDiscard: () =>
+					phase.discard.push(`uni@${phase.handled}`),
 			} as unknown as ServerSession;
 			const result = await runProbeStreamHandlers(
 				session,
@@ -685,7 +687,7 @@ describe("Task 14 distributed scale evidence", () => {
 			handled: 4,
 			bidi: 2,
 			uni: 1,
-			discard: ["bidi", "uni"],
+			discard: ["bidi@4", "uni@4"],
 		});
 		expect(await run([true, false], [2, 1]), "A09 missing bidi").toEqual({
 			result: "native ordered probe phase incomplete (bidi=false, uni=true)",
@@ -2222,6 +2224,15 @@ test("scale missing session report never invents admission refusals", () => {
 			32,
 		).sessionErrors,
 	).toBe(32);
+	expect(
+		parseLoadClientOutput(
+			{ ...result, stdout: "load-client: sessions ok=25 err=7\n" },
+			10,
+			4433,
+			32,
+		).sessionErrors,
+		"reported partial refusal count",
+	).toBe(7);
 });
 
 test("A06 Windows tree commands have their own deadline", () => {
@@ -2268,7 +2279,10 @@ test("aborted primary statistics remain unknown even with real server traffic", 
 		failures: [],
 		reviewRequired: [],
 	} as unknown as RunSummary;
+	const expectedBase = structuredClone(base);
+	const expectedValid = structuredClone(valid);
 	expect(reportedSummary(base), "complete statistics unchanged").toBe(base);
+	expect(base, "complete statistics snapshot").toEqual(expectedBase);
 	const mixed = {
 		...base,
 		clientSummaries: [valid, missing],
@@ -2306,7 +2320,9 @@ test("aborted primary statistics remain unknown even with real server traffic", 
 		}),
 		"incomplete workload cannot be labeled zero",
 	).toEqual(["client traffic unknown: incomplete primary evidence"]);
-	expect(report.clientSummaries[0]).toEqual(valid);
+	expect(report.clientSummaries[0], "valid peer snapshot").toEqual(
+		expectedValid,
+	);
 	expect(
 		report.clientSummaries[1],
 		"incomplete counters must be unknown",
