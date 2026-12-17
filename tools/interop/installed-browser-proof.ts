@@ -15,7 +15,7 @@ export function matchesInstalledBrowser(browser: Browser, userAgent: unknown) {
 		case "safari":
 			return (
 				/\bVersion\/\d+.*\bSafari\/\d+/.test(userAgent) &&
-				!/\b(?:Chrome|Firefox|Edg)\//.test(userAgent)
+				!/\b(?:(?:Headless)?Chrome|Firefox|Edg)\//.test(userAgent)
 			);
 	}
 }

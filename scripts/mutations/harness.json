@@ -12679,6 +12679,222 @@
     "R5E22",
     "no rollback commands after registry"
   ],
+  "4320": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.got === 150 &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "missing incoming stream"
+  ],
+  "4321": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.want === 150",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "wrong burst request"
+  ],
+  "4322": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.note === \"complete\" && item.got === 150",
+    "item.got === 150",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "interrupted burst"
+  ],
+  "4323": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.opened === 450 &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "missing completed open"
+  ],
+  "4324": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.want === 450 &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "wrong requested window"
+  ],
+  "4325": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.note === \"complete\" &&\n\t\t\t\titem.opened",
+    "item.opened",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "interrupted credit run"
+  ],
+  "4326": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.reopened <= 900",
+    "item.reopened < 900",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "two retries per stream allowed"
+  ],
+  "4327": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.reopened > 0 &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "negative retry count"
+  ],
+  "4328": [
+    "tools/interop/installed-browser-proof.ts",
+    "Number.isSafeInteger(item.reopened) &&",
+    "true &&",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed workload fields must independently prove completion",
+    "fractional retry count"
+  ],
+  "4329": [
+    "tools/interop/installed-browser-proof.ts",
+    "(?:(?:Headless)?Chrome|Firefox|Edg)",
+    "(?:HeadlessChrome|Firefox|Edg)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "mixed Chrome"
+  ],
+  "4330": [
+    "tools/interop/installed-browser-proof.ts",
+    "(?:(?:Headless)?Chrome|Firefox|Edg)",
+    "(?:Chrome|Firefox|Edg)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "mixed headless"
+  ],
+  "4331": [
+    "tools/interop/installed-browser-proof.ts",
+    "!/\\bEdg\\//.test(userAgent)",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "Edge embeds Chrome"
+  ],
+  "4332": [
+    "tools/interop/installed-browser-proof.ts",
+    "/\\bFirefox\\/\\d+/.test(userAgent)",
+    "/\\b(?:Gecko|Firefox)\\/\\d+/.test(userAgent)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "Gecko alone"
+  ],
+  "4333": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.streamErrorCode === 211",
+    "item.streamErrorCode > 0",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "incorrect reset code"
+  ],
+  "4334": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.errorName === \"WebTransportError\"",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "incorrect reset type"
+  ],
+  "4335": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.reason === \"interop-close\"",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "incorrect close reason"
+  ],
+  "4336": [
+    "tools/interop/installed-browser-proof.ts",
+    "value === \"Datagram echo test!\"",
+    "String(value).startsWith(\"Datagram echo test\")",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "last datagram byte"
+  ],
+  "4337": [
+    "tools/interop/installed-browser-proof.ts",
+    "value === \"Hello WebTransport from Bun!\"",
+    "String(value).startsWith(\"Hello WebTransport from Bun!\")",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed identity and outcome checks reject mixed or damaged evidence",
+    "trailing bidi byte"
+  ],
+  "4338": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (role === \"server\") child.send(\"stop-installed-wasm\");",
+    "if (role === \"server\") {child.send(\"stop-installed-wasm\"); if(platform === \"linux\") force();}",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects crashes and unconfirmed shutdown",
+    "graceful IPC uses no signals"
+  ],
+  "4339": [
+    "tools/interop/installed-browser-proof.ts",
+    "else child.kill();",
+    "else { child.kill(); child.kill(); }",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects crashes and unconfirmed shutdown",
+    "bounded escalation"
+  ],
+  "4340": [
+    "tools/interop/installed-browser-proof.ts",
+    "await finishFixture(child, \"browser\");",
+    "void finishFixture(child, \"browser\");",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed profile survives shutdown request until exit evidence",
+    "profile cleanup returned before exit"
+  ],
+  "4341": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(wt.closed, `closed ${attempt}`);",
+    "if(attempt!==8) await bounded(wt.closed, `closed ${attempt}`);else void wt.closed;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page waits for each closed promise before counting reconnects",
+    "pending final closure cannot count"
+  ],
+  "4342": [
+    "tools/interop/installed-browser-wasm.ts",
+    "4400 + attempt",
+    "4400",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page waits for each closed promise before counting reconnects",
+    "ordered close evidence"
+  ],
+  "4343": [
+    "tools/interop/installed-browser-wasm.ts",
+    "!(e instanceof Deadline) ||",
+    "false ||",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries to stalled Firefox credit",
+    "ordinary failure never retried"
+  ],
+  "4344": [
+    "tools/interop/installed-browser-wasm.ts",
+    "!allowCreditRetry ||",
+    "false ||",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries to stalled Firefox credit",
+    "non Firefox deadline never retried"
+  ],
+  "4345": [
+    "tools/interop/installed-browser-wasm.ts",
+    "attempt === 2",
+    "attempt === 3",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries to stalled Firefox credit",
+    "three total attempts per stream"
+  ],
+  "4346": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(writer.close(), `uni close ${opened + 1}`);",
+    "void writer;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries to stalled Firefox credit",
+    "finished all writable streams"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

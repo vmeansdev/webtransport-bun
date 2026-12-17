@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import {
 	cleanupFixtures,
 	finishFixture,
@@ -210,8 +211,11 @@ test("installed fixture lifecycle rejects crashes and unconfirmed shutdown", asy
 			signals.push(signal);
 		},
 	};
-	await expect(finishFixture(child, "server")).resolves.toBeUndefined();
+	await expect(
+		finishFixture(child, "server", 100, "linux"),
+	).resolves.toBeUndefined();
 	expect(sent, "graceful server stop").toEqual(["stop-installed-wasm"]);
+	expect(signals, "graceful IPC uses no signals").toEqual([]);
 	await expect(
 		finishFixture({ ...child, exitCode: 0 }, "server"),
 		"server already gone",
@@ -244,6 +248,7 @@ test("installed fixture lifecycle rejects crashes and unconfirmed shutdown", asy
 	} finally {
 		pending.resolve(137);
 	}
+	signals.length = 0;
 	const stuck = Promise.withResolvers<number>();
 	try {
 		await expect(
@@ -255,10 +260,7 @@ test("installed fixture lifecycle rejects crashes and unconfirmed shutdown", asy
 			),
 			"force kill requires reaping",
 		).rejects.toThrow("browser did not exit after force kill");
-		expect(signals.slice(-2), "bounded escalation").toEqual([
-			undefined,
-			"SIGKILL",
-		]);
+		expect(signals, "bounded escalation").toEqual([undefined, "SIGKILL"]);
 	} finally {
 		stuck.resolve(137);
 	}
@@ -379,4 +381,232 @@ test("installed server shutdown works through bun run IPC", async () => {
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("installed workload fields must independently prove completion", () => {
+	const burst = (patch: Record<string, unknown>) =>
+		validInstalledOutcome("safari", "serverUniBurst", {
+			ok: true,
+			got: { want: 150, got: 150, note: "complete", ...patch },
+		});
+	expect(burst({ got: 149 }), "missing incoming stream").toBe(false);
+	expect(burst({ want: 149 }), "wrong burst request").toBe(false);
+	expect(burst({ note: "reset" }), "interrupted burst").toBe(false);
+	const credit = (patch: Record<string, unknown>) =>
+		validInstalledOutcome("firefox", "clientStreamsPastWindow", {
+			ok: true,
+			got: { opened: 450, want: 450, note: "complete", reopened: 0, ...patch },
+		});
+	expect(credit({ opened: 449 }), "missing completed open").toBe(false);
+	expect(credit({ want: 449 }), "wrong requested window").toBe(false);
+	expect(credit({ note: "reset" }), "interrupted credit run").toBe(false);
+	expect(credit({ reopened: 900 }), "two retries per stream allowed").toBe(
+		true,
+	);
+	expect(credit({ reopened: -1 }), "negative retry count").toBe(false);
+	expect(credit({ reopened: 1.5 }), "fractional retry count").toBe(false);
+});
+
+test("installed identity and outcome checks reject mixed or damaged evidence", () => {
+	const safari = "Version/26.4 Safari/605.1.15";
+	expect(
+		matchesInstalledBrowser("safari", "Chrome/147.0 " + safari),
+		"mixed Chrome",
+	).toBe(false);
+	expect(
+		matchesInstalledBrowser("safari", "HeadlessChrome/147.0 " + safari),
+		"mixed headless",
+	).toBe(false);
+	expect(
+		matchesInstalledBrowser("chrome", "Chrome/147 Edg/147"),
+		"Edge embeds Chrome",
+	).toBe(false);
+	expect(
+		matchesInstalledBrowser("firefox", "Gecko/20100101"),
+		"Gecko alone",
+	).toBe(false);
+	const reset = (errorName: string, streamErrorCode: number) =>
+		validInstalledOutcome("firefox", "streamReset", {
+			ok: true,
+			got: { errorName, streamErrorCode },
+		});
+	expect(reset("WebTransportError", 210), "incorrect reset code").toBe(false);
+	expect(reset("AbortError", 211), "incorrect reset type").toBe(false);
+	expect(
+		validInstalledOutcome("chrome", "serverClose", {
+			ok: true,
+			got: { closeCode: 4001, reason: "interop-closE" },
+		}),
+		"incorrect close reason",
+	).toBe(false);
+	expect(
+		validInstalledOutcome("chrome", "datagramEcho", {
+			ok: true,
+			got: "Datagram echo test?",
+		}),
+		"last datagram byte",
+	).toBe(false);
+	expect(
+		validInstalledOutcome("safari", "bidiEcho", {
+			ok: true,
+			got: "Hello WebTransport from Bun!x",
+		}),
+		"trailing bidi byte",
+	).toBe(false);
+});
+
+test("installed profile survives shutdown request until exit evidence", async () => {
+	const path = await mkdtemp(join(tmpdir(), "wt-install-pending-"));
+	const exit = Promise.withResolvers<number>();
+	const child = {
+		exitCode: null as number | null,
+		signalCode: null,
+		send() {},
+		exited: exit.promise,
+		kill() {},
+	};
+	try {
+		const stop = await launchProfile(path, () => child);
+		let settled = false;
+		const stopping = stop().finally(() => {
+			settled = true;
+		});
+		try {
+			await Bun.sleep(0);
+			expect(settled, "profile cleanup returned before exit").toBe(false);
+			expect(existsSync(path), "pending owner needs profile").toBe(true);
+		} finally {
+			child.exitCode = 0;
+			exit.resolve(0);
+			await stopping;
+		}
+		expect(existsSync(path), "confirmed owner release").toBe(false);
+	} finally {
+		exit.resolve(0);
+		await rm(path, { recursive: true, force: true });
+	}
+});
+
+// Execute the actual browser function without launching the CLI. Isolate its
+// globals so the test cannot change timers or WebTransport for other cases.
+async function pageProof(
+	mode: "ok" | "stalled" | "reject" | "retry" | "exhaust",
+	firefox: boolean,
+) {
+	const source = await Bun.file(
+		new URL("../installed-browser-wasm.ts", import.meta.url),
+	).text();
+	const page = source.slice(
+		source.indexOf("async function runInPage("),
+		source.indexOf("const EXPECTED_CHECKS"),
+	);
+	const script = new Bun.Transpiler({ loader: "ts" }).transformSync(page);
+	let opens = 0,
+		writes = 0,
+		closes = 0,
+		count = 0;
+	const events: string[] = [];
+	const blocked = () => new Promise<never>(() => {});
+	class Transport {
+		readonly ready = Promise.resolve();
+		readonly index = ++count;
+		close(info?: { closeCode: number; reason: string }) {
+			if (info) events.push("close " + info.closeCode + " " + info.reason);
+		}
+		get closed() {
+			const id = this.index - 3;
+			if (mode === "stalled" && id === 8) return blocked();
+			return Promise.resolve().then(() => {
+				events.push("settled " + id);
+				return {};
+			});
+		}
+		async createUnidirectionalStream() {
+			// The separate uni echo has no datagram writer or echo in this fixture.
+			if (this.index === 3) throw Error("unrelated uni");
+			opens++;
+			if (mode === "reject" && opens === 1) throw Error("unrelated failure");
+			if (mode === "exhaust" || (mode === "retry" && opens <= 2))
+				return blocked();
+			return {
+				getWriter: () => ({
+					write: async () => {
+						writes++;
+					},
+					close: async () => {
+						closes++;
+					},
+				}),
+			};
+		}
+	}
+	// Expire only deliberately stalled operations, never the outer check.
+	const result = (await runInNewContext(
+		script + '\nrunInPage("https://example.test","AA==",211,false,firefox)',
+		{
+			WebTransport: Transport,
+			firefox,
+			navigator: { userAgent: "fixture" },
+			atob,
+			TextEncoder,
+			TextDecoder,
+			setTimeout(fn: () => void, ms: number) {
+				return setTimeout(fn, ms === 60000 ? 1000 : 10);
+			},
+			clearTimeout,
+		},
+	)) as {
+		checks: {
+			reconnects: { ok: boolean; got: unknown };
+			clientStreamsPastWindow: { ok: boolean; got: unknown };
+		};
+	};
+	return { events, opens, writes, closes, ...result.checks };
+}
+
+test("installed page waits for each closed promise before counting reconnects", async () => {
+	const success = await pageProof("ok", false);
+	expect(success.reconnects, "all closures completed").toEqual({
+		ok: true,
+		got: 8,
+	});
+	expect(success.events, "ordered close evidence").toEqual(
+		Array.from({ length: 8 }, (_, i) => [
+			"close " + (4401 + i) + " wasm-reconnect",
+			"settled " + (i + 1),
+		]).flat(),
+	);
+	const stalled = await pageProof("stalled", false);
+	expect(stalled.reconnects.ok, "pending final closure cannot count").toBe(
+		false,
+	);
+	expect(String(stalled.reconnects.got), "specific closure deadline").toContain(
+		"closed 8 timeout",
+	);
+});
+
+test("installed page limits retries to stalled Firefox credit", async () => {
+	const ok = await pageProof("retry", true);
+	expect(ok.clientStreamsPastWindow, "two deadlines then success").toEqual({
+		ok: true,
+		got: { note: "complete", want: 450, opened: 450, reopened: 2 },
+	});
+	expect(
+		[ok.opens, ok.writes, ok.closes],
+		"finished all writable streams",
+	).toEqual([452, 450, 450]);
+	const failed = await pageProof("reject", true);
+	expect(failed.opens, "ordinary failure never retried").toBe(1);
+	expect(
+		failed.clientStreamsPastWindow.ok,
+		"ordinary failure cannot qualify",
+	).toBe(false);
+	const chrome = await pageProof("retry", false);
+	expect(chrome.opens, "non Firefox deadline never retried").toBe(1);
+	const exhausted = await pageProof("exhaust", true);
+	expect(exhausted.opens, "three total attempts per stream").toBe(3);
+	expect(
+		exhausted.clientStreamsPastWindow.ok,
+		"exhaustion cannot qualify",
+	).toBe(false);
 });
