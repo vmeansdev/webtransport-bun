@@ -9,6 +9,8 @@ export function checkClient(
 	result: BoundedCommandResult,
 	target: Target,
 	attempts: number,
+	url: string,
+	seconds: number,
 ) {
 	if (
 		result.exitCode !== 0 ||
@@ -18,39 +20,67 @@ export function checkClient(
 		result.stdoutDrainTimedOut ||
 		result.stderrDrainTimedOut
 	)
-		throw Error("incomplete overload client: " + JSON.stringify(result));
+		throw Error(`incomplete overload client: ${JSON.stringify(result)}`);
 	const admitted = Math.min(cap, attempts),
 		denied = attempts - admitted;
 	const refused =
 		target === "addon"
 			? "connection closed by peer: E_LIMIT_EXCEEDED (code 3992)"
 			: "server rejected WebTransport session request";
-	const errors = result.stderr
-		.split(/\r?\n/)
-		.filter(Boolean)
-		.filter((line) => !/^load-client: (arrival=|mode=)/.test(line));
+	// Only the two refusal diagnostics are allowed on stderr. In particular,
+	// neither a panic nor a second copy of the metadata is a refusal.
+	function records(text: string) {
+		return text === "" ? [] : text.replace(/\r?\n$/, "").split(/\r?\n/);
+	}
+	const errors = records(result.stderr);
 	if (
 		errors.length !== denied ||
 		errors.some(
-			(line) => line !== "load-client: session connect failed: " + refused,
+			(line) => line !== `load-client: session connect failed: ${refused}`,
 		)
 	)
-		throw Error("unexpected refusal evidence " + errors);
-	const lines = result.stdout.split(/\r?\n/).filter(Boolean);
-	function unique(prefix: string) {
-		const matching = lines.filter((x) =>
-			x.startsWith("load-client: " + prefix),
-		);
-		if (matching.length !== 1) throw Error("missing or duplicate " + prefix);
-		return matching[0]!.slice(("load-client: " + prefix).length);
-	}
+		throw Error(`unexpected refusal evidence ${errors}`);
+	const lines = records(result.stdout);
 	if (
-		unique("sessions ") !== "ok=" + admitted + " err=" + denied ||
-		unique("PASS") !== "" ||
-		lines.some((x) => x.includes("FAIL"))
+		lines.length !== 11 ||
+		lines[0] !==
+			"load-client: arrival=uniform tick_hz=64 latency_stamp=false" ||
+		lines[1] !==
+			`load-client: mode=load url=${url} sessions=${attempts} duration=${seconds}s datagrams/s=10 streams/s=1 payload_bytes=0 hold_ms=1000 skip_probes=false budgets(session=${denied}, datagram=0, stream=0)` ||
+		lines[3] !== `load-client: sessions ok=${admitted} err=${denied}` ||
+		lines[10] !== "load-client: PASS"
 	)
-		throw Error("invalid client outcome");
-	const summary = JSON.parse(unique("summary "));
+		throw Error("invalid overload client transcript");
+	function counters(index: number, pattern: RegExp) {
+		const match = pattern.exec(lines[index] ?? "");
+		if (!match) throw Error(`invalid overload counters at line ${index + 1}`);
+		const values = match.slice(1).map((text) => {
+			const n = Number(text);
+			if (!Number.isSafeInteger(n) || String(n) !== text)
+				throw Error(`invalid overload integer ${text}`);
+			return n;
+		});
+		return (field = 0) => {
+			const n = values[field];
+			if (n === undefined) throw Error("missing overload counter");
+			return n;
+		};
+	}
+	counters(4, /^load-client: skipped ticks=(\d+)$/);
+	// The separate high-rate deadline clock is disabled at ten datagrams/s.
+	if (
+		lines[5] !== "load-client: clock expired=0 late=0 maxLagNs=0 maxSubmitNs=0"
+	)
+		throw Error("unexpected overload deadline clock");
+	const sent = counters(6, /^load-client: datagrams sent=(\d+) err=0$/)();
+	const traffic = counters(
+		7,
+		/^load-client: datagrams received=(\d+) bytes tx=0 rx=(\d+)$/,
+	);
+	const received = traffic(),
+		rx = traffic(1);
+	const opened = counters(8, /^load-client: streams opened=(\d+) err=0$/)();
+	const load = counters(9, /^load-client: load streams opened=(\d+)$/)();
 	const probes = [
 		"datagram-echo",
 		"uni-echo",
@@ -58,25 +88,31 @@ export function checkClient(
 		"stream-reset",
 		"stop-sending",
 	];
+	// Match the complete canonical record from load_summary_json, including
+	// class order and all byte counters. JSON.parse would lose duplicate keys.
+	const summary = JSON.stringify({
+		mode: "load",
+		requiredOperationClasses: probes,
+		observedOperationCounts: Object.fromEntries(
+			probes.map((key) => [key, admitted]),
+		),
+		observedReconnects: 0,
+		datagramsReceived: received,
+		datagramBytesSent: 0,
+		datagramBytesReceived: rx,
+	});
+	if (lines[2] !== `load-client: summary ${summary}`)
+		throw Error("inconsistent overload summary");
+	// payload_bytes=0 counts zero configured tx bytes but actually echoes
+	// "load:datagram:" followed by the decimal digits of a u64.
 	if (
-		summary.mode !== "load" ||
-		probes.some((k) => summary.observedOperationCounts?.[k] !== admitted)
-	)
-		throw Error("incomplete probes");
-	const sent = Number(/^(\d+) err=0$/.exec(unique("datagrams sent="))?.[1]);
-	const opened = Number(/^(\d+) err=0$/.exec(unique("streams opened="))?.[1]);
-	const load = Number(unique("load streams opened="));
-	const received = Number(
-		/^(\d+) bytes tx=\d+ rx=\d+$/.exec(unique("datagrams received="))?.[1],
-	);
-	if (
-		![sent, opened, load, received].every(Number.isSafeInteger) ||
 		sent <= admitted ||
 		load < admitted ||
 		opened !== load + 4 * admitted ||
 		received < admitted ||
 		received > sent - admitted ||
-		received !== summary.datagramsReceived
+		rx < 15 * received ||
+		rx > 34 * received
 	)
 		throw Error("missing workload progress or operation errors");
 	return { admitted, denied, sent, opened, load, received };
@@ -111,9 +147,7 @@ export function checkDrain(
 	};
 	for (const [key, value] of Object.entries(expected))
 		if (m[key] !== value)
-			throw Error(
-				"overload " + key + " expected " + value + " observed " + m[key],
-			);
+			throw Error(`overload ${key} expected ${value} observed ${m[key]}`);
 	return expected;
 }
 export async function exerciseOverload(
@@ -128,7 +162,7 @@ export async function exerciseOverload(
 			seconds = canary ? 2 : duration;
 		const result = await runCommandWithBoundedOutput(
 			[
-				process.cwd() + "/target/debug/load-client",
+				`${process.cwd()}/target/debug/load-client`,
 				"--url",
 				url,
 				"--sessions",
@@ -144,7 +178,7 @@ export async function exerciseOverload(
 			],
 			{ outerTimeoutMs: (seconds + 20) * 1000 },
 		);
-		const client = checkClient(result, target, n);
+		const client = checkClient(result, target, n, url, seconds);
 		await Bun.sleep(target === "addon" ? 8000 : 3000);
 		const server = checkDrain(await snapshot(), target, attempts, canary);
 		console.log(JSON.stringify({ target, canary, client, server }));

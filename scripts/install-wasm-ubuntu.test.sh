@@ -12,26 +12,26 @@ set -eu
 name=${0##*/}
 echo "$name $*" >>"$LOG"
 if [[ $name == sudo ]]; then
-  [[ $1 == apt-get && $2 == -o && $3 == "Dir::Etc::sourcelist=$ARCHIVE_SOURCE" ]]
-  [[ $4 == -o && $5 == Dir::Etc::sourceparts=*/empty && -d ${5#*=} ]]
-  [[ $6 == -o && $7 == Acquire::Retries=2 && $8 == -o && $9 == Acquire::http::Timeout=15 ]]
-  [[ ${10} == -o && ${11} == Acquire::https::Timeout=15 && ${12} == -o && ${13} == APT::Update::Error-Mode=any ]]
-  [[ ${*:14} == update || ${*:14} == 'install -y clang lld llvm' || ${*:14} == 'install -y clang lld llvm xvfb' ]]
-  [[ "$*" != *" $FAIL"* ]] || exit 3
+  [[ $1 == apt-get && $2 == -o && $3 == "Dir::Etc::sourcelist=$ARCHIVE_SOURCE" ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ $4 == -o && $5 == Dir::Etc::sourceparts=*/empty && -d ${5#*=} ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ $6 == -o && $7 == Acquire::Retries=2 && $8 == -o && $9 == Acquire::http::Timeout=15 ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ ${10} == -o && ${11} == Acquire::https::Timeout=15 && ${12} == -o && ${13} == APT::Update::Error-Mode=any ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ ${*:14} == update || ${*:14} == 'install -y clang lld llvm' || ${*:14} == 'install -y clang lld llvm xvfb' ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ ${14} != "$FAIL" ]] || exit 3
 elif [[ $name == clang ]]; then
-  [[ $1 == --target=wasm32-unknown-unknown && $2 == -c && -s $3 && $4 == -o ]]
-  [[ $3 == */probe.c && $5 == "${3%/*}/probe.o" ]]
+  [[ $1 == --target=wasm32-unknown-unknown && $2 == -c && -s $3 && $4 == -o ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
+  [[ $3 == */probe.c && $5 == "${3%/*}/probe.o" ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
   printf 'object' >"$5"
 elif [[ $name == llvm-ar ]]; then
-  [[ $1 == rcs && $3 == */probe.o && $(<"$3") == object && $2 == "${3%/*}/libprobe.a" ]]
+  [[ $1 == rcs && $3 == */probe.o && $(<"$3") == object && $2 == "${3%/*}/libprobe.a" ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
   printf 'archive' >"$2"
 elif [[ $name == wasm-ld ]]; then
-  [[ $1 == --no-entry && $2 == --export=probe && $4 == -o ]]
+  [[ $1 == --no-entry && $2 == --export=probe && $4 == -o ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
   if [[ ! -s $3 || $3 != */libprobe.a ]]; then
     echo "linker did not receive the generated probe archive" >&2
     exit 1
   fi
-  [[ $(<"$3") == archive && $5 == "${3%/*}/probe.wasm" ]]
+  [[ $(<"$3") == archive && $5 == "${3%/*}/probe.wasm" ]] || { echo "unexpected $name arguments or input" >&2; exit 1; }
   case $FAIL in
     absent) ;;
     empty) : >"$5" ;;
@@ -52,15 +52,15 @@ for FAIL in sources update install no-clang no-llvm-ar no-wasm-ld clang llvm-ar 
   : >"$LOG"
   if [[ $FAIL == no-* ]]; then rm "$root/bin/${FAIL#no-}"; fi
   if run_setup 2>"$root/error"; then echo "unexpected pass $FAIL" >&2;exit 1;fi
-  [[ $(cat "$GITHUB_ENV") == sentinel ]]
+  [[ $(cat "$GITHUB_ENV") == sentinel ]] || { cat "$root/error" >&2; exit 1; }
   if [[ $FAIL == sources ]]; then test ! -s "$LOG"; echo fixture >"$root/ubuntu.sources";fi
   case $FAIL in
     sources) grep -Fxq "Missing Ubuntu archive configuration at $ARCHIVE_SOURCE" "$root/error" ;;
-    update) [[ $(wc -l <"$LOG") -eq 1 ]]; grep -q ' update$' "$LOG" ;;
-    install) [[ $(wc -l <"$LOG") -eq 2 ]]; grep -q ' install -y clang lld llvm$' "$LOG" ;;
+    update) [[ $(wc -l <"$LOG") -eq 1 ]] || { cat "$root/error" >&2; exit 1; }; grep -q ' update$' "$LOG" ;;
+    install) [[ $(wc -l <"$LOG") -eq 2 ]] || { cat "$root/error" >&2; exit 1; }; grep -q ' install -y clang lld llvm$' "$LOG" ;;
     no-*) grep -Fxq "Missing ${FAIL#no-}" "$root/error" ;;
-    clang|llvm-ar|wasm-ld) [[ $(tail -n1 "$LOG") == "$FAIL "* ]] ;;
-    absent|empty) [[ $(tail -n1 "$LOG") == 'wasm-ld '* ]] ;;
+    clang|llvm-ar|wasm-ld) [[ $(tail -n1 "$LOG") == "$FAIL "* ]] || { cat "$root/error" >&2; exit 1; } ;;
+    absent|empty) [[ $(tail -n1 "$LOG") == 'wasm-ld '* ]] || { cat "$root/error" >&2; exit 1; } ;;
   esac
   if [[ $FAIL == no-* ]]; then ln -s "$root/stub" "$root/bin/${FAIL#no-}"; fi
 done
