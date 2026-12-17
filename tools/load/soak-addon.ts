@@ -710,6 +710,11 @@ export function evaluateTrendAndRecovery(
 	allSamples: Sample[],
 	phaseRecords: PhaseRecord[],
 	maxQueuedBytesGlobal: number,
+	{
+		rssCeilMb = RSS_CEIL_MB,
+		rssTrendMaxRel = RSS_TREND_MAX_REL,
+		rssTrendMinAbsMb = RSS_TREND_MIN_ABS_MB,
+	} = {},
 ): SoakTrendSummary {
 	const failures: string[] = [];
 	const live = allSamples.filter((s) => s.observation !== "drain");
@@ -749,9 +754,9 @@ export function evaluateTrendAndRecovery(
 		(peak, sample) => Math.max(peak, sample.rss),
 		0,
 	);
-	if (peakRss > RSS_CEIL_MB) {
+	if (peakRss > rssCeilMb) {
 		failures.push(
-			`peak charged memory (${MEMORY_METRIC}) ${peakRss.toFixed(1)}MB exceeded ceiling ${RSS_CEIL_MB.toFixed(0)}MB`,
+			`peak charged memory (${MEMORY_METRIC}) ${peakRss.toFixed(1)}MB exceeded ceiling ${rssCeilMb.toFixed(0)}MB`,
 		);
 	}
 
@@ -768,23 +773,23 @@ export function evaluateTrendAndRecovery(
 	phaseMedians["warm-reference"] = warmReference;
 	if (
 		warmReference.rssMb > 0 &&
-		tailSummary.rssMb - warmReference.rssMb > RSS_TREND_MIN_ABS_MB &&
-		tailSummary.rssMb > warmReference.rssMb * (1 + RSS_TREND_MAX_REL)
+		tailSummary.rssMb - warmReference.rssMb > rssTrendMinAbsMb &&
+		tailSummary.rssMb > warmReference.rssMb * (1 + rssTrendMaxRel)
 	) {
 		failures.push(
 			`charged memory (${MEMORY_METRIC}) drift ${warmReference.rssMb.toFixed(1)}MB -> ${tailSummary.rssMb.toFixed(1)}MB exceeded ${(
-				RSS_TREND_MAX_REL * 100
-			).toFixed(0)}% and ${RSS_TREND_MIN_ABS_MB.toFixed(0)}MB (warm reference)`,
+				rssTrendMaxRel * 100
+			).toFixed(0)}% and ${rssTrendMinAbsMb.toFixed(0)}MB (warm reference)`,
 		);
 	}
 	if (
 		warmReference.heapUsedMb > 0 &&
 		tailSummary.heapUsedMb - warmReference.heapUsedMb > HEAP_TREND_MIN_ABS_MB &&
-		tailSummary.heapUsedMb > warmReference.heapUsedMb * (1 + RSS_TREND_MAX_REL)
+		tailSummary.heapUsedMb > warmReference.heapUsedMb * (1 + rssTrendMaxRel)
 	) {
 		failures.push(
 			`heap drift ${warmReference.heapUsedMb.toFixed(1)}MB -> ${tailSummary.heapUsedMb.toFixed(1)}MB exceeded ${(
-				RSS_TREND_MAX_REL * 100
+				rssTrendMaxRel * 100
 			).toFixed(
 				0,
 			)}% and ${HEAP_TREND_MIN_ABS_MB.toFixed(0)}MB (warm reference)`,
@@ -796,15 +801,13 @@ export function evaluateTrendAndRecovery(
 	// swapped cold pages as fast as they accumulated.
 	if (
 		warmReference.committedMb > 0 &&
-		tailSummary.committedMb - warmReference.committedMb >
-			RSS_TREND_MIN_ABS_MB &&
-		tailSummary.committedMb >
-			warmReference.committedMb * (1 + RSS_TREND_MAX_REL)
+		tailSummary.committedMb - warmReference.committedMb > rssTrendMinAbsMb &&
+		tailSummary.committedMb > warmReference.committedMb * (1 + rssTrendMaxRel)
 	) {
 		failures.push(
 			`committed memory drift ${warmReference.committedMb.toFixed(1)}MB -> ${tailSummary.committedMb.toFixed(1)}MB exceeded ${(
-				RSS_TREND_MAX_REL * 100
-			).toFixed(0)}% and ${RSS_TREND_MIN_ABS_MB.toFixed(0)}MB (warm reference)`,
+				rssTrendMaxRel * 100
+			).toFixed(0)}% and ${rssTrendMinAbsMb.toFixed(0)}MB (warm reference)`,
 		);
 	}
 
@@ -1285,6 +1288,141 @@ function validateSegmentElapsed(segment: SegmentMetadata) {
 		throw Error(label + " main load did not complete successfully");
 }
 
+function verifyObservedLoad(
+	load: LoadClientSummary,
+	start: number,
+	end: number,
+	overload = false,
+) {
+	if (
+		load.timedOut !== false ||
+		load.passLineSeen !== true ||
+		!Number.isSafeInteger(load.startedAtMs) ||
+		!Number.isSafeInteger(load.endedAtMs) ||
+		load.startedAtMs < start ||
+		load.endedAtMs > end ||
+		load.durationMs !== load.endedAtMs - load.startedAtMs ||
+		load.durationMs <= 0
+	)
+		return false;
+	const counters = [
+		load.sessionsOk,
+		load.sessionsErr,
+		load.datagramsSent,
+		load.datagramsReceived,
+		load.datagramsErr,
+		load.streamsOpened,
+		load.streamsErr,
+		load.observedReconnects,
+	];
+	if (
+		!counters.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+		load.datagramsReceived > load.datagramsSent
+	)
+		return false;
+	if (
+		load.requiredOperationClasses?.length !==
+		REQUIRED_LOAD_OPERATION_CLASSES.length
+	)
+		return false;
+	for (const key of REQUIRED_LOAD_OPERATION_CLASSES) {
+		const count = load.observedOperationCounts?.[key];
+		if (
+			!load.requiredOperationClasses.includes(key) ||
+			!Number.isSafeInteger(count) ||
+			count <= 0
+		)
+			return false;
+	}
+	return assertLoadSlo(load, [], {
+		streamErrorRateLimit: overload ? 0.6 : 0.05,
+	});
+}
+
+function verifyPhaseEvidence(segment: SegmentMetadata) {
+	const {
+		phasePlan: plan,
+		phaseRecords: records,
+		mainLoad,
+		thresholds,
+		samples,
+	} = segment;
+	const expected = [
+		"steady-state",
+		"overload",
+		"idle-peers",
+		"reconnect-churn",
+		"cert-rotation",
+	];
+	if (plan?.length !== expected.length || records?.length !== expected.length)
+		throw new Error("incomplete soak phase list");
+	if (!verifyObservedLoad(mainLoad, segment.startedAtMs, segment.endedAtMs))
+		throw new Error("main load failed its SLO");
+	let previous = segment.startedAtMs;
+	for (const [index, name] of expected.entries()) {
+		const phase = records[index];
+		if (!phase || phase.name !== name || plan[index]?.name !== name)
+			throw new Error("soak phase order mismatch");
+		if (phase.pass !== true)
+			throw new Error("soak phase reported failure: " + name);
+		if (
+			!Number.isSafeInteger(phase.startedAtMs) ||
+			!Number.isSafeInteger(phase.endedAtMs) ||
+			phase.startedAtMs < previous ||
+			phase.endedAtMs <= phase.startedAtMs ||
+			phase.endedAtMs > segment.endedAtMs
+		)
+			throw new Error("invalid soak phase interval: " + name);
+		previous = phase.endedAtMs;
+		if (name === "steady-state") continue;
+		const load = phase.load;
+		if (
+			!load ||
+			!verifyObservedLoad(
+				load,
+				phase.startedAtMs,
+				phase.endedAtMs,
+				name === "overload",
+			)
+		)
+			throw new Error("failed soak child: " + name);
+		if (
+			name === "cert-rotation" &&
+			!/^[0-9a-f]{64}$/.test(phase.rotationFingerprint ?? "")
+		)
+			throw new Error("invalid rotation fingerprint");
+	}
+	const counts = computeSegmentObservedOperationCounts(mainLoad, records);
+	for (const key of REQUIRED_SEGMENT_OPERATION_CLASSES) {
+		if (counts[key] !== segment.observedOperationCounts[key])
+			throw new Error("soak operation count differs from source: " + key);
+	}
+	if (
+		![
+			thresholds.rssCeilMb,
+			thresholds.rssTrendMaxRel,
+			thresholds.rssTrendMinAbsMb,
+		].every((n) => Number.isFinite(n) && n >= 0)
+	)
+		throw new Error("invalid soak trend thresholds");
+	let last = segment.startedAtMs;
+	for (const { ts_ms: time } of samples) {
+		if (!Number.isSafeInteger(time) || time < last || time > segment.endedAtMs)
+			throw new Error("invalid sample chronology");
+		last = time;
+	}
+	const trend = evaluateTrendAndRecovery(
+		samples,
+		records,
+		DEFAULT_LIMITS.maxQueuedBytesGlobal,
+		thresholds,
+	);
+	if (!trend.pass)
+		throw new Error("soak trend replay failed: " + trend.failures.join("; "));
+	if (sha256Hex(trend) !== sha256Hex(segment.trend))
+		throw new Error("recorded soak trend differs from replay");
+}
+
 function validateSegment(segment: SegmentMetadata): void {
 	if (segment.mode !== "segment") {
 		throw new Error(`artifact ${segment.actualCommit} is not a segment record`);
@@ -1462,6 +1600,7 @@ function validateSegment(segment: SegmentMetadata): void {
 		throw new Error(
 			`segment ${segment.segmentIndex} final state hash mismatch`,
 		);
+	verifyPhaseEvidence(segment);
 }
 
 // Release summaries allow one printable version line. The raw segments
@@ -3298,6 +3437,8 @@ export function verifyH7Hosted(
 		sha256Hex({ ...aggregate, aggregateHash: undefined }),
 	);
 
+	verifyH7Sampling(segment, expectations);
+
 	// Re-running the real aggregator is what proves the downloaded aggregate
 	// says nothing its segment does not; it also re-applies every structural
 	// and cleanup-to-baseline guard aggregation already enforces.
@@ -3483,6 +3624,17 @@ export function verifyH7Hosted(
 		}
 	}
 
+	if (!segment.trend.pass) {
+		throw new Error(
+			`segment charged trend/recovery guards failed: ${segment.trend.failures.join("; ")}`,
+		);
+	}
+}
+
+function verifyH7Sampling(
+	segment: SegmentMetadata,
+	expectations: H7HostedExpectations,
+) {
 	// The declared duration must be corroborated by the clock, not merely
 	// asserted. Without this, everything downstream — including the charged
 	// ceiling — could describe a run of any length at all.
@@ -3570,11 +3722,6 @@ export function verifyH7Hosted(
 	if (chargedPeakMb > expectations.rssCeilMb) {
 		throw new Error(
 			`charged memory peak ${chargedPeakMb.toFixed(1)}MB exceeded the ${expectations.rssCeilMb}MB ceiling`,
-		);
-	}
-	if (!segment.trend.pass) {
-		throw new Error(
-			`segment charged trend/recovery guards failed: ${segment.trend.failures.join("; ")}`,
 		);
 	}
 }

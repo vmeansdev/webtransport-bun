@@ -91,7 +91,7 @@ function segment(
 		overrides.startedAtMs ?? (index === 1 ? 1000 : 21_601_500);
 	const durationSeconds = overrides.durationSeconds ?? 21600;
 	const plannedEnd = startedAtMs + durationSeconds * 1000;
-	return seal({
+	return withPhaseEvidence({
 		version: 1,
 		status: "pass",
 		mode: "segment",
@@ -221,12 +221,66 @@ function segment(
 			streamTasksActive: 0,
 			queuedBytesGlobal: 0,
 		},
-		samples: [],
+		samples: h7Samples(120, 100, durationSeconds * 1000 - 1).map((row) => ({
+			...row,
+			ts_ms: row.ts_ms - H7_STARTED_AT_MS + startedAtMs,
+		})),
 		initialStateHash: "",
 		finalStateHash: "",
 		segmentHash: "",
 		...overrides,
 	} as SegmentArtifact);
+}
+
+function withPhaseEvidence(doc: SegmentArtifact) {
+	const slot = Math.floor((doc.durationSeconds * 1000) / 12);
+	doc.phasePlan = [
+		"steady-state",
+		"overload",
+		"idle-peers",
+		"reconnect-churn",
+		"cert-rotation",
+	].map((name, i) => ({
+		name,
+		startOffsetMs: slot * (2 * i + 1),
+		durationMs: slot,
+	}));
+	doc.phaseRecords = doc.phasePlan.map(
+		({ name, startOffsetMs, durationMs }) => {
+			const startedAtMs = doc.startedAtMs + startOffsetMs;
+			const endedAtMs = startedAtMs + durationMs;
+			return {
+				name,
+				startedAtMs,
+				endedAtMs,
+				pass: true,
+				notes: [],
+				load:
+					name === "steady-state"
+						? undefined
+						: {
+								...structuredClone(doc.mainLoad),
+								name,
+								startedAtMs,
+								endedAtMs,
+								durationMs,
+								observedReconnects: name === "reconnect-churn" ? 1 : 0,
+							},
+				rotationFingerprint:
+					name === "cert-rotation" ? "a".repeat(64) : undefined,
+			};
+		},
+	);
+	return refreshTrend(doc);
+}
+function refreshTrend(doc: SegmentArtifact) {
+	doc.trend = evaluateTrendAndRecovery(
+		doc.samples,
+		doc.phaseRecords,
+		512 * 1024 * 1024,
+		doc.thresholds,
+	);
+	return seal(doc);
 }
 
 function writeCampaign(root: string): string {
@@ -301,7 +355,7 @@ function h7Segment(overrides: Record<string, unknown> = {}): SegmentArtifact {
 		durationSeconds: H7_DURATION_SECONDS,
 	}) as unknown as Record<string, unknown>;
 	const mainLoad = base.mainLoad as Record<string, unknown>;
-	return seal({
+	return withPhaseEvidence({
 		...base,
 		segmentCount: 1,
 		previousFinalHash: null,
@@ -580,6 +634,145 @@ describe("soak campaign integrity", () => {
 		});
 	});
 
+	test("R5E28 reconstructs phases, child exits and trend from resealed evidence", () => {
+		const check = (edit: (doc: SegmentArtifact) => void) => {
+			const doc = h7Segment();
+			edit(doc);
+			return aggregateSegments([seal(doc)]);
+		};
+		expect(check(() => {}).status).toBe("pass");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords = [];
+			}),
+		).toThrow("incomplete soak phase list");
+		expect(() =>
+			check((d) => {
+				d.phasePlan.pop();
+			}),
+		).toThrow("incomplete soak phase list");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[1]!.name = "idle-peers";
+			}),
+		).toThrow("soak phase order mismatch");
+		expect(() =>
+			check((d) => {
+				d.phasePlan[1]!.name = "idle-peers";
+			}),
+		).toThrow("soak phase order mismatch");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[1]!.pass = false;
+			}),
+		).toThrow("soak phase reported failure: overload");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[2]!.startedAtMs = d.startedAtMs;
+			}),
+		).toThrow("invalid soak phase interval: idle-peers");
+		expect(() =>
+			check((d) => {
+				d.mainLoad.sessionsErr = 20;
+			}),
+		).toThrow("main load failed its SLO");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[1]!.load!.exitCode = 101;
+			}),
+		).toThrow("failed soak child: overload");
+		expect(() =>
+			check((d) => {
+				delete d.phaseRecords[4]!.load;
+			}),
+		).toThrow("failed soak child: cert-rotation");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[4]!.rotationFingerprint = "";
+			}),
+		).toThrow("invalid rotation fingerprint");
+		expect(() =>
+			check((d) => {
+				d.observedOperationCounts["reconnect-churn"]++;
+			}),
+		).toThrow("soak operation count differs from source: reconnect-churn");
+		expect(() =>
+			check((d) => {
+				d.mainLoad.observedOperationCounts["uni-echo"]++;
+			}),
+		).toThrow("soak operation count differs from source: uni-echo");
+		expect(() =>
+			check((d) => {
+				d.thresholds.rssCeilMb = -1;
+			}),
+		).toThrow("invalid soak trend thresholds");
+		expect(() =>
+			check((d) => {
+				d.samples[1]!.ts_ms = d.startedAtMs - 1;
+			}),
+		).toThrow("invalid sample chronology");
+		expect(() =>
+			check((d) => {
+				d.samples[4]!.ts_ms = d.samples[2]!.ts_ms;
+			}),
+		).toThrow("invalid sample chronology");
+		expect(() =>
+			check((d) => {
+				d.samples = [];
+			}),
+		).toThrow("soak trend replay failed: no samples collected");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[1]!.load!.sessionsErr = -1;
+			}),
+		).toThrow("failed soak child: overload");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[2]!.load!.durationMs = 0;
+			}),
+		).toThrow("failed soak child: idle-peers");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[3]!.load!.requiredOperationClasses = [];
+			}),
+		).toThrow("failed soak child: reconnect-churn");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[3]!.load!.observedOperationCounts["uni-echo"] = 0.5;
+			}),
+		).toThrow("failed soak child: reconnect-churn");
+		expect(
+			check((d) => {
+				d.phaseRecords[1]!.load!.streamsErr = 15;
+			}).status,
+		).toBe("pass");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[1]!.load!.streamsErr = 16;
+			}),
+		).toThrow("failed soak child: overload");
+		expect(() =>
+			check((d) => {
+				d.phaseRecords[4]!.load!.streamsErr = 1;
+			}),
+		).toThrow("failed soak child: cert-rotation");
+		expect(() =>
+			check((d) => {
+				d.trend.pass = false;
+			}),
+		).toThrow("recorded soak trend differs from replay");
+		expect(() =>
+			check((d) => {
+				d.trend.phaseMedians.tail!.fd++;
+			}),
+		).toThrow("recorded soak trend differs from replay");
+		expect(() =>
+			check((d) => {
+				d.thresholds.rssCeilMb = 1199;
+			}),
+		).toThrow("soak trend replay failed: peak charged memory");
+	});
+
 	test("R5E23 verifies both state digests even when outer hash and chain agree", () => {
 		const first = segment(1);
 		const second = segment(2);
@@ -797,16 +990,18 @@ describe("soak campaign integrity", () => {
 
 	test("checks each sample gauge independently before summarizing", () => {
 		const base = segment(1);
-		const check = (patch: Record<string, unknown>) =>
-			aggregateSegments([
-				seal({
-					...base,
-					samples: h7Samples(3).map((row, i) =>
-						i === 1 ? { ...row, ...patch } : row,
-					),
-				}),
-				segment(2),
+		const check = (patch: Record<string, unknown>) => {
+			const first = refreshTrend({
+				...base,
+				samples: base.samples.map((row, i) =>
+					i === 1 ? { ...row, ...patch } : row,
+				),
+			});
+			return aggregateSegments([
+				first,
+				segment(2, { previousFinalHash: first.finalStateHash }),
 			]);
+		};
 		const counts = [
 			"fd",
 			"sockets",
@@ -970,7 +1165,7 @@ describe("soak campaign integrity", () => {
 		if (!claim) throw new Error("missing release claim");
 		const start = 1700000000000;
 		const stop = start + 86400000;
-		const base = segment(1);
+		const base = segment(1, { startedAtMs: start, durationSeconds: 86400 });
 		const cc = "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0) 13.3.0";
 		const cxx = "Ubuntu clang version 18.1.8";
 		const build = (tail: string) =>
@@ -1820,7 +2015,10 @@ describe("h7 hosted evidence contract", () => {
 		for (const offset of [0, -1]) {
 			const samples = h7Samples(H7_SAMPLE_COUNT);
 			samples[12]!.ts_ms = samples[11]!.ts_ms + offset;
-			const pair = writeH7Pair("order" + offset, h7Segment({ samples }));
+			const pair = writeMalformedH7Pair(
+				"order" + offset,
+				h7Segment({ samples }),
+			);
 			expect(() =>
 				verifyH7Hosted(pair.aggregatePath, pair.segmentPath, H7_EXPECTATIONS),
 			).toThrow("strictly increasing");
@@ -1829,7 +2027,7 @@ describe("h7 hosted evidence contract", () => {
 	test("rejects a sample series that does not actually cover the wall span", () => {
 		// All three of these carry a full 240-sample count and were accepted by
 		// the count-only floor. A count is not a density.
-		const oneInstant = writeH7Pair(
+		const oneInstant = writeMalformedH7Pair(
 			"instant",
 			h7Segment({
 				samples: h7Samples(H7_SAMPLE_COUNT).map((sample) => ({
@@ -1847,7 +2045,7 @@ describe("h7 hosted evidence contract", () => {
 		).toThrow(/share one timestamp/i);
 
 		// 240 samples crammed into 240s of a declared 7200s span.
-		const crammed = writeH7Pair(
+		const crammed = writeMalformedH7Pair(
 			"crammed",
 			h7Segment({
 				samples: h7Samples(H7_SAMPLE_COUNT).map((sample, index) => ({
@@ -1865,7 +2063,7 @@ describe("h7 hosted evidence contract", () => {
 		).toThrow(/sample series spans/i);
 
 		// Timestamps entirely outside [startedAtMs, endedAtMs].
-		const outside = writeH7Pair(
+		const outside = writeMalformedH7Pair(
 			"outside",
 			h7Segment({
 				samples: h7Samples(H7_SAMPLE_COUNT).map((sample) => ({
@@ -1997,7 +2195,7 @@ describe("h7 hosted evidence contract", () => {
 		// series covering too little of the run. At the real 30s cadence 192
 		// rows reach only 5730s of the 7200s span, so the span gate speaks
 		// first — which is the more precise diagnosis of what went wrong.
-		const truncated = writeH7Pair(
+		const truncated = writeMalformedH7Pair(
 			"truncated",
 			h7Segment({ samples: h7Samples(192) }),
 		);
@@ -2012,7 +2210,7 @@ describe("h7 hosted evidence contract", () => {
 		// The count floor in isolation: rows thinned but still covering the run.
 		// 7200s at one sample per 30s is 240 expected, so 192 is the boundary.
 		for (const count of [1, 100, 191]) {
-			const sparse = writeH7Pair(
+			const sparse = writeMalformedH7Pair(
 				"sparse",
 				h7Segment({ samples: h7Samples(count, 1200, fullSpanMs) }),
 			);
@@ -2094,7 +2292,10 @@ describe("h7 hosted evidence contract", () => {
 		const overCeiling = h7Samples(H7_SAMPLE_COUNT);
 		const spike = overCeiling[10];
 		if (spike) spike.rss = H7_RSS_CEIL_MB + 1;
-		const peak = writeH7Pair("peak", h7Segment({ samples: overCeiling }));
+		const peak = writeMalformedH7Pair(
+			"peak",
+			h7Segment({ samples: overCeiling }),
+		);
 		expect(() =>
 			verifyH7Hosted(peak.aggregatePath, peak.segmentPath, H7_EXPECTATIONS),
 		).toThrow(/peak|ceiling/i);

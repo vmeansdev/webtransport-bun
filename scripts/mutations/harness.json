@@ -2583,6 +2583,166 @@
     "R5E26 binds",
     "public compiler identity is one line"
   ],
+  "2180": [
+    "tools/load/soak-addon.ts",
+    "records?.length !== expected.length",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "incomplete soak phase list"
+  ],
+  "2181": [
+    "tools/load/soak-addon.ts",
+    "plan?.length !== expected.length",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "incomplete soak phase list"
+  ],
+  "2182": [
+    "tools/load/soak-addon.ts",
+    "phase.name !== name",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak phase order mismatch"
+  ],
+  "2183": [
+    "tools/load/soak-addon.ts",
+    "plan[index]?.name !== name",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak phase order mismatch"
+  ],
+  "2184": [
+    "tools/load/soak-addon.ts",
+    "phase.pass !== true",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak phase reported failure: overload"
+  ],
+  "2185": [
+    "tools/load/soak-addon.ts",
+    "phase.startedAtMs < previous",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "invalid soak phase interval: idle-peers"
+  ],
+  "2186": [
+    "tools/load/soak-addon.ts",
+    "!verifyObservedLoad(mainLoad, segment.startedAtMs, segment.endedAtMs)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "main load failed its SLO"
+  ],
+  "2187": [
+    "tools/load/soak-addon.ts",
+    "summary.exitCode !== 0",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: overload"
+  ],
+  "2188": [
+    "tools/load/soak-addon.ts",
+    "!/^[0-9a-f]{64}$/.test(phase.rotationFingerprint ?? \"\")",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "invalid rotation fingerprint"
+  ],
+  "2189": [
+    "tools/load/soak-addon.ts",
+    "counts[key] !== segment.observedOperationCounts[key]",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak operation count differs from source: reconnect-churn"
+  ],
+  "2190": [
+    "tools/load/soak-addon.ts",
+    "].every((n) => Number.isFinite(n) && n >= 0)",
+    "].every((n) => Number.isFinite(n))",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "invalid soak trend thresholds"
+  ],
+  "2191": [
+    "tools/load/soak-addon.ts",
+    "if (!trend.pass)",
+    "if (false)",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak trend replay failed: no samples collected"
+  ],
+  "2192": [
+    "tools/load/soak-addon.ts",
+    "sha256Hex(trend) !== sha256Hex(segment.trend)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "recorded soak trend differs from replay"
+  ],
+  "2193": [
+    "tools/load/soak-addon.ts",
+    "load.durationMs !== load.endedAtMs - load.startedAtMs ||\n\t\tload.durationMs <= 0",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: idle-peers"
+  ],
+  "2194": [
+    "tools/load/soak-addon.ts",
+    "!counters.every((n) => Number.isSafeInteger(n) && n >= 0)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: overload"
+  ],
+  "2195": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(count) ||\n\t\t\tcount <= 0",
+    "false ||\n\t\t\tcount <= 0",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: reconnect-churn"
+  ],
+  "2196": [
+    "tools/load/soak-addon.ts",
+    "streamErrorRateLimit: overload ? 0.6 : 0.05",
+    "streamErrorRateLimit: overload ? 0.62 : 0.05",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: overload"
+  ],
+  "2197": [
+    "tools/load/soak-addon.ts",
+    "streamErrorRateLimit: overload ? 0.6 : 0.05",
+    "streamErrorRateLimit: 0.6",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "failed soak child: cert-rotation"
+  ],
+  "2198": [
+    "tools/load/soak-addon.ts",
+    "DEFAULT_LIMITS.maxQueuedBytesGlobal,\n\t\tthresholds,",
+    "DEFAULT_LIMITS.maxQueuedBytesGlobal,",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "soak trend replay failed: peak charged memory"
+  ],
+  "2199": [
+    "tools/load/soak-addon.ts",
+    "time < last",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E28 reconstructs",
+    "invalid sample chronology"
+  ],
   "2201": [
     "tools/load/client-transcript.ts",
     "c.exitCode !== 1",
