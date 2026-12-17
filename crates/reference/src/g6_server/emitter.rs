@@ -1,7 +1,7 @@
 use super::*;
 use crate::g6_protocol::{encode_snapshot_datagram, observe_tick, G6ServerCorePlan};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
@@ -61,6 +61,7 @@ pub(super) async fn emitter_loop(
     shared: Arc<SharedState>,
     phase_path: Option<PathBuf>,
     options: Options,
+    stop: Arc<AtomicBool>,
 ) {
     let plan = G6ServerCorePlan::registered();
     let interval = Duration::from_millis(plan.slice_ms);
@@ -115,7 +116,10 @@ pub(super) async fn emitter_loop(
                 }
             }
         }
-        if phase == "stop" {
+        // Without a phase file the phase is always "steady"; the flag is
+        // then the only way out. Checked after this tick's measurement, as
+        // the "stop" phase is.
+        if phase == "stop" || stop.load(Ordering::Relaxed) {
             break;
         }
         if phase != "steady" {

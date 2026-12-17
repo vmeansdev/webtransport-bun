@@ -9,6 +9,7 @@ use crate::g6_protocol::{
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
@@ -476,4 +477,38 @@ fn handshake_and_stream_capacity_are_independent_of_rate() {
         release_stream(&streams);
         assert_eq!(*streams.streams_in_use.lock().unwrap(), 0);
     }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_emitter_stops_on_the_flag_when_there_is_no_phase_file() {
+    let options = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    assert!(options.phase_path.is_none());
+    let shared = Arc::new(SharedState::new(options.server_settings));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let emitter = tokio::spawn(emitter_loop(
+        Arc::clone(&shared),
+        None,
+        options,
+        Arc::clone(&stop),
+    ));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!emitter.is_finished(), "runs until told to stop");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::timeout(Duration::from_secs(1), emitter)
+        .await
+        .expect("the emitter stops within a tick of the flag")
+        .expect("the emitter does not panic");
+    let measurements = shared.measurements.lock().unwrap();
+    assert!(measurements.steady_start.is_some(), "the steady phase ran");
 }
