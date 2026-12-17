@@ -837,3 +837,52 @@ async fn one_byte_shared_caps_still_admit_one_byte_per_direction() {
     assert_eq!(recv.session_counter().load(Ordering::SeqCst), 0);
     assert_eq!(recv.global_counter().load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
+    let (tx, mut rx) = mpsc::channel(8);
+    let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let log = chan.for_session("client-1", "127.0.0.1", 4433);
+    let s = Session::new();
+    for attempt in 1..=3 {
+        let mut b = s.budget(100);
+        b.client_log = Some(Arc::clone(&log));
+        let mut half = s.half_with(b);
+        settled(half.write(HALF))
+            .await
+            .expect("fill the session send budget");
+        assert_eq!(s.queued(), HALF);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        let start = tokio::time::Instant::now();
+        assert_eq!(
+            settled(half.write(1)).await.unwrap_err(),
+            "E_BACKPRESSURE_TIMEOUT"
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(100));
+        assert_eq!(
+            s.session.stream_write_wait_count.load(Ordering::SeqCst),
+            attempt
+        );
+        assert_eq!(
+            s.session.stream_write_timeout_count.load(Ordering::SeqCst),
+            attempt
+        );
+        if attempt == 1 {
+            let event = rx.try_recv().expect("real write did not report timeout");
+            assert_eq!(event.level, "warn");
+            assert_eq!(
+                event.msg,
+                "backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)"
+            );
+        }
+        assert!(
+            matches!(rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+            "only the first blocked write may warn"
+        );
+        drop(half.chunk());
+        assert_eq!(s.queued(), 0);
+    }
+}

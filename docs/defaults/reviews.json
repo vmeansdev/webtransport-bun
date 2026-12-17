@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "8e480a9c40caa8b928236cd75cb20bb91aa0e68ad71c6341fa43b82e38ea4a96",
-    "reason": "Exercise zero and positive one-byte session and global budgets separately, alongside the 4 KiB progress and renewal fixtures."
+    "digest": "35e6bd650fe738385d1b97f762571359573060c78f134ca776df42080672a0e3",
+    "reason": "Exercise zero and positive one-byte session and global budgets, observe deadline renewal and count actual writes waiting on queue credit."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -388,5 +388,10 @@
     "decision": "no-default",
     "digest": "25e59bc73671ebe4f1521ef8c51a7b83b5530155ba10bc9f14bb1a3cc7f312b5",
     "reason": "Reconcile child exit and output against actual work and refusals, rejecting incomplete evidence. No admission or traffic profile changes."
+  },
+  "file/crates/native/src/client_stream/client_stream_tests.rs": {
+    "decision": "no-default",
+    "digest": "68106b5ed12051a6dbcccaa6e94f0c4a3c3df61486887541e9da710d274869d9",
+    "reason": "Check exact byte sequences through whole-chunk reads under bounded waits and exercise logging on a real stalled write. The fixtures do not set runtime policy."
   }
 }

@@ -163,58 +163,94 @@ fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
     assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
 }
 
-// Park for the first chunk, then take only what is queued — and never
-// consume the channel's terminal state while doing it.
-#[tokio::test(flavor = "current_thread")]
+// A preloaded bridge must not wait for another chunk or a timer.
+#[tokio::test]
 async fn bridge_batch_coalesces_queued_chunks_and_leaves_eof_behind() {
-    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
-    for chunk in [vec![1u8; 100], vec![2u8; 100], vec![3u8; 100]] {
-        tx.send(StreamChunk::new(chunk, None, 0)).await.unwrap();
+    for close_before_read in [false, true] {
+        let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+        let payload: Vec<_> = (0..300).map(|i| (i % 251) as u8).collect();
+        for bytes in payload.chunks(100) {
+            tx.try_send(StreamChunk::new(bytes.to_vec(), None, 0))
+                .expect("fixture fits");
+        }
+        let mut sender = Some(tx);
+        if close_before_read {
+            sender.take();
+        }
+        let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+        let first = poll_once(handle.read_batch_inner(4096))
+            .expect("ready bytes must not wait for more data")
+            .expect("batch read")
+            .expect("data");
+        assert_eq!(first.len, 300);
+        assert_eq!(
+            first.to_contiguous(),
+            payload,
+            "coalesced bytes in source order"
+        );
+        drop(sender);
+        assert!(poll_once(handle.read_batch_inner(4096))
+            .expect("EOF ready")
+            .expect("eof")
+            .is_none());
     }
-    drop(tx);
-    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
-
-    let first = handle
-        .read_batch_inner(4096)
-        .await
-        .expect("batch read")
-        .expect("data");
-    assert_eq!(first.len, 300);
-
-    // The closed channel was observed by try_recv but not consumed: EOF is
-    // still there to be delivered as its own event.
-    assert!(handle.read_batch_inner(4096).await.expect("eof").is_none());
 }
 
-// A budget smaller than what is queued splits the burst across crossings
-// instead of overshooting it.
-#[tokio::test(flavor = "current_thread")]
+// Whole chunks can cross the target. Each byte stays charged until the
+// next read, regardless of whether its batch has already been dropped.
+#[tokio::test]
 async fn bridge_batch_stops_at_the_byte_budget() {
     let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
-    for _ in 0..4 {
-        tx.send(StreamChunk::new(vec![7u8; 100], None, 0))
-            .await
-            .unwrap();
+    let b = budget(&Arc::new(AtomicU64::new(0)));
+    let payload: Vec<_> = (0..400).map(|i| (i % 251) as u8).collect();
+    for bytes in payload.chunks(100) {
+        assert!(b.try_reserve(100));
+        tx.try_send(StreamChunk::new(bytes.to_vec(), Some(b.clone()), 100))
+            .expect("fixture fits");
     }
     let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
-
-    let first = handle
-        .read_batch_inner(150)
-        .await
-        .expect("batch read")
-        .expect("data");
-    assert_eq!(
-        first.len, 200,
-        "the chunk that crosses the budget completes"
-    );
-    let second = handle
-        .read_batch_inner(150)
-        .await
-        .expect("batch read")
-        .expect("data");
-    assert_eq!(second.len, 200);
+    *handle.budget.lock().unwrap() = Some(b.clone());
+    let charged = || {
+        (
+            b.stream_queued.load(Ordering::SeqCst),
+            b.session_counter().load(Ordering::SeqCst),
+            b.global_counter().load(Ordering::SeqCst),
+        )
+    };
+    assert_eq!(charged(), (400, 400, 400));
+    for (offset, outstanding) in [(0, 400), (200, 200)] {
+        let batch = poll_once(handle.read_batch_inner(150))
+            .expect("batch must not wait for more bytes")
+            .expect("batch read")
+            .expect("data");
+        assert_eq!(
+            batch.len, 200,
+            "the chunk that crosses the budget completes"
+        );
+        assert_eq!(
+            batch.to_contiguous(),
+            &payload[offset..offset + 200],
+            "batch starting at {offset}"
+        );
+        drop(batch);
+        assert_eq!(
+            handle.read_hold.held_bytes(),
+            200,
+            "hold all bytes until next read"
+        );
+        assert_eq!(
+            charged(),
+            (outstanding, outstanding, outstanding),
+            "preserve all three tiers at {offset}"
+        );
+    }
     drop(tx);
-    assert!(handle.read_batch_inner(150).await.expect("eof").is_none());
+    assert!(poll_once(handle.read_batch_inner(150))
+        .expect("EOF ready")
+        .expect("eof")
+        .is_none());
+    assert_eq!(handle.read_hold.held_bytes(), 0);
+    assert_eq!(charged(), (0, 0, 0), "EOF releases final batch");
 }
 
 fn deferred_config() -> DeferredStreamBudgetConfig {
@@ -239,26 +275,46 @@ async fn a_write_larger_than_the_stream_budget_is_queued_in_order() {
     *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
     let payload: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
 
-    let drain = tokio::spawn(async move {
-        let mut got = Vec::new();
-        while got.len() < 300_000 {
-            match write_rx.recv().await {
-                Some(StreamCmd::Data(chunk)) => {
-                    let bytes = chunk.as_bytes();
-                    assert!(bytes.len() <= 1 << 16);
-                    got.extend_from_slice(bytes);
+    // Drain while admission progresses. Once the write returns, every
+    // remaining piece must already be in the channel, including the tail.
+    let mut got = Vec::new();
+    let mut append = |cmd| {
+        let StreamCmd::Data(chunk) = cmd else {
+            panic!("unexpected control command")
+        };
+        let bytes = chunk.as_bytes();
+        assert!((1..=1 << 16).contains(&bytes.len()), "invalid piece length");
+        got.extend_from_slice(bytes);
+        assert!(got.len() <= payload.len(), "write admitted extra bytes");
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let write = handle.write_bytes(payload.clone());
+        tokio::pin!(write);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut write => {
+                    result.expect("an oversized write must be queued, not timed out");
+                    break;
                 }
-                Some(_) => {}
-                None => break,
+                cmd = write_rx.recv() => append(cmd.expect("write bridge closed early")),
             }
         }
-        got
-    });
-    handle
-        .write_bytes(payload.clone())
-        .await
-        .expect("an oversized write must be queued, not timed out");
-    assert_eq!(drain.await.expect("drain"), payload);
+        while let Ok(cmd) = write_rx.try_recv() {
+            append(cmd);
+        }
+    })
+    .await
+    .expect("oversized admission must complete");
+    assert_eq!(
+        got.len(),
+        payload.len(),
+        "write returned without its full payload"
+    );
+    assert!(
+        got == payload,
+        "oversized write changed byte order or content"
+    );
 }
 
 /// An accepted stream that is only ever written to (push-style server) must
@@ -901,18 +957,23 @@ fn a_client_session_warns_on_its_first_abandoned_stream_only() {
     assert!(rx.try_recv().is_err(), "warned once");
 }
 
-#[tokio::test]
-async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
+#[tokio::test(start_paused = true)]
+async fn repeated_send_budget_timeouts_share_a_single_log_event() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
     let budget = StreamBudget {
         client_log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
-        ..send_budget(1, 4)
+        ..send_budget(100, 4)
     }
     .for_send();
     assert!(budget.try_reserve(4));
     for _ in 0..3 {
-        assert!(!budget.reserve_or_wait(4).await);
+        assert!(!tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            budget.reserve_or_wait(4)
+        )
+        .await
+        .expect("bounded budget wait"));
     }
     let event = rx.try_recv().expect("one event");
     assert_eq!(

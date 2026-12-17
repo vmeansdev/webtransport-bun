@@ -417,7 +417,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "0620bcff14c2c2eea9bbba20bdb818211b60ff2481a7f52c5e6fdba6b0a33007",
+    "sha256": "93edaa25caee9ee14149377851b88a34e7c10e455f4bfa72c2fb7767cc63c1d7",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -551,7 +551,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "6157d54205d21dac07408f23e35b43a9b0eda41e6a717ad978260459c7fc3c6e",
+    "sha256": "7530a8760aa43c7deb15f04821a719b6ab1089dbf77dff4f310263f13b2251da",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -581,7 +581,8 @@
       "max_session: 2 * (HALF / 2),",
       "max_session: 1 << 30,",
       "max_global: 1,",
-      "max_session: 1,"
+      "max_session: 1,",
+      "let (tx, mut rx) = mpsc::channel(8);"
     ]
   },
   "crates/native/src/client_stream/send_budget.rs": {

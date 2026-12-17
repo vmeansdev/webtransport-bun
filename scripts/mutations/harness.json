@@ -2263,6 +2263,78 @@
     "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
     "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte"
   ],
+  "2261": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "        b.note_backpressure_timeout();",
+    "",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "real write did not report timeout"
+  ],
+  "2262": [
+    "crates/native/src/client_log.rs",
+    "self.fired.fetch_or(bit, Ordering::Relaxed)",
+    "self.fired.load(Ordering::Relaxed)",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "only the first blocked write may warn"
+  ],
+  "2263": [
+    "crates/native/src/client_stream/read_batch.rs",
+    "chunks.push(chunk);",
+    "chunks.insert(0, chunk);",
+    "native",
+    "client_stream::client_stream_tests::bridge_batch_coalesces_queued_chunks_and_leaves_eof_behind",
+    "coalesced bytes in source order"
+  ],
+  "2264": [
+    "crates/native/src/client_stream/read_batch.rs",
+    "let Ok(chunk) = rx.try_recv() else {",
+    "let Some(chunk) = rx.recv().await else {",
+    "native",
+    "client_stream::client_stream_tests::bridge_batch_coalesces_queued_chunks_and_leaves_eof_behind",
+    "ready bytes must not wait for more data"
+  ],
+  "2265": [
+    "crates/native/src/client_stream/read_batch.rs",
+    "while total < max_bytes {",
+    "while total.saturating_mul(2) <= max_bytes {",
+    "native",
+    "client_stream::client_stream_tests::bridge_batch_stops_at_the_byte_budget",
+    "the chunk that crosses the budget completes"
+  ],
+  "2266": [
+    "crates/native/src/client_stream/read_batch.rs",
+    "chunks.push(chunk);",
+    "if total >= max_bytes { chunks.insert(0, chunk); } else { chunks.push(chunk); }",
+    "native",
+    "client_stream::client_stream_tests::bridge_batch_stops_at_the_byte_budget",
+    "batch starting at 0"
+  ],
+  "2267": [
+    "crates/native/src/client_stream/read_single.rs",
+    "handle.read_hold().keep(batch.detach_reservations());",
+    "drop(batch.detach_reservations());",
+    "native",
+    "client_stream::client_stream_tests::bridge_batch_stops_at_the_byte_budget",
+    "hold all bytes until next read"
+  ],
+  "2268": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "let data = if n == len {",
+    "if offset > 0 && offset + n == len { return Ok(()); }\n        let data = if n == len {",
+    "native",
+    "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
+    "write returned without its full payload"
+  ],
+  "2269": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "bytes[offset..offset + n].to_vec()",
+    "bytes[offset..offset + n].iter().rev().copied().collect()",
+    "native",
+    "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
+    "oversized write changed byte order or content"
+  ],
   "2301": [
     "packages/webtransport/src/wasm/session/stream.ts",
     "this.send.acked();",
