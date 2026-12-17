@@ -65,6 +65,15 @@ impl Session {
         self.session.stream_send_line.len()
     }
 
+    // Reserving and releasing update the two counters in separate steps.
+    // Retry a transient mismatch while polling. Keep the strict comparison
+    // below for settled operations, where any mismatch is a leak.
+    fn matching_queued(&self) -> Option<u64> {
+        let session = self.session.queued_bytes_send.load(Ordering::SeqCst);
+        let global = self.server.queued_bytes_global_send.load(Ordering::SeqCst);
+        (session == global).then_some(session)
+    }
+
     pub(super) fn queued(&self) -> u64 {
         let session = self.session.queued_bytes_send.load(Ordering::SeqCst);
         let global = self.server.queued_bytes_global_send.load(Ordering::SeqCst);
@@ -240,8 +249,12 @@ async fn a_contended_place_takes_one_step_and_rejoins_the_back_r4() {
         writes.push(s.park(half, 128 * KIB).await);
     }
     drop(holder.chunk());
-    s.wait_until("the freed room went in", |s| s.queued() == 64 * KIB)
-        .await;
+    s.wait_until("the freed room went in", |s| {
+        s.matching_queued() == Some(64 * KIB)
+            && !halves[0].rx.is_empty()
+            && !halves[1].rx.is_empty()
+    })
+    .await;
     s.session.lifecycle.close();
     for write in writes {
         assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
@@ -417,7 +430,8 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .expect("accept");
     if matches!(end, End::WriteError) {
         s.wait_until("the transport took part of the chunk", |s| {
-            (1..64 * KIB).contains(&s.queued())
+            s.matching_queued()
+                .is_some_and(|q| (1..64 * KIB).contains(&q))
         })
         .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -428,8 +442,10 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
             .await
             .expect("read in time")
             .expect("read");
-        s.wait_until("the first write's bytes came back", |s| s.queued() == 0)
-            .await;
+        s.wait_until("the first write's bytes came back", |s| {
+            s.matching_queued() == Some(0)
+        })
+        .await;
     }
     let mut holder = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
     settled(holder.write(SESSION - s.queued()))
@@ -794,7 +810,7 @@ async fn a_write_that_leaves_a_prefix_resets_the_half_before_the_next_waiter() {
         let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
         let first = g.write(3 * STEP, 1);
         s.wait_until("one step went in and the rest waits", |s| {
-            s.queued() == STEP && s.line_len() == 1
+            s.matching_queued() == Some(STEP) && s.line_len() == 1
         })
         .await;
         let waiter = g.write(10, 2);
@@ -899,7 +915,7 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
         writes.push(g.write(10, 2));
     }
     s.wait_until("the first holder admitted, the rest wait", |s| {
-        s.queued() == STEP && s.line_len() == 4
+        s.matching_queued() == Some(STEP) && s.line_len() == 4
     })
     .await;
     s.session.lifecycle.close();
@@ -1151,7 +1167,7 @@ async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
     let write = g.write(3 * STEP, 1);
     s.wait_until("a step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        s.matching_queued() == Some(STEP) && s.line_len() == 1
     })
     .await;
     let handle = Arc::clone(&g.handle);
@@ -1251,7 +1267,10 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
     assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
     drop(outside.chunk());
     settled(holder).await.expect("the holder completes");
-    let ready = drive(&mut waiter, || s.queued() == STEP + 10 && s.line_len() == 1).await;
+    let ready = drive(&mut waiter, || {
+        s.matching_queued() == Some(STEP + 10) && s.line_len() == 1
+    })
+    .await;
     assert!(
         ready.is_none(),
         "the waiter admitted a step and waits for more"
@@ -1414,7 +1433,7 @@ async fn a_write_reporting_an_earlier_writes_timeout_counts_no_timeout() {
     let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
     let first = g.write(3 * STEP, 1);
     s.wait_until("one step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        s.matching_queued() == Some(STEP) && s.line_len() == 1
     })
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1471,4 +1490,20 @@ async fn a_write_waiting_for_a_full_command_queue_counts_a_wait_and_its_timeout(
     let outcome = settled(half.write(10)).await;
     assert!(timed_out(&outcome), "{outcome:?}");
     assert_eq!(s.write_counts(), (1, 1));
+}
+
+#[test]
+fn polling_send_counters_requires_both_observations_to_agree() {
+    let s = Session::new();
+    assert_eq!(s.matching_queued(), Some(0));
+    s.session.queued_bytes_send.store(STEP, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), None, "unfinished global reservation");
+    s.server
+        .queued_bytes_global_send
+        .store(STEP, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), Some(STEP));
+    s.session.queued_bytes_send.store(0, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), None, "unfinished global release");
+    s.server.queued_bytes_global_send.store(0, Ordering::SeqCst);
+    assert_eq!(s.matching_queued(), Some(0));
 }

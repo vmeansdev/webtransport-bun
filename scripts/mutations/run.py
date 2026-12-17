@@ -110,7 +110,7 @@ def kind(number):
             return "rust-budget"
         if suite == "native" and 1977 <= number <= 1984:
             return "rust-tls"
-        if suite == "native" and 1949 <= number <= 1953:
+        if suite == "native" and (1949 <= number <= 1953 or number == 2281):
             return "rust-writes"
         if suite == "native" and number >= 1901:
             return "rust-admission"

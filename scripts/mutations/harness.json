@@ -2847,6 +2847,14 @@
     "lib_tests::isolated_child_requires_one_matching_libtest_result",
     "duplicate child selection header"
   ],
+  "2281": [
+    "crates/native/src/client_stream/write_admit_tests.rs",
+    "(session == global).then_some(session)",
+    "(session <= global).then_some(session)",
+    "native",
+    "client_stream::write_admit_tests::polling_send_counters_requires_both_observations_to_agree",
+    "unfinished global release"
+  ],
   "2290": [
     "tools/load/scale-residency.ts",
     "s.fairnessGap !== 0 ||",
