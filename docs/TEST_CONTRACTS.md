@@ -950,6 +950,11 @@ See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait
 
 ### Repository evidence checks
 
+- Keep all 13 shipped alert identities aligned with the operations table.
+  Each must link directly to the single matching incident procedure in
+  `ops/README.md`. Both handshake alerts share the handshake-health procedure.
+  An unrelated existing anchor or an extra URL fragment fails this check.
+
 - Check repository-relative Markdown links in `AGENTS.md` and docs. Ignore
   external URLs, page anchors and code blocks. Exit one on missing targets
   or root escapes and name the source and broken reference. Limit

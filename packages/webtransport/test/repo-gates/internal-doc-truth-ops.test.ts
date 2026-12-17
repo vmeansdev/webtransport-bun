@@ -20,16 +20,34 @@ describe("operational alert examples", () => {
 		};
 		const runbook = readFileSync(runbookPath, "utf8");
 		const rules = parsed.groups?.flatMap((group) => group.rules ?? []) ?? [];
-		expect(rules.length).toBeGreaterThanOrEqual(9);
+		// Reviewed against the incident-specific procedures in ops/README.md.
+		const targets = new Map([
+			["WebTransportQueuePressureHigh", "queue-pressure"],
+			["WebTransportBackpressureTimeoutRateHigh", "backpressure-timeouts"],
+			["WebTransportRateLimitingHigh", "rate-limiting"],
+			["WebTransportHandshakeLatencyP99High", "handshake-health"],
+			["WebTransportDatagramEnqueueLatencyP99High", "datagram-enqueue-latency"],
+			["WebTransportStreamOpenLatencyP99High", "stream-open-latency"],
+			["WebTransportLimitExceededRateHigh", "limit-exceeded"],
+			["WebTransportTaskLeakSuspected", "task-leakage"],
+			["WebTransportHandshakeFailureRatioHigh", "handshake-health"],
+			["WebTransportCloseLatencyP99High", "close-latency"],
+			["WebTransportSocketLeakSuspected", "socket-leakage"],
+			["WebTransportRssGrowthSustained", "rss-trend"],
+			["WebTransportEventLoopLagHigh", "event-loop-lag"],
+		]);
+		expect(rules.length, "complete alert inventory").toBe(targets.size);
 		expect(new Set(rules.map((rule) => rule.alert)).size).toBe(rules.length);
 		for (const rule of rules) {
-			expect(rule.alert).toBeTruthy();
-			const url = rule.annotations?.runbook_url;
-			expect(url).toStartWith(
-				"https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#",
+			const anchor = targets.get(rule.alert ?? "");
+			expect(anchor, "known alert name").toBeDefined();
+			expect(rule.annotations?.runbook_url, "incident-specific runbook").toBe(
+				`https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#${anchor}`,
 			);
-			const anchor = url?.split("#").at(-1);
-			expect(runbook).toContain(`<a id="${anchor}"></a>`);
+			expect(
+				runbook.split(`<a id="${anchor}"></a>`).length - 1,
+				"unique local runbook anchor",
+			).toBe(1);
 		}
 	});
 

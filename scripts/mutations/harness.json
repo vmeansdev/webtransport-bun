@@ -10399,6 +10399,38 @@
     "driver::streams::settings::tests::goaway_validates_payload_role_and_nonincreasing_ids_before_publication",
     "GOAWAY validation result [7, 1, 4, 7, 1, 8]"
   ],
+  "3790": [
+    "ops/prometheus-alerts.yml",
+    "ops/README.md#queue-pressure",
+    "ops/README.md#socket-leakage",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "incident-specific runbook"
+  ],
+  "3791": [
+    "ops/prometheus-alerts.yml",
+    "ops/README.md#rate-limiting",
+    "ops/README.md#bogus#rate-limiting",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "incident-specific runbook"
+  ],
+  "3792": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>",
+    "<a id=\"rss-trend\"></a>\n<a id=\"rss-trend\"></a>",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "unique local runbook anchor"
+  ],
+  "3793": [
+    "ops/prometheus-alerts.yml",
+    "WebTransportTaskLeakSuspected",
+    "WebTransportTaskLeakUnexpected",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "known alert name"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
