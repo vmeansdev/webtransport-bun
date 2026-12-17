@@ -5326,5 +5326,21 @@
     "tools/load/distributed-scale.test.ts",
     "cycle observer failures cannot",
     "unsettled cycle receiver"
+  ],
+  "2761": [
+    "crates/reference/src/load_client/deadline.rs",
+    "state.outstanding > 0 && self.eligible < self.end",
+    "self.eligible < self.end",
+    "load-client",
+    "deadline::tests::truncated_period_cannot_create_a_phantom_datagram",
+    "stop after the final assigned slot"
+  ],
+  "2762": [
+    "crates/reference/src/load_client/deadline.rs",
+    "(window_ns * u128::from(rate)).div_ceil(1_000_000_000)",
+    "window_ns.div_ceil(schedule.period_ns as u128)",
+    "load-client",
+    "deadline::tests::truncated_period_cannot_create_a_phantom_datagram",
+    "scheduled count must be exact"
   ]
 }

@@ -2543,13 +2543,13 @@
     ]
   },
   "crates/reference/src/load_client/deadline.rs": {
-    "sha256": "f49f089f7cca432c5850ef0c08f23040ea3099a80af5c66683949e4431ae1a24",
+    "sha256": "aea8787992715b4f862583c88eea8407eae771dcff04637ed58dca07c89e3681",
     "candidates": [
       "let reg = Registration(Default::default(), self.2.clone());"
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "90240bf61252edfc2fe3c1aaaa193d5ea4656e0e363e463ba74b83edd5a9cf69",
+    "sha256": "0ce04450960eaeecb5a6551cd03e95292ea9f814253721989b3710ba55c55c8c",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",
@@ -2570,6 +2570,7 @@
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let (tx, rx) = mpsc::channel();",
+      "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());"
     ]
@@ -2592,7 +2593,7 @@
     ]
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "481f4f6986436109528fdc73970e462e7584a65604213ad5069dba5bb51e1e74",
+    "sha256": "a3397a2947df604daec40c6ba00de44722e3056f12ada4bd92380a45a2da1b0e",
     "candidates": [
       "let counters = Arc::new(Counters::default());",
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
@@ -2602,7 +2603,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "ddc5453d4421a975eea14b114165853f7800e43fbdc8b1c58ee9c692aeae3660",
+    "sha256": "9c07189f116f2e03d0b6f0f5ab0e39f34d89e20b0aaedb86b26deeb29c288df8",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
@@ -2614,7 +2615,7 @@
     "sha256": "39594a1c973fd8df1d364e01f35f5abf53339f0caa11b5bcb3c3dd9fdbae57ea"
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "621b5fb96336571b33b6ab0b7b1e5d1907f3b2fb38695b852a260944daa8d8f8",
+    "sha256": "61e26de2e068afee272966102a96dafbd9507e8ac7a97307dd223c9f80fbc850",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2625,6 +2626,7 @@
       "let counters = Counters::default();",
       "let counters = Counters::default();",
       "let counters = Counters::default();",
+      "datagrams_per_sec: 0,",
       "streams_per_sec: 0,",
       "payload_bytes: 0,"
     ]

@@ -310,3 +310,49 @@ fn stale_policy_switches_only_beyond_250_periods() {
         assert_eq!(lane.schedule.index, 2 + skipped);
     }
 }
+
+impl Clock {
+    fn register(
+        self,
+        schedule: DatagramSchedule,
+        end: Instant,
+        send: impl FnMut(u64) -> bool + Send + 'static,
+    ) -> Option<Registration> {
+        assert_eq!(1_000_000_000 % schedule.period_ns, 0);
+        let rate = 1_000_000_000 / schedule.period_ns;
+        self.register_rate(schedule, end, rate, send)
+    }
+}
+
+#[test]
+fn truncated_period_cannot_create_a_phantom_datagram() {
+    for rate in [15u64, 17, 200, 201, 1000, 1001] {
+        let start = Instant::now();
+        let mut grid = schedule(start);
+        grid.period_ns = 1_000_000_000 / rate;
+        let end = grid.deadline() + Duration::from_secs(60);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let counters = Arc::new(Counters::default());
+        let reg = Clock(tx, 0, counters.clone())
+            .register_rate(grid, end, rate, |_| true)
+            .unwrap();
+        let (_, mut lane) = rx.try_recv().unwrap().unwrap();
+        let count = rate * 60;
+        assert_eq!(
+            reg.0.lock().unwrap().outstanding,
+            count,
+            "scheduled count must be exact"
+        );
+        for i in 1..=count {
+            let at = lane.eligible;
+            assert!(at < end);
+            assert_eq!(
+                lane.drive(&counters, || at),
+                i < count,
+                "stop after the final assigned slot"
+            );
+        }
+        assert_eq!(reg.complete(), count);
+        assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
+    }
+}

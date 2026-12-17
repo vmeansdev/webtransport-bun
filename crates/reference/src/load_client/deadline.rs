@@ -107,7 +107,7 @@ impl Lane {
             state.outstanding = state.outstanding.saturating_sub(1 + skipped);
             counters.skipped.fetch_add(skipped, Ordering::Relaxed);
         }
-        self.eligible < self.end
+        state.outstanding > 0 && self.eligible < self.end
     }
 }
 
@@ -141,10 +141,11 @@ impl Clock {
         self,
         schedule: DatagramSchedule,
         end: Instant,
+        rate: u64,
         sender: wtransport::Connection,
         token: Option<String>,
     ) -> Option<Registration> {
-        self.register(schedule, end, move |sequence| {
+        self.register_rate(schedule, end, rate, move |sequence| {
             let payload = match &token {
                 Some(id) => format!("{id}:{sequence}"),
                 None => format!("load:datagram:{}", super::next_probe_id()),
@@ -153,18 +154,19 @@ impl Clock {
         })
     }
 
-    fn register(
+    fn register_rate(
         self,
         schedule: DatagramSchedule,
         end: Instant,
+        rate: u64,
         send: impl FnMut(u64) -> bool + Send + 'static,
     ) -> Option<Registration> {
         let reg = Registration(Default::default(), self.2.clone());
         let first = schedule.deadline();
+        // A truncated period can add an extra slot before cutoff.
+        let window_ns = end.saturating_duration_since(first).as_nanos();
         reg.0.lock().unwrap().outstanding =
-            end.saturating_duration_since(first)
-                .as_nanos()
-                .div_ceil(schedule.period_ns as u128) as u64;
+            (window_ns * u128::from(rate)).div_ceil(1_000_000_000) as u64;
         let lane = Lane {
             eligible: first,
             schedule,

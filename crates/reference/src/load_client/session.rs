@@ -10,6 +10,7 @@ pub(super) struct SessionLoad {
     pub(super) clock: Option<deadline::Clock>,
     pub(super) reader: Option<String>,
     pub(super) schedule: DatagramSchedule,
+    pub(super) datagrams_per_sec: u64,
     pub(super) streams_per_sec: u64,
     pub(super) payload_bytes: usize,
     pub(super) latency: Option<Arc<LatencyProbe>>,
@@ -61,6 +62,7 @@ pub(super) async fn run_session(
         clock,
         reader,
         mut schedule,
+        datagrams_per_sec,
         streams_per_sec,
         payload_bytes,
         latency,
@@ -90,7 +92,13 @@ pub(super) async fn run_session(
 
     let end = start + duration;
     let direct = if let Some(clock) = clock {
-        let Some(reg) = clock.start_session(schedule, end, conn.clone(), reader.clone()) else {
+        let Some(reg) = clock.start_session(
+            schedule,
+            end,
+            datagrams_per_sec,
+            conn.clone(),
+            reader.clone(),
+        ) else {
             conn.close(0u32.into(), b"load clock unavailable");
             return;
         };

@@ -618,6 +618,10 @@ initial limits fill only previously unspecified dimensions.
 
 ### Reference latency measurements and soak tools
 
+- The direct uniform clock assigns exactly rate × duration opportunities
+  per session for integer seconds. A truncated nanosecond period cannot add
+  a final slot. Missed opportunities remain visible in skipped work.
+
 - Measure elapsed time with a monotonic clock in nanoseconds. The five
   millisecond sleep fixture allows one millisecond of tolerance on the low
   side. Only compare readings from compatible clock domains.

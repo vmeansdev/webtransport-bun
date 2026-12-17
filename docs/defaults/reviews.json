@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "302f1f4e48e919d6e082bdaa8db8dcbe5f4f910e5aedf4df4898b28ee50459ab",
-    "reason": "Check platform timer slack at 1 and 2 milliseconds with separate controls for the fixed 150 microsecond spin limit."
+    "digest": "417fabf785b7444603ebc456fe4f2239fb600a93866122bd9a410305c6720d98",
+    "reason": "Check exact schedules including non-divisor rates and the unchanged 200 Hz mixed load."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "bfbdff0c09e31408f9d49ec9cd6a5bbb9308c8a80e89b10ea1b304dd416620b5",
-    "reason": "Keep the original workload deadline and ten-second join grace separate. The cleanup serialization comment now describes the actual fail-closed join."
+    "digest": "74cb936bcbdfce534cdb8f277d418f394f4a5ccafec18fed7094853298209570",
+    "reason": "Carry configured offered rate to each direct clock registration without changing the configured workload."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "99672da9c7aa4fd83cd4c52ab3ca4d16aa89633409088ea2e10b9613b96ddbe2",
-    "reason": "Pin actual timer-phase eligibility and drive window statistics using deterministic fixtures."
+    "digest": "070cd48e4a29f57652979865fa28ff61bf3cba5193f7789bbd693fbb2f9cb288",
+    "reason": "Model the disabled datagram fixture explicitly with its zero rate."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -271,8 +271,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "f6de53db8c1ba49114ded8426aa17b67a8b02431ce1390e20ce22c033e288e82",
-    "reason": "Shorten only macOS load generator parks to compensate for measured timer overshoot. Preserve deadlines, rate, spin limit, backpressure and server defaults."
+    "digest": "b03940589d3cbecf99ed29a215db6c1a113ac6e05e6e44f1a225d65d44bf8da6",
+    "reason": "Bound direct sends by requested opportunities even when periods lose fractional nanoseconds."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -498,5 +498,10 @@
     "decision": "no-default",
     "digest": "b047cc93764fb90aa47b6add433eade8bcdfdd04635f806862c7ada3462d47e0",
     "reason": "Require each cycle to finish both exact payload reads and observe stream FIN before awarding credit."
+  },
+  "file/crates/reference/src/load_client/session.rs": {
+    "decision": "no-default",
+    "digest": "0982be830a47b5b7350460da995aec59c81831e4e0b05b42b45ef740714b02a9",
+    "reason": "Provide requested rate for counting direct lane opportunities independently of period truncation."
   }
 }

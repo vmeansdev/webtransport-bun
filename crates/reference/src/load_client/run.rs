@@ -79,6 +79,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                 duration,
                                 SessionLoad {
                                     clock,
+                                    datagrams_per_sec,
                                     stream_phase: if !ramp.is_zero() && streams_per_sec > 0 {
                                         Duration::from_nanos(
                                             (1_000_000_000 / streams_per_sec) * i as u64

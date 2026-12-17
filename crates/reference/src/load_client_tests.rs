@@ -249,6 +249,7 @@ async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick(
             super::SessionLoad {
                 stream_phase: Duration::ZERO,
                 clock: None,
+                datagrams_per_sec: 0,
                 reader: None,
                 schedule: grid,
                 streams_per_sec: 0,
