@@ -1,7 +1,7 @@
-use super::{
-    parse_qpack_settings, wt_close_endpoint, wt_new_endpoint_with_options, wt_recv_packet,
-    wt_take_last_error, REGISTRY,
-};
+use super::constructors_endpoint::wt_new_endpoint_with_options;
+use super::session_io::{wt_recv_packet, wt_take_last_error};
+use super::stream_tls_ops::wt_close_endpoint;
+use super::{parse_qpack_settings, REGISTRY};
 use crate::h3;
 
 /// The explicit capacity is the more specific request, so it wins over the
@@ -185,7 +185,11 @@ fn bridge_timestamp_requires_finite_exact_signed_seconds() {
 #[test]
 fn bridge_constructor_keeps_server_available_and_gates_unpinned_client() {
     for server in [true, false] {
-        let id = super::wt_new_endpoint(server, "127.0.0.1:4433", "127.0.0.1:5544");
+        let id = super::constructors_endpoint::wt_new_endpoint(
+            server,
+            "127.0.0.1:4433",
+            "127.0.0.1:5544",
+        );
         if id != 0 {
             wt_close_endpoint(id);
         }
