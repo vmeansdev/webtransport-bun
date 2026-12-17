@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 import {
 	createPrivateKey,
 	createPublicKey,
@@ -8,6 +8,7 @@ import {
 	generateCert,
 	serverCertificateHashes,
 	type WasmCertModule,
+	WasmCertRotator,
 } from "../../../src/wasm/server/wasm-cert.js";
 import {
 	loadWasmModule,
@@ -260,3 +261,48 @@ describe("wasm cert generation (P4)", () => {
 		},
 	);
 });
+
+test.skipIf(!wasmAvailable)(
+	"rotator matches real X509 expiration on consecutive generations",
+	() => {
+		jest.useFakeTimers();
+		let rotator: WasmCertRotator | undefined;
+		try {
+			const now = Date.UTC(2026, 2, 1, 0, 0, 0, 321);
+			jest.setSystemTime(new Date(now));
+			const delivered: string[] = [];
+			rotator = new WasmCertRotator(wasm, "localhost", 14, (cert) =>
+				delivered.push(cert.hashBase64),
+			);
+			const initial = rotator.currentCert;
+			const leaf = new X509Certificate(initial.certPem);
+			expect(
+				Date.parse(leaf.validFrom),
+				"preserve the one-hour certificate backdate",
+			).toBe(now - 3600321);
+			const margin = 48 * 3600000;
+			const first = Date.parse(leaf.validTo) - margin;
+			jest.advanceTimersByTime(first - Date.now() - 1);
+			expect(delivered).toHaveLength(0);
+			jest.advanceTimersByTime(1);
+			expect(delivered, "real first expiry deadline").toHaveLength(1);
+			expect(delivered[0]).not.toBe(initial.hashBase64);
+			expect(delivered[0]).toBe(rotator.currentCert.hashBase64);
+			const replacement = new X509Certificate(rotator.currentCert.certPem);
+			expect(
+				Date.parse(replacement.validFrom),
+				"new certificate start follows the firing instant",
+			).toBe(first - 3600000);
+			const second = Date.parse(replacement.validTo) - margin;
+			jest.advanceTimersByTime(second - Date.now() - 1);
+			expect(delivered).toHaveLength(1);
+			jest.advanceTimersByTime(1);
+			expect(delivered, "real replacement expiry deadline").toHaveLength(2);
+			expect(delivered[1]).not.toBe(delivered[0]);
+			expect(delivered[1]).toBe(rotator.currentCert.hashBase64);
+		} finally {
+			rotator?.stop();
+			jest.useRealTimers();
+		}
+	},
+);

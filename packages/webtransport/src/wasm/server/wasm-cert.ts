@@ -37,12 +37,18 @@ function clampedValidityDays(days: number): number {
 	return Math.min(14, Math.max(1, Math.floor(days)));
 }
 
+// All validity calculations use the same integer Unix seconds as the Rust
+// generator, including the existing one-hour allowance for clock skew.
+function certificateStartUnix(): number {
+	return Math.floor(Date.now() / 1000) - 3600;
+}
+
 /** Generate a self-signed P-256 cert via the wasm backend. */
 export function generateCert(
 	wasm: WasmCertModule,
 	commonName = "localhost",
 	validityDays = 14,
-	notBeforeUnix: number = Math.floor(Date.now() / 1000) - 3600,
+	notBeforeUnix: number = certificateStartUnix(),
 ): GeneratedCert {
 	if (typeof wasm?.wt_generate_cert !== "function") {
 		throw invalidOption("wasm must supply wt_generate_cert");
@@ -137,20 +143,21 @@ export class WasmCertRotator {
 		}
 		// Mirror the Rust side: whole days, clamped to 1..=14.
 		this.effectiveValidityDays = clampedValidityDays(validityDays);
+		const startUnix = certificateStartUnix();
 		this.currentCert = generateCert(
 			this.wasm,
 			this.commonName,
 			this.effectiveValidityDays,
+			startUnix,
 		);
-		this.schedule(this.rotationDelayMs());
+		this.schedule(this.rotationDelayMs(startUnix));
 	}
 
-	private rotationDelayMs(): number {
-		// Rotate 2 days before the certificate expires (a quarter of the lifetime
-		// for certs shorter than 8 days).
+	private rotationDelayMs(startUnix: number): number {
 		const lifetime = this.effectiveValidityDays * DAY_MS;
+		const expiresAt = startUnix * 1000 + lifetime;
 		const margin = Math.min(2 * DAY_MS, lifetime / 4);
-		return lifetime - margin;
+		return expiresAt - margin - Date.now();
 	}
 
 	private schedule(delayMs: number) {
@@ -165,19 +172,23 @@ export class WasmCertRotator {
 	private rotate() {
 		this.timer = null;
 		if (this.stopped) return;
-		let nextDelay = this.rotationDelayMs();
+		const startUnix = certificateStartUnix();
 		try {
 			this.currentCert = generateCert(
 				this.wasm,
 				this.commonName,
 				this.effectiveValidityDays,
+				startUnix,
 			);
 			this.onRotate(this.currentCert);
 		} catch (error) {
-			nextDelay = ROTATE_RETRY_DELAY_MS;
 			this.reportError(error);
+			this.schedule(ROTATE_RETRY_DELAY_MS);
+			return;
 		}
-		this.schedule(nextDelay);
+		// Time spent generating and distributing the certificate also consumes
+		// its validity. schedule clamps an overdue deadline to a bounded delay.
+		this.schedule(this.rotationDelayMs(startUnix));
 	}
 
 	private reportError(error: unknown) {

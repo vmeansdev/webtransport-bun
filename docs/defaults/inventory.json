@@ -5909,7 +5909,7 @@
     ]
   },
   "packages/webtransport/src/wasm/server/wasm-cert.ts": {
-    "sha256": "3982d5e2c98d41f5dfc8270daf440c9c4ab631af89b342255de4174a23b08470",
+    "sha256": "2dfbec4fef4f7d2eff41d09111f2c804878ef8fe47ffd7f1d9b8170c6858e409",
     "candidates": [
       "const code = wasmTlsRefusalCode(parsed.error) ?? E_TLS;",
       "const DAY_MS = 24 * 60 * 60 * 1000;",

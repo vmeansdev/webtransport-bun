@@ -3447,6 +3447,158 @@
     "root createServer",
     "all invalid PEM fixtures must execute"
   ],
+  "2371": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "return expiresAt - margin - Date.now();",
+    "return lifetime - margin;",
+    "packages/webtransport/test/wasm/server/wasm-cert.test.ts",
+    "rotator matches real X509",
+    "real first expiry deadline"
+  ],
+  "2372": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "return Math.floor(Date.now() / 1000) - 3600;",
+    "return Math.floor(Date.now() / 1000);",
+    "packages/webtransport/test/wasm/server/wasm-cert.test.ts",
+    "rotator matches real X509",
+    "preserve the one-hour certificate backdate"
+  ],
+  "2373": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.currentCert = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix,\n\t\t\t);\n\t\t\tthis.onRotate(this.currentCert);",
+    "const previous=this.currentCert; this.currentCert = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix,\n\t\t\t);\n\t\t\tthis.onRotate(previous);",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 14 schedules",
+    "fresh replacement hash"
+  ],
+  "2374": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.currentCert = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix,\n\t\t\t);\n\t\t\tthis.onRotate(this.currentCert);",
+    "const replacement = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix,\n\t\t\t);\n\t\t\tthis.onRotate(replacement);",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 14 schedules",
+    "install delivered replacement"
+  ],
+  "2375": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "Math.floor(days)",
+    "Math.ceil(days)",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 7.9 schedules",
+    "rotate at the expiry margin"
+  ],
+  "2376": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "const margin = Math.min(2 * DAY_MS, lifetime / 4);",
+    "const margin = lifetime / 4;",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 14 schedules",
+    "not before the expiry margin"
+  ],
+  "2377": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "const margin = Math.min(2 * DAY_MS, lifetime / 4);",
+    "const margin = lifetime / 5;",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 0.5 schedules",
+    "rotate at the expiry margin"
+  ],
+  "2378": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "const expiresAt = startUnix * 1000 + lifetime;",
+    "const expiresAt = startUnix * 1000 + lifetime + 1;",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "validityDays 14 schedules",
+    "rotate at the expiry margin"
+  ],
+  "2379": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.schedule(ROTATE_RETRY_DELAY_MS);",
+    "this.schedule(ROTATE_RETRY_DELAY_MS - 1);",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "a throwing onRotate",
+    "retry not before one minute"
+  ],
+  "2380": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.schedule(ROTATE_RETRY_DELAY_MS);",
+    "this.schedule(ROTATE_RETRY_DELAY_MS + 1);",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "a throwing onRotate",
+    "retry at one minute"
+  ],
+  "2381": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.onError(error);",
+    "this.onError(new Error((error as Error).message));",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "a throwing onRotate",
+    "original distribution failure"
+  ],
+  "2382": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "{ cause },",
+    "{ cause: new Error((cause as Error).message) },",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "a throwing generateCert",
+    "original generation cause"
+  ],
+  "2383": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "console.error(\"WasmCertRotator: certificate rotation failed:\", error);",
+    "console.error(\"WasmCertRotator: certificate rotation failed:\", String(error));",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "without onError",
+    "log original distribution error"
+  ],
+  "2384": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "Math.max(MIN_ROTATE_DELAY_MS, delayMs)",
+    "Math.max(1, delayMs)",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "an overdue one-day",
+    "overdue timer must not spin"
+  ],
+  "2385": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "Math.max(MIN_ROTATE_DELAY_MS, delayMs)",
+    "Math.max(1001, delayMs)",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "an overdue one-day",
+    "overdue timer resumes at one second"
+  ],
+  "2386": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "if (this.stopped) return;\n\t\tconst delay",
+    "const delay",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "stop during an error report",
+    "stop prevents retry timer"
+  ],
+  "2387": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.schedule(this.rotationDelayMs(startUnix));\n\t}\n\n\tprivate reportError",
+    "this.schedule(this.rotationDelayMs(startUnix)+4000);\n\t}\n\n\tprivate reportError",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "recalculate each deadline",
+    "rotation work is charged"
+  ],
+  "2388": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.schedule(this.rotationDelayMs(startUnix));\n\t}\n\n\tprivate rotationDelayMs",
+    "this.schedule(this.rotationDelayMs(startUnix)+3000);\n\t}\n\n\tprivate rotationDelayMs",
+    "packages/webtransport/test/wasm/server/wasm-cert-rotator.test.ts",
+    "recalculate each deadline",
+    "generation time is charged"
+  ],
+  "2389": [
+    "packages/webtransport/src/wasm/server/wasm-cert.ts",
+    "this.currentCert = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix,\n\t\t\t);\n\t\t\tthis.onRotate(this.currentCert);",
+    "this.currentCert = generateCert(\n\t\t\t\tthis.wasm,\n\t\t\t\tthis.commonName,\n\t\t\t\tthis.effectiveValidityDays,\n\t\t\t\tstartUnix - 3600,\n\t\t\t);\n\t\t\tthis.onRotate(this.currentCert);",
+    "packages/webtransport/test/wasm/server/wasm-cert.test.ts",
+    "rotator matches real X509",
+    "new certificate start follows the firing instant"
+  ],
   "2391": [
     "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
     "data() {\n\t\t\t\t\tdiscardedReply = true;",

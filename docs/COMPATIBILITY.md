@@ -132,7 +132,12 @@ Constraints that apply regardless of environment:
   Certificate rotation (and hash redistribution to clients) is the consumer's
   responsibility. You can use the `WasmCertRotator` helper class to automatically 
   generate new certificates ahead of expiry so your server can update its endpoints
-  without downtime.
+  without downtime. The helper backdates the certificate's start by one hour
+  for clock skew and measures its deadline from the certificate's expiry.
+  The renewal margin is one quarter of the effective lifetime, capped at
+  two days. For a 14-day certificate the first rotation is therefore about
+  287 hours after issuance, with 48 hours remaining. For a one-day
+  certificate it is about 17 hours after issuance, with six hours remaining.
 - **Host glue**: the consumer supplies packet I/O; the wasm transport manager
   drives timers. Shipped adapters cover Direct Sockets
   (`DirectSocketsUdpTransport`) and in-memory testing (`InMemoryRelay`); there

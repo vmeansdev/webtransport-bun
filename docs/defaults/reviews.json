@@ -423,5 +423,10 @@
     "decision": "no-default",
     "digest": "3345b62cbcfbd7cee4403bfe533ae2d36dea80c09fbf5a745e84efe67edaf4f2",
     "reason": "Prove a nonempty partial write and queued waiter before remapped peer STOP. No change to production capacity."
+  },
+  "file/packages/webtransport/src/wasm/server/wasm-cert.ts": {
+    "decision": "no-default",
+    "digest": "e26a61e914cc3299f597848290a178fc2350b9558fbd09100df2d295332758f5",
+    "reason": "Derive the configured rotation margin from actual validity including backdating and generation time. The 14 day validity cap, two day margin and retry policy are unchanged."
   }
 }
