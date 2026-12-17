@@ -146,7 +146,7 @@ describe("handshakeLatency", () => {
 			while (!replies.length && performance.now() - started < 2000)
 				await Bun.sleep(5);
 			expect(replies.length).toBeGreaterThan(0);
-			expect(server.metricsSnapshot().handshakeLatency?.count ?? 0).toBe(0);
+			expect(server.metricsSnapshot().handshakeLatency?.count).toBe(0);
 			await Bun.sleep(120);
 			hold = false;
 			for (const reply of replies) relay.send(reply, peer, "127.0.0.1");

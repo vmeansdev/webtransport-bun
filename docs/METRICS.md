@@ -122,7 +122,7 @@ removes the entry. A closing session has already stopped accepting new work.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| datagramsIn | number | Datagrams this session received (native: including dropped ones; WASM: delivered ones only) |
+| datagramsIn | number | Native server counts incoming packets including subsequent drops. Native client counts successful reader-queue handoffs, excluding drops and without waiting for application reads. WASM counts delivery. |
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | streamWriteWaitCount | number | This session's stream writes that had to wait to be taken, each counted once, on server and client sessions of both engines. A server session's count is also part of the server's `streamWriteWaitCount` |

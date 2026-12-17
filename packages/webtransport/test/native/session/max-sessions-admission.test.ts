@@ -49,6 +49,21 @@ test("concurrent connects against maxSessions 1 admit exactly one", async () => 
 					),
 				),
 			);
+			// A second early ready in one round cannot be offset by zero in another.
+			const wave = server.metricsSnapshot();
+			expect(
+				wave.handshakeLatency?.count,
+				"successful CONNECTs in this round",
+			).toBe(1);
+			expect(wave.sessionsActive, "held sessions in this round").toBe(1);
+			expect(
+				results.filter((result) => result === "ready"),
+				"ready clients in this round",
+			).toHaveLength(1);
+			expect(
+				results.filter((result) => result === "E_LIMIT_EXCEEDED"),
+				"capacity refusals in this round",
+			).toHaveLength(CLIENTS - 1);
 			for (const result of results) {
 				outcomes.set(result, (outcomes.get(result) ?? 0) + 1);
 			}

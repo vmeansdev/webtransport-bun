@@ -1,13 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { E_RATE_LIMITED } from "../../../src/shared/errors.js";
 import {
 	normalizeWasmEndpointOptions,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
-import {
-	WasmEndpoint,
-	type WasmModule,
-} from "../../../src/wasm/endpoint/endpoint.js";
-import { E_RATE_LIMITED } from "../../../src/shared/errors.js";
+import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
 import {
 	InMemoryRelay,
 	type UdpAddr,
@@ -31,6 +28,7 @@ function addr(address: string, port: number): UdpAddr {
 
 function parseSnapshot(endpoint: WasmEndpoint) {
 	return JSON.parse(endpoint.governorSnapshot()) as {
+		wtSessionsActive?: number;
 		rateLimitBucketCount?: number;
 		rateLimitPrefixBucketCount?: number;
 		rateLimitedHandshakeCount?: number;
@@ -38,6 +36,11 @@ function parseSnapshot(endpoint: WasmEndpoint) {
 		rateLimitedDatagramIngressCount?: number;
 		rateLimitedByPrefixCount?: number;
 	};
+}
+
+// waitFor uses the frozen clock. Bound these polls by count instead.
+async function pollAtFixedTime(ready: () => boolean) {
+	for (let i = 0; i < 400 && !ready(); i++) await Bun.sleep(2);
 }
 
 describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
@@ -58,6 +61,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 		const sameIpOtherPort = addr("127.0.0.1", 5545);
 		const bAddr = addr("127.0.0.2", 5544);
 
+		const refusals: string[] = [];
 		const serverEstablished: number[] = [];
 		const clientEstablished = { a: false, a2: false, b: false };
 		const server = WasmEndpoint.create(
@@ -87,7 +91,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.1:5545",
 			"127.0.0.1:4433",
 			options,
-			{ onEstablished: () => (clientEstablished.a2 = true) },
+			{
+				onEstablished: () => (clientEstablished.a2 = true),
+				onClosed: (_conn, _code, detail) => refusals.push(detail),
+			},
 		);
 		const clientB = WasmEndpoint.create(
 			wasm,
@@ -99,27 +106,23 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			{ onEstablished: () => (clientEstablished.b = true) },
 		);
 
+		const clock = performance.now;
+		let instant = performance.now();
 		try {
-			clientA.connect("localhost");
-			clientA2.connect("localhost");
+			performance.now = () => instant;
+			const first = clientA.connect("localhost");
 			clientB.connect("localhost");
-
-			await waitFor(
-				() => ({
-					serverEstablished: serverEstablished.length,
-					clientA: clientEstablished.a,
-					clientB: clientEstablished.b,
-				}),
-				(state) =>
-					state.serverEstablished === 2 && state.clientA && state.clientB,
-				3_000,
-				5,
-				"two peers establish while same-ip different-port peer is rejected",
-			);
-
+			await pollAtFixedTime(() => clientEstablished.a && clientEstablished.b);
+			expect(clientEstablished).toEqual({ a: true, a2: false, b: true });
+			expect(serverEstablished).toHaveLength(2);
+			clientA2.connect("localhost");
+			await pollAtFixedTime(() => refusals.length > 0 || clientEstablished.a2);
+			expect(refusals.map((reason) => reason.split(":")[0])).toEqual([
+				E_RATE_LIMITED,
+			]);
 			expect(clientEstablished.a2).toBe(false);
 			const serverError = server.takeLastError();
-			expect(serverError).toContain(E_RATE_LIMITED);
+			expect(serverError.split(":")[0]).toBe(E_RATE_LIMITED);
 			expect(serverError).not.toContain("127.0.0.1");
 			expect(serverError).not.toContain("5545");
 
@@ -127,7 +130,35 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				rateLimitBucketCount: 2,
 				rateLimitedHandshakeCount: 1,
 			});
+			// Free the concurrent session slot without refilling the handshake token.
+			expect(clientA.closeSession(first, 0n, 0, "")).toBe(true);
+			await pollAtFixedTime(() => parseSnapshot(server).wtSessionsActive === 1);
+			expect(parseSnapshot(server).wtSessionsActive).toBe(1);
+			clientA2.connect("localhost");
+			await pollAtFixedTime(() => refusals.length > 1 || clientEstablished.a2);
+			expect(
+				clientEstablished.a2,
+				"token bucket still empty after session release",
+			).toBe(false);
+			expect(refusals.map((reason) => reason.split(":")[0])).toEqual([
+				E_RATE_LIMITED,
+				E_RATE_LIMITED,
+			]);
+			expect(parseSnapshot(server).rateLimitedHandshakeCount).toBe(2);
+			expect(serverEstablished).toHaveLength(2);
+			instant += 1001;
+			clientA2.connect("localhost");
+			await pollAtFixedTime(() => refusals.length > 2 || clientEstablished.a2);
+			expect(clientEstablished.a2, "fresh token admits peer after refill").toBe(
+				true,
+			);
+			expect(serverEstablished).toHaveLength(3);
+			expect(parseSnapshot(server)).toMatchObject({
+				wtSessionsActive: 2,
+				rateLimitedHandshakeCount: 2,
+			});
 		} finally {
+			performance.now = clock;
 			clientA.close();
 			clientA2.close();
 			clientB.close();
@@ -197,8 +228,11 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 
 			// The error names the prefix, not the peer's address.
 			const serverError = server.takeLastError();
-			expect(serverError).toContain(E_RATE_LIMITED);
+			expect(serverError.split(":")[0]).toBe(E_RATE_LIMITED);
 			expect(serverError).not.toContain("203.0.113.");
+			expect(serverError, "prefix error omitted peer port").not.toContain(
+				"5544",
+			);
 		} finally {
 			performance.now = now;
 			for (const client of clients) client.close();
@@ -224,7 +258,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 
 		const serverEstablished: number[] = [];
 		const serverOpened: Array<{ conn: number; stream: number }> = [];
-		const clientConns: number[] = [];
+		const resets: number[] = [];
+		const payloads: number[][] = [];
+		const clock = performance.now;
+		let instant: number;
 		const clientEstablished = { a: false, b: false };
 		const server = WasmEndpoint.create(
 			wasm,
@@ -235,8 +272,14 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			options,
 			{
 				onEstablished: (conn) => serverEstablished.push(conn),
-				onStreamOpened: (conn, _sessionId, stream) =>
-					serverOpened.push({ conn, stream }),
+				onStreamOpened: (conn, _sessionId, stream) => {
+					serverOpened.push({ conn, stream });
+					server.streamResume(stream);
+				},
+				onStreamData: (_conn, _stream, data, _fin, token) => {
+					payloads.push(Array.from(data));
+					if (token) server.releaseHostReservation(token);
+				},
 			},
 		);
 		const clientA = WasmEndpoint.create(
@@ -247,7 +290,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.1:4433",
 			options,
 			{
-				onConnected: (conn) => (clientConns[0] = conn),
+				onStreamReset: (_conn, stream) => resets.push(stream),
 				onEstablished: () => (clientEstablished.a = true),
 			},
 		);
@@ -259,7 +302,6 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.1:4433",
 			options,
 			{
-				onConnected: (conn) => (clientConns[1] = conn),
 				onEstablished: () => (clientEstablished.b = true),
 			},
 		);
@@ -283,38 +325,44 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				"both peers establish",
 			);
 
+			instant = clock.call(performance);
+			performance.now = () => instant;
 			const aStream1 = clientA.openStream(connA, 0n, true);
 			expect(aStream1).toBeGreaterThan(0);
-			clientA.streamWrite(aStream1, Uint8Array.of(0x41));
-			await waitFor(
-				() => serverOpened.length,
-				(opened) => opened === 1,
-				3_000,
-				5,
-				"first peer-opened stream",
-			);
+			expect(clientA.streamWrite(aStream1, Uint8Array.of(0x41))).toBe(1);
+			await pollAtFixedTime(() => payloads.length > 0);
+			expect(payloads).toEqual([[0x41]]);
+			expect(serverOpened).toHaveLength(1);
 			const aStream2 = clientA.openStream(connA, 0n, true);
 			expect(aStream2).toBeGreaterThan(0);
-			clientA.streamWrite(aStream2, Uint8Array.of(0x42));
-			const streamLimitError = await waitFor(
-				() => server.takeLastError(),
-				(error) => error.includes(E_RATE_LIMITED),
-				3_000,
-				5,
-				"same peer second stream is rate limited",
-			);
+			expect(clientA.streamWrite(aStream2, Uint8Array.of(0x42))).toBe(1);
+			await pollAtFixedTime(() => resets.length > 0);
+			expect(resets, "refused stream reset at peer").toEqual([aStream2]);
+			const streamLimitError = server.takeLastError();
+			expect(streamLimitError.split(":")[0]).toBe(E_RATE_LIMITED);
 			expect(streamLimitError).not.toContain("127.0.0.");
 			expect(streamLimitError).not.toContain("5544");
 			const bStream = clientB.openStream(connB, 0n, true);
 			expect(bStream).toBeGreaterThan(0);
-			clientB.streamWrite(bStream, Uint8Array.of(0x43));
-			await waitFor(
-				() => serverOpened.length,
-				(opened) => opened === 2,
-				3_000,
-				5,
-				"other peer can still open a stream",
-			);
+			expect(clientB.streamWrite(bStream, Uint8Array.of(0x43))).toBe(1);
+			await pollAtFixedTime(() => payloads.length >= 2);
+			expect(payloads).toEqual([[0x41], [0x43]]);
+			expect(serverOpened).toHaveLength(2);
+			expect(serverOpened[1]?.conn).not.toBe(serverOpened[0]?.conn);
+
+			instant += 1001;
+			const recovered = clientA.openStream(connA, 0n, true);
+			expect(recovered).toBeGreaterThan(0);
+			expect(clientA.streamWrite(recovered, Uint8Array.of(0x44))).toBe(1);
+			await pollAtFixedTime(() => payloads.length >= 3);
+			expect(payloads, "original peer progresses after refill").toEqual([
+				[0x41],
+				[0x43],
+				[0x44],
+			]);
+			expect(serverOpened).toHaveLength(3);
+			expect(serverOpened[2]?.conn).toBe(serverOpened[0]?.conn);
+			expect(resets).toEqual([aStream2]);
 
 			const snapshot = parseSnapshot(server);
 			expect(snapshot).toMatchObject({
@@ -322,7 +370,12 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				rateLimitedStreamOpenCount: 1,
 			});
 			expect(JSON.stringify(snapshot)).not.toContain("127.0.0.");
+			expect(
+				JSON.stringify(snapshot),
+				"aggregate omitted peer port",
+			).not.toContain("5544");
 		} finally {
+			performance.now = clock;
 			clientA.close();
 			clientB.close();
 			server.close();
@@ -358,7 +411,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			options,
 			{
 				onEstablished: (conn) => serverEstablished.push(conn),
-				onDatagram: (conn, sessionId, data) =>
+				onDatagram: (conn, _sessionId, data) =>
 					serverDatagrams.push({ conn, payload: data.slice() }),
 			},
 		);
@@ -445,7 +498,11 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			// The over-rate datagram is dropped and counted; its connection
 			// lives on, as on native.
 			expect(clientClosed.a).toBe(false);
-			expect(serverDatagrams.map((d) => d.payload[0])).toEqual([0x01, 0x03]);
+			expect(serverDatagrams.map((d) => Array.from(d.payload))).toEqual([
+				[0x01],
+				[0x03],
+			]);
+			expect(serverDatagrams[0]?.conn).not.toBe(serverDatagrams[1]?.conn);
 
 			// Once the 1/s bucket refills, the abusive peer delivers again.
 			await Bun.sleep(1_100);
@@ -459,7 +516,8 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				5,
 				"rate-limited peer delivers after the bucket refills",
 			);
-			expect(serverDatagrams[2]?.payload[0]).toBe(0x04);
+			expect(serverDatagrams[2]?.payload).toEqual(Uint8Array.of(0x04));
+			expect(serverDatagrams[2]?.conn).toBe(serverDatagrams[0]?.conn);
 			expect(clientClosed.a).toBe(false);
 
 			const snapshot = parseSnapshot(server);
@@ -468,6 +526,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				rateLimitedDatagramIngressCount: 1,
 			});
 			expect(JSON.stringify(snapshot)).not.toContain("127.0.0.");
+			expect(
+				JSON.stringify(snapshot),
+				"aggregate omitted peer port",
+			).not.toContain("5544");
 		} finally {
 			clientA.close();
 			clientB.close();
@@ -477,14 +539,15 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 
 	test("a rate-limited datagram counts as dropped and rate limited in metricsSnapshot", async () => {
 		const relay = new InMemoryRelay();
-		const delivered: number[] = [];
+		const delivered: number[][] = [];
 		const server = WasmTransportManager.create(
 			wasm,
 			relay.endpoint(addr("127.0.0.1", 4433)),
 			true,
 			"127.0.0.1:4433",
 			"127.0.0.1:5544",
-			(session) => session.onDatagram((data) => delivered.push(data[0] ?? -1)),
+			(session) =>
+				session.onDatagram((data) => delivered.push(Array.from(data))),
 			normalizeWasmEndpointOptions({
 				rateLimits: { datagramsIngressPerSec: 1, datagramsIngressBurst: 1 },
 			}),
@@ -522,7 +585,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			);
 			expect(metrics.rateLimitedCount).toBe(1);
 			expect(metrics.sessionsActive).toBe(1);
-			expect(delivered).toEqual([1]);
+			expect(delivered).toEqual([[1]]);
 			expect(closed).toBe(false);
 		} finally {
 			client.close();
@@ -532,8 +595,12 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 
 	test("invalid source metadata is rejected without peer fallback", () => {
 		let receive: ((data: Uint8Array, source: UdpAddr) => void) | undefined;
+		const replies: UdpAddr[] = [];
+		const initial: Uint8Array[] = [];
 		const transport: UdpTransport = {
-			send() {},
+			send(_data, dest) {
+				replies.push(dest);
+			},
 			onPacket(callback) {
 				receive = callback;
 			},
@@ -548,6 +615,19 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			options,
 		);
 
+		const client = WasmEndpoint.create(
+			wasm,
+			{
+				send(data) {
+					initial.push(data.slice());
+				},
+				onPacket() {},
+			},
+			false,
+			"127.0.0.1:5544",
+			"127.0.0.1:4433",
+			options,
+		);
 		try {
 			expect(receive).toBeDefined();
 			receive?.(Uint8Array.of(0x01, 0x02), {
@@ -565,7 +645,27 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 				rateLimitedStreamOpenCount: 0,
 				rateLimitedDatagramIngressCount: 0,
 			});
+			// A malformed packet cannot expose fallback routing. Replay the same
+			// real QUIC Initial with each invalid field, then a valid source.
+			client.connect("localhost");
+			expect(initial.length).toBeGreaterThan(0);
+			for (const packet of initial) receive?.(packet, addr("", 5544));
+			expect(replies, "empty source never routed to fallback").toEqual([]);
+			expect(server.takeLastError()).toBe("E_INTERNAL: invalid source address");
+			for (const packet of initial)
+				receive?.(packet, addr("127.0.0.1", Number.NaN));
+			expect(replies, "invalid port never routed to fallback").toEqual([]);
+			expect(server.takeLastError()).toBe("E_INTERNAL: invalid source address");
+			const valid = addr("127.0.0.2", 5546);
+			for (const packet of initial) receive?.(packet, valid);
+			expect(replies.length).toBeGreaterThan(0);
+			expect(
+				replies.every(
+					(dest) => dest.address === valid.address && dest.port === valid.port,
+				),
+			).toBe(true);
 		} finally {
+			client.close();
 			server.close();
 		}
 	});
