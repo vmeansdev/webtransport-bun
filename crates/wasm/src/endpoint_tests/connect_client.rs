@@ -7,7 +7,7 @@ use super::*;
 fn client_non_200_closes_once_and_blocks_resurrection() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 3);
     client.id_to_handle.insert(3, h);
@@ -54,7 +54,7 @@ fn client_non_200_closes_once_and_blocks_resurrection() {
 fn client_connect_deadline_fails_unanswered_handshake() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 4);
     client.id_to_handle.insert(4, h);
@@ -82,7 +82,7 @@ fn client_connect_deadline_fails_unanswered_handshake() {
 fn client_malformed_status_closes() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 6);
     client.id_to_handle.insert(6, h);
@@ -104,7 +104,7 @@ fn client_malformed_status_closes() {
 fn client_interim_1xx_then_200_establishes() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 5);
     client.id_to_handle.insert(5, h);
@@ -202,7 +202,7 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut client = WtEndpoint::new_with_limits(
-        false,
+        Side::Client,
         caddr,
         saddr,
         WasmLimits {
@@ -219,7 +219,7 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
         .unwrap_or_default()
         .contains("maxSessions"));
 
-    let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client2 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client2.next_id = u32::MAX - 1;
     assert_eq!(client2.connect("localhost"), i64::from(u32::MAX - 1));
     assert_eq!(client2.connect("localhost"), -1);
@@ -244,7 +244,7 @@ fn open_wt_session_error_arms_without_quic() {
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server.handle_to_id.insert(ConnectionHandle(0), 1);
     server.id_to_handle.insert(1, ConnectionHandle(0));
     server
@@ -467,7 +467,7 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
 fn parse_client_connect_blocked_fail_closed() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 11);
     client.id_to_handle.insert(11, h);

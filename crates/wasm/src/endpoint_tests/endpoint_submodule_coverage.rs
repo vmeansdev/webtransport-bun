@@ -3,8 +3,8 @@ use super::*;
 fn establish_loopback_pair() -> (WtEndpoint, WtEndpoint, u32, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     let mut t = Instant::now();
     let mut tx = Vec::new();
@@ -52,7 +52,7 @@ fn connected_opens_control_then_qpack_encoder_then_decoder_streams() {
 fn conn_handshake_confirmed_is_false_while_handshaking_and_true_once_established() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     assert!(!client.conn_handshake_confirmed(cid));
 

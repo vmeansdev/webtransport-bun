@@ -7,7 +7,7 @@ fn connect_stream_end_emits_session_closed_once() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 7);
     server.id_to_handle.insert(7, h);
@@ -51,9 +51,9 @@ fn close_conn_is_per_connection_and_carries_code() {
     let a_addr: SocketAddr = "127.0.0.1:1001".parse().unwrap();
     let b_addr: SocketAddr = "127.0.0.1:1002".parse().unwrap();
 
-    let mut server = WtEndpoint::new(true, saddr, a_addr).unwrap();
-    let mut client_a = WtEndpoint::new(false, a_addr, saddr).unwrap();
-    let mut client_b = WtEndpoint::new(false, b_addr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, a_addr).unwrap();
+    let mut client_a = WtEndpoint::new(Side::Client, a_addr, saddr).unwrap();
+    let mut client_b = WtEndpoint::new(Side::Client, b_addr, saddr).unwrap();
     client_a.connect("localhost");
     let cid_b = client_b.connect("localhost") as u32;
 
@@ -227,7 +227,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
@@ -267,7 +267,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
 fn close_conn_protocol_error_and_release_budget_are_safe() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.close_conn_protocol_error(h, 1, b"x"); // unknown handle: no-op-ish
     endpoint.handle_to_id.insert(h, 9);
@@ -294,7 +294,7 @@ fn poll_event_encoded_surfaces_closed_when_conn_already_gone() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         caddr,
         WasmLimits {
@@ -369,7 +369,7 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 3);
     endpoint.id_to_handle.insert(3, h);
@@ -394,7 +394,7 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     assert!(endpoint.handle_to_id.is_empty());
 
     // LocallyClosed must not emit a second Closed.
-    let mut endpoint2 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint2 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     endpoint2.handle_to_id.insert(h, 4);
     endpoint2.id_to_handle.insert(4, h);
     endpoint2.sessions.insert(h, Session::default());
@@ -407,7 +407,7 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     assert!(endpoint2.handle_to_id.is_empty());
 
     // Unknown handle is a no-op.
-    let mut endpoint3 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint3 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     endpoint3.on_connection_lost(
         ConnectionHandle(9),
         quinn_proto::ConnectionError::Reset,
@@ -416,7 +416,7 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     assert!(endpoint3.events.is_empty());
 
     // ApplicationClosed carries the peer code.
-    let mut endpoint4 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint4 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     endpoint4.handle_to_id.insert(h, 5);
     endpoint4.id_to_handle.insert(5, h);
     endpoint4.sessions.insert(h, Session::default());
@@ -443,7 +443,7 @@ fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let extra = StreamId::new(Side::Client, Dir::Bi, 1);

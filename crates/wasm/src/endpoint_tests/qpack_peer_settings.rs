@@ -55,8 +55,8 @@ fn pair(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     server.set_wt_max_sessions(4);
     client.set_wt_max_sessions(4);
     if let Some(s) = client_qpack {

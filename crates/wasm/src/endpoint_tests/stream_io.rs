@@ -109,8 +109,8 @@ fn wt_uni_stream_oneway() {
 fn finished_streams_are_pruned() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
@@ -181,8 +181,8 @@ fn finished_streams_are_pruned() {
 fn finished_bidi_streams_are_pruned() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
@@ -282,7 +282,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 9);
     client.id_to_handle.insert(9, h);
@@ -388,7 +388,7 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 3);
     endpoint.id_to_handle.insert(3, h);
@@ -430,7 +430,7 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
 fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert_eq!(endpoint.stream_write(99, b"x"), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
@@ -902,7 +902,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
     let known = HashSet::from([64]);
     for finished in [false, true] {
         let mut client =
-            WtEndpoint::new(false, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+            WtEndpoint::new(Side::Client, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
         client.handle_to_id.insert(h, 9);
         client.id_to_handle.insert(9, h);
         let mut session = Session::default();

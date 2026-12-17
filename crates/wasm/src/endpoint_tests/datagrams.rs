@@ -9,8 +9,10 @@ fn datagram_size_accepts_exact_limit_and_rejects_limit_plus_one_stably() {
         ..WasmLimits::default()
     };
     let client_limits = server_limits.clone();
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut established = false;
 
@@ -56,8 +58,9 @@ fn datagram_size_respects_negotiated_transport_capacity_stably() {
         max_datagram_size: 100_000,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits.clone()).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits.clone()).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut established = false;
 
@@ -161,9 +164,9 @@ fn multi_client_datagram_isolation() {
     let a_addr: SocketAddr = "127.0.0.1:1001".parse().unwrap();
     let b_addr: SocketAddr = "127.0.0.1:1002".parse().unwrap();
 
-    let mut server = WtEndpoint::new(true, saddr, a_addr).unwrap();
-    let mut client_a = WtEndpoint::new(false, a_addr, saddr).unwrap();
-    let mut client_b = WtEndpoint::new(false, b_addr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, a_addr).unwrap();
+    let mut client_a = WtEndpoint::new(Side::Client, a_addr, saddr).unwrap();
+    let mut client_b = WtEndpoint::new(Side::Client, b_addr, saddr).unwrap();
     let cid_a = client_a.connect("localhost") as u32;
     let cid_b = client_b.connect("localhost") as u32;
 
@@ -333,7 +336,7 @@ fn send_datagram_error_paths_are_stable() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         caddr,
         WasmLimits {
@@ -369,7 +372,7 @@ fn drain_datagrams_skips_unknown_session_and_respects_capacity() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     // No handle mapping → early return.
     endpoint.drain_datagrams(h, Instant::now());
@@ -497,9 +500,18 @@ fn server_datagram_ingress_checks_rate_before_event_budget() {
         datagrams_ingress_burst: 1,
         ..WasmRateLimits::default()
     };
-    let mut server =
-        WtEndpoint::new_with_limits_and_rate_limits(true, saddr, caddr, limits, rate).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::with_options(
+        Side::Server,
+        saddr,
+        caddr,
+        EndpointOptions {
+            limits,
+            rate_limits: rate,
+            ..EndpointOptions::default()
+        },
+    )
+    .unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..600 {
@@ -570,16 +582,18 @@ fn server_datagram_ingress_rate_limit_drops_and_keeps_the_connection() {
         datagrams_ingress_burst: 1,
         ..WasmRateLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
+    let mut server = WtEndpoint::with_options(
+        Side::Server,
         saddr,
         caddr,
-        WasmLimits::default(),
-        rate,
+        EndpointOptions {
+            rate_limits: rate,
+            ..EndpointOptions::default()
+        },
     )
     .unwrap();
     let mut client =
-        WtEndpoint::new_with_limits(false, caddr, saddr, WasmLimits::default()).unwrap();
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, WasmLimits::default()).unwrap();
     let cid = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..600 {
@@ -665,8 +679,9 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
         max_datagram_size: 1200,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits.clone()).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits.clone()).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     server.set_wt_max_sessions(2);
     client.set_wt_max_sessions(2);
     let cid = client.connect("localhost") as u32;
@@ -815,7 +830,7 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
 #[test]
 fn unattributed_datagram_does_not_drive_any_connection() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     server.set_wt_max_sessions(2);
     let mut clients = Vec::new();
     for i in 0..50 {
@@ -864,7 +879,7 @@ fn unattributed_datagram_does_not_drive_any_connection() {
 #[test]
 fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     let src: SocketAddr = "203.0.113.7:4242".parse().unwrap();
     let dcid = [0xd1u8; 8];
     let scid = [0x5cu8; 5];

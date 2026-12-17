@@ -23,7 +23,12 @@ pub fn wt_new_endpoint(is_server: bool, addr: &str, peer_addr: &str) -> u32 {
         // Accept-any client is not available in a production build.
         return 0;
     }
-    let ep = match WtEndpoint::new_with_limits(is_server, addr, peer, WasmLimits::default()) {
+    let side = if is_server {
+        Side::Server
+    } else {
+        Side::Client
+    };
+    let ep = match WtEndpoint::new_with_limits(side, addr, peer, WasmLimits::default()) {
         Ok(ep) => ep,
         Err(_) => return 0,
     };
@@ -77,16 +82,19 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    let mut ep = match WtEndpoint::new_with_limits_rate_limits_0rtt_ticket_share_and_cc(
-        is_server,
-        addr,
-        peer,
+    let side = if is_server {
+        Side::Server
+    } else {
+        Side::Client
+    };
+    let options = EndpointOptions {
         limits,
         rate_limits,
         enable_0rtt,
-        share_tickets,
-        congestion,
-    ) {
+        share_process_0rtt_ticket_store: share_tickets,
+        congestion_control: congestion,
+    };
+    let mut ep = match WtEndpoint::with_options(side, addr, peer, options) {
         Ok(ep) => ep,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };

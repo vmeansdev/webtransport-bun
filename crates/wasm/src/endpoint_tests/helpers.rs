@@ -25,8 +25,8 @@ pub(super) fn relay_step_addr(
 pub(super) fn endpoints() -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     (server, client, cid)
 }
@@ -64,7 +64,7 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
@@ -104,7 +104,7 @@ pub(super) fn client_with_established_peer(
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     let conn_id = 7u32;
     client.handle_to_id.insert(h, conn_id);
@@ -134,8 +134,8 @@ pub(super) fn establish_pair_with(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
     configure(&mut server, &mut client);
@@ -178,7 +178,7 @@ pub(super) fn establish_client_at(
     addr: SocketAddr,
     saddr: SocketAddr,
 ) -> (WtEndpoint, u32, u64) {
-    let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+    let mut c = WtEndpoint::new(Side::Client, addr, saddr).unwrap();
     c.set_wt_max_sessions(2);
     let cid = c.connect("localhost") as u32;
     let mut ok = None;
@@ -297,8 +297,10 @@ pub(super) fn establish_pair_with_limits(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
     let cid = client.connect("localhost") as u32;

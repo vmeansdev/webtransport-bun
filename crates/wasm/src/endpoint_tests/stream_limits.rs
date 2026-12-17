@@ -11,8 +11,10 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
         max_streams_global: 1,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..400 {
@@ -82,7 +84,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         max_streams_global: 1,
         ..WasmLimits::default()
     };
-    let mut endpoint = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    let mut endpoint = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
     let h = ConnectionHandle(0);
     // CONNECT session id 0 (client bidi index 0); WT data arrives on a
     // different stream so session-id demux can validate against a live session.
@@ -143,7 +145,7 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let stream_id = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -269,7 +271,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     assert_eq!(endpoint.required_event_slots_for_read(h, sid), 0);
@@ -323,7 +325,7 @@ fn open_stream_and_write_fail_when_quic_conn_missing() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -353,7 +355,7 @@ fn self_bidi_read_outcome_finished_reset_and_open() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -397,7 +399,7 @@ fn in_stream_read_limit_covers_classification_branches() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     assert_eq!(
         endpoint.in_stream_read_limit(h, StreamId::new(Side::Client, Dir::Uni, 0)),

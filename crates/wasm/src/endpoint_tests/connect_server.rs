@@ -288,7 +288,7 @@ fn parse_client_connect_oversized_and_status_edges() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 1);
     client.id_to_handle.insert(1, h);
@@ -312,7 +312,7 @@ fn parse_client_connect_oversized_and_status_edges() {
     )));
 
     // Interim then final non-2xx on a fresh client session.
-    let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client2 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client2.handle_to_id.insert(h, 2);
     client2.id_to_handle.insert(2, h);
     let mut rx = h3::encode_status_response("103");
@@ -329,7 +329,7 @@ fn parse_client_connect_oversized_and_status_edges() {
     assert!(client2.sessions.get(&h).unwrap().primary.is_closed());
 
     // Non-headers frame is drained and ignored.
-    let mut client3 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client3 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client3.handle_to_id.insert(h, 3);
     client3.id_to_handle.insert(3, h);
     let mut grease_then_ok = Vec::new();
@@ -355,7 +355,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server.set_wt_max_sessions(2);
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
@@ -409,7 +409,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
 fn server_post_accept_connect_deadline_fires() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 9);
     server.id_to_handle.insert(9, h);
@@ -441,7 +441,7 @@ fn server_post_accept_connect_deadline_fires() {
 fn client_connect_deadline_is_not_a_limit_refusal() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 4);
     client.id_to_handle.insert(4, h);

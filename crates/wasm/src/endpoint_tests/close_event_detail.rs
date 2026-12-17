@@ -28,7 +28,7 @@ fn details(events: &[WtEvent], conn: u32) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     server.set_wt_max_sessions(2);
     let addr_a: SocketAddr = "10.2.0.1:5000".parse().unwrap();
     let addr_b: SocketAddr = "10.2.0.2:5000".parse().unwrap();
@@ -90,7 +90,7 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
 fn a_protocol_error_close_names_its_cause_in_the_detail() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 9);
     endpoint.id_to_handle.insert(9, h);
@@ -103,7 +103,7 @@ fn a_protocol_error_close_names_its_cause_in_the_detail() {
 fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 4);
     client.id_to_handle.insert(4, h);

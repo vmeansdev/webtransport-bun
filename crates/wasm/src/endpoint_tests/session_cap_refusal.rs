@@ -4,13 +4,13 @@ use std::time::Duration;
 fn capped_server(limits: WasmLimits) -> WtEndpoint {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap()
+    WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap()
 }
 
 fn client() -> WtEndpoint {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    WtEndpoint::new(false, caddr, saddr).unwrap()
+    WtEndpoint::new(Side::Client, caddr, saddr).unwrap()
 }
 
 fn one_session() -> WasmLimits {

@@ -644,7 +644,7 @@ fn server_with_flow_session(local_max_sessions: u64) -> (WtEndpoint, ConnectionH
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server.set_wt_max_sessions(local_max_sessions);
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);

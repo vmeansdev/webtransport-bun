@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use web_time::Instant;
 
-use crate::endpoint::WtEndpoint;
+use crate::endpoint::{EndpointOptions, WtEndpoint};
 use crate::governor::{WasmLimits, WasmRateLimits};
 use crate::h3;
 use crate::handle::HandleAllocator;
+use quinn_proto::Side;
 
 thread_local! {
     static REGISTRY: RefCell<HashMap<u32, WtEndpoint>> = RefCell::new(HashMap::new());

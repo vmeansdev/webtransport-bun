@@ -146,24 +146,30 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
     };
     let rates = WasmRateLimits::default();
     let accept_any = |enable_0rtt, share| {
-        WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-            false,
+        WtEndpoint::with_options(
+            Side::Client,
             caddr,
             saddr,
-            limits.clone(),
-            rates.clone(),
-            enable_0rtt,
-            share,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rates.clone(),
+                enable_0rtt,
+                share_process_0rtt_ticket_store: share,
+                ..EndpointOptions::default()
+            },
         )
     };
     let pinned = |enable_0rtt, share| {
-        WtEndpoint::new_client_pinned_with_limits_rate_limits_0rtt_and_ticket_share(
+        WtEndpoint::new_client_pinned_with_options(
             saddr,
             vec![[7u8; 32]],
-            limits.clone(),
-            rates.clone(),
-            enable_0rtt,
-            share,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rates.clone(),
+                enable_0rtt,
+                share_process_0rtt_ticket_store: share,
+                ..EndpointOptions::default()
+            },
         )
     };
     type Build<'a> = Box<dyn Fn() -> Result<WtEndpoint, String> + 'a>;

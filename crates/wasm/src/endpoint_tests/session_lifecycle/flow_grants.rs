@@ -44,8 +44,9 @@ fn pair_with(
 ) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let server = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     client.set_wt_max_sessions(client_sessions);
     pair_from(server, client)
 }
@@ -380,19 +381,22 @@ fn the_per_session_cap_still_rejects_only_the_excess_stream() {
 fn a_stream_rejected_by_the_rate_limiter_gives_its_credit_back_at_once() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let server = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
+    let server = WtEndpoint::with_options(
+        Side::Server,
         saddr,
         caddr,
-        limits_with(10, 10),
-        WasmRateLimits {
-            stream_opens_per_sec: 1,
-            stream_opens_burst: 2,
-            ..WasmRateLimits::default()
+        EndpointOptions {
+            limits: limits_with(10, 10),
+            rate_limits: WasmRateLimits {
+                stream_opens_per_sec: 1,
+                stream_opens_burst: 2,
+                ..WasmRateLimits::default()
+            },
+            ..EndpointOptions::default()
         },
     )
     .unwrap();
-    let client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let (mut server, mut client, cid) = {
         let mut client = client;
         client.set_wt_max_sessions(1);

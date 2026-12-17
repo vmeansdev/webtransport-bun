@@ -1,26 +1,6 @@
 use super::*;
 
 #[test]
-fn build_missing_server_crypto_should_return_stable_error_instead_of_panicking() {
-    let peer_addr: SocketAddr = CADDR.parse().expect("fixed peer address");
-    let error = match WtEndpoint::build(
-        true,
-        peer_addr,
-        None,
-        None,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        false,
-        false,
-        CongestionControlMode::Default,
-    ) {
-        Ok(_) => panic!("missing server crypto must fail closed"),
-        Err(error) => error,
-    };
-    assert_eq!(error, "E_INTERNAL: server config required");
-}
-
-#[test]
 fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
@@ -29,7 +9,7 @@ fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
         idle_timeout_ms: 29,
         ..WasmLimits::default()
     };
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     assert_eq!(client.idle_timeout_ms, 29);
 
     let before = Instant::now();
@@ -49,8 +29,8 @@ fn connection_peer_json_reports_each_side_remote_address() {
     let caddr: SocketAddr = "192.0.2.11:5544".parse().unwrap();
     let saddr: SocketAddr = "192.0.2.22:4433".parse().unwrap();
     let fallback: SocketAddr = "192.0.2.33:9999".parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, fallback).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, fallback).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = u32::try_from(client.connect("localhost")).unwrap();
     let mut server_conn: Option<u32> = None;
     let mut client_est = false;
@@ -179,12 +159,13 @@ fn endpoint_surface_helpers_and_constructor_variants() {
     assert!(!client.conn_has_0rtt(999));
     assert!(!client.conn_accepted_0rtt(999));
 
-    let client_0rtt = WtEndpoint::new_client_pinned_with_limits_rate_limits_and_0rtt(
+    let client_0rtt = WtEndpoint::new_client_pinned_with_options(
         saddr,
         hashes,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            enable_0rtt: true,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt pinned client");
     assert!(client_0rtt.enable_0rtt());
@@ -200,7 +181,7 @@ fn endpoint_surface_helpers_and_constructor_variants() {
 fn release_unknown_host_token_is_false_and_open_stream_unknown_fails() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert!(!endpoint.release_host_token(123));
     assert_eq!(endpoint.open_stream(7, 0, true), -1);
     assert_eq!(
@@ -214,14 +195,15 @@ fn release_unknown_host_token_is_false_and_open_stream_unknown_fails() {
 fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let (server, hash) = WtEndpoint::new_with_generated_cert_with_limits_rate_limits_and_0rtt(
+    let (server, hash) = WtEndpoint::new_with_generated_cert_with_options(
         caddr,
         "localhost",
         7,
         now_unix,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            enable_0rtt: true,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt generated cert server");
     assert!(server.enable_0rtt());
@@ -230,13 +212,12 @@ fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     let snapshot: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
     assert_eq!(snapshot["defaultCertHashBase64"], hash);
 
-    let (server2, _) = WtEndpoint::new_with_generated_cert_with_limits_and_rate_limits(
+    let (server2, _) = WtEndpoint::new_with_generated_cert_with_options(
         caddr,
         "localhost",
         7,
         now_unix,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
+        EndpointOptions::default(),
     )
     .expect("rate-limit generated cert server");
     assert!(!server2.enable_0rtt());
@@ -600,7 +581,7 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
 fn connect_with_a_host_less_authority_fails_closed() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).expect("client endpoint");
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).expect("client endpoint");
 
     assert_eq!(client.connect(":4433"), -1);
     assert_eq!(

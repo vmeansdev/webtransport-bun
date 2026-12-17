@@ -2,19 +2,48 @@
 
 use super::*;
 
+/// Everything an endpoint takes beyond its role, peer and trust.
+#[derive(Clone, Default)]
+pub struct EndpointOptions {
+    pub limits: WasmLimits,
+    pub rate_limits: WasmRateLimits,
+    /// Opt-in 0-RTT / early data.
+    pub enable_0rtt: bool,
+    /// Share one 0-RTT ticket store across the process (loopback only).
+    pub share_process_0rtt_ticket_store: bool,
+    pub congestion_control: CongestionControlMode,
+}
+
+impl EndpointOptions {
+    pub fn with_limits(limits: WasmLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+}
+
+/// Which side the endpoint plays, with the TLS configuration that side needs.
+pub(super) enum Role {
+    Server(rustls::ServerConfig),
+    /// `None` is the accept-any client of `dev-insecure` builds.
+    Client(Option<rustls::ClientConfig>),
+}
+
 impl WtEndpoint {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn build(
-        is_server: bool,
+        role: Role,
         peer_addr: SocketAddr,
-        server_cfg: Option<rustls::ServerConfig>,
-        client_crypto: Option<rustls::ClientConfig>,
-        limits: WasmLimits,
-        rate_limits: WasmRateLimits,
-        enable_0rtt: bool,
-        share_process_0rtt_ticket_store: bool,
-        congestion_control: CongestionControlMode,
+        options: EndpointOptions,
     ) -> Result<Self, String> {
+        let EndpointOptions {
+            limits,
+            rate_limits,
+            enable_0rtt,
+            share_process_0rtt_ticket_store,
+            congestion_control,
+        } = options;
+        let is_server = matches!(role, Role::Server(_));
         limits.validate()?;
         rate_limits.validate()?;
         let governor = Governor::new(limits.clone())?;
@@ -45,38 +74,39 @@ impl WtEndpoint {
         } else {
             None
         };
-        let (inner, quic_config) = if is_server {
-            let mut cfg =
-                server_cfg.ok_or_else(|| "E_INTERNAL: server config required".to_string())?;
-            let store = ticket_store
-                .clone()
-                .unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
-            configure_server_early_data(&mut cfg, enable_0rtt, store);
-            let qsc = match quinn_proto::crypto::rustls::QuicServerConfig::try_from(cfg) {
-                Ok(qsc) => qsc,
-                Err(error) => {
-                    return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"))
-                }
-            };
-            let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));
-            server_config.transport = transport;
-            (
-                Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
-                QuicConfig::Server(server_config),
-            )
-        } else {
-            let crypto = Self::client_quic_crypto(
-                client_crypto,
-                enable_0rtt,
-                share_process_0rtt_ticket_store,
-                ticket_store.clone(),
-            )?;
-            let mut client_config = ClientConfig::new(crypto);
-            client_config.transport_config(transport);
-            (
-                Endpoint::new(ep_cfg, None, true, None),
-                QuicConfig::Client(client_config),
-            )
+        let (inner, quic_config) = match role {
+            Role::Server(mut cfg) => {
+                let store = ticket_store
+                    .clone()
+                    .unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
+                configure_server_early_data(&mut cfg, enable_0rtt, store);
+                let qsc = match quinn_proto::crypto::rustls::QuicServerConfig::try_from(cfg) {
+                    Ok(qsc) => qsc,
+                    Err(error) => {
+                        return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"))
+                    }
+                };
+                let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));
+                server_config.transport = transport;
+                (
+                    Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
+                    QuicConfig::Server(server_config),
+                )
+            }
+            Role::Client(client_crypto) => {
+                let crypto = Self::client_quic_crypto(
+                    client_crypto,
+                    enable_0rtt,
+                    share_process_0rtt_ticket_store,
+                    ticket_store.clone(),
+                )?;
+                let mut client_config = ClientConfig::new(crypto);
+                client_config.transport_config(transport);
+                (
+                    Endpoint::new(ep_cfg, None, true, None),
+                    QuicConfig::Client(client_config),
+                )
+            }
         };
         Ok(Self {
             inner,

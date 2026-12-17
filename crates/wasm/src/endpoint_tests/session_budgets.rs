@@ -268,7 +268,7 @@ fn a_session_at_its_stream_cap_refuses_its_own_streams_and_not_its_siblings() {
 fn a_closed_session_frees_its_max_sessions_slot_while_its_connection_lingers() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut server = WtEndpoint::new_with_limits(
-        true,
+        Side::Server,
         saddr,
         "127.0.0.1:1".parse().unwrap(),
         WasmLimits {

@@ -60,6 +60,8 @@ use crate::ticket_store::{
 pub(crate) use ticket_0rtt::shared_0rtt_client_ticket_count;
 pub(crate) use ticket_0rtt::tls_server_name_from_authority;
 
+pub use build::EndpointOptions;
+use build::Role;
 use build_transport::*;
 use classify::*;
 use events::drain_conn_transmits;
