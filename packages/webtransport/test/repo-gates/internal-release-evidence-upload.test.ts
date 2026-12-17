@@ -371,6 +371,7 @@ describe("release evidence lifecycle", () => {
 			).toBe(0);
 			const names = manifest(fixture).entries.map((e) => e.asset);
 			expect(names).toHaveLength(2);
+			expect(new Set(names).size).toBe(2);
 			writeState(fixture, (state) => {
 				Object.assign(state, hooks);
 			});
@@ -385,6 +386,12 @@ describe("release evidence lifecycle", () => {
 		// gh attaches the first file, then exits nonzero on the second.
 		const partial = twoAssets({ uploadFailAfter: 1 });
 		expect(partial.upload.status).toBe(1);
+		expect(partial.upload.stderr, "partial reconciliation summary").toContain(
+			"no attempted assets remain attached",
+		);
+		expect(partial.upload.stderr).not.toContain(
+			"every asset it tried to attach was withdrawn",
+		);
 		expect(partial.upload.stderr).toContain("gh release upload failed");
 		expect(partial.upload.stderr).toContain(`withdrawn: ${partial.names[0]}`);
 		expect(partial.upload.stderr).toContain(
@@ -399,6 +406,15 @@ describe("release evidence lifecycle", () => {
 		expect(transient.upload.stdout).toContain(
 			"release state and every digest verified",
 		);
+		const uploadIndex = transient.state.calls.findIndex(
+			(c) => c[0] === "release" && c[1] === "upload",
+		);
+		expect(uploadIndex).toBeGreaterThanOrEqual(0);
+		expect(
+			transient.state.calls
+				.slice(uploadIndex + 1)
+				.filter((c) => c[0] === "release" && c[1] === "view").length,
+		).toBeGreaterThanOrEqual(2);
 		expect(transient.deletes).toEqual([]);
 		expect(
 			transient.state.releases[TAG]?.assets.map((a) => a.name).sort(),
@@ -424,8 +440,19 @@ describe("release evidence lifecycle", () => {
 		expect(stranded.upload.stderr).toContain(
 			"STILL ATTACHED (could not be deleted; remove them by hand now)",
 		);
-		for (const name of stranded.names)
-			expect(stranded.upload.stderr).toContain(name);
+		expect(stranded.upload.stderr, "stranded reconciliation summary").toContain(
+			"withdrawal incomplete",
+		);
+		expect(stranded.upload.stderr).not.toContain(
+			"every asset it tried to attach was withdrawn",
+		);
+		const warning = stranded.upload.stderr
+			.split("\n")
+			.find((line) => line.includes("STILL ATTACHED"));
+		expect(
+			warning?.split("): ")[1]?.trim().split(", ").sort(),
+			"manual removal list",
+		).toEqual([...stranded.names].sort());
 		// Each delete was retried.
 		for (const name of stranded.names)
 			expect(
@@ -529,6 +556,13 @@ describe("release evidence lifecycle", () => {
 		const leak = scan("parity-evidence");
 		expect(leak.status).toBe(1);
 		expect(leak.stderr).toContain("refusing to publish");
+		expect(leak.stderr, "parity privacy reason").toContain(
+			"embedded absolute path",
+		);
+		for (const out of [leak.stderr, leak.stdout])
+			expect(out, "parity path disclosure").not.toContain(
+				"/opt/actions-runner/_work/x/y",
+			);
 		writeFileSync(
 			join(dir, "interop-evidence.json"),
 			JSON.stringify(playwrightReport()),

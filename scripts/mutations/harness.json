@@ -10527,6 +10527,46 @@
     "upload refuses hand-authored",
     "fragment stderr encoded disclosure"
   ],
+  "3830": [
+    "scripts/release-evidence/cli/reconcile.ts",
+    "stranded.length > 0\n\t\t\t\t? `upload to ",
+    "false\n\t\t\t\t? `upload to ",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload reconciles every failure",
+    "stranded reconciliation summary"
+  ],
+  "3831": [
+    "scripts/release-evidence/cli/reconcile.ts",
+    "absent.length > 0\n\t\t\t\t\t?",
+    "false\n\t\t\t\t\t?",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload reconciles every failure",
+    "partial reconciliation summary"
+  ],
+  "3832": [
+    "scripts/release-evidence/cli/reconcile.ts",
+    "stranded.join(\", \")",
+    "stranded.slice(1).join(\", \")",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload reconciles every failure",
+    "manual removal list"
+  ],
+  "3833": [
+    "scripts/release-evidence/cli/scan.ts",
+    "${name}: privacy scan: ${p}",
+    "${name}: privacy scan: invalid",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "scan gates release files",
+    "parity privacy reason"
+  ],
+  "3834": [
+    "scripts/release-evidence/cli/scan.ts",
+    "if (!privacy.ok)",
+    "if (!privacy.ok) console.error(new TextDecoder().decode(data));\n\t\tif (!privacy.ok)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "scan gates release files",
+    "parity path disclosure"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

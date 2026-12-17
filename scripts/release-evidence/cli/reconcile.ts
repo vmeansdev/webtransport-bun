@@ -135,7 +135,11 @@ export function reconcileUpload(ctx: {
 	}
 	throw new Error(
 		[
-			`upload to ${tag} could not be verified; every asset it tried to attach was withdrawn:`,
+			stranded.length > 0
+				? `upload to ${tag} could not be verified; withdrawal incomplete:`
+				: absent.length > 0
+					? `upload to ${tag} could not be verified; no attempted assets remain attached:`
+					: `upload to ${tag} could not be verified; every asset it tried to attach was withdrawn:`,
 			...problems.map((p) => ` - ${p}`),
 			`withdrawn: ${withdrawn.join(", ") || "none"}`,
 			`not attached: ${absent.join(", ") || "none"}`,
