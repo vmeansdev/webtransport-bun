@@ -1,5 +1,5 @@
 //! Optional admission fixture for the reference overload campaign.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use wtransport::Connection;
 
 #[derive(Default)]
@@ -19,8 +19,16 @@ impl Admission {
             ..Self::default()
         }
     }
+    /// The counters behind `state`. They are plain integers every holder
+    /// leaves consistent, so a holder that panicked poisons nothing worth
+    /// refusing: the accept path, the health reply and `Permit::drop` all
+    /// keep counting instead of panicking (in a drop, a second panic aborts).
+    pub fn lock(state: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn acquire(state: &Arc<Mutex<Self>>) -> Option<Permit> {
-        let mut a = state.lock().unwrap();
+        let mut a = Self::lock(state);
         if a.active >= a.cap {
             a.refused += 1;
             return None;
@@ -49,7 +57,7 @@ impl Admission {
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        let mut a = self.0.lock().unwrap();
+        let mut a = Admission::lock(&self.0);
         a.active -= 1;
         a.released += 1;
     }
@@ -124,5 +132,23 @@ mod tests {
             (a.peak, a.refused, a.admitted, a.released, a.active),
             (1, 1, 2, 2, 0)
         );
+    }
+
+    #[test]
+    fn a_poisoned_admission_lock_keeps_counting_instead_of_panicking() {
+        let state = Arc::new(Mutex::new(Admission::new(2)));
+        let permit = Admission::acquire(&state).unwrap();
+        let poisoner = Arc::clone(&state);
+        let _ = std::thread::spawn(move || {
+            let _held = poisoner.lock().unwrap();
+            panic!("poison the admission lock");
+        })
+        .join();
+        assert!(state.is_poisoned());
+        drop(permit);
+        drop(Admission::acquire(&state).expect("acquire after poison"));
+        let a = Admission::lock(&state);
+        assert_eq!((a.admitted, a.released, a.active), (2, 2, 0));
+        assert!(a.json().contains("\"released\":2"));
     }
 }

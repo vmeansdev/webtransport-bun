@@ -59,6 +59,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(x) => x,
                 Err(e) => {
                     eprintln!("reference-server: health listener accept failed: {e}");
+                    // Errors such as EMFILE persist until a descriptor frees;
+                    // retrying at once would spin a worker and flood stderr.
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 }
             };
@@ -81,7 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 let body = if line.starts_with(b"GET /metrics ") {
-                    state.lock().unwrap().json()
+                    Admission::lock(state).json()
                 } else {
                     String::new()
                 };
@@ -140,7 +143,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Spawn tasks for bidi, uni, and datagrams in parallel
                             let conn_bidi = connection.clone();
                             let conn_uni = connection.clone();
-                            let conn_dgram = connection.clone();
 
                             // Bidi stream echo
                             tokio::spawn(async move {
@@ -176,18 +178,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                             // Datagram echo
                             tokio::spawn(async move {
-                                if let Ok(dgram) = conn_dgram.receive_datagram().await {
-                                    let _ = conn_dgram.send_datagram(dgram.as_ref());
+                                if let Ok(dgram) = connection.receive_datagram().await {
+                                    let _ = connection.send_datagram(dgram.as_ref());
                                 }
                             });
                         }
                         Err(err) => {
-                            println!("reference-server: Error accepting session: {:?}", err);
+                            eprintln!("reference-server: Error accepting session: {:?}", err);
                         }
                     }
                 }
                 Err(err) => {
-                    println!("reference-server: Error accepting connection: {:?}", err);
+                    eprintln!("reference-server: Error accepting connection: {:?}", err);
                 }
             }
         });
