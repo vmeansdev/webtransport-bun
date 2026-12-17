@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "68106b5ed12051a6dbcccaa6e94f0c4a3c3df61486887541e9da710d274869d9",
-    "reason": "Check exact byte sequences through whole-chunk reads under bounded waits and exercise logging on a real stalled write. The fixtures do not set runtime policy."
+    "digest": "bd1d1c3181c32703e7e11b9fd0445b342411b5a911c7f5f017a77b85de040284",
+    "reason": "Distinguish raw session end from equal application codes over real native stream pairs."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -468,5 +468,20 @@
     "decision": "no-default",
     "digest": "283495cc3a059a89bea76af35f0e39798e8d8d649a0ce93d3e1c8892f2f85569",
     "reason": "Check reserved byte ownership, token release and unknown client refusal at cleanup."
+  },
+  "file/crates/native/src/client_stream/bridges_read.rs": {
+    "decision": "no-default",
+    "digest": "fdb64f658d03eb4085a1978c66a55b9cd9ae3dc4edaf6850413c0d639c8ef85b",
+    "reason": "Preserve wire reset identity until stream errors have been classified without changing buffering."
+  },
+  "file/crates/native/src/client_stream/discard.rs": {
+    "decision": "no-default",
+    "digest": "32da7c53f42998c5a58cc6aa1610ead7b69334813a24fcd0afc080a4b627d01e",
+    "reason": "Read raw resets in copied drains so application errors cannot end the entire session drain."
+  },
+  "file/crates/native/src/stream_fault.rs": {
+    "decision": "no-default",
+    "digest": "d60e0cdfb6fc45a871a832ddd9ebcf89b9bf04ddcd2c90c82bbd7d57cd202fd6",
+    "reason": "Explain why bridge and discard preserve wire values through the error conversion boundary."
   }
 }

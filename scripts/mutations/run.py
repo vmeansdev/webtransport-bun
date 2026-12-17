@@ -113,9 +113,11 @@ def kind(number):
             return f"rust-codec-{1 + (number - 2451) // 6}"
         if suite == "wasm":
             return "rust-wasm"
-        if suite == "native" and 2271 <= number <= 2280:
+        if suite == "native" and (2266 <= number <= 2270 or 2279 <= number <= 2280 or 2631 <= number <= 2632):
+            return "rust-wire"
+        if suite == "native" and 2271 <= number <= 2278:
             return "rust-child"
-        if suite == "native" and 2261 <= number <= 2270:
+        if suite == "native" and 2261 <= number <= 2265:
             return "rust-bridge"
         if suite == "native" and 2251 <= number <= 2258:
             return "rust-budget"
@@ -166,7 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -208,7 +210,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

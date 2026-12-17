@@ -63,7 +63,7 @@ impl StreamFault {
         }
     }
 
-    /// The failure from wtransport's coalescing reads (bridge lane).
+    /// The bridge and discard readers preserve the original wire reset code.
     pub fn from_read(err: &StreamReadError) -> Self {
         match err {
             StreamReadError::Reset(code) => Self::peer_reset(code.into_inner()),
@@ -116,8 +116,8 @@ impl StreamFault {
 /// The application code a peer sent, recovered from the HTTP/3 error space.
 ///
 /// Browsers and both of this project's engines map codes into the
-/// `WT_APPLICATION_ERROR` range; wtransport unmaps them on some paths (`read`,
-/// `stopped`) and not on others (`write_all`, `finish`, quinn's `read_chunk`).
+/// `WT_APPLICATION_ERROR` range. Classify reserved codes on the original
+/// wire value first, since application codes can share their numbers.
 /// Unmapping here makes every path agree, and is a no-op for a code that is
 /// already unmapped. A code outside the range is clamped to `u32`, matching the
 /// wasm engine's `unmap_wt_app_error`.

@@ -5,6 +5,16 @@ use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 
+/// Keep reset codes in wire space until StreamFault distinguishes a raw
+/// WT_SESSION_GONE from the same number sent as an application reset.
+/// RecvStream::read would unmap the application code too early.
+pub(super) async fn read_wire(
+    stream: &mut wtransport::RecvStream,
+    buf: &mut [u8],
+) -> std::result::Result<Option<usize>, wtransport::error::StreamReadError> {
+    stream.quic_stream_mut().read(buf).await.map_err(Into::into)
+}
+
 pub(super) fn spawn_recv_bridge_on_with_permit(
     rt: &tokio::runtime::Runtime,
     mut recv_stream: wtransport::RecvStream,
@@ -25,7 +35,7 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
         loop {
             let _probe_select = await_probe::enter(&await_probe::BRIDGE_SELECT);
             tokio::select! {
-                res = recv_stream.read(&mut buf) => {
+                res = read_wire(&mut recv_stream, &mut buf) => {
                     match res {
                         Ok(Some(n)) => {
                             let sz = n as u64;

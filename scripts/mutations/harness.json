@@ -4790,5 +4790,21 @@
     "tools/load/scale-residency.test.ts",
     "residency reconciles all observed latency counts",
     "a single uni latency cannot stand for the full port"
+  ],
+  "2631": [
+    "crates/native/src/client_stream/bridges_read.rs",
+    "read_wire(&mut recv_stream, &mut buf)",
+    "recv_stream.read(&mut buf)",
+    "native",
+    "client_stream::client_stream_tests::bridge_distinguishes_session_gone_from_same_number_application_reset",
+    "bridge must classify wire reset before unmapping"
+  ],
+  "2632": [
+    "crates/native/src/client_stream/discard.rs",
+    "super::bridges_read::read_wire(&mut recv_stream, scratch)",
+    "recv_stream.read(scratch)",
+    "native",
+    "client_stream::client_stream_tests::discard_distinguishes_session_gone_from_same_number_application_reset",
+    "discard must classify wire reset before unmapping"
   ]
 }

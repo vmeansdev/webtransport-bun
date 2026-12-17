@@ -832,7 +832,7 @@ async fn read_peer_to_end(
     let mut buf = vec![0u8; 16 * 1024];
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            match recv.read(&mut buf).await {
+            match bridges_read::read_wire(recv, &mut buf).await {
                 Ok(Some(n)) => got.extend_from_slice(&buf[..n]),
                 Ok(None) => return Ok(()),
                 Err(e) => return Err(StreamFault::from_read(&e)),
@@ -2603,4 +2603,80 @@ fn sink_pin_release_requires_producer_exit_even_after_stop() {
     assert!(Arc::ptr_eq(&releases[0], &sink.buffer_ref));
     *slot.lock().unwrap() = None;
     assert!(release_after_exit(&slot, |_| panic!("no pin after detach")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridge_distinguishes_session_gone_from_same_number_application_reset() {
+    check_session_gone_collision(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discard_distinguishes_session_gone_from_same_number_application_reset() {
+    check_session_gone_collision(true).await;
+}
+
+async fn check_session_gone_collision(discard: bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        let lb = loopback_pair().await;
+        // The reserved value is special only on the wire. The same number
+        // inside the WebTransport application range is an ordinary reset.
+        for (code, raw) in [
+            (42, false),
+            (0x170d_7b68u32, true),
+            (0x170d_7b69, false),
+            (0x170d_7b68, false),
+            (u32::MAX, false),
+        ] {
+            let mut peer = lb.client.open_uni().await.unwrap().await.unwrap();
+            peer.write_all(&[1]).await.unwrap();
+            let mut recv = lb.server.accept_uni().await.unwrap();
+            let mut first = [0];
+            recv.read_exact(&mut first)
+                .await
+                .expect("read before reset");
+            assert_eq!(first, [1]);
+            let (_slot, guard) = server_slot(false);
+            let mut handle = ClientUniRecvHandle::new_deferred(recv, guard, None);
+            if !discard {
+                handle
+                    .ensure_deferred_read_bridge()
+                    .await
+                    .expect("install read bridge");
+            }
+            if raw {
+                peer.quic_stream_mut().reset(code.into()).unwrap();
+            } else {
+                peer.reset(code).unwrap();
+            }
+            if discard {
+                let error = handle.discard_incoming(&mut [0u8; 16]).await.unwrap_err();
+                assert_eq!(
+                    error,
+                    if raw {
+                        "E_SESSION_CLOSED"
+                    } else {
+                        "E_STREAM_RESET"
+                    },
+                    "discard must classify wire reset before unmapping: {code} raw={raw}"
+                );
+            } else {
+                let error = handle
+                    .read_inner()
+                    .await
+                    .err()
+                    .expect("bridge terminal error");
+                let expected = if raw {
+                    "E_SESSION_CLOSED".to_string()
+                } else {
+                    format!("E_STREAM_RESET: stream reset by peer (code {code})")
+                };
+                assert_eq!(
+                    error.reason, expected,
+                    "bridge must classify wire reset before unmapping: {code} raw={raw}"
+                );
+            }
+        }
+    })
+    .await
+    .expect("bounded session-gone collision checks");
 }

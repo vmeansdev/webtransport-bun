@@ -24,7 +24,7 @@ pub(crate) async fn discard_recv_stream(
     scratch: &mut [u8],
 ) -> std::result::Result<(), String> {
     loop {
-        match recv_stream.read(scratch).await {
+        match super::bridges_read::read_wire(&mut recv_stream, scratch).await {
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
             Err(error) => return Err(StreamFault::from_read(&error).code().to_string()),
