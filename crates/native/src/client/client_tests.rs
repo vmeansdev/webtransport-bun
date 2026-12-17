@@ -1917,6 +1917,7 @@ fn line_send_state(capacity: usize) -> (super::ClientDatagramSendState, mpsc::Re
         backpressure_timeout_ms: 2000,
         max_datagram_size: 1200,
         line: Arc::default(),
+        transport: Arc::default(),
     };
     (state, rx)
 }
@@ -2435,4 +2436,62 @@ async fn ready_ingress_yields_during_acceptance_and_both_refusal_modes() {
         assert_eq!(pulled.get(), 64);
         assert_eq!(h.queued_bytes(), 0);
     }
+}
+
+/// One oversized datagram used to end the client's send loop, so every later
+/// send failed on a session that was still open.
+#[tokio::test]
+async fn a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_out() {
+    let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
+    let (_server_endpoint, server) = accepted.await.expect("accept task");
+    let over = vec![7u8; 20_000];
+    assert!(conn.max_datagram_size().expect("datagrams") < over.len());
+    let (mut state, rx) = line_send_state(4);
+    state.max_datagram_size = 60_000;
+    state.transport = Arc::new(super::SessionTransport::new(
+        conn.clone(),
+        Some(Arc::new(endpoint)),
+    ));
+    let (_ended_tx, ended) = tokio::sync::watch::channel(false);
+    tokio::spawn(super::run_client_datagram_sender(
+        conn,
+        rx,
+        Arc::clone(&state.client_metrics),
+        ended,
+    ));
+    let queued = || state.client_metrics.queued_bytes.load(Ordering::Relaxed);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+
+    // The path can shrink between admission and the send: the loop skips it.
+    state
+        .client_metrics
+        .queued_bytes
+        .fetch_add(over.len() as u64, Ordering::Relaxed);
+    state
+        .tx
+        .send(over.clone())
+        .await
+        .expect("send loop running");
+    state
+        .send_one(b"first".to_vec(), deadline, None)
+        .await
+        .expect("queued");
+    let next = async || {
+        timeout(Duration::from_secs(5), server.receive_datagram())
+            .await
+            .expect("later sends must still go out")
+            .expect("session open")
+    };
+    assert_eq!(&*next().await, b"first");
+
+    assert_eq!(state.try_send_one(&over), Some("E_QUEUE_FULL"));
+    let refused = state.send_one(over, deadline, None).await.unwrap_err();
+    assert_eq!(refused.reason, "E_QUEUE_FULL");
+    assert_eq!(queued(), 0);
+    assert_eq!(state.try_send_one(b"last"), None);
+    assert_eq!(&*next().await, b"last");
+    assert_eq!(
+        state.client_metrics.datagrams_out.load(Ordering::Relaxed),
+        2
+    );
 }

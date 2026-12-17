@@ -83,6 +83,7 @@ pub async fn reserve_datagram_capacity(
     reserved: u64,
     deadline: Instant,
     place: Option<&SendLinePlace>,
+    fits_path: impl Fn() -> bool,
 ) -> std::result::Result<(), DatagramCapacityError> {
     let mut joined = None;
     let mut first = !place.is_some_and(|p| p.parked_at_call);
@@ -132,6 +133,12 @@ pub async fn reserve_datagram_capacity(
                 place.uncharge();
             }
             return Ok(());
+        }
+
+        // Budget cannot help a payload the path will never carry. One parked at
+        // its call was checked there.
+        if first && !fits_path() {
+            return Err(DatagramCapacityError::QueueFull);
         }
 
         let waiting = match place {

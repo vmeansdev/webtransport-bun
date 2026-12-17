@@ -103,17 +103,13 @@ impl ClientSessionHandle {
 
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
-        let path = self.transport.conn().and_then(|c| c.max_datagram_size());
+        let path = self.transport.max_datagram_size();
         effective_max_datagram_size(self.max_datagram_size, path)
     }
 
     #[napi]
     pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
-        Ok(self
-            .transport
-            .conn()
-            .and_then(|c| c.max_datagram_size())
-            .map(|n| n as u32))
+        Ok(self.transport.max_datagram_size().map(|n| n as u32))
     }
 
     #[napi(ts_return_type = "Promise<string | null>")]

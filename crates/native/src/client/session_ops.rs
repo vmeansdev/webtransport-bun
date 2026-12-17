@@ -96,6 +96,7 @@ impl ClientSessionHandle {
             backpressure_timeout_ms: self.backpressure_timeout_ms,
             max_datagram_size: self.max_datagram_size,
             line: Arc::clone(&self.send_line),
+            transport: Arc::clone(&self.transport),
         })
     }
 

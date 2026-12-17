@@ -1,11 +1,11 @@
 //! Client datagram send state, budget reservation, and queue drain helpers.
 
-use super::{ClientLinePlace, ClientMetrics, ClientSendLine};
+use super::{until_ended, ClientLinePlace, ClientMetrics, ClientSendLine, SessionTransport};
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, Mutex as TokioMutex, Notify};
+use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
 
 pub(super) fn try_reserve_client_queued_bytes(
     metrics: &ClientMetrics,
@@ -79,6 +79,7 @@ pub(super) struct ClientDatagramSendState {
     pub(super) backpressure_timeout_ms: u64,
     pub(super) max_datagram_size: usize,
     pub(super) line: Arc<ClientSendLine>,
+    pub(super) transport: Arc<SessionTransport>,
 }
 
 impl ClientDatagramSendState {
@@ -105,7 +106,7 @@ impl ClientDatagramSendState {
         if self.closed.load(Ordering::Relaxed) {
             return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
         }
-        if bytes.len() > self.max_datagram_size {
+        if self.is_oversized(bytes.len()) {
             return Err(napi::Error::from_reason("E_QUEUE_FULL"));
         }
         let sz = bytes.len() as u64;
@@ -130,6 +131,15 @@ impl ClientDatagramSendState {
         }
     }
 
+    /// Over the configured maximum or what the path carries now.
+    fn is_oversized(&self, len: usize) -> bool {
+        len > self.max_datagram_size
+            || self
+                .transport
+                .max_datagram_size()
+                .is_some_and(|path| len > path)
+    }
+
     fn backpressure_timeout(&self) -> napi::Error {
         self.client_metrics
             .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
@@ -147,7 +157,7 @@ impl ClientDatagramSendState {
         if self.closed.load(Ordering::Relaxed) {
             return Some("E_SESSION_CLOSED");
         }
-        if bytes.len() > self.max_datagram_size {
+        if self.is_oversized(bytes.len()) {
             return Some("E_QUEUE_FULL");
         }
         // Behind a waiting send this one waits too, so it cannot overtake it.
@@ -174,6 +184,35 @@ impl ClientDatagramSendState {
                 Some("E_SESSION_CLOSED")
             }
         }
+    }
+}
+
+/// Moves admitted datagrams from the session's channel to the connection until
+/// the session ends, then gives back the budget of whatever is still queued.
+pub(super) async fn run_client_datagram_sender(
+    conn: wtransport::Connection,
+    mut queued: mpsc::Receiver<Vec<u8>>,
+    metrics: Arc<ClientMetrics>,
+    mut ended: watch::Receiver<bool>,
+) {
+    use wtransport::error::SendDatagramError;
+    while let Some(bytes) = until_ended(&mut ended, queued.recv()).await {
+        metrics
+            .queued_bytes
+            .fetch_sub(bytes.len() as u64, Ordering::Relaxed);
+        match conn.send_datagram(bytes.as_slice()) {
+            Ok(()) => {
+                metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);
+            }
+            // The path shrank after this one was admitted; later ones may fit.
+            Err(SendDatagramError::TooLarge) => {}
+            Err(SendDatagramError::NotConnected | SendDatagramError::UnsupportedByPeer) => break,
+        }
+    }
+    while let Ok(bytes) = queued.try_recv() {
+        metrics
+            .queued_bytes
+            .fetch_sub(bytes.len() as u64, Ordering::Relaxed);
     }
 }
 

@@ -206,6 +206,7 @@ pub(crate) use datagrams_recv::{
 };
 #[cfg(test)]
 pub(crate) use datagrams_send::send_datagram_mirror_paced_with;
+use datagrams_send::send_refusal_code;
 pub(crate) use datagrams_send::{
     send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
     try_send_datagram_for_session, try_send_datagram_on_state, WOULD_BLOCK,

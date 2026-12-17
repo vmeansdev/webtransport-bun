@@ -770,6 +770,79 @@ fn start_loopback_server(
     (metrics, ShutdownOnDrop(Some(shutdown_tx)), port)
 }
 
+/// `maxDatagramSize` can be set above what the path carries. Such a payload is
+/// refused as too long, at once, and the session keeps sending.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sending() {
+    let limits = crate::limits::Limits {
+        max_datagram_size: 60_000,
+        ..Default::default()
+    };
+    let owner = unique_registry_owner();
+    let session = start_loopback_session_with(owner, &limits).await;
+    let id = session.id.as_str();
+    let over = vec![7u8; 20_000];
+    let state = session_registry::get_datagram_send_state(id).expect("live session");
+    assert!(state.0.max_datagram_size().expect("datagrams") < over.len());
+
+    assert_eq!(
+        try_send_datagram_for_session(id, &over),
+        Some("E_QUEUE_FULL"),
+        "non-parking send"
+    );
+    let parked = send_datagram_for_session(id, &over).await.unwrap_err();
+    assert_eq!(parked.reason, "E_QUEUE_FULL", "parking send");
+    let prepared = crate::datagram_batch::PreparedBatch {
+        items: vec![b"first".to_vec(), over.clone(), b"never".to_vec()],
+        truncated: None,
+    };
+    let batch = send_datagram_batch_for_session(id, prepared, 0, begin_datagram_batch(id)).await;
+    assert_eq!(
+        (batch.sent, batch.code.as_deref()),
+        (1, Some("E_QUEUE_FULL"))
+    );
+    let mirror = send_datagram_mirror_for_owner(owner, &[id.into()], &over, &session.metrics);
+    assert_eq!(mirror.sent, 0);
+
+    // With no budget left a send that could never go out must not wait for it.
+    let place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    assert!(
+        matches!(
+            begin_datagram_send(id, &over),
+            super::datagrams_park::DatagramSend::Settled(Some("E_QUEUE_FULL"))
+        ),
+        "refused at the call, behind a waiting send"
+    );
+    let prepared = crate::datagram_batch::PreparedBatch {
+        items: vec![over.clone()],
+        truncated: None,
+    };
+    let batch = tokio::time::timeout(
+        Duration::from_millis(500),
+        send_datagram_batch_for_session(id, prepared, 0, begin_datagram_batch(id)),
+    );
+    let batch = batch.await.expect("batch refused without waiting");
+    assert_eq!(batch.code.as_deref(), Some("E_QUEUE_FULL"));
+    drop(place);
+    assert_eq!(
+        session
+            .metrics
+            .backpressure_wait_count
+            .load(Ordering::Relaxed),
+        0
+    );
+
+    assert_eq!(state.2.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(try_send_datagram_for_session(id, b"last"), None);
+    for expected in [b"first".as_slice(), b"last"] {
+        let got = tokio::time::timeout(Duration::from_secs(5), session.conn.receive_datagram())
+            .await
+            .expect("delivered in time")
+            .expect("session open");
+        assert_eq!(&*got, expected);
+    }
+}
+
 /// The peer must see WebTransport application code 0 on both halves of a
 /// refused bidi stream. Read through quinn so the raw wire code is visible:
 /// wtransport's `stopped()` reports raw 0 and mapped 0 alike.

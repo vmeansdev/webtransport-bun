@@ -41,6 +41,9 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
         Some(WOULD_BLOCK) => {}
         settled => return DatagramSend::Settled(settled),
     }
+    if !fits_path(&state.0, bytes.len()) {
+        return DatagramSend::Settled(Some("E_QUEUE_FULL"));
+    }
     let mut place = session_registry::SendLinePlace::join(&state.2, &state.4);
     if place
         .park_at_call(
@@ -144,6 +147,12 @@ pub(crate) fn begin_datagram_batch(id: &str) -> Option<session_registry::SendLin
     Some(session_registry::SendLinePlace::join(&sm, &notify))
 }
 
+/// Whether the session's path can carry `len` at all. Asked only of a send
+/// about to wait: the transport gives the same answer to one that goes out.
+fn fits_path(conn: &wtransport::Connection, len: usize) -> bool {
+    conn.max_datagram_size().is_none_or(|path| len <= path)
+}
+
 /// One datagram against an already-resolved session state and deadline.
 async fn send_datagram_on_state(
     state: &session_registry::DatagramSendState,
@@ -166,6 +175,7 @@ async fn send_datagram_on_state(
         sz_u64,
         deadline,
         place,
+        || fits_path(conn, sz),
     )
     .await
     .map_err(|err| match err {
@@ -182,7 +192,7 @@ async fn send_datagram_on_state(
     let start = std::time::Instant::now();
     let result = conn
         .send_datagram(bytes)
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"));
+        .map_err(|error| napi::Error::from_reason(send_refusal_code(&error)));
     metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
     result?;
     metrics.datagram_enqueue_histogram.observe(start.elapsed());

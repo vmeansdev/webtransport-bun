@@ -29,6 +29,18 @@ pub(crate) fn try_send_datagram_for_session(id: &str, bytes: &[u8]) -> Option<&'
     try_send_datagram_on_state(&state, bytes)
 }
 
+/// The code a refused transport send reports: a payload too long for the path
+/// is the caller's, anything else means the session is over.
+pub(super) fn send_refusal_code(error: &wtransport::error::SendDatagramError) -> &'static str {
+    use wtransport::error::SendDatagramError;
+    match error {
+        SendDatagramError::TooLarge => "E_QUEUE_FULL",
+        SendDatagramError::NotConnected | SendDatagramError::UnsupportedByPeer => {
+            "E_SESSION_CLOSED"
+        }
+    }
+}
+
 /// The whole non-parking send, against an already-resolved session state.
 ///
 /// Split out so the mirror send (`send_datagram_mirror_for_owner`) and the
@@ -65,10 +77,10 @@ pub(crate) fn try_send_datagram_on_state(
     let start = std::time::Instant::now();
     // Same order as the parking path: the reservation is released whatever the
     // send does, so a failed send cannot strand budget.
-    let sent = conn.send_datagram(bytes).is_ok();
+    let sent = conn.send_datagram(bytes);
     metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
-    if !sent {
-        return Some("E_SESSION_CLOSED");
+    if let Err(error) = sent {
+        return Some(send_refusal_code(&error));
     }
     metrics.datagram_enqueue_histogram.observe(start.elapsed());
     metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);

@@ -2,19 +2,18 @@
 
 use super::session_streams::spawn_client_stream_tasks;
 use super::session_transport::CONNECTION_GONE_WAIT;
-use super::until_ended;
 use super::{
     client_recv_payload, finalize_client_terminal_state, run_client_datagram_forwarder,
-    settle_client_receive_accounting_after_close, AcceptBiReq, AcceptUniReq, ClientEndpoint,
-    ClientMetrics, ClientSessionClosed, ClientSessionHandle, ForwarderDoneGuard, OpenBiReq,
-    OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
+    run_client_datagram_sender, settle_client_receive_accounting_after_close, AcceptBiReq,
+    AcceptUniReq, ClientEndpoint, ClientMetrics, ClientSessionClosed, ClientSessionHandle,
+    ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
 };
 use crate::client_pool::PoolReleaseGuard;
 use crate::client_stream::StreamBudget;
 use crate::server_metrics::ServerMetrics;
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch, Mutex as TokioMutex};
 
@@ -33,7 +32,7 @@ impl ClientSessionHandle {
         zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
         log_channel: Option<crate::client_log::ClientLogChannel>,
     ) -> Self {
-        let (dgram_send_tx, mut dgram_send_rx) = mpsc::channel::<Vec<u8>>(256);
+        let (dgram_send_tx, dgram_send_rx) = mpsc::channel::<Vec<u8>>(256);
         let (dgram_recv_tx, dgram_recv_rx) =
             mpsc::channel::<bytes::Bytes>(CLIENT_DATAGRAM_RECV_CAPACITY);
         let dgram_recv_rx = Arc::new(TokioMutex::new(dgram_recv_rx));
@@ -107,35 +106,17 @@ impl ClientSessionHandle {
             // The only strong sender left once connect has returned: it goes
             // when this task ends, and with it the batcher and the JS callback.
             let _log_channel = log_channel;
-            let conn_dgram_send = conn.clone();
             let conn_dgram_recv = conn.clone();
             let conn_closed = conn.clone();
 
-            let cm_send = Arc::clone(&cm);
-            let mut ended = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
-                async move {
-                    while let Some(bytes) = until_ended(&mut ended, dgram_send_rx.recv()).await {
-                        let sz = bytes.len() as u64;
-                        cm_send.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
-                        match conn_dgram_send.send_datagram(bytes.as_slice()) {
-                            Ok(_) => {
-                                cm_send.datagrams_out.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Err(
-                                wtransport::error::SendDatagramError::NotConnected
-                                | wtransport::error::SendDatagramError::UnsupportedByPeer
-                                | wtransport::error::SendDatagramError::TooLarge,
-                            ) => break,
-                        }
-                    }
-                    while let Ok(bytes) = dgram_send_rx.try_recv() {
-                        cm_send
-                            .queued_bytes
-                            .fetch_sub(bytes.len() as u64, Ordering::Relaxed);
-                    }
-                },
+                run_client_datagram_sender(
+                    conn.clone(),
+                    dgram_send_rx,
+                    Arc::clone(&cm),
+                    ended_rx.clone(),
+                ),
             );
 
             let cm_recv = Arc::clone(&cm);

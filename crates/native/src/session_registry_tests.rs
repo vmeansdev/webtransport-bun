@@ -240,6 +240,7 @@ async fn wait_for_datagram_backpressure_slot(
         reserved,
         deadline,
         None,
+        || true,
     )
     .await
     .map_err(|err| match err {
@@ -444,6 +445,7 @@ async fn datagram_backpressure_global_release_wakes_other_session_waiter() {
                 100,
                 Instant::now() + Duration::from_millis(500),
                 None,
+                || true,
             )
             .await
         }
@@ -541,6 +543,7 @@ async fn datagram_backpressure_close_before_wait_registration_returns_closed() {
             1,
             Instant::now() + Duration::from_millis(500),
             None,
+            || true,
         ),
     )
     .await
@@ -579,6 +582,7 @@ async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
             1,
             started + Duration::from_millis(100),
             None,
+            || true,
         ),
     )
     .await
@@ -645,6 +649,7 @@ async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
             1,
             started + Duration::from_millis(100),
             None,
+            || true,
         ),
     )
     .await
@@ -695,6 +700,7 @@ async fn datagram_send_larger_than_session_budget_fails_queue_full_without_waiti
         101,
         Instant::now() + Duration::from_millis(500),
         None,
+        || true,
     )
     .await;
 
@@ -713,7 +719,15 @@ async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it() 
 
     let park = |bytes| {
         reserve_datagram_capacity(
-            &metrics, &sm, &notify, &closed, &limits, bytes, deadline, None,
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            bytes,
+            deadline,
+            None,
+            || true,
         )
     };
     let first = park(60);
@@ -782,6 +796,7 @@ async fn parked_datagram_sends_take_budget_in_call_order_and_the_cap_refuses_the
                 25,
                 deadline,
                 Some(&place),
+                || true,
             )
             .await;
             if reserved.is_ok() {
@@ -827,6 +842,7 @@ async fn parked_datagram_send_releases_its_waiting_bytes_once_it_reserves() {
         60,
         Instant::now() + Duration::from_millis(500),
         None,
+        || true,
     );
     tokio::pin!(send);
     assert!(timeout(Duration::from_millis(5), &mut send).await.is_err());
@@ -1026,7 +1042,8 @@ async fn check_parked_release(ms: u64, close: bool, expected: Result<(), Datagra
             &limits,
             1,
             deadline,
-            Some(&place)
+            Some(&place),
+            || true
         ));
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(send.as_mut().poll(&mut cx), Poll::Pending);
@@ -1089,6 +1106,7 @@ async fn exhausted_batch_deadline_still_permits_immediate_capacity() {
             bytes,
             expired,
             Some(&place),
+            || true,
         )
     };
     let start = Instant::now();
