@@ -7302,5 +7302,21 @@
     "tools/load/bench-bandwidth-proof.test.ts",
     "bandwidth cross-checks bytes and budgets",
     "default zero byte accounting"
+  ],
+  "3130": [
+    "crates/native/src/session_registry/ops.rs",
+    "Arc::clone(&entry.uni_accept_rx),\n            Arc::clone(&entry.datagram_lifecycle_closed),\n            Arc::clone(&entry.datagram_lifecycle_notify),",
+    "Arc::clone(&entry.uni_accept_rx),\n            Arc::clone(&entry.datagram_lifecycle_closed),\n            Arc::clone(&entry.datagram_capacity_notify),",
+    "native",
+    "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
+    "bidi pull missed lifecycle wake"
+  ],
+  "3131": [
+    "crates/native/src/session/streams.rs",
+    "    let closing = async {\n        loop {\n            // Create the listener before checking the flag: notify_waiters\n            // remembers a close since creation even before the first poll.\n            let wake = notify.notified();\n            if closed.load(Ordering::Acquire) {\n                return;\n            }\n            wake.await;\n        }\n    };\n    tokio::select! {\n        biased;\n        _ = closing => None,\n        stream = async { rx.lock().await.recv().await } => stream.filter(|_| !closed.load(Ordering::Acquire)),\n    }",
+    "    let mut rx = rx.lock().await;\n    let closing = async {\n        loop {\n            // Create the listener before checking the flag: notify_waiters\n            // remembers a close since creation even before the first poll.\n            let wake = notify.notified();\n            if closed.load(Ordering::Acquire) {\n                return;\n            }\n            wake.await;\n        }\n    };\n    tokio::select! {\n        biased;\n        _ = closing => None,\n        stream = async { rx.recv().await } => stream.filter(|_| !closed.load(Ordering::Acquire)),\n    }",
+    "native",
+    "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
+    "locked bidi pull missed lifecycle wake"
   ]
 }

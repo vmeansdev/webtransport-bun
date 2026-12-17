@@ -30,6 +30,31 @@ pub(crate) async fn create_bidi_stream_for_session(
     result
 }
 
+/// A concurrent accept or discard can hold the queue while this pull parks.
+/// Observe the same lifecycle signal during both acquisition and receive.
+async fn accept_while_live<T>(
+    rx: &tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Box<T>>>,
+    closed: &std::sync::atomic::AtomicBool,
+    notify: &Notify,
+) -> Option<Box<T>> {
+    let closing = async {
+        loop {
+            // Create the listener before checking the flag: notify_waiters
+            // remembers a close since creation even before the first poll.
+            let wake = notify.notified();
+            if closed.load(Ordering::Acquire) {
+                return;
+            }
+            wake.await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = closing => None,
+        stream = async { rx.lock().await.recv().await } => stream.filter(|_| !closed.load(Ordering::Acquire)),
+    }
+}
+
 pub(crate) async fn accept_bidi_stream_for_session(
     id: &str,
 ) -> Result<Option<ClientBidiStreamHandle>> {
@@ -38,22 +63,14 @@ pub(crate) async fn accept_bidi_stream_for_session(
     else {
         return Ok(None);
     };
-    if lifecycle_closed.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    let mut rx = bidi_rx.lock().await;
-    loop {
-        if lifecycle_closed.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        tokio::select! {
-            value = rx.recv() => return Ok(value.map(|stream| {
+    Ok(
+        accept_while_live(&bidi_rx, &lifecycle_closed, &lifecycle_notify)
+            .await
+            .map(|stream| {
                 stream.mark_delivered();
                 *stream
-            })),
-            _ = lifecycle_notify.notified() => {}
-        }
-    }
+            }),
+    )
 }
 
 /// Handle one ordered bidi probe without materializing an N-API stream object.
@@ -101,22 +118,14 @@ pub(crate) async fn accept_uni_stream_for_session(id: &str) -> Result<Option<Cli
     else {
         return Ok(None);
     };
-    if lifecycle_closed.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    let mut rx = uni_rx.lock().await;
-    loop {
-        if lifecycle_closed.load(Ordering::Acquire) {
-            return Ok(None);
-        }
-        tokio::select! {
-            value = rx.recv() => return Ok(value.map(|stream| {
+    Ok(
+        accept_while_live(&uni_rx, &lifecycle_closed, &lifecycle_notify)
+            .await
+            .map(|stream| {
                 stream.mark_delivered();
                 *stream
-            })),
-            _ = lifecycle_notify.notified() => {}
-        }
-    }
+            }),
+    )
 }
 
 /// Handle one ordered uni probe without crossing the N-API stream-wrapper

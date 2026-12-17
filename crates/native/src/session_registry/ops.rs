@@ -242,7 +242,7 @@ pub fn get_stream_accept_state(
             Arc::clone(&entry.bidi_accept_rx),
             Arc::clone(&entry.uni_accept_rx),
             Arc::clone(&entry.datagram_lifecycle_closed),
-            Arc::clone(&entry.datagram_capacity_notify),
+            Arc::clone(&entry.datagram_lifecycle_notify),
         )
     })
 }

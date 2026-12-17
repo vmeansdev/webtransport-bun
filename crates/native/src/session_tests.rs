@@ -2623,3 +2623,81 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
     .await
     .expect("bounded retry accounting");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
+    use std::future::{poll_fn, Future};
+    use std::task::{Context, Poll, Wake, Waker};
+    #[derive(Default)]
+    struct ObservedWake(AtomicBool);
+    impl Wake for ObservedWake {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let session = start_loopback_session(unique_registry_owner()).await;
+        let (bidi, uni, _, _) = session_registry::get_stream_accept_state(&session.id).unwrap();
+        let metrics = session_registry::get_session_metrics(&session.id).unwrap();
+        let mut first_bidi = std::pin::pin!(accept_bidi_stream_for_session(&session.id));
+        let mut first_uni = std::pin::pin!(accept_uni_stream_for_session(&session.id));
+        let mut next_bidi = std::pin::pin!(accept_bidi_stream_for_session(&session.id));
+        let mut next_uni = std::pin::pin!(accept_uni_stream_for_session(&session.id));
+        poll_fn(|_| {
+            let wakes: [Arc<ObservedWake>; 4] = std::array::from_fn(|_| Arc::default());
+            let wakers = wakes.clone().map(Waker::from);
+            let mut cx = wakers.each_ref().map(Context::from_waker);
+            assert!(first_bidi.as_mut().poll(&mut cx[0]).is_pending());
+            assert!(first_uni.as_mut().poll(&mut cx[1]).is_pending());
+            assert!(bidi.try_lock().is_err());
+            assert!(uni.try_lock().is_err());
+            assert!(next_bidi.as_mut().poll(&mut cx[2]).is_pending());
+            assert!(next_uni.as_mut().poll(&mut cx[3]).is_pending());
+            // The writer bridge can observe session loss before registry
+            // removal or any channel sender disappearing.
+            metrics.lifecycle.close();
+            assert!(
+                wakes[0].0.load(Ordering::Acquire),
+                "bidi pull missed lifecycle wake"
+            );
+            assert!(
+                wakes[1].0.load(Ordering::Acquire),
+                "uni pull missed lifecycle wake"
+            );
+            assert!(
+                wakes[2].0.load(Ordering::Acquire),
+                "locked bidi pull missed lifecycle wake"
+            );
+            assert!(
+                wakes[3].0.load(Ordering::Acquire),
+                "locked uni pull missed lifecycle wake"
+            );
+            // The first pull still owns each queue until it is polled again.
+            let b = next_bidi.as_mut().poll(&mut cx[2]);
+            let u = next_uni.as_mut().poll(&mut cx[3]);
+            assert!(
+                matches!(first_bidi.as_mut().poll(&mut cx[0]), Poll::Ready(Ok(None))),
+                "bidi pull missed session lifecycle close"
+            );
+            assert!(
+                matches!(first_uni.as_mut().poll(&mut cx[1]), Poll::Ready(Ok(None))),
+                "uni pull missed session lifecycle close"
+            );
+            assert!(
+                matches!(b, Poll::Ready(Ok(None))),
+                "bidi pull still behind locked queue"
+            );
+            assert!(
+                matches!(u, Poll::Ready(Ok(None))),
+                "uni pull still behind locked queue"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        assert!(bidi.try_lock().is_ok());
+        assert!(uni.try_lock().is_ok());
+        session_registry::remove(&session.id);
+    })
+    .await
+    .expect("bounded paired accept closure");
+}
