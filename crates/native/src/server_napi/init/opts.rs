@@ -157,19 +157,30 @@ fn parse_pacer_config(
 #[test]
 fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
     // Exercise only the native shape checks. No sockets or pinned maps are opened.
+    assert_eq!(
+        crate::reuseport_steering::steering_supported(),
+        cfg!(target_os = "linux"),
+        "steering capability must match the target OS"
+    );
     let mut options = serde_json::json!({
-        "reusePortSteering": {"sockArrayPinPath": "/fixture/socks", "key": 1},
-        "quicLb": {"serverId": [0,1], "nonceLen":8}
+        "reusePortSteering": {"sockArrayPinPath": "/fixture/socks", "key": 513, "attachProgPinPath": "/fixture/prog"},
+        "quicLb": {"serverId": [2,1], "nonceLen":8}
     });
-    let Err(missing_reuse) = parse_bind_topology(&options) else {
-        panic!("steering without a socket group")
-    };
-    if !crate::reuseport_steering::steering_supported() {
-        assert!(missing_reuse
+    if !cfg!(target_os = "linux") {
+        // On non-Unix hosts even reusePort alone is unsupported. Avoid
+        // masking the independent steering error with that earlier refusal.
+        options["reusePort"] = serde_json::json!(cfg!(unix));
+        let Err(unsupported) = parse_bind_topology(&options) else {
+            panic!("steering accepted outside Linux")
+        };
+        assert!(unsupported
             .reason
             .starts_with("E_UNSUPPORTED_ARGUMENT: reusePortSteering requires Linux"));
         return;
     }
+    let Err(missing_reuse) = parse_bind_topology(&options) else {
+        panic!("steering without a socket group")
+    };
     assert_eq!(
         missing_reuse.reason,
         "E_INVALID_ARGUMENT: reusePortSteering requires reusePort: true"
@@ -178,8 +189,16 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
     let (reuse, lb, steering) =
         parse_bind_topology(&options).expect("complete steering configuration");
     assert!(reuse);
-    assert!(lb.is_some());
-    assert_eq!(steering.unwrap().key, 1);
+    let lb = lb.expect("configured QUIC-LB");
+    assert_eq!(lb.server_id(), &[2, 1]);
+    assert_eq!(lb.nonce_len(), 8);
+    let steering = steering.expect("configured steering");
+    assert_eq!(steering.key, 513);
+    assert_eq!(steering.sock_array_pin_path, "/fixture/socks");
+    assert_eq!(
+        steering.attach_prog_pin_path.as_deref(),
+        Some("/fixture/prog")
+    );
     options.as_object_mut().unwrap().remove("quicLb");
     let Err(missing_lb) = parse_bind_topology(&options) else {
         panic!("steering without a connection ID")
