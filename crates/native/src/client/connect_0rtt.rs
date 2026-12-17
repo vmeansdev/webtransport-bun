@@ -3,7 +3,7 @@
 use super::resolver::StaticSocketResolver;
 use super::{
     build_quic_transport_config, client_bind_config, connect_destination_ip, map_connecting_error,
-    CongestionControlMode, RunConnectResult,
+    RunConnectResult,
 };
 use crate::CLIENT_RUNTIME;
 use std::sync::Arc;
@@ -20,21 +20,23 @@ use std::sync::Arc;
 /// confirmation is tracked by a watcher task whose future resolves at
 /// handshake completion or connection loss, both bounded by the idle timeout,
 /// so no timer waits on a weaker event than it did before.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_connect_0rtt(
     id: String,
     connect_url: &str,
     custom_resolver: Option<StaticSocketResolver>,
-    insecure_skip_verify: bool,
-    ca_pem: Option<&str>,
-    pinned_hashes: &[[u8; 32]],
-    congestion_control: CongestionControlMode,
-    idle_timeout_ms: u64,
-    keep_alive_interval_ms: u64,
+    options: &super::config::ClientTransportOptions<'_>,
     handshake_timeout_ms: u64,
-    qpack_max_table_capacity: u64,
-    limits: &crate::limits::Limits,
 ) -> std::result::Result<RunConnectResult, Box<dyn std::error::Error + Send + Sync>> {
+    let super::config::ClientTransportOptions {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+        congestion_control,
+        idle_timeout_ms,
+        keep_alive_interval_ms,
+        qpack_max_table_capacity,
+        limits,
+    } = *options;
     let key = crate::zero_rtt::TlsIdentityKey::new(insecure_skip_verify, ca_pem, pinned_hashes);
     let (mut tls_config, store) =
         crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)

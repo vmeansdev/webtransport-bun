@@ -1,5 +1,5 @@
 use super::resolver::StaticSocketResolver;
-use super::{run_connect_0rtt, CongestionControlMode, RunConnectResult};
+use super::{run_connect_0rtt, RunConnectResult};
 use crate::zero_rtt::{shared_tls_for_identity, TlsIdentityKey};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,19 +25,18 @@ async fn connect(port: u16) -> RunConnectResult {
     // A name, not an address: its lookup suspends the connect before it takes a
     // ticket, so two connects polled together are both under way by then.
     let dial = StaticSocketResolver::Host(format!("localhost:{port}"));
+    let limits = crate::limits::Limits::default();
+    let options = super::config::ClientTransportOptions {
+        idle_timeout_ms: 30_000,
+        keep_alive_interval_ms: 0,
+        ..super::config::ClientTransportOptions::insecure_loopback(&limits)
+    };
     run_connect_0rtt(
         "early".into(),
         &format!("https://{SNI}:{port}/"),
         Some(dial),
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        30_000,
-        0,
+        &options,
         10_000,
-        0,
-        &crate::limits::Limits::default(),
     )
     .await
     .expect("connect")

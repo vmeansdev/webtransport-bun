@@ -3,10 +3,10 @@
 use super::{
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
-    congestion_controller_label, connect_destination_ip, handle_connect_callback_status,
-    insert_registry_entry, mark_client_closed_and_notify, parse_client_limits,
-    parse_congestion_control, parse_qpack_max_table_capacity, platform_root_certs,
-    remove_registry_entry, run_client_datagram_forwarder,
+    config::ClientTransportOptions, congestion_controller_label, connect_destination_ip,
+    handle_connect_callback_status, insert_registry_entry, mark_client_closed_and_notify,
+    parse_client_limits, parse_congestion_control, parse_qpack_max_table_capacity,
+    platform_root_certs, remove_registry_entry, run_client_datagram_forwarder,
     settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
     ClientDatagramReadState, ClientMetrics, ClientSessionHandle, CongestionControlMode,
     ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
@@ -346,15 +346,9 @@ async fn a_client_endpoint_for_an_ipv4_destination_binds_an_ipv4_socket() {
     // The dual-stack ephemeral draw can be handed a port an IPv4 socket already
     // owns, and a client on such a port never receives the server's answer.
     // Binding in the destination's family is what makes that draw impossible.
+    let limits = crate::limits::Limits::default();
     let config = build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
+        &ClientTransportOptions::insecure_loopback(&limits),
         Some("127.0.0.1".parse().expect("v4")),
     )
     .expect("client config");
@@ -364,18 +358,10 @@ async fn a_client_endpoint_for_an_ipv4_destination_binds_an_ipv4_socket() {
 
 #[tokio::test]
 async fn a_client_endpoint_for_an_unnamed_destination_keeps_the_dual_stack_bind() {
-    let config = build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
-        None,
-    )
-    .expect("client config");
+    let limits = crate::limits::Limits::default();
+    let config =
+        build_wtransport_client_config(&ClientTransportOptions::insecure_loopback(&limits), None)
+            .expect("client config");
     let endpoint = wtransport::Endpoint::client(config).expect("endpoint");
     assert!(endpoint.local_addr().expect("local addr").is_ipv6());
     assert!(matches!(

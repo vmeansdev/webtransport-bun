@@ -204,18 +204,50 @@ pub(crate) fn build_client_tls_parts(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The trust and transport settings a client endpoint is built from.
+#[derive(Clone, Copy)]
+pub(super) struct ClientTransportOptions<'a> {
+    pub(super) insecure_skip_verify: bool,
+    pub(super) ca_pem: Option<&'a str>,
+    pub(super) pinned_hashes: &'a [[u8; 32]],
+    pub(super) congestion_control: CongestionControlMode,
+    pub(super) idle_timeout_ms: u64,
+    pub(super) keep_alive_interval_ms: u64,
+    pub(super) qpack_max_table_capacity: u64,
+    pub(super) limits: &'a crate::limits::Limits,
+}
+
+#[cfg(test)]
+impl<'a> ClientTransportOptions<'a> {
+    /// Accept-any trust with the loopback tests' timeouts.
+    pub(super) fn insecure_loopback(limits: &'a crate::limits::Limits) -> Self {
+        Self {
+            insecure_skip_verify: true,
+            ca_pem: None,
+            pinned_hashes: &[],
+            congestion_control: CongestionControlMode::Default,
+            idle_timeout_ms: 60_000,
+            keep_alive_interval_ms: 10_000,
+            qpack_max_table_capacity: 0,
+            limits,
+        }
+    }
+}
+
 pub(super) fn build_wtransport_client_config(
-    insecure_skip_verify: bool,
-    ca_pem: Option<&str>,
-    pinned_hashes: &[[u8; 32]],
-    congestion_control: CongestionControlMode,
-    idle_timeout_ms: u64,
-    keep_alive_interval_ms: u64,
-    qpack_max_table_capacity: u64,
-    limits: &crate::limits::Limits,
+    options: &ClientTransportOptions<'_>,
     destination: Option<std::net::IpAddr>,
 ) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
+    let ClientTransportOptions {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+        congestion_control,
+        idle_timeout_ms,
+        keep_alive_interval_ms,
+        qpack_max_table_capacity,
+        limits,
+    } = *options;
     let transport_config = build_quic_transport_config(
         congestion_control,
         idle_timeout_ms,
@@ -237,14 +269,7 @@ pub(super) fn build_wtransport_client_config(
 pub(crate) fn insecure_loopback_client_config(
 ) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
     build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
+        &ClientTransportOptions::insecure_loopback(&crate::limits::Limits::default()),
         Some("127.0.0.1".parse().expect("loopback")),
     )
 }

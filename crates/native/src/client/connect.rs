@@ -39,6 +39,21 @@ struct ConnectOptions {
     congestion_control: super::CongestionControlMode,
 }
 
+impl ConnectOptions {
+    fn transport(&self) -> super::config::ClientTransportOptions<'_> {
+        super::config::ClientTransportOptions {
+            insecure_skip_verify: self.insecure_skip_verify,
+            ca_pem: self.ca_pem.as_deref(),
+            pinned_hashes: &self.pinned_hashes,
+            congestion_control: self.congestion_control,
+            idle_timeout_ms: self.idle_timeout_ms,
+            keep_alive_interval_ms: self.keep_alive_interval_ms,
+            qpack_max_table_capacity: self.qpack_max_table_capacity,
+            limits: &self.client_limits,
+        }
+    }
+}
+
 fn parse_connect_options(opts_json: &str) -> ConnectResult<ConnectOptions> {
     let opts = serde_json::from_str::<serde_json::Value>(opts_json).unwrap_or_default();
     let client_limits = parse_client_limits(opts_json).map_err(std::io::Error::other)?;
@@ -167,17 +182,17 @@ async fn connect_pooled(
     let pinned_hashes_clone = pinned_hashes.clone();
     let client_limits_for_endpoint = client_limits.clone();
     let create_endpoint = move || {
-        let mut config = build_wtransport_client_config(
+        let options = super::config::ClientTransportOptions {
             insecure_skip_verify,
-            ca_pem_owned.as_deref(),
-            pinned_hashes_clone.as_slice(),
+            ca_pem: ca_pem_owned.as_deref(),
+            pinned_hashes: &pinned_hashes_clone,
             congestion_control,
             idle_timeout_ms,
             keep_alive_interval_ms,
             qpack_max_table_capacity,
-            &client_limits_for_endpoint,
-            destination_ip,
-        )?;
+            limits: &client_limits_for_endpoint,
+        };
+        let mut config = build_wtransport_client_config(&options, destination_ip)?;
         if let Some(resolver) = custom_resolver {
             config.set_dns_resolver(resolver);
         }
@@ -205,7 +220,6 @@ async fn connect_pooled(
 pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<RunConnectResult> {
     let o = parse_connect_options(&opts_json)?;
     super::tls::preload_platform_roots(o.insecure_skip_verify).await?;
-    let ca_pem = o.ca_pem.as_deref();
     let server_name = o.server_name.as_deref();
 
     let (connect_url, custom_resolver) =
@@ -226,30 +240,13 @@ pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<R
             id,
             &connect_url,
             custom_resolver,
-            o.insecure_skip_verify,
-            ca_pem,
-            o.pinned_hashes.as_slice(),
-            o.congestion_control,
-            o.idle_timeout_ms,
-            o.keep_alive_interval_ms,
+            &o.transport(),
             o.handshake_timeout_ms,
-            o.qpack_max_table_capacity,
-            &o.client_limits,
         )
         .await;
     }
 
-    let mut config = build_wtransport_client_config(
-        o.insecure_skip_verify,
-        ca_pem,
-        o.pinned_hashes.as_slice(),
-        o.congestion_control,
-        o.idle_timeout_ms,
-        o.keep_alive_interval_ms,
-        o.qpack_max_table_capacity,
-        &o.client_limits,
-        destination_ip,
-    )?;
+    let mut config = build_wtransport_client_config(&o.transport(), destination_ip)?;
 
     if let Some(resolver) = custom_resolver {
         config.set_dns_resolver(resolver);
