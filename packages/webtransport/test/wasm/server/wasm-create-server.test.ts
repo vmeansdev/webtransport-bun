@@ -580,35 +580,6 @@ describe("wasm createServer plug-and-play", () => {
 				"seed.example",
 			]);
 
-			// An unchanged name list also fits a stale mapping. Verify the bytes selected
-			// for an independent connection using only the new certificate's pin.
-			const freshUdp = await BunUdpTransport.connect(
-				"127.0.0.1",
-				server.address.port,
-			);
-			try {
-				const fresh = await withTimeout(
-					connectWasm(
-						wasm,
-						freshUdp,
-						"b.example",
-						"127.0.0.1:0",
-						`127.0.0.1:${server.address.port}`,
-						{ certHashBase64: replacement.hashBase64 },
-					).then(
-						({ manager }) => ({ manager }),
-						(error: unknown) => ({ error }),
-					),
-					5000,
-					"replacement certificate handshake",
-				);
-				expect(fresh, "new connection pins replacement").toHaveProperty(
-					"manager",
-				);
-				if ("manager" in fresh) await fresh.manager.close();
-			} finally {
-				await freshUdp.close();
-			}
 			await server.removeSniCert("a.example");
 			// Native refuses an unknown name; wasm does too, and changes nothing.
 			await expect(
@@ -650,6 +621,39 @@ describe("wasm createServer plug-and-play", () => {
 				"post-rotation echo",
 			);
 			expect(received, "exact post-rotation bytes").toEqual(post);
+
+			// Finish the echo check before opening this second client. Closing a
+			// UDP peer can leave a pending ECONNREFUSED on the shared Linux socket
+			// that drops the next unrelated send. No echo is retried.
+			// An unchanged name list also fits a stale mapping. Verify the bytes selected
+			// for an independent connection using only the new certificate's pin.
+			const freshUdp = await BunUdpTransport.connect(
+				"127.0.0.1",
+				server.address.port,
+			);
+			try {
+				const fresh = await withTimeout(
+					connectWasm(
+						wasm,
+						freshUdp,
+						"b.example",
+						"127.0.0.1:0",
+						`127.0.0.1:${server.address.port}`,
+						{ certHashBase64: replacement.hashBase64 },
+					).then(
+						({ manager }) => ({ manager }),
+						(error: unknown) => ({ error }),
+					),
+					5000,
+					"replacement certificate handshake",
+				);
+				expect(fresh, "new connection pins replacement").toHaveProperty(
+					"manager",
+				);
+				if ("manager" in fresh) await fresh.manager.close();
+			} finally {
+				await freshUdp.close();
+			}
 
 			await clientMgr.close();
 			await clientUdp.close();
