@@ -931,8 +931,8 @@
   },
   "file/packages/webtransport/src/shared/session-writable.ts": {
     "decision": "no-default",
-    "digest": "11edeb866d77f118eec57f41fb187f3c1083b23dddf175f36496c25217deb8a8",
-    "reason": "Associate pending session writer owners via weak keys and retain existing closure errors without configuring capacity or timeouts."
+    "digest": "4e06cd3a5ab4d0f2eb290290565045799678c88d0d31b9c33b3021191c28b94d",
+    "reason": "Keep unlocked stream close failures consistent with the writer and preserve the Web Streams lock check without new runtime defaults."
   },
   "file/packages/webtransport/src/native/facade/web-streams-node-writable.ts": {
     "decision": "no-default",

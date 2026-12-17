@@ -58,6 +58,19 @@ class SessionWriter extends WritableStreamDefaultWriter<Uint8Array> {
 }
 
 class SessionWritable extends WritableStream<Uint8Array> {
+	constructor(
+		sink: ConstructorParameters<typeof WritableStream<Uint8Array>>[0],
+		private readonly sessionFailure: () => WebTransportError | undefined,
+	) {
+		super(sink);
+	}
+
+	override close(): Promise<void> {
+		const failure = this.sessionFailure();
+		if (failure && !this.locked) return Promise.reject(failure);
+		return super.close();
+	}
+
 	override getWriter() {
 		return new SessionWriter(this);
 	}
@@ -76,6 +89,7 @@ export function sessionWritable(
 	sink: SendSink,
 ): WritableStream<Uint8Array> {
 	let notify: Subscription;
+	let terminal: WebTransportError | undefined;
 	function detach() {
 		const listeners = subscribers.get(source);
 		if (listeners?.delete(notify) && !listeners.size)
@@ -85,41 +99,44 @@ export function sessionWritable(
 		detach();
 		throw error;
 	}
-	return new SessionWritable({
-		start(controller) {
-			notify = () =>
-				controller.error(
-					createW3CMappedError(
+	return new SessionWritable(
+		{
+			start(controller) {
+				notify = () => {
+					terminal = createW3CMappedError(
 						E_SESSION_CLOSED,
 						"E_SESSION_CLOSED: the stream's session has ended",
 						strict,
-					),
-				);
-			if (ended) return notify();
-			let listeners = subscribers.get(source);
-			if (!listeners) {
-				listeners = new Set();
-				subscribers.set(source, listeners);
-			}
-			listeners.add(notify);
-		},
-		write(chunk) {
-			try {
-				return sink.write(chunk).catch(fail);
-			} catch (error) {
-				return fail(error);
-			}
-		},
-		async close() {
-			try {
-				await sink.close();
-			} finally {
+					);
+					controller.error(terminal);
+				};
+				if (ended) return notify();
+				let listeners = subscribers.get(source);
+				if (!listeners) {
+					listeners = new Set();
+					subscribers.set(source, listeners);
+				}
+				listeners.add(notify);
+			},
+			write(chunk) {
+				try {
+					return sink.write(chunk).catch(fail);
+				} catch (error) {
+					return fail(error);
+				}
+			},
+			async close() {
+				try {
+					await sink.close();
+				} finally {
+					detach();
+				}
+			},
+			abort(reason) {
 				detach();
-			}
+				return sink.abort(reason);
+			},
 		},
-		abort(reason) {
-			detach();
-			return sink.abort(reason);
-		},
-	});
+		() => terminal,
+	);
 }

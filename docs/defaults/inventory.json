@@ -5491,7 +5491,7 @@
     ]
   },
   "packages/webtransport/src/shared/session-writable.ts": {
-    "sha256": "6a68726e193cb337ea2f79a80f8661d53b1d738b0d0ed29e04449cc24fcbef9a"
+    "sha256": "f98432f0c473aef330695957ee315dbd3c242bcb45b5e066477fce3039daa1e3"
   },
   "packages/webtransport/src/shared/shared.ts": {
     "sha256": "cf6d41c73a28de0ac9c65b1d56801fdc32c413325487eefef360b5f3d898885b"

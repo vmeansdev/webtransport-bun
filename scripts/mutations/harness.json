@@ -13415,6 +13415,22 @@
     "stats::tests::soak_outcomes_count_terminal_status_once",
     "count only accepted bytes"
   ],
+  "4365": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "if (failure && !this.locked) return Promise.reject(failure);",
+    "void failure;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "late subscriptions",
+    "direct close preserves cause"
+  ],
+  "4366": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "if (failure && !this.locked) return Promise.reject(failure);",
+    "if (failure) return Promise.reject(failure);",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "late subscriptions",
+    "locked close must reject misuse"
+  ],
   "4400": [
     "crates/native/src/histogram.rs",
     "return (cumulative, count, sum as f64 / 1e9);",

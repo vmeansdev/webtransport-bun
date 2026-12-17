@@ -129,11 +129,19 @@ test("late subscriptions error immediately and released locks keep their own err
 	const late = sessionWritable(source, true, false, sink);
 	const writer = late.getWriter();
 	expect(writer.desiredSize, "late subscription").toBeNull();
-	await ended(result(writer.closed), "late subscriber");
+	const cause = await ended(result(writer.closed), "late subscriber");
+	expect(
+		await withTimeout(result(late.close()), WAIT_MS, "locked close"),
+		"locked close must reject misuse",
+	).toBeInstanceOf(TypeError);
 	writer.releaseLock();
 	expect(
 		await withTimeout(result(writer.close()), WAIT_MS, "released close"),
 	).toBeInstanceOf(TypeError);
+	expect(
+		await withTimeout(result(late.close()), WAIT_MS, "direct close"),
+		"direct close preserves cause",
+	).toBe(cause);
 	const replacement = late.getWriter();
 	await ended(result(replacement.close()), "replacement writer");
 });
