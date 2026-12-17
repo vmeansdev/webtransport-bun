@@ -5903,6 +5903,158 @@
     "bloom_token_log::test::turn_over",
     "new period must accept fresh token"
   ],
+  "2724": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "bytes.advance(diff as usize);",
+    "bytes.truncate(bytes.len() - diff as usize);",
+    "quinn-proto",
+    "connection::assembler::test::ordered_eager_discard",
+    "retain the unread suffix"
+  ],
+  "2725": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "let buffer = Buffer::new(offset, bytes, allocation_size);",
+    "let buffer = Buffer::new(offset, bytes.clone(), bytes.len());",
+    "quinn-proto",
+    "connection::assembler::test::ordered_eager_discard",
+    "retain the original allocation charge"
+  ],
+  "2726": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.allocated += buffer.allocation_size;\n            self.data.push(buffer);",
+    "self.allocated += buffer.bytes.len();\n            self.data.push(buffer);",
+    "quinn-proto",
+    "connection::assembler::test::ordered_eager_discard",
+    "charge the whole backing allocation"
+  ],
+  "2727": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.allocated -= chunk.allocation_size;\n                let chunk =",
+    "self.allocated -= chunk.bytes.len();\n                let chunk =",
+    "quinn-proto",
+    "connection::assembler::test::ordered_eager_discard",
+    "drain releases both charges"
+  ],
+  "2728": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "return Err(IllegalOrderedRead);",
+    "return Ok(());",
+    "quinn-proto",
+    "connection::assembler::test::ordered_insert_unordered_read",
+    "ordered mode cannot resume"
+  ],
+  "2729": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "recvd.insert(chunk.offset..chunk.offset + chunk.bytes.len() as u64);",
+    "let _ = chunk;",
+    "quinn-proto",
+    "connection::assembler::test::ordered_insert_unordered_read",
+    "mode change preserves received ranges"
+  ],
+  "2730": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "recvd.insert(0..self.bytes_read);",
+    "recvd.insert(0..0);",
+    "quinn-proto",
+    "connection::assembler::test::unordered_switch_remembers_consumed_prefix",
+    "mode change preserves consumed prefix"
+  ],
+  "2731": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "if chunk.offset > self.bytes_read {",
+    "if chunk.offset > self.bytes_read { return Some(Chunk::new(chunk.offset, chunk.bytes.clone()));",
+    "quinn-proto",
+    "connection::assembler::test::defrag_with_missing_prefix",
+    "missing prefix blocks ordered delivery"
+  ],
+  "2732": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "if chunk.offset > self.bytes_read {",
+    "if chunk.offset > self.bytes_read { if self.bytes_read > 0 {return Some(Chunk::new(chunk.offset, chunk.bytes.clone()));}",
+    "quinn-proto",
+    "connection::assembler::test::defrag_read_chunk",
+    "missing g still blocks delivery"
+  ],
+  "2733": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.data.len() > COMPACT_THRESHOLD {",
+    "self.data.len() >= COMPACT_THRESHOLD {",
+    "quinn-proto",
+    "connection::assembler::test::bounded_chunks_under_low_over_allocation",
+    "first rejected gapped frame"
+  ],
+  "2734": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.data.len() > COMPACT_THRESHOLD {",
+    "self.data.len() >= COMPACT_THRESHOLD {",
+    "quinn-proto",
+    "connection::assembler::test::bounded_chunks_duplicate_flood",
+    "do not compact duplicates early"
+  ],
+  "2735": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.data.len() > COMPACT_THRESHOLD {",
+    "self.data.len() > COMPACT_THRESHOLD + 1 {",
+    "quinn-proto",
+    "connection::assembler::test::bounded_chunks_duplicate_flood",
+    "compact at the first excess duplicate"
+  ],
+  "2736": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "if duplicate.start > offset {",
+    "if duplicate.start > offset { return Ok(());",
+    "quinn-proto",
+    "connection::assembler::test::bounded_chunks_unordered_overlap_flood",
+    "one fresh head byte per overlap"
+  ],
+  "2737": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "bytes.split_to((duplicate.start - offset) as usize),",
+    "{let data=bytes.split_to((duplicate.start - offset) as usize); Bytes::from(vec![0;data.len()])},",
+    "quinn-proto",
+    "connection::assembler::test::bounded_chunks_unordered_overlap_flood",
+    "overlap payload mismatch"
+  ],
+  "2738": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "self.end = self.end.max(offset + bytes.len() as u64);",
+    "if offset == 65536 { return Ok(()); } self.end = self.end.max(offset + bytes.len() as u64);",
+    "quinn-proto",
+    "connection::assembler::test::ordered_lossless_stream_is_not_rejected",
+    "compaction dropped stream bytes"
+  ],
+  "2739": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "buffer.extend_from_slice(&chunk.bytes);",
+    "buffer.extend_from_slice(&vec![0;chunk.bytes.len()]);",
+    "quinn-proto",
+    "connection::assembler::test::ordered_lossless_stream_is_not_rejected",
+    "contiguous payload must survive compaction"
+  ],
+  "2740": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "Chunk::new(chunk.offset, chunk.bytes)",
+    "Chunk::new(chunk.offset + 1, chunk.bytes)",
+    "quinn-proto",
+    "connection::assembler::test::ordered_lossless_stream_is_not_rejected",
+    "assembled chunk offset"
+  ],
+  "2741": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "buffer.extend_from_slice(&chunk.bytes);",
+    "if chunk.bytes.len() > 1 {buffer.extend_from_slice(&chunk.bytes);}",
+    "quinn-proto",
+    "connection::assembler::test::defrag_respects_max_chunks_at_rounding_boundary",
+    "compaction dropped stream bytes"
+  ],
+  "2742": [
+    "vendor/quinn-proto-fork/src/connection/assembler.rs",
+    "if chunk.offset != offset + (buffer.len() as u64) {",
+    "if false {",
+    "quinn-proto",
+    "connection::assembler::test::compact",
+    "two distinct contiguous runs before switching modes"
+  ],
   "2751": [
     "tools/load/rss-cycle-repeat.ts",
     "payload?.byteLength !== 1 || payload[0] !== cycle",

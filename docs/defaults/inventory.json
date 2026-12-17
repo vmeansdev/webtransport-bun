@@ -8593,7 +8593,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "758df4385d9d39781eac0c68137c905f797082bcf051de398f6b3f6a1738cd1f"
+    "sha256": "29740ac31a5938e900afa7af97e72d886d46b2340d39deb9f3584ba123703b22"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "286a51b5ccdf98bab3adde60f4b100fc205a18d5aadeec7e1825580da1b3ed78",
@@ -8785,7 +8785,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/assembler.rs": {
-    "sha256": "5e205df22a27e1735536378836eb5c8d06cb88358c37f72f9935da09b5575852",
+    "sha256": "c93725a5b2fa7eb52f0928b0b1ad721c348be6e9d2e167c48652ce423c5fa521",
     "candidates": [
       "Self::default()",
       "let new = BinaryHeap::with_capacity(self.data.len());",

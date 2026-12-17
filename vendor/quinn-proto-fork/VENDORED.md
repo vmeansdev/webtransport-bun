@@ -120,3 +120,7 @@ retirement ranges, vary ACK frequency limits independently, and compare
 CUBIC loss reduction against an independent value. Bloom tests verify
 membership across rotation and split allocation. The doc comment now
 reflects the existing budget. These changes leave those algorithms intact.
+
+The assembler tests check byte contents and offsets through partial reads
+and overlapping frames. Fixtures distinguish out-of-order arrival from
+unordered delivery and require consistent retransmitted bytes.
