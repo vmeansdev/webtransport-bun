@@ -109,6 +109,22 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
+        if suite in ('quinn-proto',) and 4316 <= number <= 4319:
+            return "rust-peer-7"
+        if suite in ('quinn-proto',) and 4308 <= number <= 4315:
+            return "rust-peer-6"
+        if suite in ('quinn-proto',) and 4300 <= number <= 4307:
+            return "rust-peer-5"
+        if suite in ('quinn-proto',) and 4292 <= number <= 4299:
+            return "rust-peer-4"
+        if suite in ('quinn-proto',) and 4284 <= number <= 4291:
+            return "rust-peer-3"
+        if suite in ('quinn-proto',) and 4276 <= number <= 4283:
+            return "rust-peer-2"
+        if suite in ('quinn-proto',) and 4268 <= number <= 4275:
+            return "rust-peer-1"
+        if suite in ('quinn-proto',) and 4260 <= number <= 4267:
+            return "rust-peer-0"
         if suite in ('native',) and 4184 <= number <= 4197:
             return "rust-successor"
         if suite in ('quinn-proto',) and 4180 <= number <= 4183:
@@ -254,7 +270,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -296,7 +312,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

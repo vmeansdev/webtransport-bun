@@ -3680,6 +3680,16 @@ impl Connection {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_last_ack_eliciting(&self) -> u64 {
+        self.spaces[SpaceId::Data].largest_ack_eliciting_sent
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_liveness_deadlines(&self) -> (Option<Instant>, Option<Instant>) {
+        (self.timers.get(Timer::Idle), self.timers.get(Timer::KeepAlive))
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_key_phase(&self) -> bool {
         self.key_phase
     }

@@ -301,6 +301,7 @@ pub(super) struct TestEndpoint {
     conn_events: HashMap<ConnectionHandle, VecDeque<ConnectionEvent>>,
     pub(super) captured_packets: Vec<Vec<u8>>,
     pub(super) capture_inbound_packets: bool,
+    pub(super) capture_short_packets: bool,
     pub(super) handle_incoming: Box<dyn FnMut(&Incoming) -> IncomingConnectionBehavior>,
     pub(super) waiting_incoming: Vec<Incoming>,
 }
@@ -345,6 +346,7 @@ impl TestEndpoint {
             conn_events: HashMap::default(),
             captured_packets: Vec::new(),
             capture_inbound_packets: false,
+            capture_short_packets: false,
             handle_incoming: Box::new(|_| IncomingConnectionBehavior::Accept),
             waiting_incoming: Vec::new(),
         }
@@ -369,6 +371,7 @@ impl TestEndpoint {
 
         while self.inbound.front().is_some_and(|x| x.0 <= now) {
             let (recv_time, ecn, packet) = self.inbound.pop_front().unwrap();
+            let short = packet.first().is_some_and(|b| b & packet::LONG_HEADER_FORM == 0);
             if let Some(event) = self
                 .endpoint
                 .handle(recv_time, remote, None, ecn, packet, &mut buf)
@@ -391,7 +394,7 @@ impl TestEndpoint {
                         }
                     }
                     DatagramEvent::ConnectionEvent(ch, event) => {
-                        if self.capture_inbound_packets {
+                        if self.capture_inbound_packets || (short && self.capture_short_packets) {
                             let packet = self.connections[&ch].decode_packet(&event);
                             self.captured_packets.extend(packet);
                         }

@@ -8987,7 +8987,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "9bb95348b8da6aa6194537041c456657f22cfec027f7f794d747b8069f95d7c4",
+    "sha256": "4d3aa96e0e47c4923d022a446415a354ab239b306dcc90186cb02d298e4c50a1",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
@@ -9492,7 +9492,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "d2828aa16fb774598b70d8cad3c9ba73cd002c3fd9c40d7774a9c38d36135499",
+    "sha256": "7dcc9fb30fb493a9786f5ac0e201483062cc3c6ba50a5bd8d01a056648f9edf6",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",
@@ -9739,7 +9739,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/tests/util.rs": {
-    "sha256": "c84428f66ebbe146f83cf57f48785ada7b6ba8353f4f7568be780571c62b44f9",
+    "sha256": "e8a579fc36611536320eae06d5888ed909bd5708adbb9694ac71cb3359c5cd21",
     "candidates": [
       "pub(super) const DEFAULT_MTU: usize = 1452;",
       "let mut transport = TransportConfig::default();",
@@ -9752,6 +9752,7 @@
       "connections: HashMap::default(),",
       "conn_events: HashMap::default(),",
       "capture_inbound_packets: false,",
+      "capture_short_packets: false,",
       "let mut buf = Vec::with_capacity(buffer_size);",
       "let mut buf = Vec::with_capacity(buffer_size);",
       ".log(Arc::new(SimpleTokenLog::default()));",
