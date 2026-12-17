@@ -95,6 +95,36 @@ type ReaderCounts = Record<
 		max?: number;
 	}
 >;
+// Workload evidence frozen at the drain seal. Producers may keep mutating the
+// live counters after the seal; credit is evaluated only from this frozen
+// copy, and the report adds an independent final copy plus deltas over the
+// union of keys. Late activity must fail and never improves credit.
+export type WorkloadEvidenceSnapshot = {
+	probeBatchTail: number;
+	serverDatagramSends: number;
+	serverDatagramsReceived: number;
+	readerCounts: ReaderCounts;
+	serverDatagramsReceivedByPort: Record<string, number>;
+	serverBidiStreamsOpened: number;
+	serverUniStreamsOpened: number;
+	serverStreamsAccepted: number;
+	serverStreamsAcceptedByPort: Record<string, number>;
+	serverDatagramErrors: number;
+	serverStreamErrors: number;
+};
+export type WorkloadEvidenceDelta = {
+	scalars: Record<string, number>;
+	receivedByPort: Record<string, number>;
+	acceptedByPort: Record<string, number>;
+	readerRecords: Record<string, Record<string, number | string>>;
+};
+export type LateWorkloadReport = {
+	final: WorkloadEvidenceSnapshot;
+	delta: WorkloadEvidenceDelta;
+	outstandingProducers: number;
+	producerStatus: "settled" | "unknown";
+	lateActivity: boolean;
+};
 export type ScaleWorkloadMode =
 	| "probe"
 	| "drain-all"
@@ -772,6 +802,7 @@ export type RunSummary = {
 	serverStreamsAcceptedByPort: Record<string, number>;
 	serverDatagramErrors: number;
 	serverStreamErrors: number;
+	lateWorkload?: LateWorkloadReport;
 	sourceIdentityCount: number;
 	sourcePrefixCount: number;
 	sourceIdentityProof: SourceIdentityProof;
@@ -1295,6 +1326,12 @@ export class WorkloadDrains {
 
 	get sealed() {
 		return this.#sealed;
+	}
+
+	// Producers still running when the final copy is taken may move their
+	// counters again afterwards, so their late totals are labeled unknown.
+	get pending(): number {
+		return this.#pending;
 	}
 
 	readonly #finish = () => {
@@ -2291,6 +2328,166 @@ export function evaluateWorkloadEvidence(input: {
 		);
 	}
 	return failures;
+}
+
+// Synchronous deep copy taken immediately after the drain seal. Every
+// counter container holds only primitives, so copying each nested reader
+// record and per-port map fully isolates the frozen totals from late
+// producers without introducing any wait.
+export function snapshotWorkloadEvidence(
+	live: WorkloadEvidenceSnapshot,
+): WorkloadEvidenceSnapshot {
+	const readerCounts: ReaderCounts = {};
+	for (const [port, counts] of Object.entries(live.readerCounts)) {
+		readerCounts[port] = { ...counts };
+	}
+	return {
+		probeBatchTail: live.probeBatchTail,
+		serverDatagramSends: live.serverDatagramSends,
+		serverDatagramsReceived: live.serverDatagramsReceived,
+		readerCounts,
+		serverDatagramsReceivedByPort: { ...live.serverDatagramsReceivedByPort },
+		serverBidiStreamsOpened: live.serverBidiStreamsOpened,
+		serverUniStreamsOpened: live.serverUniStreamsOpened,
+		serverStreamsAccepted: live.serverStreamsAccepted,
+		serverStreamsAcceptedByPort: { ...live.serverStreamsAcceptedByPort },
+		serverDatagramErrors: live.serverDatagramErrors,
+		serverStreamErrors: live.serverStreamErrors,
+	};
+}
+
+// Deltas over the union of keys so ports or reader records that first appear
+// after the freeze are still visible at report time.
+export function diffWorkloadEvidence(
+	frozen: WorkloadEvidenceSnapshot,
+	final: WorkloadEvidenceSnapshot,
+): WorkloadEvidenceDelta {
+	const scalars: Record<string, number> = {};
+	for (const key of [
+		"probeBatchTail",
+		"serverDatagramSends",
+		"serverDatagramsReceived",
+		"serverBidiStreamsOpened",
+		"serverUniStreamsOpened",
+		"serverStreamsAccepted",
+		"serverDatagramErrors",
+		"serverStreamErrors",
+	] as const) {
+		const delta = final[key] - frozen[key];
+		if (delta !== 0) scalars[key] = delta;
+	}
+	const mapDelta = (
+		frozenMap: Record<string, number>,
+		finalMap: Record<string, number>,
+	) => {
+		const out: Record<string, number> = {};
+		for (const port of new Set([
+			...Object.keys(frozenMap),
+			...Object.keys(finalMap),
+		])) {
+			const delta = (finalMap[port] ?? 0) - (frozenMap[port] ?? 0);
+			if (delta !== 0) out[port] = delta;
+		}
+		return out;
+	};
+	const readerRecords: Record<string, Record<string, number | string>> = {};
+	for (const port of new Set([
+		...Object.keys(frozen.readerCounts),
+		...Object.keys(final.readerCounts),
+	])) {
+		const before = frozen.readerCounts[port];
+		const after = final.readerCounts[port];
+		if (!before || !after) {
+			readerRecords[port] = { record: before ? "removed" : "late" };
+			continue;
+		}
+		const fields: Record<string, number | string> = {};
+		for (const field of ["expected", "delivered", "discarded"] as const) {
+			const delta = after[field] - before[field];
+			if (delta !== 0) fields[field] = delta;
+		}
+		if ((after.max ?? null) !== (before.max ?? null)) {
+			fields.max = `${before.max ?? "unset"}->${after.max ?? "unset"}`;
+		}
+		if ((before.id ?? null) !== (after.id ?? null)) {
+			fields.id =
+				before.id === undefined
+					? "late"
+					: after.id === undefined
+						? "removed"
+						: "changed";
+		}
+		if (Object.keys(fields).length > 0) readerRecords[port] = fields;
+	}
+	return {
+		scalars,
+		receivedByPort: mapDelta(
+			frozen.serverDatagramsReceivedByPort,
+			final.serverDatagramsReceivedByPort,
+		),
+		acceptedByPort: mapDelta(
+			frozen.serverStreamsAcceptedByPort,
+			final.serverStreamsAcceptedByPort,
+		),
+		readerRecords,
+	};
+}
+
+// Report-time assessment: the final copy is independent of the frozen one and
+// any movement is a failure only — credit was already graded from the frozen
+// totals, so late activity can never improve it. Producers still outstanding
+// when the final copy is taken are labeled unknown.
+export function lateWorkloadAssessment(
+	frozen: WorkloadEvidenceSnapshot,
+	final: WorkloadEvidenceSnapshot,
+	outstandingProducers: number,
+): { report: LateWorkloadReport; failures: string[] } {
+	const delta = diffWorkloadEvidence(frozen, final);
+	const lateActivity =
+		Object.keys(delta.scalars).length > 0 ||
+		Object.keys(delta.receivedByPort).length > 0 ||
+		Object.keys(delta.acceptedByPort).length > 0 ||
+		Object.keys(delta.readerRecords).length > 0;
+	const failures: string[] = [];
+	if (lateActivity) {
+		failures.push(
+			`workload producers emitted late activity after the evidence freeze: ${JSON.stringify(delta)}; late activity never improves credit (credit totals stay frozen)`,
+		);
+	}
+	return {
+		report: {
+			final,
+			delta,
+			outstandingProducers,
+			producerStatus: outstandingProducers > 0 ? "unknown" : "settled",
+			lateActivity,
+		},
+		failures,
+	};
+}
+
+// The artifact publishes exactly the frozen workload totals (same object the
+// evaluator graded), so failure messages and the serialized summary can never
+// cite different counts for the same quantity.
+export function workloadArtifactFields(
+	frozen: WorkloadEvidenceSnapshot,
+	workloadMode: ScaleWorkloadMode,
+) {
+	return {
+		probeBatchTail: frozen.probeBatchTail,
+		serverDatagramSends: frozen.serverDatagramSends,
+		serverDatagramsReceived: frozen.serverDatagramsReceived,
+		serverDatagramsReceivedByPort: frozen.serverDatagramsReceivedByPort,
+		...(workloadMode === "single-reader"
+			? { readerCounts: frozen.readerCounts }
+			: {}),
+		serverBidiStreamsOpened: frozen.serverBidiStreamsOpened,
+		serverUniStreamsOpened: frozen.serverUniStreamsOpened,
+		serverStreamsAccepted: frozen.serverStreamsAccepted,
+		serverStreamsAcceptedByPort: frozen.serverStreamsAcceptedByPort,
+		serverDatagramErrors: frozen.serverDatagramErrors,
+		serverStreamErrors: frozen.serverStreamErrors,
+	};
 }
 
 export function evaluateOverloadEvidence(evidence: OverloadEvidence): string[] {
@@ -3729,6 +3926,24 @@ async function runOneCampaign(
 			failures.push("server workload drains did not settle within 5000ms");
 		}
 
+		// Freeze the workload evidence synchronously at the drain boundary:
+		// producers that outlive the seal keep mutating the live counters for
+		// live failure collection, but grading and the artifact see one frozen
+		// copy, and all timeouts stay exactly as before.
+		const frozenWorkload = snapshotWorkloadEvidence({
+			probeBatchTail,
+			serverDatagramSends,
+			serverDatagramsReceived,
+			readerCounts,
+			serverDatagramsReceivedByPort,
+			serverBidiStreamsOpened,
+			serverUniStreamsOpened,
+			serverStreamsAccepted,
+			serverStreamsAcceptedByPort,
+			serverDatagramErrors,
+			serverStreamErrors,
+		});
+
 		failures.push(
 			...evaluateWorkloadEvidence({
 				datagramsPerSec: config.datagramsPerSec,
@@ -3736,16 +3951,7 @@ async function runOneCampaign(
 				workloadMode: config.workloadMode,
 				minDeliveryRatio: config.minDeliveryRatio,
 				clientSummaries,
-				serverDatagramSends,
-				serverDatagramsReceived,
-				serverDatagramsReceivedByPort,
-				...(config.workloadMode === "single-reader" ? { readerCounts } : {}),
-				serverBidiStreamsOpened,
-				serverUniStreamsOpened,
-				serverStreamsAccepted,
-				serverStreamsAcceptedByPort,
-				serverDatagramErrors,
-				serverStreamErrors,
+				...frozenWorkload,
 				p99HandshakeMs: p99Handshake,
 				p99DatagramEnqueueMs: p99Datagram,
 				p99StreamOpenMs: p99Stream,
@@ -3940,6 +4146,28 @@ async function runOneCampaign(
 			);
 		}
 
+		// Independent final copy at report time: producers that moved counters
+		// after the freeze show up as deltas that can only fail the campaign,
+		// and producers still outstanding are labelled unknown.
+		const lateAssessment = lateWorkloadAssessment(
+			frozenWorkload,
+			snapshotWorkloadEvidence({
+				probeBatchTail,
+				serverDatagramSends,
+				serverDatagramsReceived,
+				readerCounts,
+				serverDatagramsReceivedByPort,
+				serverBidiStreamsOpened,
+				serverUniStreamsOpened,
+				serverStreamsAccepted,
+				serverStreamsAcceptedByPort,
+				serverDatagramErrors,
+				serverStreamErrors,
+			}),
+			drains.pending,
+		);
+		failures.push(...lateAssessment.failures);
+
 		return {
 			serverEndpoints,
 			label: config.label,
@@ -3957,17 +4185,8 @@ async function runOneCampaign(
 			peakQueuedBytesGlobal,
 			peakRssMb: Number(peakRssMb.toFixed(3)),
 			finalRssMb: Number(finalRssMb.toFixed(3)),
-			probeBatchTail,
-			serverDatagramSends,
-			serverDatagramsReceived,
-			serverDatagramsReceivedByPort,
-			...(config.workloadMode === "single-reader" ? { readerCounts } : {}),
-			serverBidiStreamsOpened,
-			serverUniStreamsOpened,
-			serverStreamsAccepted,
-			serverStreamsAcceptedByPort,
-			serverDatagramErrors,
-			serverStreamErrors,
+			...workloadArtifactFields(frozenWorkload, config.workloadMode),
+			lateWorkload: lateAssessment.report,
 			sourceIdentityCount,
 			sourcePrefixCount,
 			sourceIdentityProof,

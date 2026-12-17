@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "272f6aa8ed85ec4ec8f82e554e7042c0cf1100db51d1ca76e0c75937d86a79b1",
-    "reason": "Exercise cleanup for cold and pre-close failures and signed fractional deltas, full median cohorts and safe-integer source thresholds."
+    "digest": "db1ed7346565aa20025044a1142d860b8a3def8b46e2a191588197f8363d1eaa",
+    "reason": "Exercise late errors, per-port additions, nested reader changes, unresolved producer counts and clean snapshots while preserving workload and timing defaults."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "2c42901c92baca5d7d49900fe12d503ff277928fbe5e0ec98bed20ded202f393",
-    "reason": "Validate comparator charge consistency and representability before computing medians. Enforce four and two hundred session evidence while preserving the original tolerance and deadlines."
+    "digest": "8988b2b40ca207f3618079a5124b70eed5f355327c3342fc9df4af713d3b550b",
+    "reason": "Grade and serialize the same workload evidence at the current drain deadline. Keep independently copied late totals as failure diagnostics so late delivery cannot inflate throughput."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

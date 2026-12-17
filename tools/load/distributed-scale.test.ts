@@ -28,6 +28,7 @@ import {
 	closeCampaignServer,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
+	diffWorkloadEvidence,
 	drainSessionStreamsBeforeDeadline,
 	echoProbeAndDrain,
 	evaluateOverloadEvidence,
@@ -37,6 +38,7 @@ import {
 	type FinalGauges,
 	h7Failures,
 	isPromotable,
+	lateWorkloadAssessment,
 	nativeTransportPolicySnapshot,
 	parseLoadClientOutput,
 	plannedWarmupSessions,
@@ -49,7 +51,9 @@ import {
 	runProbeStreamHandlers,
 	runScaleCampaign,
 	type ScaleCampaignConfig,
+	type WorkloadEvidenceSnapshot,
 	scaleGeneratorCount,
+	snapshotWorkloadEvidence,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
 	verifyWarmupDrains,
@@ -58,6 +62,7 @@ import {
 	warmupSessionsPerServer,
 	warmupWorkloadPerServer,
 	windowsTreeSignal,
+	workloadArtifactFields,
 } from "./distributed-scale.ts";
 import {
 	buildIsolatedRssTelemetry,
@@ -2864,6 +2869,221 @@ describe("workload drain barrier", () => {
 			schedule.mockRestore();
 			clear.mockRestore();
 		}
+	});
+});
+
+describe("late workload evidence accounting", () => {
+	function frozenWorkloadFixture(): WorkloadEvidenceSnapshot {
+		return {
+			probeBatchTail: 99,
+			serverDatagramSends: 1,
+			serverDatagramsReceived: 99,
+			readerCounts: {
+				"4433": {
+					expected: 20,
+					delivered: 19,
+					discarded: 80,
+					id: "run:0:1",
+					max: 18,
+				},
+			},
+			serverDatagramsReceivedByPort: { "4433": 99 },
+			serverBidiStreamsOpened: 1,
+			serverUniStreamsOpened: 1,
+			serverStreamsAccepted: 19,
+			serverStreamsAcceptedByPort: { "4433": 19 },
+			serverDatagramErrors: 311,
+			serverStreamErrors: 0,
+		};
+	}
+	function workloadGradeInput(
+		snapshot: WorkloadEvidenceSnapshot,
+		workloadMode: "single-reader" | "drain-all" = "single-reader",
+	) {
+		return {
+			datagramsPerSec: 100,
+			streamsPerSec: 5,
+			workloadMode,
+			minDeliveryRatio: 0.95,
+			clientSummaries: [
+				{
+					...validConfigClientSummary(),
+					datagramsSent: 100,
+					serverPort: 4433,
+					requestedSessions: 5,
+					readerFinal: ["reader-final run:0:1 20"],
+					loadStreamsOpened: 20,
+				},
+			],
+			...snapshot,
+			p99HandshakeMs: 1,
+			p99DatagramEnqueueMs: 1,
+			p99StreamOpenMs: 1,
+		};
+	}
+
+	test("serialized summary and failure text cite one frozen count", () => {
+		const live = frozenWorkloadFixture();
+		const frozen = snapshotWorkloadEvidence(live);
+		// Post-cutoff drift: a nested reader record moves and a new port key
+		// appears. Neither may reach the graded or serialized totals.
+		live.readerCounts["4433"]!.delivered += 7;
+		live.serverDatagramsReceivedByPort["9"] = 1;
+		const failures = evaluateWorkloadEvidence(workloadGradeInput(frozen));
+		expect(failures).toEqual([
+			"server workload observed 311 datagram exercise errors",
+		]);
+		const artifact = workloadArtifactFields(frozen, "single-reader");
+		expect(artifact.serverDatagramErrors).toBe(311);
+		const cited = Number(
+			/observed (\d+) datagram exercise errors/.exec(failures[0]!)![1],
+		);
+		expect(cited, "failure text must cite the serialized count").toBe(
+			artifact.serverDatagramErrors,
+		);
+		expect(artifact.readerCounts!["4433"]!.delivered).toBe(19);
+		expect(
+			artifact.serverDatagramsReceivedByPort,
+			"new ports after the cutoff stay out of the frozen map",
+		).not.toHaveProperty("9");
+	});
+
+	test("late success after the freeze fails the run and never improves credit", async () => {
+		const live = {
+			...frozenWorkloadFixture(),
+			serverDatagramsReceived: 94,
+			serverDatagramsReceivedByPort: { "4433": 94 },
+			serverDatagramErrors: 0,
+		};
+		const frozen = snapshotWorkloadEvidence(live);
+		expect(
+			evaluateWorkloadEvidence(workloadGradeInput(frozen, "drain-all")),
+		).toContain("server datagram delivery ratio 0.9400 fell below 0.9500");
+		const late = Bun.sleep(1).then(() => {
+			live.serverDatagramsReceived += 5;
+			live.serverDatagramsReceivedByPort["4433"] += 5;
+		});
+		await awaitWithTimeout("late delivery producer", late, 1_000);
+		const final = snapshotWorkloadEvidence(live);
+		const assessment = lateWorkloadAssessment(frozen, final, 0);
+		expect(assessment.report.lateActivity).toBe(true);
+		expect(assessment.report.delta.scalars.serverDatagramsReceived).toBe(5);
+		expect(assessment.report.delta.receivedByPort).toEqual({ "4433": 5 });
+		expect(assessment.failures.join("\n")).toContain(
+			"late activity never improves credit",
+		);
+		// Credit is graded from the frozen copy: the late +5 could have lifted
+		// the delivery ratio, but the frozen grading still fails.
+		expect(
+			evaluateWorkloadEvidence(workloadGradeInput(final, "drain-all")),
+		).toEqual([]);
+		expect(
+			evaluateWorkloadEvidence(workloadGradeInput(frozen, "drain-all")),
+		).toContain("server datagram delivery ratio 0.9400 fell below 0.9500");
+	});
+
+	test("late errors fail through the final delta while credit stays frozen", async () => {
+		const live = frozenWorkloadFixture();
+		const frozen = snapshotWorkloadEvidence(live);
+		const late = Bun.sleep(1).then(() => {
+			live.serverDatagramErrors += 4;
+			live.serverStreamErrors += 2;
+		});
+		await awaitWithTimeout("late error producers", late, 1_000);
+		const final = snapshotWorkloadEvidence(live);
+		expect(frozen.serverDatagramErrors).toBe(311);
+		expect(final.serverDatagramErrors).toBe(315);
+		const assessment = lateWorkloadAssessment(frozen, final, 0);
+		expect(assessment.report.delta.scalars).toEqual({
+			serverDatagramErrors: 4,
+			serverStreamErrors: 2,
+		});
+		expect(assessment.failures).toHaveLength(1);
+		expect(assessment.failures[0]).toContain('"serverDatagramErrors":4');
+		expect(evaluateWorkloadEvidence(workloadGradeInput(frozen))).toContain(
+			"server workload observed 311 datagram exercise errors",
+		);
+	});
+
+	test("maps and nested reader records created after the cutoff appear as union-key deltas", () => {
+		const live = frozenWorkloadFixture();
+		const frozen = snapshotWorkloadEvidence(live);
+		live.serverDatagramsReceivedByPort["4434"] = 3;
+		live.serverStreamsAcceptedByPort["4434"] = 1;
+		live.readerCounts["4434"] = {
+			expected: 5,
+			delivered: 5,
+			discarded: 0,
+			id: "run:0:2",
+			max: 4,
+		};
+		live.readerCounts["4433"]!.delivered += 1;
+		live.readerCounts["4433"]!.discarded -= 1;
+		live.readerCounts["4433"]!.max = 19;
+		const final = snapshotWorkloadEvidence(live);
+		const assessment = lateWorkloadAssessment(frozen, final, 0);
+		expect(assessment.report.lateActivity).toBe(true);
+		expect(assessment.report.delta.receivedByPort).toEqual({ "4434": 3 });
+		expect(assessment.report.delta.acceptedByPort).toEqual({ "4434": 1 });
+		expect(assessment.report.delta.readerRecords).toEqual({
+			"4433": { delivered: 1, discarded: -1, max: "18->19" },
+			"4434": { record: "late" },
+		});
+		expect(assessment.failures).toHaveLength(1);
+		expect(assessment.failures[0]).toContain('"4434"');
+	});
+
+	test("a producer that only times out reports no delta and unknown status", async () => {
+		const drains = new WorkloadDrains();
+		drains.track(new Promise<void>(() => {}));
+		const settled = Promise.resolve();
+		drains.track(settled);
+		await awaitWithTimeout("settled drain bookkeeping", settled, 250);
+		expect(await drains.sealAndWait(10)).toBeNull();
+		expect(drains.pending).toBe(1);
+		const live = frozenWorkloadFixture();
+		const frozen = snapshotWorkloadEvidence(live);
+		const final = snapshotWorkloadEvidence(live);
+		const assessment = lateWorkloadAssessment(frozen, final, drains.pending);
+		expect(assessment.report.lateActivity).toBe(false);
+		expect(assessment.report.delta).toEqual({
+			scalars: {},
+			receivedByPort: {},
+			acceptedByPort: {},
+			readerRecords: {},
+		});
+		expect(assessment.failures).toEqual([]);
+		expect(assessment.report.outstandingProducers).toBe(1);
+		expect(assessment.report.producerStatus).toBe("unknown");
+	});
+
+	test("clean control: settled producers leave no delta and settled status", async () => {
+		const drains = new WorkloadDrains();
+		const live = frozenWorkloadFixture();
+		let work!: () => void;
+		const pending = new Promise<void>((resolve) => {
+			work = resolve;
+		});
+		drains.track(pending);
+		pending.then(() => {
+			live.serverDatagramsReceived += 1;
+			expect(live.serverDatagramsReceivedByPort["4433"]).toBe(99);
+			live.serverDatagramsReceivedByPort["4433"] =
+				(live.serverDatagramsReceivedByPort["4433"] ?? 0) + 1;
+		});
+		work();
+		await awaitWithTimeout("in-time producer", pending, 250);
+		expect(await drains.sealAndWait(100)).toBe(true);
+		expect(drains.pending).toBe(0);
+		const frozen = snapshotWorkloadEvidence(live);
+		const final = snapshotWorkloadEvidence(live);
+		const assessment = lateWorkloadAssessment(frozen, final, drains.pending);
+		expect(live.serverDatagramsReceived, "in-time work is credited").toBe(100);
+		expect(frozen.serverDatagramsReceived).toBe(100);
+		expect(assessment.report.lateActivity).toBe(false);
+		expect(assessment.failures).toEqual([]);
+		expect(assessment.report.producerStatus).toBe("settled");
+		expect(assessment.report.outstandingProducers).toBe(0);
 	});
 });
 
