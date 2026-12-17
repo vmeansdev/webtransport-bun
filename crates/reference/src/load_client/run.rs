@@ -123,10 +123,11 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 tokio::time::sleep_until((anchor + ramp).into()).await;
             }
             tokio::time::sleep(duration).await;
-            wait_for_handles(handles).await;
+            let joined = wait_for_handles(handles).await;
             if let Some(driver) = driver {
                 driver.finish()?;
             }
+            joined?;
         }
         ClientMode::Reconnect => {
             let deadline = Instant::now() + duration;
@@ -143,7 +144,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 });
                 handles.push(handle);
             }
-            wait_for_handles(handles).await;
+            wait_for_handles(handles).await?;
         }
     }
 
@@ -209,27 +210,43 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-async fn wait_for_handles(handles: Vec<tokio::task::JoinHandle<()>>) {
-    let join_deadline = Instant::now() + JOIN_TIMEOUT;
-    while Instant::now() < join_deadline {
-        if handles.iter().all(|h| h.is_finished()) {
-            break;
-        }
-        tokio::time::sleep(JOIN_POLL_INTERVAL).await;
-    }
+async fn wait_for_handles(handles: Vec<tokio::task::JoinHandle<()>>) -> Result<(), String> {
+    reap(handles, JOIN_TIMEOUT, JOIN_ABORT_WAIT).await
+}
 
-    if handles.iter().any(|h| !h.is_finished()) {
-        eprintln!("load-client: warning: task join timed out; aborting remaining tasks");
-        for h in &handles {
-            if !h.is_finished() {
-                h.abort();
-            }
+async fn reap(
+    handles: Vec<tokio::task::JoinHandle<()>>,
+    grace: Duration,
+    after_abort: Duration,
+) -> Result<(), String> {
+    let deadline = Instant::now() + grace;
+    while handles.iter().any(|h| !h.is_finished()) && Instant::now() < deadline {
+        tokio::time::sleep(
+            JOIN_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+        )
+        .await;
+    }
+    let mut overdue = 0;
+    for handle in &handles {
+        if !handle.is_finished() {
+            overdue += 1;
+            handle.abort();
         }
     }
-
-    for h in handles {
-        let _ = tokio::time::timeout(JOIN_ABORT_WAIT, h).await;
+    let until = tokio::time::Instant::now() + after_abort;
+    let (mut panics, mut cancelled, mut pending) = (0, 0, 0);
+    for handle in handles {
+        match tokio::time::timeout_at(until, handle).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if e.is_panic() => panics += 1,
+            Ok(Err(_)) => cancelled += 1,
+            Err(_) => pending += 1,
+        }
     }
+    if overdue + panics + cancelled + pending != 0 {
+        return Err(format!("load-client: incomplete tasks: overdue={overdue} panicked={panics} cancelled={cancelled} pending={pending}"));
+    }
+    Ok(())
 }
 
 async fn run_reconnect_worker(
@@ -270,3 +287,7 @@ async fn run_reconnect_worker(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "join_tests.rs"]
+mod join_tests;

@@ -43,18 +43,28 @@ fn schedule_deadlines_advance_by_one_period() {
 #[test]
 fn drive_window_reports_the_longest_session_and_the_mean() {
     let probe = LatencyProbe::default();
-    probe.record_drive(60_000_000_000);
     probe.record_drive(30_000_000_000);
-    let json = probe.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":60.000000,"), "{json}");
-    assert!(json.contains("\"driveWindowMeanSec\":45.000000,"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":2}"), "{json}");
+    probe.record_drive(60_000_000_000);
+    probe.record_drive(45_750_000_000);
+    let report = |probe: &LatencyProbe| {
+        serde_json::from_str::<serde_json::Value>(&probe.to_json(ArrivalProfile::Uniform, 100.0))
+            .expect("drive report must be valid JSON")
+    };
+    let json = report(&probe);
+    assert_eq!(
+        json["driveWindowSec"], 60.0,
+        "maximum must include middle session"
+    );
+    assert_eq!(
+        json["driveWindowMeanSec"], 45.25,
+        "fractional mean drive window"
+    );
+    assert_eq!(json["sessionsDriving"], 3);
 
-    let idle = LatencyProbe::default();
-    let json = idle.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":0.000000,"), "{json}");
-    assert!(json.contains("\"driveWindowMeanSec\":0.000000,"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":0}"), "{json}");
+    let json = report(&LatencyProbe::default());
+    assert_eq!(json["driveWindowSec"], 0.0);
+    assert_eq!(json["driveWindowMeanSec"], 0.0);
+    assert_eq!(json["sessionsDriving"], 0);
 }
 
 #[test]
@@ -115,23 +125,32 @@ fn load_summary_json_reports_observed_reconnects() {
     let counters = Counters::default();
     counters.reconnects_ok.store(3, Ordering::Relaxed);
     let summary = load_summary_json(ClientMode::Reconnect, &counters);
-    assert!(summary.contains("\"observedReconnects\":3,"));
+    let report: serde_json::Value =
+        serde_json::from_str(&summary).expect("valid load summary JSON");
+    assert_eq!(report["observedReconnects"], 3);
 }
 
 #[test]
 fn a_refusal_after_accept_moves_the_session_from_ok_to_refused() {
     let counters = Counters::default();
-    counters.sessions_ok.store(2, Ordering::Relaxed);
+    counters.sessions_ok.store(5, Ordering::Relaxed);
+    counters.sessions_err.store(2, Ordering::Relaxed);
     count_refused_after_accept(&counters, &"E_LIMIT_EXCEEDED");
-    assert_eq!(counters.sessions_ok.load(Ordering::Relaxed), 1);
-    assert_eq!(counters.sessions_err.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.sessions_ok.load(Ordering::Relaxed), 4);
+    assert_eq!(counters.sessions_err.load(Ordering::Relaxed), 3);
 }
 
 #[test]
 fn reader_echo_requires_this_session_and_an_already_sent_sequence_in_window() {
     let id = "run:2:3";
     assert!(super::valid_echo(b"run:2:3:0", id, 1, true));
-    for msg in ["other:2:3:0", "run:2:4:0", "run:2:3:1", "run:2:3:00"] {
+    for msg in [
+        "other:2:3:0",
+        "run:9:3:0",
+        "run:2:4:0",
+        "run:2:3:1",
+        "run:2:3:00",
+    ] {
         assert!(!super::valid_echo(msg.as_bytes(), id, 1, true));
     }
     assert!(!super::valid_echo(b"run:2:3:0", id, 1, false));
@@ -143,9 +162,10 @@ fn failed_send_does_not_consume_a_reader_sequence_or_credit_bytes() {
     let mut sent = 0;
     super::stats::record_datagram(&counters, &mut sent, 19, true);
     super::stats::record_datagram(&counters, &mut sent, 31, false);
-    assert_eq!(sent, 1);
-    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
-    assert_eq!(counters.datagram_bytes_sent.load(Ordering::Relaxed), 19);
+    super::stats::record_datagram(&counters, &mut sent, 7, true);
+    assert_eq!(sent, 2);
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 2);
+    assert_eq!(counters.datagram_bytes_sent.load(Ordering::Relaxed), 26);
     assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
 }
 
@@ -190,13 +210,17 @@ fn direct_window_starts_on_phase_and_leaves_one_period_for_final_dispatch() {
         let ready = anchor + Duration::from_micros(1001);
         let start = grid.window_start(ready, true);
         assert!(start > ready && start <= ready + Duration::from_millis(1));
-        assert_eq!((start - anchor).as_micros() % 1000, offset as u128);
+        assert_eq!(
+            (start - anchor).as_nanos() % 1_000_000,
+            offset as u128 * 1000
+        );
         grid.index += 179_999;
         assert_eq!(
             grid.deadline() + Duration::from_millis(1),
             start + Duration::from_secs(180)
         );
-        assert_eq!(grid.window_start(ready, false), ready);
+        let mut timer = schedule(1_000_000, anchor + Duration::from_micros(offset));
+        assert_eq!(timer.window_start(ready, false), ready);
     }
 }
 
@@ -248,7 +272,7 @@ async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick(
 fn zero_datagram_rate_disables_both_arrival_profiles() {
     for profile in [ArrivalProfile::Uniform, ArrivalProfile::Tick] {
         assert_eq!(super::arrival_grid(profile, 0, 64, false).1, 0);
-        assert!(super::arrival_grid(profile, 64, 64, false).1 > 0);
+        assert_eq!(super::arrival_grid(profile, 64, 64, false), (15_625_000, 1));
     }
 }
 
@@ -258,6 +282,13 @@ fn timer_cannot_send_a_sixty_first_datagram_after_the_window() {
     let end = start + Duration::from_secs(60);
     for phase in [0, 1, 500, 999] {
         let due = |i: u64| start + Duration::from_millis(phase + 1000 * i);
+        for i in 0..=60 {
+            assert_eq!(
+                super::timer_send_allowed(due(i), end, due(i), i == 0),
+                i < 60,
+                "timer phase={phase} index={i}"
+            );
+        }
         assert_eq!(
             (0..=60)
                 .filter(|&i| super::timer_send_allowed(due(i), end, due(i), i == 0))
@@ -269,4 +300,36 @@ fn timer_cannot_send_a_sixty_first_datagram_after_the_window() {
     assert!(!super::timer_send_allowed(start, end, late, false));
     assert!(super::timer_send_allowed(end, end, late, true));
     assert!(!super::timer_send_allowed(late, end, late, true));
+}
+
+#[test]
+fn future_uniform_phase_contributes_the_first_timer_slot() {
+    let base = Instant::now();
+    for session in 0..20 {
+        let phase = Duration::from_millis(50 * session);
+        let ready = base + Duration::from_millis(5 + 10 * session);
+        let mut grid = schedule(1_000_000_000, base + phase);
+        grid.anchor_ns = phase.as_nanos() as u64;
+        let start = grid.window_start(ready, false);
+        assert_eq!(start, ready);
+        let first = if session == 0 {
+            Duration::from_secs(1)
+        } else {
+            phase
+        };
+        let end = ready + Duration::from_secs(5);
+        for slot in 0..5 {
+            let at = first + Duration::from_secs(slot);
+            assert_eq!(
+                grid.deadline(),
+                base + at,
+                "first in-window uniform phase for session {session} slot {slot}"
+            );
+            assert_eq!(grid.intended_ns(), at.as_nanos() as u64);
+            assert!(grid.deadline() >= ready && grid.deadline() < end);
+            grid.index += 1;
+            assert_eq!(grid.catch_up(base + at), 0);
+        }
+        assert!(grid.deadline() >= end);
+    }
 }

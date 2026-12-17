@@ -111,7 +111,7 @@ pub(super) struct DatagramSchedule {
     pub(super) anchor_ns: u64,
     pub(super) period_ns: u64,
     pub(super) burst: u64,
-    /// Index of the *next* send event, 1-based against the anchor.
+    /// Index of the next event. Zero denotes the phase itself if still ahead.
     pub(super) index: u64,
 }
 
@@ -143,7 +143,16 @@ impl DatagramSchedule {
 
 impl DatagramSchedule {
     pub(super) fn window_start(&mut self, ready: Instant, direct: bool) -> Instant {
-        self.catch_up(ready);
+        // For a staggered timer the anchor already includes the session
+        // phase. If it is still ahead, that instant is the first in-window
+        // event. Adding another period would silently omit one datagram.
+        // Tick grids have a common past anchor. Direct clocks retain their
+        // separate one-period lead and phase-aligned window.
+        if !direct && ready < self.anchor {
+            self.index = 0;
+        } else {
+            self.catch_up(ready);
+        }
         // Use the next assigned phase so the last release gets a full period.
         if direct {
             self.deadline()

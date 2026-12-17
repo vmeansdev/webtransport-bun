@@ -14,8 +14,8 @@ fn schedule(start: Instant) -> DatagramSchedule {
 #[test]
 fn long_waits_park_until_the_last_150_microseconds() {
     assert_eq!(
-        park_duration(Duration::from_millis(1)),
-        Duration::from_micros(850)
+        park_duration(Duration::from_millis(2)),
+        Duration::from_micros(1850)
     );
     assert_eq!(park_duration(Duration::from_micros(150)), Duration::ZERO);
     assert_eq!(park_duration(Duration::ZERO), Duration::ZERO);
@@ -27,15 +27,13 @@ fn late_send_skips_only_the_slot_that_cannot_fit_before_end() {
     let reg = Registration::default();
     let counters = Counters::default();
     reg.0.lock().unwrap().outstanding = 5;
+    let (tx, sequences) = mpsc::channel();
     let mut lane = Lane {
         schedule: schedule(start),
         eligible: schedule(start).deadline(),
         end: start + Duration::from_millis(6),
         state: reg.0.clone(),
-        send: Box::new(|sequence| {
-            assert!(sequence < 4);
-            true
-        }),
+        send: Box::new(move |sequence| tx.send(sequence).is_ok()),
     };
     assert!(lane.drive(&counters, || start));
     assert_eq!(reg.sent(), 0);
@@ -52,6 +50,11 @@ fn late_send_skips_only_the_slot_that_cannot_fit_before_end() {
         );
     }
     assert_eq!(reg.complete(), 4);
+    assert_eq!(
+        sequences.try_iter().collect::<Vec<_>>(),
+        [0, 1, 2, 3],
+        "catch-up sequence must be contiguous"
+    );
 }
 
 #[test]
@@ -59,6 +62,7 @@ fn failure_reuses_sequence_and_dropped_registration_prevents_more_sends() {
     let start = Instant::now();
     let reg = Registration::default();
     let counters = Counters::default();
+    let (tx, sequences) = mpsc::channel();
     let mut retry = false;
     reg.0.lock().unwrap().outstanding = 5;
     let mut lane = Lane {
@@ -67,7 +71,7 @@ fn failure_reuses_sequence_and_dropped_registration_prevents_more_sends() {
         end: start + Duration::from_millis(6),
         state: reg.0.clone(),
         send: Box::new(move |sequence| {
-            assert_eq!(sequence, 0);
+            let _ = tx.send(sequence);
             std::mem::replace(&mut retry, true)
         }),
     };
@@ -78,6 +82,11 @@ fn failure_reuses_sequence_and_dropped_registration_prevents_more_sends() {
     assert_eq!(reg.sent(), 1);
     drop(reg);
     assert!(!lane.drive(&counters, || start + Duration::from_millis(3)));
+    assert_eq!(
+        sequences.try_iter().collect::<Vec<_>>(),
+        [0, 0],
+        "retry must reuse the failed sequence"
+    );
     assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
 }
 
@@ -88,13 +97,19 @@ fn shutdown_joins_without_waiting_for_live_clocks_or_pending_deadlines() {
     let start = Instant::now() + Duration::from_secs(60);
     let reg = driver
         .clock(0)
-        .register(schedule(start), start + Duration::from_secs(1), |_| {
-            panic!("early send")
-        })
+        .register(schedule(start), start + Duration::from_secs(1), |_| true)
         .unwrap();
-    driver.finish().unwrap();
+    let (done, completion) = mpsc::channel();
+    let worker = thread::spawn(move || done.send(driver.finish()).unwrap());
+    completion
+        .recv_timeout(Duration::from_secs(3))
+        .expect("shutdown waited on a future deadline")
+        .unwrap();
+    worker.join().unwrap();
     assert_eq!(reg.sent(), 0);
-    assert!(clock.register(schedule(start), start, |_| true).is_none());
+    assert!(clock
+        .register(schedule(start), start + Duration::from_secs(1), |_| true)
+        .is_none());
 }
 #[test]
 fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
@@ -156,10 +171,19 @@ fn completing_last_submission_at_cutoff_cannot_invent_an_extra_skip() {
         .register(schedule(start), end, |_| true)
         .unwrap();
     let (_, mut lane) = rx.try_recv().unwrap().unwrap();
-    let mut times = [start + Duration::from_micros(1500), end].into_iter();
+    let mut times = [start + Duration::from_micros(1250), end].into_iter();
     assert!(!lane.drive(&counters, || times.next().unwrap()));
     assert_eq!(reg.complete(), 1);
-    assert_eq!(counters.max_submit_ns.load(Ordering::Relaxed), 500_000);
+    assert_eq!(
+        counters.max_submit_ns.load(Ordering::Relaxed),
+        750_000,
+        "submission spans entry to finish"
+    );
+    assert_eq!(
+        counters.max_lag_ns.load(Ordering::Relaxed),
+        250_000,
+        "lag ends at entry"
+    );
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
 }
 
@@ -217,4 +241,58 @@ fn mixed_clock_runs_while_session_waits_for_stream_and_accounts_cancel() {
     assert!(sent >= 3);
     assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), sent);
     assert_eq!(sent + counters.skipped.load(Ordering::Relaxed), 1000);
+}
+
+#[test]
+fn spacing_begins_at_completion_and_cancellation_accounts_remaining_slots_once() {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let start = Instant::now();
+    let counters = Arc::new(Counters::default());
+    let reg = Clock(tx, 0, counters.clone())
+        .register(schedule(start), start + Duration::from_millis(6), |seq| {
+            assert_eq!(seq, 0, "cancelled lane submitted again");
+            true
+        })
+        .unwrap();
+    let (_, mut lane) = rx.try_recv().unwrap().unwrap();
+    let mut times = [
+        start + Duration::from_millis(1),
+        start + Duration::from_micros(1500),
+    ]
+    .into_iter();
+    assert!(lane.drive(&counters, || times.next().unwrap()));
+    let next = start + Duration::from_micros(2300);
+    assert_eq!(
+        lane.eligible, next,
+        "spacing must begin at submission completion"
+    );
+    assert_eq!(reg.complete(), 1);
+    assert!(!lane.drive(&counters, || next));
+    assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.expired.load(Ordering::Relaxed), 4);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn stale_policy_switches_only_beyond_250_periods() {
+    for (lag_ns, skipped) in [(250_000_000, 0), (250_000_001, 250)] {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let start = Instant::now();
+        let counters = Arc::new(Counters::default());
+        let reg = Clock(tx, 0, counters.clone())
+            .register(schedule(start), start + Duration::from_millis(2001), |_| {
+                true
+            })
+            .unwrap();
+        let (_, mut lane) = rx.try_recv().unwrap().unwrap();
+        let late = start + Duration::from_nanos(1_000_000 + lag_ns);
+        assert!(lane.drive(&counters, || late));
+        assert_eq!(reg.sent(), 1);
+        assert_eq!(
+            counters.skipped.load(Ordering::Relaxed),
+            skipped,
+            "stale cutoff lag={lag_ns}"
+        );
+        assert_eq!(lane.schedule.index, 2 + skipped);
+    }
 }
