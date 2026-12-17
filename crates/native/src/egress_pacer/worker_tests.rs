@@ -9,9 +9,13 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
     let running = |value| pacer().queue.lock().unwrap().thread_running = value;
     running(true);
     // The retiring worker may have a successor by the time its guard drops.
-    drop(ExitGuard { clean: true });
+    drop(ExitGuard {
+        clean: true,
+        active: None,
+        completed: 0,
+    });
     assert!(pacer().queue.lock().unwrap().thread_running);
-    drop(ExitGuard { clean: false });
+    drop(ExitGuard::default());
     assert!(!pacer().queue.lock().unwrap().thread_running);
     running(true);
     let (done, receiver) = std::sync::mpsc::channel();
@@ -102,4 +106,76 @@ fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
         idle_wait(finished + IDLE_EXIT, finished, &queue),
         Some(Duration::from_secs(5))
     );
+}
+
+#[test]
+fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    let cfg = PacerConfig {
+        pps: 5000,
+        clump: 2,
+        queue_ms: 1,
+    };
+    let q = &pacer().queue;
+    q.lock().unwrap().thread_running = true;
+    q.lock().unwrap().recovering = true;
+    let during = submit(&cfg, 70, &["late".into()], &[9]);
+    assert_eq!(during.codes, [3], "admission during cleanup");
+    assert!(q.lock().unwrap().jobs.is_empty());
+    q.lock().unwrap().recovering = false;
+    let ids = ["done1", "done2", "done3", "failed", "tail"].map(String::from);
+    assert_eq!(submit(&cfg, 71, &ids, &[1]).sent, 5);
+    let mut seen = Vec::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_with(cfg, |_, id| {
+            seen.push(id.to_owned());
+            if id == "failed" {
+                // Three completed, only the first clump released. Refill
+                // those two positions from another owner before unwinding.
+                assert_eq!(
+                    submit(&cfg, 72, &["queued1".into(), "queued2".into()], &[2]).sent,
+                    2
+                );
+                assert_eq!(q.lock().unwrap().pending_targets, 5);
+                panic!("injected send failure");
+            }
+        })
+    }));
+    assert_eq!(
+        result.unwrap_err().downcast_ref::<&str>(),
+        Some(&"injected send failure")
+    );
+    assert_eq!(seen, ["done1", "done2", "done3", "failed"]);
+    {
+        let queue = q.lock().unwrap();
+        assert_eq!(queue.pending_targets, 0, "abandoned target charge");
+        assert_eq!(queue.pending_bytes, 0, "abandoned byte charge");
+        assert!(queue.jobs.is_empty());
+        assert!(!queue.thread_running && !queue.recovering);
+    }
+    assert_eq!(
+        drain_reports(71, 10),
+        [("failed".into(), 3), ("tail".into(), 3)],
+        "partial clump reporting"
+    );
+    assert_eq!(
+        drain_reports(72, 10),
+        [("queued1".into(), 3), ("queued2".into(), 3)],
+        "waiting owner reporting"
+    );
+    assert_eq!(DEFERRED_FAILURES.load(Ordering::Relaxed), 4);
+    assert_eq!(submit(&cfg, 73, &ids, &[3]).sent, 5);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while q.lock().unwrap().pending_bytes != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "replacement worker failed to drain"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(THREAD_STARTS.load(Ordering::Relaxed), 1);
+    assert_eq!(drain_reports(73, 10), ids.map(|id| (id, 1)));
 }

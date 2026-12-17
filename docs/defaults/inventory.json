@@ -24,7 +24,7 @@
     "sha256": "aa7d2ac01ee024deb2df8891a498123bb7c15d9303fb767f6085a9aac92f0d4f"
   },
   "crates/native/docs/egress-pacer.md": {
-    "sha256": "752f999da2f0d825c89cc7c33c6d273617c481f87f1a39768e50be3e36772bbd"
+    "sha256": "d4853dc5b0683a2b158af1f775e0b77351ad6358c9dd36b6691fc94863711449"
   },
   "crates/native/index.d.ts": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -796,7 +796,7 @@
     ]
   },
   "crates/native/src/egress_pacer/core.rs": {
-    "sha256": "418adae03d3d7f4a8368eaf4ba48d58433f9f31f1d5f754a7ec84f44e123cec5",
+    "sha256": "6cd519cdec9239c8badebe462ca9b4c016e78d6ca0e3a860d98ea62d40db6820",
     "candidates": [
       "resets: 0,",
       "queue: Mutex::new(Queue::default()),"
@@ -831,21 +831,34 @@
     ]
   },
   "crates/native/src/egress_pacer/worker.rs": {
-    "sha256": "bbad81aad5779c434bedff49d415f8894debbed3e477d99004edfb317f9fc828",
+    "sha256": "65526619ced43007e12b30ca07f0323e1cb2b4494b4da1ed40cc77298e233f36",
     "candidates": [
-      "if decisions.get(index).copied().unwrap_or(false) {"
+      "if decisions.get(index).copied().unwrap_or(false) {",
+      "let mut guard = ExitGuard::default();"
+    ]
+  },
+  "crates/native/src/egress_pacer/worker/exit.rs": {
+    "sha256": "cc286189f1e73fe33c3cfee3870e543b78dced5c75e484885d15b6d0b2659be3",
+    "candidates": [
+      "let mut queue = pacer().queue.lock().unwrap_or_else(|e| e.into_inner());"
     ]
   },
   "crates/native/src/egress_pacer/worker_tests.rs": {
-    "sha256": "f1cecbbd1310290a808ab950dedaf78a3878690cc605d63efb4d283fd5d41330",
+    "sha256": "5d07a1fad4c23613dfa3424943a54905d242b934b01a6f869289e2415b4ef8ba",
     "candidates": [
+      "clean: true,",
+      "completed: 0,",
+      "drop(ExitGuard::default());",
       "let (done, receiver) = std::sync::mpsc::channel();",
       "pps: 1000,",
       "clump: 1,",
       "queue_ms: 10,",
       "let mut queue = super::super::core::Queue::default();",
       "owner_server_id: 1,",
-      "bytes: 5,"
+      "bytes: 5,",
+      "pps: 5000,",
+      "clump: 2,",
+      "queue_ms: 1,"
     ]
   },
   "crates/native/src/egress_pacer_tests.rs": {

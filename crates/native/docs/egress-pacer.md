@@ -130,10 +130,14 @@ lock, one `Arc<Vec<u8>>` clone and one `Vec<String>` move, independent of `N`.
 The idle exit clears `thread_running` inside the same critical section that saw
 the queue empty, which is what keeps a respawn from racing a still-running
 thread — two schedules on one queue is two cursors, and two cursors is twice the
-configured rate. Every *other* way out of the thread (a panic in a send, a
-poisoned lock) is caught by an `ExitGuard` that clears the flag on unwind;
-without it a dead thread leaves the flag set, no submission ever respawns one,
-and the queue wedges with every subsequent target refused. `threadStarts` counts
+configured rate. On abnormal exit the worker refuses new
+submissions during cleanup. It reports the unfinished tail of the current
+job and every waiting target through the bounded, owner-scoped reports
+ring. It never retries an interrupted send, whose delivery is uncertain.
+Completed targets retain their original outcome. After releasing all
+abandoned buffers it clears both charges and the running flag together.
+A subsequent submission can start a replacement worker. A poisoned queue
+continues to refuse admission. `threadStarts` counts
 the spawns, so a window with more than one is visible in the artifact rather
 than inferred from a rate that quietly halved.
 

@@ -84,6 +84,7 @@ pub(super) struct Queue {
     pub(super) pending_targets: u64,
     pub(super) pending_bytes: u64,
     pub(super) thread_running: bool,
+    pub(super) recovering: bool,
 }
 
 pub(super) struct Pacer {

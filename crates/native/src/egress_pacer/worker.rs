@@ -25,7 +25,11 @@ pub(crate) fn submit(
             // everything and let the caller fall back per target.
             Err(_) => return crate::datagram_mirror::fan_out(targets.len(), |_| Some(WOULD_BLOCK)),
         };
-        let by_count = admit_count(queue.pending_targets, in_cap, cfg.max_pending());
+        let by_count = if queue.recovering {
+            0
+        } else {
+            admit_count(queue.pending_targets, in_cap, cfg.max_pending())
+        };
         let (room, job_bytes) = admit_by_bytes(
             queue.pending_bytes,
             payload.len(),
@@ -119,34 +123,8 @@ fn spawn_pacer_thread(cfg: PacerConfig) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Clears `thread_running` if the pacer thread leaves any way other than the
-/// idle exit — a panic in a send, or a poisoned lock.
-///
-/// Without it `thread_running` stays `true` for a thread that is gone, no
-/// submission ever respawns one, and the queue wedges permanently with every
-/// subsequent target refused. The idle exit clears the flag itself, under the
-/// lock and in the same critical section that observed the queue empty, and
-/// sets `clean` so this guard leaves it alone: clearing it a second time from
-/// outside that section is what would let a second pacer thread start while the
-/// first still holds a schedule, and two cursors is two paces.
-struct ExitGuard {
-    clean: bool,
-}
-
-impl Drop for ExitGuard {
-    fn drop(&mut self) {
-        if self.clean {
-            return;
-        }
-        // A poisoned queue is exactly the case this exists for, so the poison is
-        // stepped over rather than propagated.
-        let mut queue = match pacer().queue.lock() {
-            Ok(queue) => queue,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        queue.thread_running = false;
-    }
-}
+mod exit;
+use exit::ExitGuard;
 
 // A submission can acquire the queue after the timeout elapsed but
 // before the waiting worker reacquires the lock.
@@ -168,9 +146,23 @@ fn idle_wait(deadline: Instant, now: Instant, queue: &super::core::Queue) -> Opt
 /// The pacer thread: pop a job, split it into clumps, and give each clump one
 /// departure time.
 fn run(cfg: PacerConfig) -> WorkerExit {
+    run_with(cfg, |job, id| {
+        let Some(state) =
+            crate::session_registry::get_datagram_send_state_for_owner(id, job.owner_server_id)
+        else {
+            record_report(job.owner_server_id, id, "E_SESSION_CLOSED");
+            return;
+        };
+        if let Some(code) = crate::session::try_send_datagram_on_state(&state, &job.payload) {
+            record_report(job.owner_server_id, id, code);
+        }
+    })
+}
+
+fn run_with(cfg: PacerConfig, mut send: impl FnMut(&Job, &str)) -> WorkerExit {
     let pacer = pacer();
     let mut core = PacerCore::new(&cfg);
-    let mut guard = ExitGuard { clean: false };
+    let mut guard = ExitGuard::default();
     // Every respawn starts at the runtime's default priority, so the request is
     // re-applied here rather than once per process.
     let achieved = apply_priority(priority_request());
@@ -201,22 +193,15 @@ fn run(cfg: PacerConfig) -> WorkerExit {
                 };
             }
         };
+        guard.completed = 0;
+        let job = guard.active.insert(job);
         drain_paced(
             &cfg,
             &mut core,
             &job.targets,
             |id| {
-                let Some(state) = crate::session_registry::get_datagram_send_state_for_owner(
-                    id,
-                    job.owner_server_id,
-                ) else {
-                    record_report(job.owner_server_id, id, "E_SESSION_CLOSED");
-                    return;
-                };
-                if let Some(code) = crate::session::try_send_datagram_on_state(&state, &job.payload)
-                {
-                    record_report(job.owner_server_id, id, code);
-                }
+                send(job, id);
+                guard.completed += 1;
             },
             // Released clump by clump, not job by job: the bound is "how much
             // scheduled work is outstanding", and a 10 000-target job that has
@@ -230,9 +215,11 @@ fn run(cfg: PacerConfig) -> WorkerExit {
                 }
             },
         );
+        let bytes = job.bytes;
+        guard.active = None;
         // The job's bytes are released whole, once nothing of it is queued.
         if let Ok(mut queue) = pacer.queue.lock() {
-            queue.pending_bytes = queue.pending_bytes.saturating_sub(job.bytes);
+            queue.pending_bytes = queue.pending_bytes.saturating_sub(bytes);
         }
     }
 }

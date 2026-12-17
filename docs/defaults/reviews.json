@@ -681,7 +681,27 @@
   },
   "file/crates/native/docs/egress-pacer.md": {
     "decision": "no-default",
-    "digest": "d2d485ffa1f635b041f5487d4bebfc4794de37394dcb936e2b3d9f2f9129f0c2",
-    "reason": "Separate configured service time from measured latency and describe existing byte accounting and public refusals."
+    "digest": "da5535aa6d406f7f62f673db2a66ea75a43adb9ca7d9bd7148535ed202aeccdb",
+    "reason": "Document interrupted sends, owner-scoped notifications and the atomic reopening of admission after cleanup."
+  },
+  "file/crates/native/src/egress_pacer/core.rs": {
+    "decision": "no-default",
+    "digest": "6ada1e287d8ce26c4e2f79696b7a760e0318cff1be0f8f9c97665d28d1b9e4b0",
+    "reason": "Track abnormal cleanup separately so admission stays bounded until retained job buffers are released."
+  },
+  "file/crates/native/src/egress_pacer/worker.rs": {
+    "decision": "no-default",
+    "digest": "acfe3a4c1e463eb3b9b60ea5038d5b20091a3f11c09b9b7376b6427f6a2770cd",
+    "reason": "Release abandoned charges and report interrupted jobs before allowing a new pacer thread to start."
+  },
+  "file/crates/native/src/egress_pacer/worker_tests.rs": {
+    "decision": "no-default",
+    "digest": "cf940869fe3aa0d83658efb41bf8910e95c6ec9e2fc2727db697e5c72c0f8d68",
+    "reason": "Inject a partial-clump unwind in a fresh child and verify refusal, ownership, counters and full-capacity restart."
+  },
+  "file/crates/native/src/egress_pacer/worker/exit.rs": {
+    "decision": "no-default",
+    "digest": "62a4bbd27ae07dda926cb2d2625bf2a0265a09429334d5b6defd1fba98ae6036",
+    "reason": "Drop interrupted jobs and their outstanding reports before clearing the existing queue resource charges."
   }
 }

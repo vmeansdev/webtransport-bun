@@ -146,7 +146,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | UDP-HOST | WASM_PROTOCOL_SCOPE.md | Direct Sockets uses a fixed peer in connected mode and each packet's address in bound mode. Wait for writer capacity and release the reader on EOF or error. | unit/bridge-contracts |
 | ENDPOINT-SETTINGS | SPEC.md | Preserve explicit endpoint settings including false and zero. Resolve native rate names to WASM fields. Explicit QPACK fields override preset defaults. | unit/endpoint-settings |
 | HOST-SETTINGS | SPEC.md | Forward only supplied pacer fields to native. Treat absent tickets as misses, reject non-regular files and refuse POSIX symlinks without modifying their targets. | unit/host-settings |
-| PACER-WORKER | TEST_CONTRACTS.md | Idle exit and guard drop must preserve a replacement worker. Count lateness only beyond the departure slack. | rs/native/egress_pacer/worker_tests |
+| PACER-WORKER | TEST_CONTRACTS.md | Idle exit and guard drop must preserve a replacement worker. Interrupted sends release both charges, report only unfinished work to its owners, refuse admission during cleanup and allow full capacity on restart. Count lateness only beyond the departure slack. | rs/native/egress_pacer/worker_tests |
 | PANIC-DETAIL | OPERATIONS.md | Contain synchronous and task panics. Include diagnostic detail only on opt-in. | rs/native/panic_guard |
 | STEERING-OPTIONS | OPERATIONS.md | Steering requires both port reuse and QUIC-LB configuration. | rs/native/server_napi/init/opts rs/native/reuseport_steering/imp/tests |
 | SINK-FRAME | RFC_STREAM_SINK.md | Enforce framing capacity, wire flags and a single record loan. Preserve the number of skipped records. | rs/native/stream_sink/options sink/sink-reader-branches |
