@@ -8045,7 +8045,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "af9c3640096bb63d1f61629d4f352ee742bdcec54d4fae89b9730c431f0d36e5",
+    "sha256": "aab84193e44a9810e1dbed8805281e2842bb335bd5a5c0792f5c4bdd804f97a5",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",

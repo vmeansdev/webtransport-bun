@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "3f57360d0152b866f7786d5d1996c2ceece0c837d6af867ea67dfa2c70d1cd58",
-    "reason": "Verify real Darwin and malformed descriptor reports alongside canonical actual and floor runtime versions."
+    "digest": "7d8fd1a7062e7f23cb07929889ff486fa7f34f3f11844cd17e811da1e62f61e6",
+    "reason": "Reseal matching invalid versions in both segments to isolate the runtime validator from toolchain drift checks."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",

@@ -1666,10 +1666,15 @@ describe("soak campaign integrity", () => {
 			);
 		}
 		for (const version of ["1.3.14.canary", 123]) {
-			const first = segment(1);
-			first.toolchain.bun = version as string;
+			// Keep both segments identical so a toolchain drift rejection
+			// cannot hide acceptance of a malformed runtime.
+			const pair = [segment(1), segment(2)];
+			for (const item of pair) {
+				item.toolchain.bun = version as string;
+				seal(item);
+			}
 			expect(
-				() => aggregateSegments([seal(first), segment(2)]),
+				() => aggregateSegments(pair),
 				"invalid evidence runtime " + version,
 			).toThrow("requires Bun >= 1.3.14");
 		}
