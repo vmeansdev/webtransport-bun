@@ -212,8 +212,8 @@ export function soakAggregate(
 				: 0;
 	if (!count || count !== doc.segmentCount)
 		problems.push("unexpected soak runner or campaign geometry");
-	// The producer sums configured integer durations. Wall time is independently
-	// measured and still allows the existing 2% rounding tolerance per segment.
+	// Every contributing main load must run for the full configured duration.
+	// Setup and teardown can only increase the enclosing wall interval.
 	if (doc.totalDurationSeconds !== seconds)
 		problems.push("aggregate configured duration differs from claim");
 	const maxGap = isObject(doc.thresholds) ? doc.thresholds.maxGapMs : null;
@@ -234,7 +234,7 @@ export function soakAggregate(
 		if (
 			!positiveInt(start) ||
 			!positiveInt(end) ||
-			end - start < (seconds / count) * 980
+			end - start < (seconds / count) * 1000
 		)
 			problems.push("insufficient measured segment duration");
 		else {

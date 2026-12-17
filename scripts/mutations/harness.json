@@ -2481,7 +2481,7 @@
   ],
   "2167": [
     "scripts/release-evidence/claims/tool-output-proofs.ts",
-    "end - start < (seconds / count) * 980",
+    "end - start < (seconds / count) * 1000",
     "false",
     "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
     "R5E24 checks sealed",

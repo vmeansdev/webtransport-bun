@@ -326,11 +326,13 @@ Campaign requirements:
    - missing segments
    - non-contiguous indices
    - failed segments
-   - gaps or overlap between segment time bounds
+   - gaps beyond the recorded maximum of at most 300,000 ms or overlaps greater than the 5,000 ms clock-skew allowance
    - commit drift
    - toolchain drift
    - seed/token drift
    - broken `previousFinalHash -> finalStateHash` chaining
+
+Each main load and its enclosing wall interval must cover the entire configured segment duration. The aggregate proof independently checks every wall interval. Extra time in a different segment cannot compensate for a short segment.
 
 Self-hosted runner requirements:
 

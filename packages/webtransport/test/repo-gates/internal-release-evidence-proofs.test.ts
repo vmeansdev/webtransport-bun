@@ -718,10 +718,10 @@ describe("soak claim proof", () => {
 			}),
 		).toEqual(["aggregate segment position or filename differs"]);
 		expect(
-			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 84672000 }] }),
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 86400000 }] }),
 		).toEqual([]);
 		expect(
-			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 84671999 }] }),
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 86399999 }] }),
 		).toEqual(["insufficient measured segment duration"]);
 		expect(
 			check({ ...doc, segments: [{ ...one, startedAtMs: 2, endedAtMs: 1 }] }),
