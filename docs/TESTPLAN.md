@@ -688,6 +688,7 @@ failure fails the suite.
 | 5400–5416 | Replay warmup workload, per-port delivery and latency histograms before accepting comparison evidence. |
 | 5450–5458 | Require the live Darwin descriptor test and exact recorded command in CI release proofs. |
 | 5450–5458 | Require the named live Darwin descriptor test, bounded complete output, blocking CI invocation and recorded release proof. |
+| 5508–5522 | Check inclusive warmup latency limits, supported modes, inactive latency, and independently selected workload scenarios. |
 | 5500–5500 | Verify selected server close before delivery and tolerate immediate ACK transmission. |
 | 5501–5507 | ACK cadence helper preserves customized transport and requests relaxed fields |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |

@@ -862,50 +862,57 @@ function modeCampaign(
 }
 
 for (const mode of ["probe", "drain-all", "single-reader"] as const) {
-	test(`warmup replay ${mode} traffic`, () => {
+	test("warmup valid " + mode, () => {
+		expect(() =>
+			verifyWarmup([modeCampaign(4, 1, mode), modeCampaign(200, 2, mode)]),
+		).not.toThrow();
+	});
+	test("warmup zero receipt " + mode, () => {
 		const a = modeCampaign(4, 1, mode),
 			b = modeCampaign(200, 2, mode);
-		expect(() => verifyWarmup([a, b]), "valid " + mode).not.toThrow();
-		const missing = structuredClone(b);
-		missing.summary.serverDatagramsReceived = 0;
-		missing.summary.serverDatagramsReceivedByPort["40000"] = 0;
-		expect(() => verifyWarmup([a, missing]), "zero receipt " + mode).toThrow(
+		b.summary.serverDatagramsReceived = 0;
+		b.summary.serverDatagramsReceivedByPort["40000"] = 0;
+		expect(() => verifyWarmup([a, b]), "zero receipt " + mode).toThrow(
 			mode === "single-reader"
 				? "invalid reader workload evidence"
 				: "invalid workload evidence",
 		);
-		const under = structuredClone(b);
+	});
+	test("warmup below delivery floor " + mode, () => {
+		const a = modeCampaign(4, 1, mode),
+			b = modeCampaign(200, 2, mode);
 		const setup = mode === "probe" ? 200 : 0;
-		const sent = under.summary.clientSummaries[0]!.datagramsSent - setup;
-		under.summary.serverDatagramsReceived = setup + Math.ceil(sent * 0.95) - 1;
-		under.summary.serverDatagramsReceivedByPort["40000"] =
-			under.summary.serverDatagramsReceived;
-		expect(
-			() => verifyWarmup([a, under]),
-			"below delivery floor " + mode,
-		).toThrow(
+		const sent = b.summary.clientSummaries[0]!.datagramsSent - setup;
+		b.summary.serverDatagramsReceived = setup + Math.ceil(sent * 0.95) - 1;
+		b.summary.serverDatagramsReceivedByPort["40000"] =
+			b.summary.serverDatagramsReceived;
+		expect(() => verifyWarmup([a, b]), "below delivery floor " + mode).toThrow(
 			mode === "single-reader"
 				? "invalid reader workload evidence"
 				: "invalid workload evidence",
 		);
-		const stream = structuredClone(b);
-		stream.summary.serverStreamsAccepted = 0;
-		stream.summary.serverStreamsAcceptedByPort["40000"] = 0;
-		stream.summary.serverBidiStreamsOpened = 0;
-		expect(() => verifyWarmup([a, stream]), "zero streams " + mode).toThrow(
+	});
+	test("warmup zero streams " + mode, () => {
+		const a = modeCampaign(4, 1, mode),
+			b = modeCampaign(200, 2, mode);
+		b.summary.serverStreamsAccepted = 0;
+		b.summary.serverStreamsAcceptedByPort["40000"] = 0;
+		b.summary.serverBidiStreamsOpened = 0;
+		expect(() => verifyWarmup([a, b]), "zero streams " + mode).toThrow(
 			mode === "single-reader"
 				? "invalid reader workload evidence"
 				: "invalid workload evidence",
 		);
-		if (mode === "single-reader") {
-			const reader = structuredClone(b);
-			Reflect.deleteProperty(reader.summary, "readerCounts");
-			expect(() => verifyWarmup([a, reader])).toThrow(
-				"invalid reader workload evidence",
-			);
-		}
 	});
 }
+test("warmup missing reader", () => {
+	const a = modeCampaign(4, 1, "single-reader"),
+		b = modeCampaign(200, 2, "single-reader");
+	Reflect.deleteProperty(b.summary, "readerCounts");
+	expect(() => verifyWarmup([a, b])).toThrow(
+		"invalid reader workload evidence",
+	);
+});
 
 test("warmup replays server port accounting", () => {
 	const a = campaign(4, 1, 0),

@@ -17388,24 +17388,24 @@
     "workloadFailures.length === 0",
     "c.workloadMode === \"probe\" || workloadFailures.length === 0",
     "tools/load/verify-warmup.test.ts",
-    "warmup replay probe traffic",
-    "function did not throw"
+    "warmup zero receipt probe",
+    "zero receipt probe"
   ],
   "5401": [
     "tools/load/verify-warmup.ts",
     "workloadFailures.length === 0",
     "c.workloadMode === \"drain-all\" || workloadFailures.length === 0",
     "tools/load/verify-warmup.test.ts",
-    "warmup replay drain-all traffic",
-    "function did not throw"
+    "warmup zero receipt drain-all",
+    "zero receipt drain-all"
   ],
   "5402": [
     "tools/load/verify-warmup.ts",
     "workloadFailures.length === 0",
     "c.workloadMode === \"single-reader\" || workloadFailures.length === 0",
     "tools/load/verify-warmup.test.ts",
-    "warmup replay single-reader traffic",
-    "function did not throw"
+    "warmup zero receipt single-reader",
+    "zero receipt single-reader"
   ],
   "5403": [
     "tools/load/verify-warmup.ts",
@@ -17862,5 +17862,125 @@
     "tools/load/soak-addon.test.ts",
     "soak CLI rejects continuity",
     "invalid override 300000/5001"
+  ],
+  "5508": [
+    "tools/load/verify-warmup.ts",
+    "(replay.worst === null || replay.worst <= limit)",
+    "(replay.worst === null || (key === \"handshake\" ? replay.worst < limit : replay.worst <= limit))",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "inclusive handshake"
+  ],
+  "5509": [
+    "tools/load/verify-warmup.ts",
+    "(replay.worst === null || replay.worst <= limit)",
+    "(replay.worst === null || (key === \"datagramEnqueue\" ? replay.worst < limit : replay.worst <= limit))",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "inclusive datagramEnqueue"
+  ],
+  "5510": [
+    "tools/load/verify-warmup.ts",
+    "(replay.worst === null || replay.worst <= limit)",
+    "(replay.worst === null || (key === \"streamOpen\" ? replay.worst < limit : replay.worst <= limit))",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "inclusive streamOpen"
+  ],
+  "5511": [
+    "tools/load/verify-warmup.ts",
+    "[\"probe\", \"drain-all\", \"single-reader\"]",
+    "[\"drain-all\", \"single-reader\"]",
+    "tools/load/verify-warmup.test.ts",
+    "warmup valid probe",
+    "unsupported warmup workload"
+  ],
+  "5512": [
+    "tools/load/verify-warmup.ts",
+    "[\"probe\", \"drain-all\", \"single-reader\"]",
+    "[\"probe\", \"single-reader\"]",
+    "tools/load/verify-warmup.test.ts",
+    "warmup valid drain-all",
+    "unsupported warmup workload"
+  ],
+  "5513": [
+    "tools/load/verify-warmup.ts",
+    "[\"probe\", \"drain-all\", \"single-reader\"]",
+    "[\"probe\", \"drain-all\"]",
+    "tools/load/verify-warmup.test.ts",
+    "warmup valid single-reader",
+    "unsupported warmup workload"
+  ],
+  "5514": [
+    "tools/load/verify-warmup.ts",
+    "(!required || replay.worst !== null)",
+    "((key === \"datagramEnqueue\" || required) ? replay.worst !== null : true)",
+    "tools/load/verify-warmup.test.ts",
+    "warmup excludes inactive latency requirements",
+    "inactive datagramEnqueue"
+  ],
+  "5515": [
+    "tools/load/verify-warmup.ts",
+    "(!required || replay.worst !== null)",
+    "((key === \"streamOpen\" || required) ? replay.worst !== null : true)",
+    "tools/load/verify-warmup.test.ts",
+    "warmup excludes inactive latency requirements",
+    "inactive streamOpen"
+  ],
+  "5516": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"probe\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup below delivery floor probe",
+    "below delivery floor probe"
+  ],
+  "5519": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"probe\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup zero streams probe",
+    "zero streams probe"
+  ],
+  "5517": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"drain-all\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup below delivery floor drain-all",
+    "below delivery floor drain-all"
+  ],
+  "5520": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"drain-all\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup zero streams drain-all",
+    "zero streams drain-all"
+  ],
+  "5518": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"single-reader\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup below delivery floor single-reader",
+    "below delivery floor single-reader"
+  ],
+  "5521": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"single-reader\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup zero streams single-reader",
+    "zero streams single-reader"
+  ],
+  "5522": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"single-reader\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup missing reader",
+    "invalid reader workload evidence"
   ]
 }
