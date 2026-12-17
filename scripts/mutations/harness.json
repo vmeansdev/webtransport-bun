@@ -11159,6 +11159,166 @@
     "tracks raw wait expressions and scoped promise uses",
     "indexed promise chain on stored result"
   ],
+  "3970": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "JSON.stringify(scrubbed, null, 2)",
+    "JSON.stringify({...scrubbed, original:text}, null, 2)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "reroots the checkout",
+    "checkout path and siblings"
+  ],
+  "3971": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "unsafeStringReason(value) ? REDACTED_VALUE : value",
+    "unsafeStringReason(value) ? \"\" : value",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "redacts foreign host paths",
+    "redaction preserves structure"
+  ],
+  "3972": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "if (looksBinary(data))",
+    "if (name.endsWith(\".bin\") && looksBinary(data))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses binary files",
+    "NUL under text filename"
+  ],
+  "3973": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "${name}:${violation.line}: ${violation.reason}",
+    "${name}:${violation.line}: ${violation.reason} ${text.trim()}",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "HOSTNAME in a log",
+    "privacy reason must not echo input"
+  ],
+  "3974": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "${name}${violation.pointer}: ${violation.reason}",
+    "${name}${violation.pointer}: ${violation.reason} ${text}",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses a base64 login",
+    "privacy reason must not echo input"
+  ],
+  "3975": [
+    "scripts/release-evidence/lib/bundle.ts",
+    "writeOctal(header, 136, 12, 0);",
+    "writeOctal(header, 136, 12, Math.floor(Date.now()/1000));",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "writes deterministic bundles that read back exactly",
+    "fixed tar timestamp"
+  ],
+  "3976": [
+    "scripts/release-evidence/lib/bundle.ts",
+    "return new Uint8Array(gzipSync(createTar(members), { level: 9 }));",
+    "const gz=gzipSync(createTar(members), {level:9}); gz[4]=1; return new Uint8Array(gz);",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "writes deterministic bundles that read back exactly",
+    "gzip mtime"
+  ],
+  "3977": [
+    "scripts/release-evidence/lib/validate-entry.ts",
+    "\"createdAt\",\n\t\t\t\"files\",",
+    "\"createdAt\",\n\t\t\t...(\"files\" in value ? [\"files\"] : []),",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "keeps the JSON schema and the validator in step",
+    "missing bound file inventory"
+  ],
+  "3978": [
+    "scripts/release-evidence/lib/validate-entry.ts",
+    "!Array.isArray(value.files) || value.files.length === 0",
+    "!Array.isArray(value.files)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "keeps the JSON schema and the validator in step",
+    "empty bound file inventory"
+  ],
+  "3979": [
+    "scripts/release-evidence/content/validate.ts",
+    "if (!schema.optional?.includes(key))",
+    "if (key !== \"kind\" && !schema.optional?.includes(key))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "empty registered command"
+  ],
+  "3980": [
+    "scripts/release-evidence/content/declared.ts",
+    "if (matching.length !== 1) {",
+    "if (matching.length === 0) continue; if (matching.length !== 1) {",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "text is not command proof"
+  ],
+  "3981": [
+    "scripts/release-evidence/content/validate.ts",
+    "if (!schema.optional?.includes(key))",
+    "if (key !== \"executionIdentity\" && !schema.optional?.includes(key))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "status alone cannot prove IWA"
+  ],
+  "3982": [
+    "scripts/release-evidence/claims/iwa-proof.ts",
+    "if (e.sourceCommit !== ctx.commit)",
+    "if (channel !== \"chrome-beta\" && e.sourceCommit !== ctx.commit)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "independent IWA commit evidence-chrome-beta.json"
+  ],
+  "3983": [
+    "scripts/release-evidence/claims/iwa-proof.ts",
+    "if (e.sourceCommit !== ctx.commit)",
+    "if (channel !== \"playwright-chromium\" && e.sourceCommit !== ctx.commit)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "independent IWA commit evidence.json"
+  ],
+  "3984": [
+    "scripts/release-evidence/claims/iwa-proof.ts",
+    "if (e.directSockets !== true)",
+    "if (channel === \"playwright-chromium\" && e.directSockets !== true)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "independent IWA socket check evidence-chrome-beta.json"
+  ],
+  "3985": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "!positiveInt(stats.expected) ||\n\t\t\t(stats.expected as number) < minExpected",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "refuses passed evidence without positive proof",
+    "empty report requires positive expected count"
+  ],
+  "3986": [
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "const pid = Number(raw);\n\treturn /^[1-9][0-9]*$/.test(raw) &&",
+    "const pid = Number.parseInt(raw,10);\n\treturn pid > 0 &&",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "PID witnesses require complete numbers",
+    "12x"
+  ],
+  "3987": [
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "if ((error as NodeJS.ErrnoException)?.code === \"ESRCH\") return false;",
+    "if (error) return false;",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "PID witnesses require complete numbers",
+    "permission denial cannot prove death"
+  ],
+  "3988": [
+    "scripts/packaging/package-artifact/command.ts",
+    "}, timeoutMs);",
+    "}, Math.min(250, timeoutMs));",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "posix cleanup stops waiting",
+    "command deadline not early"
+  ],
+  "3989": [
+    "scripts/process-tree.ts",
+    "}, timeoutMs);",
+    "}, Math.min(400, timeoutMs));",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "mocked win32 tree cleanup bounds",
+    "taskkill deadline not early"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

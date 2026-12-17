@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
 	type RegisteredClaim,
 	validateClaimProof,
@@ -117,9 +117,10 @@ describe("release evidence privacy scrubbing", () => {
 		);
 		expect(result.ok).toBe(true);
 		if (result.ok)
-			expect(new TextDecoder().decode(result.data)).toContain(
-				"<repo>/target/x.json",
-			);
+			expect(
+				JSON.parse(new TextDecoder().decode(result.data)),
+				"checkout path and siblings",
+			).toEqual({ log: "<repo>/target/x.json", ok: true });
 	});
 
 	const refused: [string, string, unknown][] = [
@@ -266,6 +267,24 @@ describe("release evidence privacy scrubbing", () => {
 			const result = scrubFile(name, encode(body), options);
 			expect(result.ok).toBe(false);
 			if (!result.ok) {
+				// Only fixed reasons and known fixture locations may reach the operator.
+				expect(
+					result.problems.length,
+					"nonempty privacy diagnostic",
+				).toBeGreaterThan(0);
+				for (const problem of result.problems) {
+					expect(problem.startsWith(name), "diagnostic file").toBe(true);
+					const [location, reason, ...extra] = problem
+						.slice(name.length)
+						.split(": ");
+					expect(extra, "no appended private text").toEqual([]);
+					expect(location, "safe diagnostic location").toMatch(
+						/^(?:|:[12]|\/(?:note|env\/(?:HOME|GITHUB_TOKEN|RUNNER_NAME)|cwd|USER|LOGNAME|vars|log_b64|blob|gz|hex|who|bundle|x| \(property name\)| \(strings joined\)))$/,
+					);
+					expect(reason, "privacy reason must not echo input").toMatch(
+						/^(?:contains a forbidden identifier \(operator login or hostname\)|property name is a credential-shaped value|credential-shaped property name|(?:encoded payload hides )?(?:credential-shaped value|absolute host path|environment dump|home or temporary directory path|embedded Windows drive or UNC path|forbidden identifier|an archive that cannot be scanned|encoded content nested too deep to scan))$/,
+					);
+				}
 				const text = result.problems.join("\n");
 				expect(text).not.toContain(FAKE_TOKEN);
 				expect(text).not.toContain("someone");
@@ -305,17 +324,26 @@ describe("release evidence privacy scrubbing", () => {
 		const redact = { ...options, redactHostPaths: true };
 		const json = scrubFile(
 			"a.json",
-			encode({ cwd: "/opt/hostedtoolcache/bun/bin" }),
+			encode({ cwd: "/opt/hostedtoolcache/bun/bin", ok: true }),
 			redact,
 		);
 		expect(json.ok).toBe(true);
 		if (json.ok)
-			expect(new TextDecoder().decode(json.data)).not.toContain(
-				"hostedtoolcache",
-			);
+			expect(
+				JSON.parse(new TextDecoder().decode(json.data)),
+				"redaction preserves structure",
+			).toEqual({ cwd: "[redacted-host-path]", ok: true });
 	});
 
 	it("refuses binary files it cannot scan", () => {
+		expect(scrubFile("corpus.txt", encode("abc"), options).ok).toBe(true);
+		expect(
+			scrubFile("corpus.txt", new Uint8Array([97, 0, 99]), options),
+			"NUL under text filename",
+		).toEqual({
+			ok: false,
+			problems: ["corpus.txt: binary file cannot be privacy-scanned"],
+		});
 		expect(scrubFile("corpus.bin", new Uint8Array([1, 0, 2]), options).ok).toBe(
 			false,
 		);
@@ -334,6 +362,13 @@ describe("release evidence bundles", () => {
 		const first = createTarGz(members);
 		const second = createTarGz([...members].reverse());
 		expect(Buffer.from(first).equals(Buffer.from(second))).toBe(true);
+		expect(Buffer.from(first).readUInt32LE(4), "gzip mtime").toBe(0);
+		const tar = gunzipSync(first);
+		for (const offset of [0, 1024])
+			expect(
+				tar.toString("ascii", offset + 136, offset + 147),
+				"fixed tar timestamp",
+			).toBe("00000000000");
 		const read = readTarGz(first);
 		expect(read.map((m) => m.name)).toEqual(["a/first.json", "b/second.txt"]);
 		expect(read.map((m) => Array.from(m.data))).toEqual([
@@ -341,8 +376,8 @@ describe("release evidence bundles", () => {
 			[116, 119, 111, 10],
 		]);
 		expect(() =>
-			createTarGz([{ name: "../escape", data: new Uint8Array() }]),
-		).toThrow();
+			createTarGz([{ name: "../escape", data: new Uint8Array([1]) }]),
+		).toThrow("unsafe bundle member name");
 	});
 
 	const hidden = new TextEncoder().encode(`GITHUB_TOKEN=${FAKE_TOKEN}\n`);
@@ -461,12 +496,44 @@ describe("manifest and claim registry contract", () => {
 			),
 		);
 		expect(validateManifest(committed)).toEqual([]);
+		const commit = "a".repeat(40);
+		const sha256 = "b".repeat(64);
+		const entry = {
+			id: "review",
+			claimIds: ["auto-review-zero-p0-p4"],
+			asset: "evidence-review.json",
+			size: 2,
+			sha256,
+			commit,
+			status: "passed",
+			producer: { kind: "local", description: "review" },
+			createdAt: "2026-10-29T10:06:00.000Z",
+			files: [{ name: "review.json", size: 2, sha256 }],
+		};
+		const bound = {
+			...committed,
+			candidate: { commit, tag: TAG },
+			packageVersion: "1.0.0",
+			claimRegistrySha256: sha256,
+			promotion: null,
+			entries: [entry],
+		};
+		expect(validateManifest(bound), "complete bound entry").toEqual([]);
+		const { files: _files, ...missingFiles } = entry;
+		expect(
+			validateManifest({ ...bound, entries: [missingFiles] }),
+			"missing bound file inventory",
+		).toContain("manifest.entries[0]: missing property files");
+		expect(
+			validateManifest({ ...bound, entries: [{ ...entry, files: [] }] }),
+			"empty bound file inventory",
+		).toEqual(["manifest.entries[0].files: must list at least one file"]);
 		expect(
 			validateManifest({ ...committed, entries: [{ id: "x" }] }).length,
 		).toBeGreaterThan(0);
 		expect(
 			validateManifest({
-				...committed,
+				...bound,
 				packageVersion: null,
 				candidate: { commit: "a".repeat(40), tag: TAG },
 			}).join("\n"),
@@ -613,23 +680,57 @@ describe("manifest and claim registry contract", () => {
 				json(name, value),
 			);
 		const interop = registered("chromium-native-interop");
+		const actions = (files: Record<string, unknown>) =>
+			ctx(
+				Object.entries(files).map(([name, value]) => json(name, value)),
+				"github-actions",
+			);
+		const gates = nativeGates(commit);
 		expect(
-			validateClaimProof(native, ctx([json("x.json", {})])).length,
-		).toBeGreaterThan(0);
+			validateClaimProof(native, actions(gates)),
+			"valid native command bundle",
+		).toEqual([]);
+		const cargo = "commands/cargo-test-Linux.json";
+		expect(
+			validateClaimProof(native, actions({ ...gates, [cargo]: {} })),
+			"empty registered command",
+		).toContain(cargo + "/: missing field kind");
 		expect(
 			validateClaimProof(
 				native,
-				ctx([
-					{ name: "log.txt", data: new TextEncoder().encode("all good\n") },
-				]),
-			).length,
-		).toBeGreaterThan(0);
+				ctx(
+					[{ name: "log.txt", data: new TextEncoder().encode("all good\n") }],
+					"github-actions",
+				),
+			),
+			"text is not command proof",
+		).toEqual(["log.txt: not a file this proof kind may contain (refused)"]);
+		const pair = iwaEvidencePair(commit);
 		expect(
 			validateClaimProof(
 				iwa,
-				ctx([json("evidence.json", { commit, status: "passed" })]),
-			).length,
-		).toBeGreaterThan(0);
+				actions({
+					...pair,
+					"evidence.json": { sourceCommit: commit, status: "passed" },
+				}),
+			),
+			"status alone cannot prove IWA",
+		).toContain("evidence.json/: missing field executionIdentity");
+		for (const name of [
+			"evidence.json",
+			"evidence-chrome-beta.json",
+		] as const) {
+			const altered = (patch: object) =>
+				actions({ ...pair, [name]: { ...pair[name], ...patch } });
+			expect(
+				validateClaimProof(iwa, altered({ sourceCommit: "f".repeat(40) })),
+				"independent IWA commit " + name,
+			).toEqual([name + ": sourceCommit is not the candidate"]);
+			expect(
+				validateClaimProof(iwa, altered({ directSockets: false })),
+				"independent IWA socket check " + name,
+			).toEqual([name + ": Direct Sockets was not exercised"]);
+		}
 		// Real-format proof, but from the wrong commit.
 		expect(
 			validateClaimProof(
@@ -676,6 +777,14 @@ describe("manifest and claim registry contract", () => {
 				).length,
 			).toBeGreaterThan(0);
 		}
+		const empty = playwrightReport();
+		empty.suites.length = 0;
+		empty.stats.expected = 0;
+		empty.stats.skipped = 0;
+		expect(
+			validateClaimProof(interop, actions({ "r.json": empty })).join("\n"),
+			"empty report requires positive expected count",
+		).toContain("r.json: stats.expected must be at least");
 		const zero = {
 			...playwrightReport(),
 			stats: { expected: 0, unexpected: 0, flaky: 0, skipped: 3 },

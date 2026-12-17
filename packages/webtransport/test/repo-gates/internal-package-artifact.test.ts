@@ -47,8 +47,8 @@ afterEach(() => {
 	}
 	for (const pidFile of trackedPidFiles.splice(0)) {
 		if (!existsSync(pidFile)) continue;
-		const pid = Number.parseInt(readFileSync(pidFile, "utf8"), 10);
-		if (!Number.isFinite(pid)) continue;
+		const pid = parsePid(readFileSync(pidFile, "utf8"));
+		if (pid === undefined) continue;
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {
@@ -80,6 +80,8 @@ function createFixtureTarball(root: string): string {
 		"utf8",
 	);
 	const packed = spawnSync("npm", ["pack", "--quiet"], {
+		timeout: 5000,
+		killSignal: "SIGKILL",
 		cwd: pkgDir,
 		env: {
 			...process.env,
@@ -139,18 +141,58 @@ function createHangingRuntime(root: string, descendantPidFile: string): string {
 	return runtime;
 }
 
-function processIsAlive(pid: number): boolean {
+function parsePid(raw: string): number | undefined {
+	const pid = Number(raw);
+	return /^[1-9][0-9]*$/.test(raw) &&
+		Number.isSafeInteger(pid) &&
+		pid <= 2147483647
+		? pid
+		: undefined;
+}
+function readPid(file: string): number {
+	const pid = parsePid(readFileSync(file, "utf8"));
+	if (pid === undefined) throw new Error("Missing or malformed fixture PID");
+	return pid;
+}
+function processIsAlive(
+	pid: number,
+	probe = (target: number) => process.kill(target, 0),
+): boolean {
 	try {
-		process.kill(pid, 0);
+		probe(pid);
 		return true;
-	} catch {
-		return false;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ESRCH") return false;
+		throw error;
 	}
 }
 
+test("PID witnesses require complete numbers and confirmed process absence", () => {
+	expect(parsePid("123")).toBe(123);
+	for (const invalid of [
+		"",
+		"0",
+		"-1",
+		"12x",
+		"1e3",
+		"1.5",
+		"2147483648",
+		" 1",
+	])
+		expect(parsePid(invalid), invalid).toBeUndefined();
+	const fail = (code: string) => () => {
+		throw Object.assign(new Error(code), { code });
+	};
+	expect(processIsAlive(123, fail("ESRCH"))).toBe(false);
+	expect(
+		() => processIsAlive(123, fail("EPERM")),
+		"permission denial cannot prove death",
+	).toThrow("EPERM");
+});
+
 async function expectProcessExit(pidFile: string): Promise<void> {
 	expect(existsSync(pidFile)).toBe(true);
-	const pid = Number.parseInt(readFileSync(pidFile, "utf8"), 10);
+	const pid = readPid(pidFile);
 	await expectPidExit(pid);
 }
 
@@ -165,10 +207,13 @@ async function expectPidExit(pid: number): Promise<void> {
 
 async function waitForFile(file: string): Promise<void> {
 	const deadline = Date.now() + 3_000;
-	while (!existsSync(file) && Date.now() < deadline) {
+	while (Date.now() < deadline) {
+		if (existsSync(file) && parsePid(readFileSync(file, "utf8")) !== undefined)
+			break;
 		await Bun.sleep(25);
 	}
 	expect(existsSync(file)).toBe(true);
+	expect(readPid(file), "fixture wrote a valid PID").toBeGreaterThan(0);
 }
 
 function spawnHangingProcessTree(descendantPidFile: string) {
@@ -324,11 +369,13 @@ function createFailingTaskkill(root: string): string {
 
 function createHangingNpm(root: string): string {
 	const npm = join(root, "npm");
+	trackedPidFiles.push(join(root, "npm.pid"));
 	writeFileSync(
 		npm,
 		[
 			"#!/bin/sh",
 			'echo "fixture package helper stdout"',
+			'printf "%s" "$$" > "$WT_FIXTURE_NPM_PID_FILE"',
 			'echo "fixture package helper stderr" >&2',
 			`exec "${process.execPath}" -e 'setInterval(() => {}, 1_000);'`,
 		].join("\n"),
@@ -389,6 +436,7 @@ test.serial.skipIf(process.platform === "win32")(
 		expect(result.stderr).toContain("deno smoke timed out after 1500ms");
 		expect(result.stderr).toContain("fixture smoke started");
 		expect(result.stderr).toContain("fixture smoke stderr");
+		expect(elapsedMs, "smoke deadline not early").toBeGreaterThanOrEqual(1490);
 		expect(elapsedMs).toBeLessThan(5_000);
 		await expectProcessExit(descendantPidFile);
 	},
@@ -451,6 +499,9 @@ test.serial.skipIf(process.platform === "win32")(
 			"/F",
 		]);
 		expect(cleanupError?.message).toContain("taskkill timed out after 1500ms");
+		expect(elapsedMs, "taskkill deadline not early").toBeGreaterThanOrEqual(
+			1490,
+		);
 		expect(elapsedMs).toBeLessThan(3_000);
 		await expectPidExit(child.pid as number);
 		await expectProcessExit(descendantPidFile);
@@ -467,7 +518,7 @@ test.serial.skipIf(process.platform === "win32")(
 		tempRoots.push(root);
 		const startedAt = Date.now();
 		const cleanupError = await capturedError(
-			runBoundedWindowsTreeKill(123_456, 1_500, join(root, "missing-taskkill")),
+			runBoundedWindowsTreeKill(123_456, 5_000, join(root, "missing-taskkill")),
 		);
 
 		expect(cleanupError?.message).toContain("taskkill failed to start");
@@ -492,10 +543,7 @@ test.serial.skipIf(process.platform === "win32")(
 				createFailingTaskkill(root),
 			),
 		);
-		const descendantPid = Number.parseInt(
-			readFileSync(descendantPidFile, "utf8"),
-			10,
-		);
+		const descendantPid = readPid(descendantPidFile);
 
 		expect(cleanupError?.message).toContain("taskkill exited with code 23");
 		expect(cleanupError?.message).toContain("fixture taskkill stdout");
@@ -531,10 +579,7 @@ test.serial.skipIf(process.platform === "win32")(
 			),
 		);
 		await waitForFile(descendantPidFile);
-		const descendantPid = Number.parseInt(
-			readFileSync(descendantPidFile, "utf8"),
-			10,
-		);
+		const descendantPid = readPid(descendantPidFile);
 
 		expect(cleanupError?.message).toContain(
 			"process-tree cleanup failed: taskkill exited with code 23",
@@ -573,7 +618,12 @@ test.serial.skipIf(process.platform === "win32")(
 
 		expect(cleanupError?.message).toContain("timed out after 500ms");
 		expect(cleanupError?.message).not.toContain("unproven");
+		expect(elapsedMs, "command deadline not early").toBeGreaterThanOrEqual(490);
 		expect(elapsedMs).toBeLessThan(2_000);
+		expect(
+			processIsAlive(readPid(descendantPidFile)),
+			"prompt cleanup must reap descendant before returning",
+		).toBe(false);
 	},
 );
 
@@ -599,10 +649,7 @@ test.serial.skipIf(process.platform === "win32")(
 				},
 			),
 		);
-		const descendantPid = Number.parseInt(
-			readFileSync(descendantPidFile, "utf8"),
-			10,
-		);
+		const descendantPid = readPid(descendantPidFile);
 
 		expect(cleanupError?.message).toContain("timed out after 750ms");
 		expect(cleanupError?.message).not.toContain("unproven");
@@ -664,10 +711,7 @@ test.serial.skipIf(process.platform === "win32")(
 			),
 		);
 		await waitForFile(descendantPidFile);
-		const descendantPid = Number.parseInt(
-			readFileSync(descendantPidFile, "utf8"),
-			10,
-		);
+		const descendantPid = readPid(descendantPidFile);
 
 		expect(cleanupError?.message).toContain("timed out after 750ms");
 		expect(cleanupError?.message).toContain("descendant exit unproven");
@@ -689,6 +733,7 @@ test.serial.skipIf(process.platform === "win32")(
 				...process.env,
 				PATH: `${root}:${process.env.PATH ?? ""}`,
 				WEBTRANSPORT_PACKAGE_COMMAND_TIMEOUT_MS: "1500",
+				WT_FIXTURE_NPM_PID_FILE: join(root, "npm.pid"),
 			},
 		);
 
@@ -697,7 +742,15 @@ test.serial.skipIf(process.platform === "win32")(
 		expect(result.stderr).toContain("npm pack timed out after 1500ms");
 		expect(result.stderr).toContain("fixture package helper stdout");
 		expect(result.stderr).toContain("fixture package helper stderr");
+		expect(
+			Date.now() - startedAt,
+			"pack deadline not early",
+		).toBeGreaterThanOrEqual(1490);
 		expect(Date.now() - startedAt).toBeLessThan(5_000);
+		expect(
+			processIsAlive(readPid(join(root, "npm.pid"))),
+			"pack timeout must reap npm",
+		).toBe(false);
 	},
 );
 
