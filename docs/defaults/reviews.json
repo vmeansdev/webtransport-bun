@@ -431,7 +431,7 @@
   },
   "file/crates/native/src/client_stream/write_admit_tests.rs": {
     "decision": "no-default",
-    "digest": "7fab2422fac11dc62b2db20f72692706385a7a8b4247b84ab9fdc3de3f5f5333",
-    "reason": "Wait for consistent observations during two-tier transitions and retain strict quiescent checks for leaked admissions."
+    "digest": "cbda3ad479951e4195bb1edc7b8f43860a1263537da7d0a43573719ccda005e7",
+    "reason": "Observe actual writer admission before checking order and preserve exact STOP and timeout outcomes through teardown."
   }
 }

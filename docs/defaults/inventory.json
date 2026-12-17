@@ -652,7 +652,7 @@
     ]
   },
   "crates/native/src/client_stream/write_admit_tests.rs": {
-    "sha256": "8a98d167ee6a8bc61421552d08b9fa4cc8deb43f63a6b3130df7b4511b871fe7",
+    "sha256": "1687fced49ee827c4c4a4011b923467a509b31df47119d97b3f6508becfae36a",
     "candidates": [
       "const KIB: u64 = 1024;",
       "const STEP: u64 = 16 * KIB;",

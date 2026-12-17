@@ -2943,6 +2943,22 @@
     "client_stream::write_admit_tests::polling_send_counters_requires_both_observations_to_agree",
     "unfinished global release"
   ],
+  "2282": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "state.record_fault(StreamFault::peer_stopped(raw.into_inner()));",
+    "state.record_fault(StreamFault::PeerStopped(0));",
+    "native",
+    "client_stream::write_admit_tests::a_waiting_write_settles_when_its_bridge_ends_or_it_is_reset",
+    "peer stop must preserve the application code"
+  ],
+  "2283": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "Err(crate::error::from_reason(E_BACKPRESSURE_TIMEOUT))",
+    "Err(napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT_BOGUS\"))",
+    "native",
+    "client_stream::write_admit_tests::a_gate_waiter_fails_at_its_own_deadline",
+    "expected exact write timeout"
+  ],
   "2290": [
     "tools/load/scale-residency.ts",
     "s.fairnessGap !== 0 ||",

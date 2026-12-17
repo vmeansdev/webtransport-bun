@@ -317,11 +317,10 @@ async fn a_full_command_queue_under_a_large_stream_cap_still_fails_at_the_deadli
     }
     let started = tokio::time::Instant::now();
     let outcome = settled(half.write(STEP)).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_BACKPRESSURE_TIMEOUT".to_string()),
+        "expected exact write timeout"
     );
     assert!(started.elapsed() >= Duration::from_millis(290));
     assert_eq!(s.queued(), STREAM_CHANNEL_CAPACITY as u64 * STEP);
@@ -460,7 +459,12 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
     match end {
         End::PeerStop | End::WriteError => peer
             .quic_stream_mut()
-            .stop(9u32.into())
+            .stop(
+                wtransport::quinn::VarInt::from_u64(
+                    wtransport::proto::application_error::remap(9).into_inner(),
+                )
+                .unwrap(),
+            )
             .expect("stop sending"),
         End::ConnectionLost => lb.server.close(0u32.into(), b""),
         End::Reset => real.handle.reset(5).expect("reset"),
@@ -472,8 +476,14 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
     );
     s.wait_until("its place is gone", |s| s.line_len() <= 1)
         .await;
-    s.session.lifecycle.close();
-    let _ = settled(ahead_write).await;
+    if matches!(end, End::WriteError) {
+        // A stopped partial write returns at least the 32 KiB the sibling needs.
+        settled(ahead_write).await.expect("unblocked sibling write");
+        s.session.lifecycle.close();
+    } else {
+        s.session.lifecycle.close();
+        assert_eq!(settled(ahead_write).await.unwrap_err(), "E_SESSION_CLOSED");
+    }
     drop(holder.chunk());
     outcome
 }
@@ -484,18 +494,16 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_waiting_write_settles_when_its_bridge_ends_or_it_is_reset() {
     let outcome = a_waiting_write_settles_when(End::PeerStop).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "peer stop: {outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "peer stop must preserve the application code"
     );
     let outcome = a_waiting_write_settles_when(End::WriteError).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "write error: {outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "write error must preserve the application code"
     );
     let outcome = a_waiting_write_settles_when(End::ConnectionLost).await;
     assert_eq!(
@@ -527,7 +535,7 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
     let ahead = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
     let ahead_write = s.park(&ahead, STEP).await;
 
-    let (tx, _rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     let ended: Box<dyn Fn() -> Write + Send>;
     let waiting = if bidi {
         let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
@@ -594,9 +602,28 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
     );
     assert!(at.elapsed() < Duration::from_secs(1), "{end:?} bidi={bidi}");
     assert_eq!(s.line_len(), 1, "its place is gone");
-    ending.abort();
+    if matches!(end, LocalEnd::FinishWait) {
+        match tokio::time::timeout(BOUND, rx.recv())
+            .await
+            .expect("FIN reply requested")
+        {
+            Some(StreamCmd::FinishWithAck(done)) => {
+                done.send(Ok(())).expect("finish receiver alive")
+            }
+            _ => panic!("finishWait must request acknowledgement"),
+        }
+    }
+    settled(ending)
+        .await
+        .expect("local stream termination must succeed");
+    if matches!(end, LocalEnd::Finish) {
+        assert!(matches!(
+            tokio::time::timeout(BOUND, rx.recv()).await,
+            Ok(Some(StreamCmd::Finish))
+        ));
+    }
     s.session.lifecycle.close();
-    let _ = settled(ahead_write).await;
+    assert_eq!(settled(ahead_write).await.unwrap_err(), "E_SESSION_CLOSED");
     drop(holder.chunk());
 }
 
@@ -662,11 +689,17 @@ impl Gated {
     }
 }
 
-/// Wait until the gate has a waiter behind its holder: the waiter's write
-/// method has been entered and nothing of it is queued.
-async fn gate_waiter(write: &Write) {
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(!write.is_finished(), "the second write waits for the gate");
+/// Wait for both counters to observe the writer actually blocking.
+async fn waiting_write(s: &Session, write: &Write, waits: u64) {
+    s.wait_until("write must register its wait", |s| {
+        s.session.stream_write_wait_count.load(Ordering::SeqCst) == waits
+            && s.server.stream_write_wait_count.load(Ordering::SeqCst) == waits
+    })
+    .await;
+    assert!(
+        !write.is_finished(),
+        "the observed write must remain pending"
+    );
 }
 
 /// G3: two writes on one stream, each larger than the session's room, go in
@@ -676,7 +709,8 @@ async fn two_concurrent_writes_on_one_stream_are_admitted_whole_in_order_g3() {
     let s = Session::new();
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
     let first = g.write(4 * STEP, 1);
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.wait_until("the first writer holds the gate", |s| s.line_len() == 1)
+        .await;
     let second = g.write(4 * STEP, 2);
     let mut got = Vec::new();
     let deadline = tokio::time::Instant::now() + BOUND;
@@ -714,7 +748,8 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
                 .map_err(|e| e.reason)
         })
     };
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    s.wait_until("the first writer holds the gate", |s| s.line_len() == 1)
+        .await;
     let started = tokio::time::Instant::now();
     let waiter = {
         let handle = Arc::clone(&handle);
@@ -722,11 +757,10 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
     };
     let drained = drain(rx, Duration::from_millis(100));
     let outcome = settled(waiter).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_BACKPRESSURE_TIMEOUT".to_string()),
+        "expected exact write timeout"
     );
     let waited = started.elapsed();
     assert!(
@@ -785,10 +819,14 @@ async fn a_failed_timed_out_or_dropped_write_leaves_the_gate_free() {
             .await;
         if dropped {
             first.abort();
-            let _ = first.await;
+            let cancelled = tokio::time::timeout(BOUND, first)
+                .await
+                .expect("aborted write must join")
+                .expect_err("write must be cancelled");
+            assert!(cancelled.is_cancelled(), "aborted writer panicked");
         } else {
             let outcome = settled(first).await;
-            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+            assert!(outcome.is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT"));
         }
         assert_eq!(s.line_len(), 0);
         drop(holder.chunk());
@@ -814,19 +852,23 @@ async fn a_write_that_leaves_a_prefix_resets_the_half_before_the_next_waiter() {
         })
         .await;
         let waiter = g.write(10, 2);
-        gate_waiter(&waiter).await;
+        waiting_write(&s, &waiter, 2).await;
         let expected = if dropped {
             first.abort();
-            let _ = first.await;
+            let cancelled = tokio::time::timeout(BOUND, first)
+                .await
+                .expect("aborted write must join")
+                .expect_err("write must be cancelled");
+            assert!(cancelled.is_cancelled(), "aborted writer panicked");
             "E_STREAM_RESET"
         } else {
             let outcome = settled(first).await;
-            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+            assert!(outcome.is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT"));
             "E_BACKPRESSURE_TIMEOUT"
         };
         let outcome = settled(waiter).await;
         assert!(
-            outcome.as_ref().is_err_and(|e| e.starts_with(expected)),
+            outcome.as_ref().is_err_and(|e| e == expected),
             "dropped={dropped}: {outcome:?}"
         );
         assert_eq!(g.state.abort.code(), Some(0), "reset with the local code");
@@ -909,10 +951,12 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
         .map(|_| Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS)))
         .collect();
     let mut writes = Vec::new();
-    for g in &streams {
-        writes.push(g.write(2 * STEP, 1));
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        writes.push(g.write(10, 2));
+    for (index, g) in streams.iter().enumerate() {
+        let first = g.write(2 * STEP, 1);
+        waiting_write(&s, &first, 2 * index as u64 + 1).await;
+        let second = g.write(10, 2);
+        waiting_write(&s, &second, 2 * index as u64 + 2).await;
+        writes.extend([first, second]);
     }
     s.wait_until("the first holder admitted, the rest wait", |s| {
         s.matching_queued() == Some(STEP) && s.line_len() == 4
@@ -1129,7 +1173,7 @@ async fn finish_racing_a_writes_last_piece_gives_the_whole_write_then_one_fin() 
     let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
     g.fill_queue().await;
     let write = g.write(10, 1);
-    gate_waiter(&write).await;
+    waiting_write(&s, &write, 1).await;
     g.handle.finish().expect("finish");
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
@@ -1145,11 +1189,14 @@ async fn finish_wait_waits_for_the_write_in_flight() {
     let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
     g.fill_queue().await;
     let write = g.write(10, 1);
-    gate_waiter(&write).await;
+    waiting_write(&s, &write, 1).await;
     let handle = Arc::clone(&g.handle);
-    let finishing =
-        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
-    gate_waiter(&finishing).await;
+    let mut finishing = Box::pin(async move { handle.finish_wait_inner().await });
+    assert!(
+        poll_once(finishing.as_mut()).is_none(),
+        "finish must wait for the in-flight write"
+    );
+    let finishing = tokio::spawn(async move { finishing.await.map_err(|e| e.reason) });
     g.drop_fillers(STREAM_CHANNEL_CAPACITY);
     settled(write).await.expect("the write completes");
     s.wait_until("the FIN is queued", |_| g.rx.len() >= 2).await;
@@ -1204,7 +1251,7 @@ async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterL
     let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, timeout));
     g.fill_queue().await;
     let holder = g.write(10, 1);
-    gate_waiter(&holder).await;
+    waiting_write(&s, &holder, 1).await;
     let handle = Arc::clone(&g.handle);
     let mut waiter: Pinned<'_> = Box::pin(async move { handle.write_bytes(vec![2; 10]).await });
     assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
@@ -1302,7 +1349,10 @@ async fn a_writers_exit_racing_finish_queues_exactly_one_fin() {
             handle.finish().expect("finish");
         });
         let outcome = settled(write).await;
-        finisher.await.expect("finisher");
+        tokio::time::timeout(BOUND, finisher)
+            .await
+            .expect("finisher deadline")
+            .expect("finisher");
         s.wait_until("the FIN is queued", |_| {
             g.rx.len() >= if outcome.is_ok() { 2 } else { 1 }
         })
@@ -1341,7 +1391,7 @@ impl Session {
 fn timed_out(outcome: &std::result::Result<(), String>) -> bool {
     outcome
         .as_ref()
-        .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT"))
+        .is_err_and(|e| e == "E_BACKPRESSURE_TIMEOUT")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1397,7 +1447,7 @@ async fn a_write_waiting_for_the_gate_and_then_for_bytes_counts_one_wait() {
     s.wait_until("the first write waits for room", |s| s.line_len() == 1)
         .await;
     let second = write(2);
-    gate_waiter(&second).await;
+    waiting_write(&s, &second, 2).await;
     assert_eq!(s.write_counts(), (2, 0), "both wait, each counted at once");
     let drained = drain(rx, Duration::from_millis(5));
     settled(first).await.expect("first");
@@ -1438,7 +1488,7 @@ async fn a_write_reporting_an_earlier_writes_timeout_counts_no_timeout() {
     .await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     let waiter = g.write(10, 2);
-    gate_waiter(&waiter).await;
+    waiting_write(&s, &waiter, 2).await;
     assert!(timed_out(&settled(first).await));
     let outcome = settled(waiter).await;
     assert!(timed_out(&outcome), "{outcome:?}");
@@ -1474,7 +1524,11 @@ async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout() {
     settled(long).await.expect("the long write completes");
     assert_eq!(s.write_counts(), (2, 1));
     drop(handle);
-    let _ = tokio::time::timeout(BOUND, drained).await;
+    let sizes = tokio::time::timeout(BOUND, drained)
+        .await
+        .expect("drain completes after releasing the handle")
+        .expect("drain task succeeded");
+    assert_eq!(sizes, vec![STEP; 8], "only the progressing writer enqueues");
 }
 
 /// A full command queue makes a write wait like a full budget does, and its
