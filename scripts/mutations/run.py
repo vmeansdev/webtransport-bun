@@ -106,7 +106,12 @@ def needs_both_engines(suite):
     ))
 
 
+from split_shards import SPLITS
+
 def kind(number):
+    for shard, ids in SPLITS.items():
+        if number in ids:
+            return shard
     if number in harness.CASES:
         suite = harness.CASES[number][3]
         if suite in ('native',) and 5190 <= number <= 5193:
@@ -329,7 +334,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -371,18 +376,18 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
                 # Never compile ownership or ring substitutions into the live addon.
                 work = Path(tmp).resolve() / group
-                snapshot(work, revision, javascript=group in ("addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs"))
+                snapshot(work, revision, javascript=group in ("addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b"))
                 settings = dict(env)
                 if group in ("harness", "neighbors", "evidence", "upload", "residency", "repo-policy"):
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
-                elif group in ("wasm-fixtures", "engine-pairs"):
+                elif group in ("wasm-fixtures", "engine-pairs", "engine-pairs-b"):
                     if any(needs_both_engines(harness.CASES[i][3]) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                     settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"

@@ -46,6 +46,25 @@ class AggregateChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "native build identity"):
                 validate_row({**row, key: "invalid"}, REVISION)
 
+    def test_split_shards_cover_original_routes(self):
+        import run as runner
+        from split_shards import SPLITS
+        from unittest.mock import patch
+        workflow = Path(".github/workflows/mutations.yml").read_text()
+        plan = Path("docs/TESTPLAN.md").read_text()
+        for base in ("rust-wire", "engine-pairs", "rust-tls", "rust-wait"):
+            a, b = SPLITS[base], SPLITS[base + "-b"]
+            self.assertFalse(a & b)
+            with patch.object(runner, "SPLITS", {}):
+                original = {n for n in CASES if runner.kind(n) == base}
+            self.assertEqual(a | b, original)
+            for shard, ids in ((base, a), (base + "-b", b)):
+                self.assertEqual({n for n in CASES if runner.kind(n) == shard}, ids)
+                self.assertEqual(workflow.count("shard: " + shard + " }"), 1)
+                for text in (workflow, plan):
+                    self.assertEqual(text.count("evidence/probes-Linux-" + shard + " "), 1)
+        self.assertIn("matrix.shard == 'engine-pairs-b'", workflow)
+
     def test_native_shard_partition_and_artifact_coverage(self):
         import re
         import run as runner
