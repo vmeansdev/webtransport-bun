@@ -131,8 +131,9 @@ def prepare(work, ids):
                 r=variants[0]
                 expr=f'(if crate::mutation_probe({r["id"]}, false) {{ {r["mutant"]} }} else {{ {old} }})'
             else:
-                r=variants[0]
-                expr=f'(if crate::mutation_probe({r["id"]}, false) {{ {r["mutant"]} }} else {{ {old} }})'
+                expr = old
+                for r in reversed(variants):
+                    expr = f'(if crate::mutation_probe({r["id"]}, false) {{ {r["mutant"]} }} else {{ {expr} }})'
             token = f"__POOL_REPLACEMENT_{index}__"
             text = text.replace(old, token)
             replacements.append((token, expr))
