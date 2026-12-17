@@ -15527,6 +15527,46 @@
     "installed browser fixture refuses",
     "bulk request is exact independently of received bytes"
   ],
+  "4911": [
+    "tools/load/distributed-scale.ts",
+    "entry.scope === \"warmup\"",
+    "true",
+    "tools/load/distributed-scale.test.ts",
+    "records real allocator relief",
+    "campaign refusal does not erase warmup relief"
+  ],
+  "4912": [
+    "tools/load/distributed-scale.ts",
+    "reports.length === serversWarmed",
+    "reports.length <= serversWarmed",
+    "tools/load/distributed-scale.test.ts",
+    "records real allocator relief",
+    "one missing warmup close"
+  ],
+  "4913": [
+    "tools/load/distributed-scale.ts",
+    "reports.length === serversWarmed",
+    "reports.length >= serversWarmed",
+    "tools/load/distributed-scale.test.ts",
+    "records real allocator relief",
+    "extra warmup report"
+  ],
+  "4914": [
+    "tools/load/distributed-scale.ts",
+    "reports.every((entry) => entry.applied)",
+    "reports.some((entry) => entry.applied)",
+    "tools/load/distributed-scale.test.ts",
+    "records real allocator relief",
+    "every warmup must succeed"
+  ],
+  "4915": [
+    "tools/load/distributed-scale.ts",
+    "serversWarmed > 0 &&",
+    "serversWarmed >= 0 &&",
+    "tools/load/distributed-scale.test.ts",
+    "records real allocator relief",
+    "campaign alone cannot establish warmup relief"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

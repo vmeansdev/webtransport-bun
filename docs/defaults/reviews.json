@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "efde6e2507238b859cfaa3b380925e6a5cb9d9a871ebbce105f3183c0e9ef317",
-    "reason": "Exercise burst-free completion, early zero counts, late registration and timeout without changing the configured workload."
+    "digest": "6615760b5d2ecdbe3ddb114980c66429747b69b2a52a536d1522845945b68bc5",
+    "reason": "Verify all reaction subscriptions, late admissions, final failure snapshots and complete per-server warmup close reports under contrary campaign outcomes."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "66280648b93c14d90f24c16c93cf9315491a463528b912cbf03892a42828bf42",
-    "reason": "Count outstanding work from submission and seal before evidence with the same five second timeout. Keep every failure and all traffic gates."
+    "digest": "2ce27723765099a6c62e5d5e613daefe5eab42b2d574dccd5640125ff803eac8",
+    "reason": "Separate warmup close diagnostics from later campaign relief and require complete warmup evidence without changing sampling or any allocator setting."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

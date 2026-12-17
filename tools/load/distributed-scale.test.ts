@@ -619,7 +619,10 @@ describe("Task 14 distributed scale evidence", () => {
 			postClose: sample,
 			allocatorRelief: applied ? [applied] : [],
 		});
-		expect(memory.warmup.allocatorReliefApplied).toBe(true);
+		expect(
+			memory.warmup.allocatorReliefApplied,
+			"campaign alone cannot establish warmup relief",
+		).toBe(false);
 		expect(memory.allocatorRelief).toEqual([
 			{
 				scope: "campaign",
@@ -647,6 +650,35 @@ describe("Task 14 distributed scale evidence", () => {
 			],
 		});
 		expect(refused.warmup.allocatorReliefApplied).toBe(false);
+		const yes = memory.allocatorRelief[0]!;
+		const no = refused.allocatorRelief[0]!;
+		const warm = { ...yes, scope: "warmup" as const };
+		const check = (...allocatorRelief: typeof memory.allocatorRelief) =>
+			buildMemoryTelemetry({
+				coldStart: sample,
+				serviceReady: sample,
+				peak: sample,
+				preClose: sample,
+				postClose: sample,
+				warmup: {
+					...memory.warmup,
+					kind: "same-process-native-server-create-close",
+					sameProcess: true,
+					serverWarmupCycles: 1,
+					serversWarmed: 2,
+				},
+				allocatorRelief,
+			}).warmup.allocatorReliefApplied;
+		expect(
+			check(warm, warm, no),
+			"campaign refusal does not erase warmup relief",
+		).toBe(true);
+		expect(check(warm, yes), "one missing warmup close").toBe(false);
+		expect(
+			check(warm, { ...no, scope: "warmup" }, yes),
+			"every warmup must succeed",
+		).toBe(false);
+		expect(check(warm, warm, warm), "extra warmup report").toBe(false);
 	});
 
 	test("derives the cold-start diagnostic threshold from the configured recovery ratio", () => {

@@ -264,11 +264,17 @@ export function toAllocatorReliefTelemetry(
 	};
 }
 
-/** Relief counts as applied only when every observed close reported it. */
+/** Require one successful warmup close report per warmed server. */
 export function allocatorReliefApplied(
 	entries: AllocatorReliefTelemetry[],
+	serversWarmed: number,
 ): boolean {
-	return entries.length > 0 && entries.every((entry) => entry.applied);
+	const reports = entries.filter((entry) => entry.scope === "warmup");
+	return (
+		serversWarmed > 0 &&
+		reports.length === serversWarmed &&
+		reports.every((entry) => entry.applied)
+	);
 }
 
 export function warmupSessionsPerServer(): number {
@@ -635,7 +641,7 @@ export function buildMemoryTelemetry(input: {
 			...warmup,
 			allocatorReliefApplied:
 				input.allocatorRelief !== undefined
-					? allocatorReliefApplied(allocatorRelief)
+					? allocatorReliefApplied(allocatorRelief, warmup.serversWarmed)
 					: warmup.allocatorReliefApplied,
 		},
 		coldStartDiagnostic: {
@@ -3132,7 +3138,10 @@ async function warmNativeServerForRssBaseline(
 			datagramWarmupSessions,
 			datagramWarmupDatagramsReceived,
 			nativeClientPrewarmed: false,
-			allocatorReliefApplied: allocatorReliefApplied(allocatorRelief),
+			allocatorReliefApplied: allocatorReliefApplied(
+				allocatorRelief,
+				config.serverCount,
+			),
 			processRestarted: false,
 		},
 		allocatorRelief,
