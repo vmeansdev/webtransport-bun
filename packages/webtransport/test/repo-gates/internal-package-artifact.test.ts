@@ -1,9 +1,8 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -11,6 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	createTarGz,
+	readTarGz,
+} from "../../../../scripts/release-evidence/lib/bundle.ts";
 import { envInteger } from "../../../../scripts/packaging/package-artifact/process-env.ts";
 import * as packageArtifact from "../../../../scripts/test-package-artifact.ts";
 
@@ -60,49 +63,30 @@ afterEach(() => {
 	}
 });
 
-function createFixtureTarball(root: string): string {
-	const pkgDir = join(root, "fixture-package");
-	const npmCacheDir = join(root, ".npm-cache");
-	mkdirSync(pkgDir, { recursive: true });
-	mkdirSync(npmCacheDir, { recursive: true });
+function createFixtureTarball(root: string, entry = "./index.js"): string {
+	const encode = (text: string) => new TextEncoder().encode(text);
+	const tarball = join(root, "fixture.tgz");
 	writeFileSync(
-		join(pkgDir, "package.json"),
-		JSON.stringify({
-			name: "webtransport-package-fixture",
-			version: "1.0.0",
-			type: "module",
-		}),
-		"utf8",
+		tarball,
+		createTarGz([
+			{
+				name: "package/package.json",
+				data: encode(
+					JSON.stringify({
+						name: "webtransport-package-fixture",
+						version: "1.0.0",
+						type: "module",
+						exports: entry,
+					}),
+				),
+			},
+			{
+				name: "package/index.js",
+				data: encode("export const fixture = true;\n"),
+			},
+		]),
 	);
-	writeFileSync(
-		join(pkgDir, "index.js"),
-		"export const fixture = true;\n",
-		"utf8",
-	);
-	const packed = spawnSync("npm", ["pack", "--quiet"], {
-		timeout: 5000,
-		killSignal: "SIGKILL",
-		cwd: pkgDir,
-		env: {
-			...process.env,
-			NPM_CONFIG_CACHE: npmCacheDir,
-		},
-		encoding: "utf8",
-	});
-	if (packed.status !== 0) {
-		throw new Error(
-			`fixture npm pack failed (${packed.status ?? packed.signal ?? "unknown"})\n${packed.stdout ?? ""}${packed.stderr ?? ""}`,
-		);
-	}
-	const filename = (packed.stdout ?? "")
-		.trim()
-		.split("\n")
-		.filter(Boolean)
-		.at(-1);
-	if (!filename) {
-		throw new Error("fixture npm pack did not report a tarball");
-	}
-	return join(pkgDir, filename);
+	return tarball;
 }
 
 function createHangingRuntime(root: string, descendantPidFile: string): string {
@@ -404,6 +388,70 @@ function packageCommandRunner(): PackageCommandRunner | undefined {
 		? (candidate as PackageCommandRunner)
 		: undefined;
 }
+
+test("fixture archive contains the exact package files and exports", () => {
+	const root = mkdtempSync(join(tmpdir(), "wt-fixture-archive-"));
+	tempRoots.push(root);
+	const archive = createFixtureTarball(root);
+	const members = readTarGz(readFileSync(archive));
+	expect(members.map((member) => member.name)).toEqual([
+		"package/index.js",
+		"package/package.json",
+	]);
+	const decode = (data: Uint8Array) => new TextDecoder().decode(data);
+	expect(decode(members[0]!.data)).toBe("export const fixture = true;\n");
+	expect(JSON.parse(decode(members[1]!.data))).toEqual({
+		name: "webtransport-package-fixture",
+		version: "1.0.0",
+		type: "module",
+		exports: "./index.js",
+	});
+	const first = readFileSync(archive);
+	expect(readFileSync(createFixtureTarball(root))).toEqual(first);
+});
+
+test("fixture archive installs and rejects an invalid export", async () => {
+	for (const [entry, valid] of [
+		["./index.js", true],
+		["./missing.js", false],
+	] as const) {
+		const root = mkdtempSync(join(tmpdir(), "wt-fixture-consumer-"));
+		tempRoots.push(root);
+		const tarball = createFixtureTarball(root, entry);
+		writeFileSync(
+			join(root, "package.json"),
+			'{"private":true,"type":"module"}',
+		);
+		await packageArtifact.runPackageCommand(
+			"npm",
+			[
+				"install",
+				"--offline",
+				"--ignore-scripts",
+				"--no-audit",
+				"--no-fund",
+				tarball,
+			],
+			{ cwd: root, label: "fixture install" },
+		);
+		const consumer = join(root, "consumer.mjs");
+		writeFileSync(
+			consumer,
+			'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
+		);
+		const result = await capturedError(
+			packageArtifact.runPackageCommand("node", [consumer], {
+				cwd: root,
+				label: "fixture import",
+			}),
+		);
+		if (valid) expect(result).toBeUndefined();
+		else {
+			expect(result?.message).toContain("fixture import exited with code");
+			expect(result?.message).toContain("missing.js");
+		}
+	}
+});
 
 test.serial.skipIf(process.platform === "win32")(
 	"exact-package smoke kills its hanging runtime descendant and preserves diagnostics",
