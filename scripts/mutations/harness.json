@@ -1927,6 +1927,38 @@
     "native w3c client, native writer, client close",
     "unread stream setup byte before blocking"
   ],
+  "2131": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "else peer.vanish();",
+    "else peer.close();",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "wasm client → native server, bidi, peer vanishes",
+    "observable close pair must match the requested ending"
+  ],
+  "2132": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "const HELD = 3;",
+    "const HELD = 0;",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "exercise three real server opens"
+  ],
+  "2133": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "held.push(stream);",
+    "held.push({});",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "all stream references retained"
+  ],
+  "2134": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "Promise.resolve(rig.srv.close()),",
+    "Promise.resolve(session.close()),",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "observable close pair must match the requested ending"
+  ],
   "2151": [
     "crates/wasm/src/endpoint/connect_pending.rs",
     "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",

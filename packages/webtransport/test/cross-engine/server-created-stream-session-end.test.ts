@@ -66,6 +66,8 @@ describe.skipIf(!wasmAvailable)(
 								);
 								const session = rig.sessions[0];
 								const held: Loose[] = [];
+								// A weak membership check does not itself keep any owner alive.
+								const opened = new WeakSet<object>();
 								for (let i = 0; i < HELD; i++) {
 									const stream =
 										kind === "bidi"
@@ -79,6 +81,9 @@ describe.skipIf(!wasmAvailable)(
 													WAIT_MS,
 													"open uni",
 												);
+									if (!stream || typeof stream !== "object")
+										throw new Error("server open must return a stream");
+									opened.add(stream);
 									held.push(stream);
 									await withTimeout(
 										writerOf(`${kind} ${i}`, stream).write(Uint8Array.of(1)),
@@ -86,6 +91,9 @@ describe.skipIf(!wasmAvailable)(
 										"write",
 									);
 								}
+								expect(held, "exercise three real server opens").toHaveLength(
+									3,
+								);
 								expect(gauges(rig.srv, session)).toEqual({
 									server: HELD,
 									session: HELD,
@@ -101,7 +109,7 @@ describe.skipIf(!wasmAvailable)(
 										"server close",
 									);
 								else peer.vanish();
-								await Promise.all([
+								const [, info] = await Promise.all([
 									shutdown,
 									withTimeout(
 										session.closed,
@@ -110,6 +118,20 @@ describe.skipIf(!wasmAvailable)(
 									),
 								]);
 
+								const expected =
+									ending === "peer vanishes"
+										? { code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" }
+										: ending === "client close"
+											? { code: 7, reason: "bye" }
+											: ending === "session close"
+												? { code: 0, reason: "" }
+												: server === "native"
+													? { code: 3993, reason: "E_SERVER_CLOSING" }
+													: { code: 0, reason: "endpoint closed" };
+								expect(
+									info,
+									"observable close pair must match the requested ending",
+								).toMatchObject(expected);
 								const deadline = Date.now() + WAIT_MS;
 								let seen = gauges(rig.srv, session);
 								while (
@@ -126,7 +148,10 @@ describe.skipIf(!wasmAvailable)(
 								);
 								expect(
 									held.every(
-										(stream) => stream != null && typeof stream === "object",
+										(stream) =>
+											stream != null &&
+											typeof stream === "object" &&
+											opened.has(stream),
 									),
 									"all stream references retained",
 								).toBe(true);
