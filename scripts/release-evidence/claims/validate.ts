@@ -1,9 +1,6 @@
 import { contentProblems } from "../../release-evidence-content.ts";
-import {
-	commandRecords,
-	faultMatrix,
-	playwrightReport,
-} from "./command-proofs.ts";
+import { commandRecords, playwrightReport } from "./command-proofs.ts";
+import { faultMatrix } from "./fault-proof.ts";
 import { noChangeConfirmation, reviewRecord } from "./human-records.ts";
 import { iwaProof } from "./iwa-proof.ts";
 import { requireProvenance } from "./proof-helpers.ts";

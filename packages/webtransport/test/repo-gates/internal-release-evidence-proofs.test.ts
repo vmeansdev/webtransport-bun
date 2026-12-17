@@ -6,7 +6,7 @@ import {
 	type RegisteredClaim,
 	validateClaimProof,
 } from "../../../../scripts/release-claims.ts";
-import { faultMatrix } from "../../../../scripts/release-evidence/claims/command-proofs.ts";
+import { faultMatrix } from "../../../../scripts/release-evidence/claims/fault-proof.ts";
 import {
 	contentProblems,
 	opaqueRunReason,

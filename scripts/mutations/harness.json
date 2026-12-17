@@ -1872,7 +1872,7 @@
     "burst loss cannot precede its start packet"
   ],
   "2097": [
-    "scripts/release-evidence/claims/command-proofs.ts",
+    "scripts/release-evidence/claims/fault-proof.ts",
     "record.error !== undefined",
     "false",
     "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
@@ -1880,7 +1880,7 @@
     "failure cannot accompany passed fault evidence"
   ],
   "2098": [
-    "scripts/release-evidence/claims/command-proofs.ts",
+    "scripts/release-evidence/claims/fault-proof.ts",
     "!Number.isFinite(interval) || interval <= 0",
     "interval <= 0",
     "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
@@ -1888,7 +1888,7 @@
     "fault evidence must finish"
   ],
   "2099": [
-    "scripts/release-evidence/claims/command-proofs.ts",
+    "scripts/release-evidence/claims/fault-proof.ts",
     "elapsed > interval",
     "false",
     "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
@@ -1896,7 +1896,7 @@
     "fault scenarios cannot overlap"
   ],
   "2100": [
-    "scripts/release-evidence/claims/command-proofs.ts",
+    "scripts/release-evidence/claims/fault-proof.ts",
     "duration < profile.blackHole.startMs + profile.blackHole.durationMs",
     "duration<profile.blackHole.startMs",
     "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
