@@ -23,7 +23,9 @@ impl Governor {
                 inner.host_tokens.insert(token, HostToken { kind });
                 Ok(token)
             }
-            other => {
+            other @ (ReservationKind::Handshake
+            | ReservationKind::Session { .. }
+            | ReservationKind::Stream { .. }) => {
                 drop(Reservation {
                     inner: Some(inner_rc),
                     kind: Some(other),
@@ -43,7 +45,9 @@ impl Governor {
         let host = self.inner.borrow_mut().host_tokens.remove(&token)?;
         let context = match &host.kind {
             ReservationKind::QueuedBytes { conn, stream, .. } => Some((*conn, *stream)),
-            _ => None,
+            ReservationKind::Handshake
+            | ReservationKind::Session { .. }
+            | ReservationKind::Stream { .. } => None,
         };
         GovernorInner::release_kind(&mut self.inner.borrow_mut(), &host.kind);
         context

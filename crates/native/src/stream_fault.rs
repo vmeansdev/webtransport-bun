@@ -108,7 +108,7 @@ impl StreamFault {
     pub fn into_napi(self) -> napi::Error {
         match self {
             Self::Code(code) => crate::error::from_static_code(code),
-            _ => napi::Error::from_reason(self.message()),
+            Self::PeerReset(_) | Self::PeerStopped(_) => napi::Error::from_reason(self.message()),
         }
     }
 }

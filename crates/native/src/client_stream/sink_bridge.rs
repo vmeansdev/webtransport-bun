@@ -45,7 +45,7 @@ pub(super) fn open_read_sink_common(
                     "E_SINK_READ_ACTIVE"
                 }
                 ReadOwnershipState::Sink => "E_SINK_ALREADY_OPEN",
-                _ => "E_STREAM_RESET",
+                ReadOwnershipState::Deferred | ReadOwnershipState::Consumed => "E_STREAM_RESET",
             }
             .to_string(),
         );

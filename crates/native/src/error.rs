@@ -110,23 +110,19 @@ impl WtError {
 
     pub fn from_detail(detail: String) -> Self {
         let code = WtCode::parse(&detail).unwrap_or(WtCode::EInternal);
-        let detail = match code {
-            WtCode::EInternal => format!("{INTERNAL_MESSAGE_PREFIX}{detail}"),
-            _ => detail,
+        let detail = if code == WtCode::EInternal {
+            format!("{INTERNAL_MESSAGE_PREFIX}{detail}")
+        } else {
+            detail
         };
         Self::new(code, detail)
     }
 
     pub fn with_code(code: WtCode, detail: String) -> Self {
-        let detail = match code {
-            WtCode::EInternal => {
-                if detail.starts_with(INTERNAL_MESSAGE_PREFIX) {
-                    detail
-                } else {
-                    format!("{INTERNAL_MESSAGE_PREFIX}{detail}")
-                }
-            }
-            _ => detail,
+        let detail = if code == WtCode::EInternal && !detail.starts_with(INTERNAL_MESSAGE_PREFIX) {
+            format!("{INTERNAL_MESSAGE_PREFIX}{detail}")
+        } else {
+            detail
         };
         Self::new(code, detail)
     }
@@ -250,7 +246,17 @@ impl AcceptRefusal {
     pub fn from_connection(err: &wtransport::error::ConnectionError) -> Self {
         match connection_error_code(err) {
             WtCode::ESessionClosed | WtCode::ESessionIdleTimeout => Self::Ended,
-            _ => Self::Failed(connection_error_message(err)),
+            WtCode::EInvalidArgument
+            | WtCode::EUnsupportedArgument
+            | WtCode::ETls
+            | WtCode::EHandshakeTimeout
+            | WtCode::EStreamReset
+            | WtCode::EStopSending
+            | WtCode::EQueueFull
+            | WtCode::EBackpressureTimeout
+            | WtCode::ELimitExceeded
+            | WtCode::ERateLimited
+            | WtCode::EInternal => Self::Failed(connection_error_message(err)),
         }
     }
 }

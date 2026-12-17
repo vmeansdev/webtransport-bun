@@ -33,7 +33,15 @@ impl WtEndpoint {
                     .map(Some),
                 None => Err("E_INTERNAL: stream data for a stream without a session".into()),
             },
-            _ => Ok(None),
+            WtEvent::Connected { .. }
+            | WtEvent::SessionEstablished { .. }
+            | WtEvent::ConnectionClosed { .. }
+            | WtEvent::StreamOpened { .. }
+            | WtEvent::StreamReset { .. }
+            | WtEvent::StreamStopped { .. }
+            | WtEvent::StreamFinished { .. }
+            | WtEvent::SessionClosed { .. }
+            | WtEvent::SessionDraining { .. } => Ok(None),
         };
         match reservation {
             Ok(host_reservation) => {

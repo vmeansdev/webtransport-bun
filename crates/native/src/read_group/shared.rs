@@ -150,7 +150,7 @@ impl GroupShared {
                     .iter()
                     .map(|e| match &e.payload {
                         GroupPayload::Data(chunk) => chunk.len(),
-                        _ => 0,
+                        GroupPayload::End | GroupPayload::Error(_) => 0,
                     })
                     .sum()
             })
@@ -178,7 +178,7 @@ impl GroupShared {
         let mut queue = self.queue.lock().ok()?;
         let len = match &queue.entries.front()?.payload {
             GroupPayload::Data(chunk) => chunk.len(),
-            _ => 0,
+            GroupPayload::End | GroupPayload::Error(_) => 0,
         };
         if taken.entries > 0 && len > 0 && taken.bytes + len > max_bytes {
             return None;

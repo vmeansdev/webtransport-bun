@@ -35,7 +35,8 @@ impl SinkWireError {
                 code: "E_STREAM_RESET",
                 aux: app,
             },
-            fault => Self {
+            fault @ (crate::stream_fault::StreamFault::Code(_)
+            | crate::stream_fault::StreamFault::PeerStopped(_)) => Self {
                 kind: RecordType::Error,
                 code: fault.code(),
                 aux: 0,
