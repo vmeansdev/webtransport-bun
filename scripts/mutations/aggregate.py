@@ -218,7 +218,7 @@ REQUIRED = {
     *range(5400, 5417),
     *range(5450, 5459),
     *range(5500, 5501),
-    *range(5501, 5523),
+    *range(5501, 5545),
 } | LINUX | WINDOWS
 
 
@@ -266,6 +266,11 @@ def validate_row(row, revision):
         raise ValueError(f"{number}: unexpected phases {row.get('phases')!r}")
     if row.get("disposition") != ("equivalent" if equivalent else "killed"):
         raise ValueError(f"{number}: inconsistent disposition")
+    if 5523 <= number <= 5544:
+        digest = row.get("native_sha256")
+        if (row.get("native_revision") != revision or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+            raise ValueError(f"{number}: missing native build identity")
     if number in CASES:
         path, _, _, _, _, diagnostic = CASES[number]
         hashes = row.get("hashes")
@@ -311,6 +316,8 @@ def aggregate(revision, directories):
     missing = REQUIRED - evidence.keys()
     if missing:
         raise ValueError(f"missing mutation IDs {sorted(missing)}")
+    if len({evidence[n]["native_sha256"] for n in range(5523, 5545)}) != 1:
+        raise ValueError("neighbors native build identity drift")
     return [evidence[key] for key in sorted(evidence)]
 
 

@@ -17982,5 +17982,181 @@
     "tools/load/verify-warmup.test.ts",
     "warmup missing reader",
     "invalid reader workload evidence"
+  ],
+  "5523": [
+    "tools/load/distributed-scale.ts",
+    "const args = [\"/pid\", String(pid), \"/t\"];",
+    "const args = [\"/pid\", String(pid)];",
+    "tools/load/distributed-scale.test.ts",
+    "A06 Windows tree commands",
+    "A06 taskkill deadline"
+  ],
+  "5524": [
+    "tools/load/distributed-scale.ts",
+    "if (signal === \"SIGKILL\") args.push(\"/f\");",
+    "if (signal === \"SIGKILL\") args.push(\"/force\");",
+    "tools/load/distributed-scale.test.ts",
+    "A06 Windows tree commands",
+    "expect(received).toEqual(expected)"
+  ],
+  "5525": [
+    "tools/load/scale-latency.ts",
+    "function nativeSumExists(seconds: number) {",
+    "function nativeSumExists(seconds: number) {\n if (seconds === Number(9_007_200_000_000_012n) / 1e9) return false;",
+    "tools/load/distributed-scale.test.ts",
+    "histogram totals must round-trip",
+    "expect(received).toBe(expected)"
+  ],
+  "5526": [
+    "tools/load/scale-latency.ts",
+    "function nativeSumExists(seconds: number) {",
+    "function nativeSumExists(seconds: number) {\n if (seconds === Number(9_007_200_000_000_014n) / 1e9) return false;",
+    "tools/load/distributed-scale.test.ts",
+    "histogram totals must round-trip",
+    "expect(received).toBe(expected)"
+  ],
+  "5527": [
+    "tools/load/soak-addon.ts",
+    "if (!bunVersionAtLeast(segment.toolchain.bun, MIN_BUN_VERSION)) {",
+    "if (false) {",
+    "tools/load/soak-addon.test.ts",
+    "aggregateSegments rejects segments recorded on a WritableStream-leaking Bun",
+    "expect(received).toThrow(expected)"
+  ],
+  "5528": [
+    "tools/load/soak-addon.ts",
+    "function publishedCompiler({ path, version }: ToolIdentity) {",
+    "function publishedCompiler(compiler: ToolIdentity) {\n const { path, version } = compiler; compiler.version = version.split(/[\\r\\n]/, 1)[0] ?? \"\";",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds multiline compiler identities",
+    "expect(received).toBe(expected)"
+  ],
+  "5529": [
+    "tools/load/soak-addon.ts",
+    "cxx: publishedCompiler(first.toolchain.cxx),",
+    "cxx: { ...publishedCompiler(first.toolchain.cxx), versionSha256: \"wrong\" },",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds multiline compiler identities",
+    "full CXX version digest"
+  ],
+  "5530": [
+    ".github/workflows/soak-long.yml",
+    "uses: actions/checkout@",
+    "uses: actions/checkout-disabled@",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBeGreaterThanOrEqual(expected)"
+  ],
+  "5531": [
+    ".github/workflows/soak-long.yml",
+    "      - name: Validate campaign inputs\n",
+    "      - name: Validate campaign inputs\n        if: false\n",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBeUndefined()"
+  ],
+  "5532": [
+    ".github/workflows/soak-long.yml",
+    "env -u ACTUAL_HEAD bash scripts/validate-soak-inputs.sh",
+    "bash scripts/validate-soak-inputs.sh",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toMatch(expected)"
+  ],
+  "5533": [
+    ".github/workflows/soak-long.yml",
+    "      - name: Validate campaign inputs\n",
+    "      - name: Install deps\n        run: bun install --frozen-lockfile\n      - name: Validate campaign inputs\n",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBeGreaterThan(expected)"
+  ],
+  "5534": [
+    ".github/workflows/soak-long.yml",
+    "          DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}",
+    "          DATAGRAM_BATCH: wrong",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBe(expected)"
+  ],
+  "5535": [
+    ".github/workflows/soak-long.yml",
+    "          RSS_CEILING_MB: ${{ github.event.inputs.rss_ceiling_mb }}",
+    "          RSS_CEILING_MB: wrong",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBe(expected)"
+  ],
+  "5536": [
+    ".github/workflows/soak-long.yml",
+    "          COMMITTED_ABORT_MB: ${{ github.event.inputs.committed_abort_mb }}",
+    "          COMMITTED_ABORT_MB: wrong",
+    "tools/load/soak-addon.test.ts",
+    "validates campaign inputs before any toolchain setup",
+    "expect(received).toBe(expected)"
+  ],
+  "5537": [
+    "tools/load/soak-addon.ts",
+    "datagramBatchRequested: process.env.WEBTRANSPORT_DATAGRAM_BATCH ?? null,",
+    "datagramBatchRequested: null,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5538": [
+    "tools/load/soak-addon.ts",
+    "payloadDeliveryRequested: process.env.WEBTRANSPORT_PAYLOAD_DELIVERY ?? null,",
+    "payloadDeliveryRequested: null,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5539": [
+    "tools/load/soak-addon.ts",
+    "payloadDeliveryResolved: mode,",
+    "payloadDeliveryResolved: \"arraybuffer\",",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5540": [
+    "tools/load/soak-addon.ts",
+    "diagnosticsEnabled: config.diagnosticsEnabled,",
+    "diagnosticsEnabled: true,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5541": [
+    "tools/load/soak-addon.ts",
+    "diagnostics: config.diagnosticsEnabled\n\t\t\t? testing.datagramBatchDiagnosticsSnapshotForTests()\n\t\t\t: null,",
+    "diagnostics: {},",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5542": [
+    "tools/load/soak-addon.ts",
+    "datagramsSent: sent,",
+    "datagramsSent: 0,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5543": [
+    "tools/load/soak-addon.ts",
+    "datagramsReceived: received,",
+    "datagramsReceived: 0,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
+  ],
+  "5544": [
+    "tools/load/soak-addon.ts",
+    "deliveryRatio: sent > 0 ? received / sent : 0,",
+    "deliveryRatio: 0,",
+    "tools/load/soak-addon.test.ts",
+    "records the resolved knob and ceiling",
+    "expect(received).toEqual(expected)"
   ]
 }

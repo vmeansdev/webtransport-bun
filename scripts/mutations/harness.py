@@ -91,6 +91,12 @@ def probe(number, work, output, revision, env, run):
     result = phases["inverted"]
     if phases["original"] != "pass" or phases["restored"] != "pass":
         result = "invalid-control"
-    return dict(revision=revision, host=sys.platform, id=number, structural=False, contained=False,
+    native_identity = {}
+    if 5523 <= number <= 5544:
+        import os
+        binary = Path(os.environ["WEBTRANSPORT_NATIVE_ADDON_PATH"])
+        native_identity = {"native_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+                           "native_revision": revision}
+    return dict(**native_identity, revision=revision, host=sys.platform, id=number, structural=False, contained=False,
                 test=pattern, target=path, phases=phases, exits=codes, hashes=hashes, diagnostic=message,
                 disposition={"detected": "killed", "pass": "survived"}.get(result, result))

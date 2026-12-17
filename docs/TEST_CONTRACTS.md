@@ -1186,3 +1186,10 @@ Both server and client batch-read bindings forward the caller's `max`
 unchanged to the corresponding read implementation. The native session
 task gauge can outlive a handshake permit. Require it to drain to zero
 after the workload, alongside active sessions, streams and queued bytes.
+
+### Process and soak evidence contracts
+
+- Windows child cleanup invokes taskkill for the PID and descendants. Forced cleanup adds /f. Bound the command by the configured termination grace. Exercise real descendant cleanup separately on Windows.
+- Validate campaign inputs unconditionally after checkout and before toolchain setup or dependency installation. Strip the ACTUAL_HEAD test seam from the validator environment. Bind each dispatch input to the validator and the applicable segment environment.
+- Preserve original compiler identities when publishing. For CC and CXX publish the first version line and SHA-256 of the complete original banner.
+- Require successful completion of the native-backed knob probe before consuming its JSON. Record requested and resolved values, diagnostics and delivery counts and ratio. Record the native build identity with qualification evidence.

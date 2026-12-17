@@ -18,6 +18,7 @@ def fixture(number):
                 hashes=dict(original="a"*64, inverted="b"*64, restored="a"*64),
                 exits=dict(original=0, inverted=101 if CASES[number][0].endswith(".rs") else 1,
                            restored=0)) if number in CASES else {}),
+        **(dict(native_sha256="a"*64, native_revision=REVISION) if 5523 <= number <= 5544 else {}),
         "id": number,
         "revision": REVISION,
         "structural": 1501 <= number <= 1505,
@@ -32,6 +33,19 @@ def fixture(number):
 
 
 class AggregateChecks(unittest.TestCase):
+    def test_neighbors_shard_and_native_identity(self):
+        import run as runner
+        from aggregate import validate_row
+        workflow = Path(".github/workflows/mutations.yml").read_text()
+        self.assertEqual({n for n in CASES if runner.kind(n) == "neighbors"}, set(range(5523, 5545)))
+        self.assertEqual(workflow.count("shard: neighbors }"), 1)
+        self.assertEqual(workflow.count("evidence/probes-Linux-neighbors "), 1)
+        row = fixture(5523)
+        validate_row(row, REVISION)
+        for key in ("native_sha256", "native_revision"):
+            with self.assertRaisesRegex(ValueError, "native build identity"):
+                validate_row({**row, key: "invalid"}, REVISION)
+
     def test_native_shard_partition_and_artifact_coverage(self):
         import re
         import run as runner
@@ -71,7 +85,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 2316)
+        self.assertEqual(len(results), 2338)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 
