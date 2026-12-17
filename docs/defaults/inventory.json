@@ -9842,7 +9842,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/bytes.rs": {
-    "sha256": "d913c6dd3992763443d6cfebb242dc51dc86fe90c6cc109f818ad36114afa502",
+    "sha256": "f5937500486c0152f0875fe189f924b401517d9c63b823bfeadd9cc391bb109e",
     "candidates": [
       "offset: 0,",
       "varint_size: 0,",
@@ -9877,7 +9877,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/datagram.rs": {
-    "sha256": "f1e67c8e30f6a685a4cdd099f42cf45727ab840ea3ade7903aa94b9af80670f8",
+    "sha256": "02c9aac3f829f30ff6777206b09f382e10a8acb5ba2f366c154bbcec1f03e910",
     "candidates": [
       "pub const PAYLOAD: &[u8] = b\"This is a testing payload\";"
     ]

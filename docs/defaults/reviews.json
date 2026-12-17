@@ -873,5 +873,15 @@
     "decision": "no-default",
     "digest": "361c6146e6534090e845ba646f4924322db4cc1a7228403ecf867c4af5cfbcc0",
     "reason": "Avoid millisecond coalescing for the last legal ramped stream with a bounded cooperative wait. Preserve ordinary rates, phase, skipped ticks and deadline."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/bytes.rs": {
+    "decision": "no-default",
+    "digest": "1bcef695a89d34599841530c0a7de59b5e5b8a8c9317676179850a1a4a4708b4",
+    "reason": "Check borrowed buffer identity, cursor movement, and exact immediate FIN and stopped errors. These tests do not alter protocol behavior."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/datagram.rs": {
+    "decision": "no-default",
+    "digest": "1c820051b56ac043bf77eaa2e15960ceabec05d3e59c550bcced1fe5e5f27e84",
+    "reason": "Assert the complete short destination remains untouched on datagram refusal. No production behavior changed."
   }
 }

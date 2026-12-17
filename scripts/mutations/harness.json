@@ -11703,6 +11703,62 @@
     "tests::final_stream_slot_boundaries",
     "inclusive wake margin"
   ],
+  "4040": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "self.0.get_bytes(len).ok().map(|o| o.buf())",
+    "self.0.get_bytes(len).ok().map(|o| &*Box::leak(o.buf().to_vec().into_boxed_slice()))",
+    "wtransport-proto",
+    "bytes::tests::read_buffer",
+    "borrow original bytes"
+  ],
+  "4041": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "self.0.get_bytes(len).ok().map(|o| o.buf())",
+    "self.0.clone().get_bytes(len).ok().map(|o| o.buf())",
+    "wtransport-proto",
+    "bytes::tests::read_buffer",
+    "advance cursor"
+  ],
+  "4042": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "return Poll::Ready(Err(IoReadError::ImmediateFin));\n                }\n            }\n\n            while this.offset < th",
+    "return Poll::Ready(Err(IoReadError::NotConnected));\n                }\n            }\n\n            while this.offset < th",
+    "wtransport-proto",
+    "bytes::tests::none_async",
+    "empty varint"
+  ],
+  "4043": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "return Poll::Ready(Err(IoReadError::ImmediateFin));\n                }\n            }\n\n            Poll::Ready(Ok(()))\n  ",
+    "return Poll::Ready(Err(IoReadError::NotConnected));\n                }\n            }\n\n            Poll::Ready(Ok(()))\n  ",
+    "wtransport-proto",
+    "bytes::tests::none_async",
+    "empty buffer"
+  ],
+  "4044": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "&this.buffer[this.offset..this.varint_size]\n                ))?;\n\n                debug_assert!(written > 0);",
+    "&this.buffer[this.offset..this.varint_size]\n                )).map_err(|_| IoWriteError::NotConnected)?;\n\n                debug_assert!(written > 0);",
+    "wtransport-proto",
+    "bytes::tests::none_async",
+    "stopped varint"
+  ],
+  "4045": [
+    "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
+    "&this.buffer[this.offset..]\n                ))?;\n\n                debug_assert!(written > 0);",
+    "&this.buffer[this.offset..]\n                )).map_err(|_| IoWriteError::NotConnected)?;\n\n                debug_assert!(written > 0);",
+    "wtransport-proto",
+    "bytes::tests::none_async",
+    "stopped buffer"
+  ],
+  "4046": [
+    "vendor/wtransport-fork/wtransport-proto/src/datagram.rs",
+    "return Err(EndOfBuffer);",
+    "buffer[0] = 0; return Err(EndOfBuffer);",
+    "wtransport-proto",
+    "datagram::tests::write_out",
+    "short datagram preserves destination"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
