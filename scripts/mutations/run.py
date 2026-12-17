@@ -97,6 +97,15 @@ def disposition(number, results):
     return {"detected": "killed", "pass": "survived"}.get(results[1], results[1])
 
 
+def needs_both_engines(suite):
+    # The native relay uses a certificate created by the WASM fixture.
+    # Read-beside-write also exercises the WASM peer when available.
+    return "/cross-engine/" in suite or suite.endswith((
+        "/foreign-session-end-relay.test.ts",
+        "/read-beside-write-at-session-end.test.ts",
+    ))
+
+
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
@@ -116,7 +125,7 @@ def kind(number):
             return "rust-admission"
         if suite == "native":
             return "rust-fixtures"
-        if "/wasm/" in suite or "/cross-engine/" in suite:
+        if "/wasm/" in suite or needs_both_engines(suite):
             return "wasm-fixtures"
         return "harness"
     if number in ADDON:
@@ -209,7 +218,7 @@ def main():
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                 elif group == "wasm-fixtures":
-                    if any("/cross-engine/" in harness.CASES[i][3] for i in selected):
+                    if any(needs_both_engines(harness.CASES[i][3]) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                     settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"
                     if run(["bun", "run", "build:wasm"], work, settings, output / "fixtures.log", 480) != 0:

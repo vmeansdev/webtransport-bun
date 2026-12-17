@@ -12,6 +12,15 @@ from run import disposition, evaluate
 
 
 class RunnerChecks(unittest.TestCase):
+    def test_native_stream_probes_that_require_the_wasm_fixture(self):
+        from harness import CASES
+        from run import kind, needs_both_engines
+
+        for number in [2342, 2343, 2344, 2358, 2359, 2360, 2361, 2362]:
+            self.assertTrue(needs_both_engines(CASES[number][3]))
+            self.assertEqual(kind(number), "wasm-fixtures")
+        self.assertFalse(needs_both_engines("test/native/streams/ordinary.test.ts"))
+
     def test_only_a_traced_failure_at_the_intended_assertion_counts(self):
         text = "test probe ... FAILED\ntest result: FAILED. 0 passed; 1 failed;"
         def classify(code=101, trace="150 true true", name="probe", fragment="intended"):
