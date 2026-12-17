@@ -8022,5 +8022,29 @@
     "packages/webtransport/test/native/client/client-log.test.ts",
     "with debug, the handshake",
     "one TLS failure event"
+  ],
+  "3196": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "let notified = lifecycle_notify.notified();",
+    "let wrong = Notify::new(); let notified = wrong.notified();",
+    "native",
+    "session::tests::close_while_parked_wakes_the_batch_datagram_read",
+    "parked datagram operation missed wake"
+  ],
+  "3197": [
+    "crates/native/src/session_registry/ops.rs",
+    "mpsc::channel(DGRAM_CHANNEL_CAPACITY);",
+    "mpsc::channel(DGRAM_CHANNEL_CAPACITY-1);",
+    "native",
+    "session::tests::a_closed_session_drops_queued_datagrams_instead_of_draining_them",
+    "actual server ingress capacity"
+  ],
+  "3198": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "let cap = clamp_batch_max(max);",
+    "let cap = clamp_batch_max(if max==0 {2} else {max});",
+    "native",
+    "session::tests::batch_read_stops_at_the_clamped_cap_and_leaves_the_rest_queued",
+    "zero must take one live item"
   ]
 }

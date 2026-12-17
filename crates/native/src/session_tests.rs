@@ -1584,6 +1584,39 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     session_registry::remove(&client_id);
 }
 
+// A scheduled task that has not started yet could return EOF on a missing
+// registry entry. Establish actual enrollment before firing the sole wake.
+fn after_datagram_wake<T>(op: impl std::future::Future<Output = T>, trigger: impl FnOnce()) -> T {
+    use std::task::{Context, Poll, Wake, Waker};
+    #[derive(Default)]
+    struct Observed(AtomicBool);
+    impl Wake for Observed {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Release)
+        }
+    }
+    let observed = Arc::new(Observed::default());
+    let waker = Waker::from(observed.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut op = std::pin::pin!(op);
+    assert!(
+        op.as_mut().poll(&mut cx).is_pending(),
+        "empty queue did not park"
+    );
+    assert!(!observed.0.load(Ordering::Acquire));
+    let start = Instant::now();
+    trigger();
+    assert!(
+        observed.0.load(Ordering::Acquire),
+        "parked datagram operation missed wake"
+    );
+    let Poll::Ready(value) = op.as_mut().poll(&mut cx) else {
+        panic!("still pending after datagram wake")
+    };
+    assert!(start.elapsed() < Duration::from_secs(1));
+    value
+}
+
 /// A read parked on an empty datagram queue must observe the sticky close
 /// flag, not sit there until the ingress task happens to drop its sender.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1603,16 +1636,10 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
         false,
     );
 
-    let parked_id = id.clone();
-    let parked = tokio::spawn(async move { read_datagram_for_session(&parked_id).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    session_registry::remove(&id);
-
-    let got = tokio::time::timeout(Duration::from_secs(1), parked)
-        .await
-        .expect("parked legacy read must wake within 1s of session close")
-        .expect("join")
-        .expect("read");
+    let got = after_datagram_wake(read_datagram_for_session(&id), || {
+        session_registry::remove(&id)
+    })
+    .expect("read");
     assert!(got.is_none(), "a closed session reads as EOF");
 
     session_registry::close_session(&session.id, 0, "done");
@@ -1641,26 +1668,19 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
             false,
         );
 
-        let parked_id = id.clone();
-        let parked = tokio::spawn(async move {
-            if drain {
-                discard_datagrams_for_session(&parked_id, None)
-                    .await
-                    .map(|count| count.is_none())
-            } else {
-                discard_datagram_for_session(&parked_id, None)
-                    .await
-                    .map(|taken| taken.is_none())
-            }
-        });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        session_registry::remove(&id);
-
-        let ended_as_eof = tokio::time::timeout(Duration::from_secs(1), parked)
-            .await
-            .unwrap_or_else(|_| panic!("parked {suffix} discard must wake within 1s of close"))
-            .expect("join")
-            .expect("discard");
+        let ended_as_eof = if drain {
+            after_datagram_wake(discard_datagrams_for_session(&id, None), || {
+                session_registry::remove(&id)
+            })
+            .expect("bulk")
+            .is_none()
+        } else {
+            after_datagram_wake(discard_datagram_for_session(&id, None), || {
+                session_registry::remove(&id)
+            })
+            .expect("single")
+            .is_none()
+        };
         assert!(ended_as_eof, "a closed session drains as EOF ({suffix})");
     }
 
@@ -1705,14 +1725,29 @@ impl TestDatagramQueue {
     }
 
     fn queue(&self, data: &[u8]) {
+        let charge = data.len() as u64;
+        assert!(self
+            .metrics
+            .try_reserve_queued_bytes_with_session(
+                &self.session_metrics.queued_bytes,
+                charge,
+                128,
+                128
+            )
+            .is_ok());
         assert!(
-            self.tx.try_send(self.slot(data.to_vec(), 0)).is_ok(),
+            self.tx.try_send(self.slot(data.to_vec(), charge)).is_ok(),
             "test queue must accept the datagram"
         );
     }
 
     async fn read(&self, max: u32) -> Option<Vec<bytes::Bytes>> {
-        read_datagram_batch_from_state(&self.rx, &self.closed, &self.lifecycle_notify, max).await
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            read_datagram_batch_from_state(&self.rx, &self.closed, &self.lifecycle_notify, max),
+        )
+        .await
+        .expect("bounded fixture read")
     }
 }
 
@@ -1729,22 +1764,12 @@ fn batch_max_is_clamped_into_range() {
 #[tokio::test(flavor = "current_thread")]
 async fn batch_read_blocks_for_the_first_item_then_drains_the_queue_in_order() {
     let queue = TestDatagramQueue::new(8);
-    let parked = queue.clone();
-    let task = tokio::spawn(async move { parked.read(8).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(
-        !task.is_finished(),
-        "an empty queue must park the batch read"
-    );
-
-    for tag in [b"a".as_slice(), b"b".as_slice(), b"c".as_slice()] {
-        queue.queue(tag);
-    }
-    let batch = tokio::time::timeout(Duration::from_secs(1), task)
-        .await
-        .expect("the batch read must wake on the first item")
-        .expect("join")
-        .expect("a queued batch is never null");
+    let batch = after_datagram_wake(queue.read(8), || {
+        for tag in [b"a", b"b", b"c"] {
+            queue.queue(tag);
+        }
+    })
+    .expect("a queued batch is never null");
     assert_eq!(
         batch,
         vec![b"a".to_vec(), b"b".to_vec(), b"c".to_vec()],
@@ -1763,6 +1788,15 @@ async fn batch_read_stops_at_the_clamped_cap_and_leaves_the_rest_queued() {
     assert_eq!(first, (0..4u8).map(|i| vec![i]).collect::<Vec<_>>());
     let rest = queue.read(64).await.expect("a queued batch is never null");
     assert_eq!(rest, (4..10u8).map(|i| vec![i]).collect::<Vec<_>>());
+    queue.queue(b"x");
+    queue.queue(b"y");
+    assert_eq!(
+        queue.read(0).await.unwrap(),
+        vec![b"x".to_vec()],
+        "zero must take one live item"
+    );
+    assert_eq!(queue.read(1).await.unwrap(), vec![b"y".to_vec()]);
+    assert_eq!(queue.metrics.queued_bytes_global.load(Ordering::Acquire), 0);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1780,33 +1814,49 @@ async fn batch_read_delivers_a_partial_batch_before_reporting_eof() {
     } = queue;
     drop(tx);
 
-    let batch = read_datagram_batch_from_state(&rx, &closed, &lifecycle_notify, 8)
-        .await
-        .expect("the queued remainder is delivered before EOF");
+    let batch = tokio::time::timeout(
+        Duration::from_secs(1),
+        read_datagram_batch_from_state(&rx, &closed, &lifecycle_notify, 8),
+    )
+    .await
+    .expect("bounded batch lookup")
+    .expect("the queued remainder is delivered before EOF");
     assert_eq!(batch, vec![b"x".to_vec(), b"y".to_vec()]);
     assert!(
-        read_datagram_batch_from_state(&rx, &closed, &lifecycle_notify, 8)
-            .await
-            .is_none(),
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            read_datagram_batch_from_state(&rx, &closed, &lifecycle_notify, 8)
+        )
+        .await
+        .expect("bounded batch lookup")
+        .is_none(),
         "EOF with no items is null, never an empty array"
     );
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn batch_read_is_null_for_a_missing_session() {
-    assert!(read_datagram_batch_for_session("missing-batch", 8)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(read_datagram_batch_for_session("missing-batch", 0)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(tokio::time::timeout(
+        Duration::from_secs(1),
+        read_datagram_batch_for_session("missing-batch", 8)
+    )
+    .await
+    .expect("bounded batch lookup")
+    .unwrap()
+    .is_none());
+    assert!(tokio::time::timeout(
+        Duration::from_secs(1),
+        read_datagram_batch_for_session("missing-batch", 0)
+    )
+    .await
+    .expect("bounded batch lookup")
+    .unwrap()
+    .is_none());
 }
 
 // A batch handed to JavaScript is memory that the queue no longer accounts
-// for: its reservations are released the moment the slots are taken. Pin
-// the resulting in-flight bound at one channel plus one batch.
+// for: its reservations are released the moment the slots are taken.
+// Check one actual pull. JS lifecycle tests cover serial consumption.
 #[tokio::test(flavor = "current_thread")]
 async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch() {
     const PAYLOAD: u64 = 1000;
@@ -1828,6 +1878,20 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
             .is_ok());
     };
     let full_slot = || queue.slot(vec![0u8; PAYLOAD as usize], PAYLOAD);
+    let global = Arc::clone(&queue.metrics);
+    let local = Arc::clone(&queue.session_metrics);
+    let check_charged = |slots: u64| {
+        assert_eq!(
+            local.queued_bytes.load(Ordering::Acquire),
+            slots * PAYLOAD,
+            "local queued charge"
+        );
+        assert_eq!(
+            global.queued_bytes_global.load(Ordering::Acquire),
+            slots * PAYLOAD,
+            "global queued charge"
+        );
+    };
 
     for _ in 0..capacity {
         reserve();
@@ -1835,32 +1899,44 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
     }
     reserve();
     assert!(
-        queue.tx.try_send(full_slot()).is_err(),
+        matches!(
+            queue.tx.try_send(full_slot()),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+        ),
         "the channel is full at capacity"
     );
 
+    check_charged(2048);
     let batch = queue.read(512).await.expect("a full queue yields a batch");
     assert_eq!(batch.len(), 256, "512 clamps to the 256-item cap");
+    check_charged(1792);
     for _ in 0..batch.len() {
         reserve();
         assert!(queue.tx.try_send(full_slot()).is_ok());
     }
     reserve();
     assert!(
-        queue.tx.try_send(full_slot()).is_err(),
+        matches!(
+            queue.tx.try_send(full_slot()),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+        ),
         "the refilled channel is full again"
     );
 
     assert_eq!(
-        capacity + batch.len(),
+        queue.rx.try_lock().unwrap().len() + batch.len(),
         2048 + 256,
-        "at most one channel plus one held batch is in flight"
+        "one full channel and one retained batch in this pull"
     );
     assert_eq!(
         queue.session_metrics.queued_bytes.load(Ordering::Relaxed),
         capacity as u64 * PAYLOAD,
         "reservations cover only the refilled native queue, not the held batch"
     );
+    check_charged(2048);
+    drop(queue);
+    check_charged(0);
+    assert!(batch.iter().all(|data| data.len() == PAYLOAD as usize));
 }
 
 /// The batch read must park on the lifecycle signal for the same reason the
@@ -1881,16 +1957,10 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
         false,
     );
 
-    let parked_id = id.clone();
-    let parked = tokio::spawn(async move { read_datagram_batch_for_session(&parked_id, 32).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    session_registry::remove(&id);
-
-    let got = tokio::time::timeout(Duration::from_secs(1), parked)
-        .await
-        .expect("parked batch read must wake within 1s of session close")
-        .expect("join")
-        .expect("read");
+    let got = after_datagram_wake(read_datagram_batch_for_session(&id, 32), || {
+        session_registry::remove(&id)
+    })
+    .expect("read");
     assert!(got.is_none(), "a closed session reads as EOF");
 
     session_registry::close_session(&session.id, 0, "done");
@@ -1915,14 +1985,23 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     );
     let (legacy_rx, legacy_closed, _) =
         session_registry::get_datagram_read_state(&legacy_id).expect("read state");
+    assert_eq!(
+        legacy_tx.max_capacity(),
+        2048,
+        "actual server ingress capacity"
+    );
     for i in 0..3u8 {
+        assert!(session
+            .metrics
+            .try_reserve_queued_bytes_with_session(&legacy_sm.queued_bytes, 1, 128, 128)
+            .is_ok());
         assert!(legacy_tx
             .try_send(session_registry::DatagramSlot::new(
                 vec![i],
                 Arc::clone(&legacy_sm),
                 Arc::clone(&session.metrics),
                 Arc::clone(&legacy_notify),
-                0,
+                1,
             ))
             .is_ok());
     }
@@ -1940,11 +2019,19 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         got.is_none(),
         "the legacy read reports EOF instead of draining the remainder"
     );
-    let mut remaining = 0;
-    while legacy_rx.lock().await.try_recv().is_ok() {
-        remaining += 1;
-    }
-    assert_eq!(remaining, 3, "all queued datagrams remained unread at EOF");
+    assert_eq!(
+        legacy_rx.try_lock().unwrap().len(),
+        3,
+        "all queued datagrams remained unread at EOF"
+    );
+    assert_eq!(legacy_sm.queued_bytes.load(Ordering::Acquire), 3);
+    drop(legacy_rx);
+    session_registry::remove(&legacy_id);
+    assert_eq!(legacy_sm.queued_bytes.load(Ordering::Acquire), 0);
+    assert_eq!(
+        session.metrics.queued_bytes_global.load(Ordering::Acquire),
+        0
+    );
 
     let batch_id = format!("{}-batch-drop", session.id);
     let (batch_tx, .., batch_sm, batch_notify) = session_registry::insert(
@@ -1957,14 +2044,23 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     );
     let (batch_rx, batch_closed, _) =
         session_registry::get_datagram_read_state(&batch_id).expect("read state");
+    assert_eq!(
+        batch_tx.max_capacity(),
+        2048,
+        "actual server ingress capacity"
+    );
     for i in 0..3u8 {
+        assert!(session
+            .metrics
+            .try_reserve_queued_bytes_with_session(&batch_sm.queued_bytes, 1, 128, 128)
+            .is_ok());
         assert!(batch_tx
             .try_send(session_registry::DatagramSlot::new(
                 vec![i],
                 Arc::clone(&batch_sm),
                 Arc::clone(&session.metrics),
                 Arc::clone(&batch_notify),
-                0,
+                1,
             ))
             .is_ok());
     }
@@ -1980,14 +2076,20 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         got.is_none(),
         "the batch read reports EOF instead of draining the remainder"
     );
-    let mut remaining = 0;
-    while batch_rx.lock().await.try_recv().is_ok() {
-        remaining += 1;
-    }
-    assert_eq!(remaining, 3, "all queued datagrams remained unread at EOF");
-
-    session_registry::remove(&legacy_id);
+    assert_eq!(
+        batch_rx.try_lock().unwrap().len(),
+        3,
+        "all queued datagrams remained unread at EOF"
+    );
+    assert_eq!(batch_sm.queued_bytes.load(Ordering::Acquire), 3);
+    drop(batch_rx);
     session_registry::remove(&batch_id);
+    assert_eq!(batch_sm.queued_bytes.load(Ordering::Acquire), 0);
+    assert_eq!(
+        session.metrics.queued_bytes_global.load(Ordering::Acquire),
+        0
+    );
+
     session_registry::close_session(&session.id, 0, "done");
 }
 

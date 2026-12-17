@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "cacf9c80b29a2eea10d7cf139c68758c19e86691c17cf860213cd9057db2d9e7",
-    "reason": "Control the exact instant of datagram arrival relative to the deadline and verify retained charges."
+    "digest": "7f3069f26e765d53d8bb6499bacfc5bfe2e4bae06a3140adda652330e531db18",
+    "reason": "Check actual ingress capacity and observe independent reader and discard wakes with charged leftovers."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",

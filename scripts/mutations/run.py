@@ -113,7 +113,7 @@ def kind(number):
             return "rust-discard"
         if suite == "native" and (3130 <= number <= 3131 or 3167 <= number <= 3171):
             return "rust-session"
-        if suite == "native" and (2637 <= number <= 2640 or 2811 <= number <= 2813):
+        if suite == "native" and (2637 <= number <= 2640 or 2811 <= number <= 2813 or 3196 <= number <= 3198):
             return "rust-wait"
         if suite == "quinn-proto" and 3001 <= number <= 3016:
             return "rust-mtu-a" if number <= 3008 else "rust-mtu-b"

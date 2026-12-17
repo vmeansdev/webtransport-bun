@@ -1731,7 +1731,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "f84f08f068b09aefeb2f8cc7b694c83334b16fd8b9ec7648df8c63f9d919d53d",
+    "sha256": "2e28502ffee7e8295ab959236041763e39f507fc9642cdc62cce21d9ae6f94e9",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1823,9 +1823,9 @@
       "max_uni: 2,",
       "Limits::default(),",
       "let loose = Limits::default();",
+      "let observed = Arc::new(Observed::default());",
       "Limits::default(),",
       "Limits::default(),",
-      ".unwrap_or_else(|_| panic!(\"parked {suffix} discard must wake within 1s of close\"))",
       "let (tx, rx) = tokio::sync::mpsc::channel(capacity);",
       "metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(SessionMetrics::default()),",
