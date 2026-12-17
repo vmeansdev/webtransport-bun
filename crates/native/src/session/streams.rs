@@ -2,6 +2,50 @@
 
 use super::*;
 
+// The writer can observe session loss before the registry drops this
+// entry. Subscribe before checking the sticky flag, including while
+// waiting for a place in the stream creation channel.
+async fn while_stream_session_open<T>(
+    sm: &SessionMetrics,
+    operation: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let closing = sm.lifecycle.closing();
+    if sm.lifecycle.is_closed() {
+        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+    }
+    tokio::select! {
+        biased;
+        _=closing=>Err(napi::Error::from_reason("E_SESSION_CLOSED")),
+        result=operation=> result,
+    }
+}
+
+async fn request_stream<T>(
+    id: &str,
+    tx: tokio::sync::mpsc::Sender<session_registry::CreateRequest<T>>,
+    already_refused: bool,
+) -> Result<T> {
+    let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
+    let sm = session_registry::get_session_metrics(id).ok_or_else(closed)?;
+    let (reply, response) = tokio::sync::oneshot::channel();
+    while_stream_session_open(&sm, async {
+        tx.send(session_registry::CreateRequest {
+            reply,
+            already_refused,
+        })
+        .await
+        .map_err(|_| closed())
+    })
+    .await?;
+    // Once submitted, consume the response even if closing. Dropping
+    // the reply channel would report a spurious delivery failure.
+    let result = response.await.map_err(|_| closed())?;
+    if sm.lifecycle.is_closed() {
+        return Err(closed());
+    }
+    result.map_err(wt_from_upstream_error)
+}
+
 pub(crate) async fn create_bidi_stream_for_session(
     id: &str,
     already_refused: bool,
@@ -10,18 +54,7 @@ pub(crate) async fn create_bidi_stream_for_session(
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
-    create_bi_tx
-        .send(session_registry::CreateRequest {
-            reply: resp_tx,
-            already_refused,
-        })
-        .await
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-    let result = resp_rx
-        .await
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-        .map_err(wt_from_upstream_error);
+    let result = request_stream(id, create_bi_tx, already_refused).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -92,18 +125,7 @@ pub(crate) async fn create_uni_stream_for_session(
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
-    create_uni_tx
-        .send(session_registry::CreateRequest {
-            reply: resp_tx,
-            already_refused,
-        })
-        .await
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-    let result = resp_rx
-        .await
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-        .map_err(wt_from_upstream_error);
+    let result = request_stream(id, create_uni_tx, already_refused).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -155,21 +177,26 @@ pub(crate) async fn wait_session_stream_capacity(
     timeout_ms: u32,
     kind: &'static str,
 ) -> Result<()> {
-    wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {
-        let (_, _, metrics, _, _, _, _) = session_registry::get(&id)?;
-        let sm = session_registry::get_session_metrics(&id)?;
-        let limits = session_registry::get_limits(&id)?;
-        let notify = session_registry::get_stream_capacity_notify(&id)?;
-        Some(StreamCapacityView {
-            global_active: metrics.streams_active.load(Ordering::Relaxed),
-            max_global: limits.max_streams_global,
-            bidi_active: sm.streams_bidi_active.load(Ordering::Relaxed),
-            uni_active: sm.streams_uni_active.load(Ordering::Relaxed),
-            max_bidi: limits.max_streams_per_session_bidi,
-            max_uni: limits.max_streams_per_session_uni,
-            global_notify: Arc::clone(&metrics.stream_capacity_notify),
-            notify,
-        })
-    })
+    let sm = session_registry::get_session_metrics(&id)
+        .ok_or_else(|| napi::Error::from_reason("E_SESSION_CLOSED"))?;
+    while_stream_session_open(
+        &sm,
+        wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {
+            let (_, _, metrics, _, _, _, _) = session_registry::get(&id)?;
+
+            let limits = session_registry::get_limits(&id)?;
+            let notify = session_registry::get_stream_capacity_notify(&id)?;
+            Some(StreamCapacityView {
+                global_active: metrics.streams_active.load(Ordering::Relaxed),
+                max_global: limits.max_streams_global,
+                bidi_active: sm.streams_bidi_active.load(Ordering::Relaxed),
+                uni_active: sm.streams_uni_active.load(Ordering::Relaxed),
+                max_bidi: limits.max_streams_per_session_bidi,
+                max_uni: limits.max_streams_per_session_uni,
+                global_notify: Arc::clone(&metrics.stream_capacity_notify),
+                notify,
+            })
+        }),
+    )
     .await
 }

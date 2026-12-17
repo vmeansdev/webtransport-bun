@@ -1571,10 +1571,9 @@
     ]
   },
   "crates/native/src/session/streams.rs": {
-    "sha256": "a2d58509848a05afd99ba229ed74cbf401c422ea14f00ad07af07c2aafaedb61",
+    "sha256": "c067d32c90c0e488787154cc1dc56657aab68c54df8cc0053d7237bc445e953d",
     "candidates": [
-      "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();",
-      "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();"
+      "let (reply, response) = tokio::sync::oneshot::channel();"
     ]
   },
   "crates/native/src/session_napi.rs": {
@@ -1731,7 +1730,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "2e28502ffee7e8295ab959236041763e39f507fc9642cdc62cce21d9ae6f94e9",
+    "sha256": "986840c78c335b38410e5425cd09a61d105e29042fe65c03c46d9ceb25cf8f52",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1862,6 +1861,10 @@
       "..Default::default()",
       "let wakes: [Arc<ObservedWake>; 4] = std::array::from_fn(|_| Arc::default());",
       "crate::limits::Limits::default(),",
+      "crate::limits::Limits::default(),",
+      "max_streams_per_session_uni: 0,",
+      "..Default::default()",
+      "let wake = Arc::new(Observed::default());",
       "crate::limits::Limits::default(),"
     ]
   },

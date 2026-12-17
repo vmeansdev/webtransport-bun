@@ -8142,5 +8142,29 @@
     "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
     "measures crossings, bytes",
     "four timed crossings"
+  ],
+  "3310": [
+    "crates/native/src/session/streams.rs",
+    "let closing = sm.lifecycle.closing();",
+    "let closing = std::future::pending::<()>();",
+    "native",
+    "session::tests::stream_capacity_after_writer_observed_session_loss",
+    "stream capacity missed lifecycle wake"
+  ],
+  "3311": [
+    "crates/native/src/session/streams.rs",
+    "if sm.lifecycle.is_closed() {\n        return Err(napi::Error::from_reason(\"E_SESSION_CLOSED\"));",
+    "if false {\n        return Err(napi::Error::from_reason(\"E_SESSION_CLOSED\"));",
+    "native",
+    "session::tests::stream_capacity_after_writer_observed_session_loss",
+    "closed session incorrectly reported spare capacity"
+  ],
+  "3312": [
+    "crates/native/src/session/streams.rs",
+    "if sm.lifecycle.is_closed() {\n        return Err(closed());",
+    "if false {\n        return Err(closed());",
+    "native",
+    "session::tests::stream_open_rechecks_session_after_receiving_a_created_handle",
+    "stale handle escaped after close"
   ]
 }

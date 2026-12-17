@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "7f3069f26e765d53d8bb6499bacfc5bfe2e4bae06a3140adda652330e531db18",
-    "reason": "Check actual ingress capacity and observe independent reader and discard wakes with charged leftovers."
+    "digest": "11d7b54a62c7f6c3564b65233892b6874602c252603ccffb4dfcc042e0786f76",
+    "reason": "Isolate writer-initiated close before registry removal and delayed handle delivery after closure."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -546,8 +546,8 @@
   },
   "file/crates/native/src/session/streams.rs": {
     "decision": "no-default",
-    "digest": "8b778cec7de274dd5c0c5e33bde1abfff7f994975ebf499bacb4d8ef5b4a598d",
-    "reason": "Race the session lifecycle against both queue acquisition and stream arrival so locked accepts close promptly."
+    "digest": "5b07158252670ba0a8dbc1a33d66387c4a91739fb9a8caa4aa555e790eb86171",
+    "reason": "Check sticky session loss when entering stream admission and before returning an already submitted response."
   },
   "file/crates/native/src/server_metrics/counters.rs": {
     "decision": "no-default",

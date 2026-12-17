@@ -109,6 +109,8 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
+        if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312):
+            return "rust-lifecycle"
         if suite == "native" and (2871 <= number <= 2873 or 3172 <= number <= 3175):
             return "rust-discard"
         if suite == "native" and (3130 <= number <= 3131 or 3167 <= number <= 3171):
@@ -133,7 +135,7 @@ def kind(number):
             return "rust-wire"
         if suite == "native" and 2271 <= number <= 2278:
             return "rust-child"
-        if suite == "native" and (2261 <= number <= 2265 or 2634 <= number <= 2636 or 2874 <= number <= 2875):
+        if suite == "native" and (2261 <= number <= 2265 or 2634 <= number <= 2636):
             return "rust-bridge"
         if suite == "native" and 2251 <= number <= 2258:
             return "rust-budget"
@@ -186,7 +188,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -228,7 +230,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

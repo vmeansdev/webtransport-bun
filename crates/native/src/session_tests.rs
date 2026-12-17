@@ -3047,3 +3047,128 @@ async fn zero_discard_polls_ready_items_without_waiting() {
     session_registry::remove(&id);
     session_registry::close_session(&session.id, 0, "done");
 }
+
+#[tokio::test]
+async fn stream_capacity_after_writer_observed_session_loss() {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Wake, Waker},
+    };
+    #[derive(Default)]
+    struct Observed(AtomicBool);
+    impl Wake for Observed {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let session = start_loopback_session_with(
+            unique_registry_owner(),
+            &crate::limits::Limits {
+                max_streams_per_session_uni: 0,
+                ..Default::default()
+            },
+        )
+        .await;
+        let id = session.id.as_str();
+        let sm = session_registry::get_session_metrics(id).unwrap();
+        wait_session_stream_capacity(Arc::from(id), 50, "bidi")
+            .await
+            .expect("live spare bidi capacity");
+        let mut wait = std::pin::pin!(wait_session_stream_capacity(Arc::from(id), 500, "uni"));
+        let wake = Arc::new(Observed::default());
+        let waker = Waker::from(wake.clone());
+        let mut cx = Context::from_waker(&waker);
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        assert!(!wake.0.load(Ordering::Acquire));
+        sm.lifecycle.close();
+        assert!(
+            wake.0.load(Ordering::Acquire),
+            "stream capacity missed lifecycle wake"
+        );
+        let Poll::Ready(Err(err)) = wait.as_mut().poll(&mut cx) else {
+            panic!("closed uni capacity still waiting");
+        };
+        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        let err = wait_session_stream_capacity(Arc::from(id), 50, "bidi")
+            .await
+            .expect_err("closed session incorrectly reported spare capacity");
+        assert_eq!(
+            err.reason, "E_SESSION_CLOSED",
+            "spare capacity after lifecycle close"
+        );
+        let err = create_bidi_stream_for_session(id, false)
+            .await
+            .err()
+            .expect("closed bidi admission");
+        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        let err = create_uni_stream_for_session(id, false)
+            .await
+            .err()
+            .expect("closed uni admission");
+        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        assert_eq!(
+            session.metrics.limit_exceeded_count.load(Ordering::Acquire),
+            0,
+            "closed request attempted local admission"
+        );
+        assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
+        session_registry::close_session(id, 0, "done");
+    })
+    .await
+    .expect("bounded capacity close");
+}
+
+#[tokio::test]
+async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let owner = unique_registry_owner();
+        let session = start_loopback_session(owner).await;
+        let id = format!("{}-opening", session.id);
+        let (_, _, _, mut bidi, mut uni, sm, _) = session_registry::insert(
+            id.clone(),
+            owner,
+            session.conn.clone(),
+            Arc::clone(&session.metrics),
+            crate::limits::Limits::default(),
+            false,
+        );
+        let mut opening = std::pin::pin!(create_bidi_stream_for_session(&id, false));
+        let mut retry = std::pin::pin!(create_uni_stream_for_session(&id, true));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(opening.as_mut().poll(&mut cx).is_pending());
+        assert!(retry.as_mut().poll(&mut cx).is_pending());
+        let bidi_request = bidi.try_recv().expect("bidi request");
+        let uni_request = uni.try_recv().expect("uni request");
+        assert!(!bidi_request.already_refused);
+        assert!(uni_request.already_refused);
+        let handle = create_bidi_stream_for_session(&session.id, false)
+            .await
+            .unwrap();
+        assert!(bidi_request.reply.send(Ok(handle)).is_ok());
+        assert!(uni_request
+            .reply
+            .send(Err("E_LIMIT_EXCEEDED".into()))
+            .is_ok());
+        sm.lifecycle.close();
+        let err = opening
+            .await
+            .err()
+            .expect("stale handle escaped after close");
+        assert_eq!(err.reason, "E_SESSION_CLOSED");
+        let err = retry.await.err().expect("closed retry succeeded");
+        assert_eq!(
+            err.reason, "E_SESSION_CLOSED",
+            "stale retry error after close"
+        );
+        assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
+        session_registry::remove(&id);
+        session_registry::close_session(&session.id, 0, "done");
+    })
+    .await
+    .expect("bounded request completion");
+}
