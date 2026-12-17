@@ -288,11 +288,9 @@ async function readAheadDiscardedAtSessionEnd(
 		);
 		if (next.done) throw new Error("no incoming stream");
 		const r = (next.value as ReadableStream<Uint8Array>).getReader();
-		const first = await readWithTimeout(r, WAIT_MS, "first read");
-		expect(first.value, "validate first read payload").toEqual(
-			new Uint8Array(1000).fill(1),
-		);
-		const reads: unknown[] = [first.value?.length];
+		const first = await readBytes(r, 1000);
+		expect(first, "validate first read payload").toEqual(Array(1000).fill(1));
+		const reads: unknown[] = [first.length];
 		await writer.write(new Uint8Array(1000).fill(2));
 		const observer =
 			reader === "server"
@@ -329,7 +327,17 @@ async function readAheadDiscardedAtSessionEnd(
 		);
 		expect(failure).toBeInstanceOf(WebTransportError);
 		reads.push(failure.code);
-		expect(writer.desiredSize).not.toBeUndefined();
+		const ended = await withTimeout(
+			writer.closed.then(
+				() => null,
+				(error) => error,
+			),
+			WAIT_MS,
+			"writer closure",
+		);
+		expect(ended).toBeInstanceOf(WebTransportError);
+		expect(ended.code).toBe("E_SESSION_CLOSED");
+		expect(writer.desiredSize).toBeNull();
 		return reads;
 	});
 }
@@ -346,15 +354,15 @@ async function clientReadAheadCharged(engine: Engine) {
 		const { reader } = await openWritten(pair.client, 1);
 		const server = await acceptNext(pair.incoming);
 		const writer = server.writable.getWriter();
-		const waiting = readWithTimeout(reader, WAIT_MS, "first read");
+		const waiting = readBytes(reader, 1000);
 		await withTimeout(
 			writer.write(new Uint8Array(1000).fill(1)),
 			WAIT_MS,
 			"first write",
 		);
-		const initial = (await waiting).value;
-		expect(initial).toEqual(new Uint8Array(1000).fill(1));
-		const first = initial?.length;
+		const initial = await waiting;
+		expect(initial).toEqual(Array(1000).fill(1));
+		const first = initial.length;
 		await withTimeout(
 			writer.write(new Uint8Array(1000).fill(2)),
 			WAIT_MS,

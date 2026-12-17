@@ -475,10 +475,13 @@ export async function readBytes(
 	count: number,
 ) {
 	const bytes: number[] = [];
+	const deadline = performance.now() + WAIT_MS;
 	while (bytes.length < count) {
+		const remaining = deadline - performance.now();
+		if (remaining <= 0) throw new Error("read bytes exceeded deadline");
 		const { done, value } = await readWithTimeout(
 			reader,
-			WAIT_MS,
+			remaining,
 			"read bytes",
 		);
 		if (done) break;

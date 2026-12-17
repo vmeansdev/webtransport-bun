@@ -908,5 +908,40 @@
     "decision": "no-default",
     "digest": "c49c8849cade663d731bb81543f1fdbd0e1be57f76aeb06e4fa52f5c63c4dc6e",
     "reason": "Exceed token origin cardinality and verify refresh of recently used entries under real eviction pressure."
+  },
+  "file/packages/webtransport/src/native/streams/stream-send.ts": {
+    "decision": "no-default",
+    "digest": "03f1dee9b61ebaa279c0fea2ba0e26d74c26adb1c30556a403440a57aa6d070d",
+    "reason": "Notify held native client uni writers of session termination without changing stream limits or queue sizing."
+  },
+  "file/packages/webtransport/src/native/streams/stream-bidi.ts": {
+    "decision": "no-default",
+    "digest": "0f8b5e94aceba4c5afc40223d1726956255cff663dd5cb92e0493bb5fc8ef114",
+    "reason": "Notify held native client bidi writers of session termination without changing stream limits or queue sizing."
+  },
+  "file/packages/webtransport/src/native/streams/web-streams-server-resource.ts": {
+    "decision": "no-default",
+    "digest": "6551e8b71447057b839810429d955ed610e41adb37eb2716f2bf0fd1cd4e1a46",
+    "reason": "Notify held native server uni writers of session termination without changing stream limits or queue sizing."
+  },
+  "file/packages/webtransport/src/wasm/session/stream.ts": {
+    "decision": "no-default",
+    "digest": "6d48d8b02800a56ed28335ffa718b6cf314a4b6ff6b267c66b5b81138e5d6edf",
+    "reason": "Notify held wasm client uni writers of session termination without changing stream limits or queue sizing."
+  },
+  "file/packages/webtransport/src/shared/session-writable.ts": {
+    "decision": "no-default",
+    "digest": "11edeb866d77f118eec57f41fb187f3c1083b23dddf175f36496c25217deb8a8",
+    "reason": "Associate pending session writer owners via weak keys and retain existing closure errors without configuring capacity or timeouts."
+  },
+  "file/packages/webtransport/src/native/facade/web-streams-node-writable.ts": {
+    "decision": "no-default",
+    "digest": "538bcd3b210753cfe137ee9a6b248b8270f0ac1fcd8c2c0f577b5fbdffb884e3",
+    "reason": "Wrap the Node sink in a session controller for idle errors without changing scheduler policy or byte counters."
+  },
+  "file/packages/webtransport/src/wasm/facade/wt-writable.ts": {
+    "decision": "no-default",
+    "digest": "dda5446d3b1be39019e51c7e9961f6db835ae874d9a4286a84335d86651d165a",
+    "reason": "Route the WASM sink through the session writer lifecycle while retaining writeAll backpressure and existing scheduling."
   }
 }

@@ -4843,10 +4843,11 @@
     ]
   },
   "packages/webtransport/src/native/facade/web-streams-node-writable.ts": {
-    "sha256": "9711dd425a1b24dc18cfc21f693bf4b370cbf4d970d6d14b074e020ff2bb639f",
+    "sha256": "0818e9a5f34a80146ad916473fa0e764c69faee23c760adf4607cf9e603bcf15",
     "candidates": [
       "recorded ??",
       "w.errored ??",
+      "(w as unknown as Partial<SessionEndable>)[WT_ENDED_WITH_SESSION]?.() ??",
       ") ?? new WebTransportError(E_STREAM_RESET as ErrorCode);",
       "const fn = abortSend ?? resettable[WT_RESET];"
     ]
@@ -5157,7 +5158,7 @@
     "sha256": "79112f8407808964f40cc11b08890c970c24be0247f1204a2da0eb565d4910dc"
   },
   "packages/webtransport/src/native/streams/stream-bidi.ts": {
-    "sha256": "e00b2426ce93bbd383b72604746e488a78f30ca3b55c6839859b72457790a1c4",
+    "sha256": "c15d2d1cb1e1863208d95313f9cab4762330d78097a4c127a491172d05278f59",
     "candidates": [
       "allowHalfOpen: true,",
       "autoDestroy: false,",
@@ -5209,7 +5210,7 @@
     ]
   },
   "packages/webtransport/src/native/streams/stream-send.ts": {
-    "sha256": "00d477316cb7427206d1d062cf4a58bb5fa8eafda3669c28d64063738795f2f7",
+    "sha256": "5871e235178e97f3d8210bfbd3b1edf11e83ed071a507ff47fcfbf94fd69c507",
     "candidates": [
       "autoDestroy: true,",
       "highWaterMark: opts.highWaterMark ?? 256 * 1024,",
@@ -5235,9 +5236,9 @@
     "sha256": "526ece2ca711d756b32719a2c513d707d1f7145f5cd1ab6a1e830cbbfb081d47"
   },
   "packages/webtransport/src/native/streams/web-streams-server-resource.ts": {
-    "sha256": "b309dbb8d5b9b47e482009381c36e4d48fbb994aa08137db602ec816f673b537",
+    "sha256": "508e32df83e9f39232ddb76c81b3c5958c47955ae2f8488b9d9cd733fa4b0e9d",
     "candidates": [
-      "this.writableStream ??= new WritableStream<Uint8Array>(this);",
+      "this.writableStream ??= sessionWritable(this, ended, false, this);",
       "this.terminalError ??= mapped;",
       "this.terminalError ??",
       "this.terminalError ??",
@@ -5488,6 +5489,9 @@
       "const q = this.#queues.get(policy.groupId) ?? [];",
       "return groupId ?? null;"
     ]
+  },
+  "packages/webtransport/src/shared/session-writable.ts": {
+    "sha256": "6a68726e193cb337ea2f79a80f8661d53b1d738b0d0ed29e04449cc24fcbef9a"
   },
   "packages/webtransport/src/shared/shared.ts": {
     "sha256": "cf6d41c73a28de0ac9c65b1d56801fdc32c413325487eefef360b5f3d898885b"
@@ -5843,7 +5847,7 @@
     ]
   },
   "packages/webtransport/src/wasm/facade/wt-writable.ts": {
-    "sha256": "e0bcec66b5dba0a52f702757be4ed6717f42640a70f18a8b5a5917d8a531cc54"
+    "sha256": "2b87df7ee0b380b8e6503c4acee6765dccaf6965c60a03f524b2ed04be007f9f"
   },
   "packages/webtransport/src/wasm/manager/manager-datagram-waiters.ts": {
     "sha256": "882d6bea73bc7df354e85cde2c499ea0fe4c12a8fc323b8ca66b24d852c5c7a4",
@@ -6071,7 +6075,7 @@
     "sha256": "c0f8fd5691a63b517cb11a698a0840051a121bdb972708d5451121321a64cf05"
   },
   "packages/webtransport/src/wasm/session/stream.ts": {
-    "sha256": "76e48ff89f07ccf7df43ae84f7482f51a29681e4a52a2f59149f3341a7b52023"
+    "sha256": "147d0e34b385ae5719c8608d235c73deb61fae12dce80ec18d869f3f278f06c2"
   },
   "packages/webtransport/src/wasm/transport/bun-udp.ts": {
     "sha256": "5fff6e45fe5b1ff54f17e95559bb911e10505fb8bd2538093135ee3bf2848cf7"

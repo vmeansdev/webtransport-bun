@@ -1,0 +1,255 @@
+import { expect, test } from "bun:test";
+import { WebTransportError } from "../../src/index.js";
+import {
+	endSessionWriters,
+	sessionWritable,
+} from "../../src/shared/session-writable.js";
+import { WAIT_MS, withRig } from "../helpers/engine-parity-rig.js";
+import { withTimeout } from "../helpers/harness.js";
+import { wasmAvailable } from "../helpers/wasm-availability.js";
+
+function result(p: Promise<unknown>) {
+	return p.then(
+		() => null,
+		(e: unknown) => e,
+	);
+}
+async function ended(p: Promise<unknown>, label: string) {
+	const error = await withTimeout(p, WAIT_MS, label);
+	expect(error, label).toBeInstanceOf(WebTransportError);
+	expect(error, label).toMatchObject({
+		code: "E_SESSION_CLOSED",
+		source: "session",
+		streamErrorCode: null,
+	});
+	return error;
+}
+
+for (const engine of ["native", "wasm"] as const) {
+	for (const side of ["client", "server"] as const) {
+		for (const kind of ["uni", "bidi"] as const) {
+			for (const closer of ["client", "server"] as const) {
+				test.skipIf(engine === "wasm" && !wasmAvailable)(
+					`idle ${engine} ${side} ${kind} after ${closer} close`,
+					async () => {
+						await withRig(engine, {}, async (rig) => {
+							const client = await rig.open();
+							const session = await rig.session();
+							const from = side === "client" ? client : session;
+							const writable =
+								kind === "uni"
+									? await from.createUnidirectionalStream()
+									: (await from.createBidirectionalStream()).writable;
+							const writer = writable.getWriter();
+							const closed = result(writer.closed);
+							await withTimeout(
+								writer.write(Uint8Array.of(9)),
+								WAIT_MS,
+								"initial write",
+							);
+							if (closer === "client") client.close();
+							else session.close();
+							await withTimeout(
+								Promise.all([client.closed, session.closed]),
+								WAIT_MS,
+								"both sessions closed",
+							);
+							// No write or close on the writer can provoke the error under test.
+							expect(
+								writer.desiredSize,
+								"idle send must be errored",
+							).toBeNull();
+							const failure = await ended(closed, "idle writer closed");
+							expect(
+								await withTimeout(
+									result(writer.write(Uint8Array.of(3))),
+									WAIT_MS,
+									"write after end",
+								),
+							).toBe(failure);
+							expect(
+								await withTimeout(
+									result(writer.close()),
+									WAIT_MS,
+									"close after end",
+								),
+								"writer close preserves cause",
+							).toBe(failure);
+						});
+					},
+					20000,
+				);
+			}
+		}
+	}
+}
+
+const sink = { async write() {}, async close() {}, abort() {} };
+test("independent writers retain their own error mapping across writes and detach", async () => {
+	const source = {};
+	const wrap = (strict: boolean) =>
+		sessionWritable(source, false, strict, sink).getWriter();
+	const a = wrap(true),
+		b = wrap(false),
+		fin = wrap(false),
+		cancel = wrap(true);
+	const strict = result(a.closed),
+		normal = result(b.closed),
+		aborted = result(cancel.closed);
+	await withTimeout(
+		Promise.all([
+			a.write(Uint8Array.of(3)),
+			b.write(Uint8Array.of(7)),
+			fin.close(),
+			cancel.abort("stop"),
+		]),
+		WAIT_MS,
+		"four adapters",
+	);
+	endSessionWriters(source);
+	endSessionWriters(source);
+	expect(a.desiredSize, "first subscriber").toBeNull();
+	expect(b.desiredSize, "second subscriber").toBeNull();
+	expect(await ended(strict, "strict subscriber")).toHaveProperty(
+		"name",
+		"InvalidStateError",
+	);
+	expect(await ended(normal, "ordinary subscriber")).toHaveProperty(
+		"name",
+		"WebTransportError",
+	);
+	expect(await withTimeout(aborted, WAIT_MS, "aborted")).toBe("stop");
+	expect(
+		await withTimeout(fin.closed, WAIT_MS, "acknowledged FIN"),
+	).toBeUndefined();
+});
+
+test("late subscriptions error immediately and released locks keep their own error", async () => {
+	const source = {};
+	const late = sessionWritable(source, true, false, sink);
+	const writer = late.getWriter();
+	expect(writer.desiredSize, "late subscription").toBeNull();
+	await ended(result(writer.closed), "late subscriber");
+	writer.releaseLock();
+	expect(
+		await withTimeout(result(writer.close()), WAIT_MS, "released close"),
+	).toBeInstanceOf(TypeError);
+	const replacement = late.getWriter();
+	await ended(result(replacement.close()), "replacement writer");
+});
+
+for (const mode of ["conversion", "asynchronous"] as const) {
+	test(`session end preserves prior ${mode} error`, async () => {
+		const source = {};
+		const prior = new TypeError("chunk rejected");
+		const writer = sessionWritable(source, false, false, {
+			...sink,
+			write() {
+				if (mode === "conversion") throw prior;
+				return Promise.reject(prior);
+			},
+		}).getWriter();
+		const closed = result(writer.closed);
+		expect(
+			await withTimeout(
+				result(writer.write(Uint8Array.of(1))),
+				WAIT_MS,
+				"bad chunk",
+			),
+		).toBe(prior);
+		endSessionWriters(source);
+		expect(await withTimeout(closed, WAIT_MS, "prior failure")).toBe(prior);
+		expect(
+			await withTimeout(result(writer.close()), WAIT_MS, "errored close"),
+		).toBeInstanceOf(TypeError);
+	});
+}
+
+for (const engine of ["native", "wasm"] as const) {
+	test.skipIf(engine === "wasm" && !wasmAvailable)(
+		`idle ${engine} writer during path loss`,
+		async () => {
+			await withRig(engine, {}, async (rig) => {
+				const { client, cut } = await rig.openCuttable();
+				const writer = (await client.createUnidirectionalStream()).getWriter();
+				const closed = result(writer.closed);
+				await withTimeout(
+					writer.write(Uint8Array.of(3)),
+					WAIT_MS,
+					"before path loss",
+				);
+				const session = client.closed;
+				cut();
+				Bun.gc(true);
+				const info = await withTimeout(session, WAIT_MS, "idle deadline");
+				expect(info).toMatchObject({
+					closeCode: 3990,
+					reason: "E_SESSION_IDLE_TIMEOUT",
+				});
+				const error = await ended(closed, "path loss writer");
+				expect(writer.desiredSize).toBeNull();
+				expect(
+					await withTimeout(
+						result(writer.write(Uint8Array.of(4))),
+						WAIT_MS,
+						"post-idle write",
+					),
+				).toBe(error);
+			});
+		},
+		15000,
+	);
+}
+
+test("the original closed promise keeps an idle native stream alive", async () => {
+	await withRig("native", {}, async (rig) => {
+		const client = await rig.open();
+		const open = async () => {
+			const writer = (await client.createUnidirectionalStream()).getWriter();
+			await withTimeout(writer.write(Uint8Array.of(9)), WAIT_MS, "prime");
+			const promise = writer.closed;
+			expect(writer.closed).toBe(promise);
+			return { promise, ref: new WeakRef(writer) };
+		};
+		const { promise, ref } = await open();
+		for (let i = 0; i < 4; i++) {
+			await Bun.sleep(20);
+			Bun.gc(true);
+		}
+		expect(ref.deref(), "retain observed writer").toBeDefined();
+		client.close();
+		await ended(result(promise), "original promise on session end");
+	});
+}, 15000);
+
+test("observing closed does not pin abandoned or released writers", async () => {
+	function sample(mode: "forgotten" | "released" | "finished") {
+		const writer = sessionWritable({}, false, false, sink).getWriter();
+		const ref = new WeakRef(writer);
+		const closed = writer.closed;
+		void closed.catch(() => {});
+		if (mode === "released") writer.releaseLock();
+		if (mode === "finished") void writer.close();
+		return { ref, closed: mode === "forgotten" ? undefined : closed };
+	}
+	const records = [
+		sample("forgotten"),
+		sample("released"),
+		sample("finished"),
+	] as const;
+	if (!records[1].closed || !records[2].closed)
+		throw new Error("expected retained terminal promises");
+	for (let i = 0; i < 40; i++) {
+		await Bun.sleep(10);
+		Bun.gc(true);
+		if (records.every((r) => !r.ref.deref())) break;
+	}
+	for (const record of records)
+		expect(record.ref.deref(), "release unowned writer").toBeUndefined();
+	expect(
+		await withTimeout(result(records[1].closed), WAIT_MS, "released promise"),
+	).toBeInstanceOf(TypeError);
+	expect(
+		await withTimeout(records[2].closed, WAIT_MS, "finished promise"),
+	).toBeUndefined();
+}, 10000);

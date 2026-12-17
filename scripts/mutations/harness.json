@@ -11887,6 +11887,86 @@
     "tests::soak_probe_and_workload_terminal_outcomes",
     "peer-confirmed workload opens"
   ],
+  "4090": [
+    "packages/webtransport/src/native/streams/stream-send.ts",
+    "endSessionWriters(this);",
+    "void this;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle native client uni after client close",
+    "idle send must be errored"
+  ],
+  "4091": [
+    "packages/webtransport/src/native/streams/stream-bidi.ts",
+    "endSessionWriters(this);",
+    "void this;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle native client bidi after client close",
+    "idle send must be errored"
+  ],
+  "4092": [
+    "packages/webtransport/src/native/streams/web-streams-server-resource.ts",
+    "endSessionWriters(this);",
+    "void this;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle native server uni after client close",
+    "idle send must be errored"
+  ],
+  "4093": [
+    "packages/webtransport/src/wasm/session/stream.ts",
+    "endSessionWriters(this);",
+    "void this;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle wasm client uni after client close",
+    "idle send must be errored"
+  ],
+  "4094": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "return new SessionWriter(this);",
+    "return super.getWriter();",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle native client uni after client close",
+    "writer close preserves cause"
+  ],
+  "4095": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "if (ended) return notify();",
+    "if (false) return notify();",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "late subscriptions",
+    "late subscription"
+  ],
+  "4096": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "listeners.add(notify);",
+    "listeners.clear(); listeners.add(notify);",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "independent writers",
+    "first subscriber"
+  ],
+  "4097": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "pendingOwners.set(promise, owner);",
+    "void owner;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "the original closed promise keeps",
+    "retain observed writer"
+  ],
+  "4098": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "strict,",
+    "false,",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "independent writers",
+    "InvalidStateError"
+  ],
+  "4099": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "for (const notify of listeners) notify();",
+    "for (const notify of listeners) void notify;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "idle native client uni after client close",
+    "idle send must be errored"
+  ],
   "4100": [
     "vendor/quinn-proto-fork/src/endpoint.rs",
     "if incoming_buffer\n                        .total_bytes",
