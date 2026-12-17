@@ -9734,5 +9734,61 @@
     "wasm",
     "endpoint::tests::connect_client::rejected_primary_discards_buffered_data_without_capsule_delivery",
     "rejected CONNECT accepted a capsule"
+  ],
+  "3640": [
+    "crates/native/src/stream_sink_tests.rs",
+    "payload_len <= rec_len as usize - RECORD_HEADER_BYTES,",
+    "payload_len <= rec_len as usize - RECORD_HEADER_BYTES + 1,",
+    "native",
+    "stream_sink::tests::malformed_reference_records_fail_before_copy_or_cursor_progress",
+    "invalid record accepted"
+  ],
+  "3641": [
+    "crates/native/src/stream_sink_tests.rs",
+    "(32..=remaining.min(published)).contains(&rec_len)",
+    "(32..=remaining).contains(&rec_len)",
+    "native",
+    "stream_sink::tests::malformed_reference_records_fail_before_copy_or_cursor_progress",
+    "invalid record accepted"
+  ],
+  "3642": [
+    "crates/native/src/stream_sink_tests.rs",
+    "(32..=remaining.min(published)).contains(&rec_len)",
+    "(0..=remaining.min(published)).contains(&rec_len)",
+    "native",
+    "stream_sink::tests::malformed_reference_records_fail_before_copy_or_cursor_progress",
+    "wrong record diagnostic"
+  ],
+  "3643": [
+    "crates/native/src/stream_sink_tests.rs",
+    "done.expect(\"writer missing\").expect(\"sink writer failed\")",
+    "done.expect(\"writer missing\").unwrap_or_else(|_| TestBuffer::new(1024))",
+    "native",
+    "stream_sink::tests::writer_failure_and_timeout_are_distinct_and_both_reap_the_task",
+    "failed writer accepted"
+  ],
+  "3644": [
+    "crates/native/src/stream_sink_tests.rs",
+    "panic!(\"sink writer exceeded {ms} ms\");",
+    "return TestBuffer::new(1024);",
+    "native",
+    "stream_sink::tests::writer_failure_and_timeout_are_distinct_and_both_reap_the_task",
+    "failed writer accepted"
+  ],
+  "3645": [
+    "crates/native/src/stream_sink/task.rs",
+    "            on_exit();",
+    "            drop(on_exit);",
+    "native",
+    "stream_sink::tests::task_exit_callback_runs_once_when_the_future_is_cancelled",
+    "left == right"
+  ],
+  "3646": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "self.pending_gap_start_offset = stream_offset;",
+    "self.pending_gap_start_offset = stream_offset + 1;",
+    "native",
+    "stream_sink::tests::drop_newest_counts_and_discloses_gap",
+    "left == right"
   ]
 }

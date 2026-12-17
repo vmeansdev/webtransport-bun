@@ -55,14 +55,33 @@ impl RefConsumer {
                 return None;
             }
             let pos = head & (self.data_capacity - 1);
+            let published = tail.wrapping_sub(head);
+            let remaining = self.data_capacity - pos;
+            assert!(
+                published <= self.data_capacity && published >= 32,
+                "invalid published span"
+            );
+            assert!(
+                remaining >= 32 && pos.is_multiple_of(8),
+                "invalid header position"
+            );
             let rec_len = u32::from_le(self.read_u32(pos, 0));
+            assert!(
+                (32..=remaining.min(published)).contains(&rec_len) && rec_len.is_multiple_of(8),
+                "invalid record extent"
+            );
             let kind = unsafe { self.base.add(DATA_OFFSET + pos as usize + 4).read() };
             if kind == RecordType::Wrap as u8 {
+                assert_eq!(rec_len, remaining, "WRAP must reach the ring boundary");
                 self.atomic_u32(OFF_HEAD)
                     .store(head.wrapping_add(rec_len), Ordering::Release);
                 continue;
             }
             let payload_len = u32::from_le(self.read_u32(pos, 24)) as usize;
+            assert!(
+                payload_len <= rec_len as usize - RECORD_HEADER_BYTES,
+                "payload exceeds published record"
+            );
             let mut payload = vec![0u8; payload_len];
             unsafe {
                 std::ptr::copy_nonoverlapping(
@@ -85,6 +104,34 @@ impl RefConsumer {
                 .fetch_add(1, Ordering::Relaxed);
             return Some(record);
         }
+    }
+}
+
+#[test]
+fn malformed_reference_records_fail_before_copy_or_cursor_progress() {
+    // All backing allocations and published headers are real. Even the
+    // oversize payload fixture fits the allocation, but not its record.
+    for (kind, span, payload, expected) in [
+        (6u8, 0u32, 0u32, "invalid record extent"),
+        (6, 32, 0, "WRAP must reach the ring boundary"),
+        (1, 40, 9, "payload exceeds published record"),
+        (1, 48, 0, "invalid record extent"),
+    ] {
+        let mut buffer = TestBuffer::new(1024);
+        let record = DATA_OFFSET / 8;
+        buffer.0[record] = u64::from_le_bytes([span as u8, 0, 0, 0, kind, 0, 0, 0]).to_le();
+        buffer.0[record + 3] = u64::from(payload).to_le();
+        let mut reader = RefConsumer::new(buffer.base(), 1024);
+        reader.atomic_u32(OFF_TAIL).store(40, Ordering::Release);
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.next()))
+            .expect_err("invalid record accepted");
+        let text = failure
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| failure.downcast_ref::<&str>().copied())
+            .unwrap();
+        assert!(text.contains(expected), "wrong record diagnostic {text}");
+        assert_eq!(reader.atomic_u32(OFF_HEAD).load(Ordering::Acquire), 0);
     }
 }
 
@@ -286,6 +333,7 @@ fn drop_newest_counts_and_discloses_gap() {
             .unwrap()
         {
             PushOutcome::Written => {
+                assert!(written < u64::from(cap) / 200, "ring exceeded capacity");
                 written += 1;
                 offset += payload.len() as u64;
             }
@@ -294,7 +342,8 @@ fn drop_newest_counts_and_discloses_gap() {
         }
     }
     let gap_start = offset;
-    // Two more drops accumulate into the same pending gap.
+    offset += payload.len() as u64; // first dropped record
+                                    // Two more drops accumulate into the same pending gap.
     for _ in 0..2 {
         assert_eq!(
             ring.push(RecordType::Data, 99, offset, &payload).unwrap(),
@@ -304,7 +353,7 @@ fn drop_newest_counts_and_discloses_gap() {
     }
     assert_eq!(ring.dropped_records(), 3);
     assert_eq!(ring.dropped_bytes(), 3 * payload.len() as u64);
-    // Drain one record; the next push must disclose the gap first.
+    // Drain two records; the next push must disclose the gap first.
     consumer.next().unwrap();
     consumer.next().unwrap();
     assert_eq!(
@@ -314,6 +363,14 @@ fn drop_newest_counts_and_discloses_gap() {
     );
     let mut kinds = Vec::new();
     while let Some(record) = consumer.next() {
+        if kinds.last() == Some(&(RecordType::DropGap as u8)) {
+            assert_eq!(
+                record.stream_offset,
+                gap_start + 600,
+                "three consecutive drops"
+            );
+            assert_eq!(record.payload, payload);
+        }
         if record.kind == RecordType::DropGap as u8 {
             assert_eq!(record.aux, 3);
             assert_eq!(record.stream_offset, gap_start);
@@ -595,14 +652,71 @@ struct TaskHarness {
     counters: std::sync::Arc<SinkCounters>,
     stop: std::sync::Arc<SinkStop>,
     exited: std::sync::Arc<SinkStop>,
-    task: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinSet<TestBuffer>,
 }
 
-/// Drive `run_sink_task` over the test source against a caller-owned
-/// buffer. The buffer must outlive the task; tests await `task` before
-/// dropping it.
+// JoinSet aborts on unwinding. The writer owns its allocation even if
+// cancellation is delayed. Only a successful join returns it for inspection.
+async fn finish_writer(mut task: tokio::task::JoinSet<TestBuffer>, ms: u64) -> TestBuffer {
+    let wait = std::time::Duration::from_millis(ms);
+    match tokio::time::timeout(wait, task.join_next()).await {
+        Ok(done) => done.expect("writer missing").expect("sink writer failed"),
+        Err(_) => {
+            task.abort_all();
+            tokio::time::timeout(std::time::Duration::from_secs(2), task.shutdown())
+                .await
+                .expect("writer cleanup timed out");
+            panic!("sink writer exceeded {ms} ms");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn writer_failure_and_timeout_are_distinct_and_both_reap_the_task() {
+    for (stall, diagnostic) in [
+        (true, "sink writer exceeded 500 ms"),
+        (false, "sink writer failed"),
+    ] {
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(async move {
+            let buffer = TestBuffer::new(1024);
+            let _retained = tx;
+            if stall {
+                std::future::pending::<()>().await;
+            } else {
+                panic!("injected writer failure");
+            }
+            buffer
+        });
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            tokio::spawn(finish_writer(tasks, 500)),
+        )
+        .await
+        .expect("writer monitor hung");
+        let Err(error) = result else {
+            panic!("failed writer accepted");
+        };
+        let payload = error.into_panic();
+        let text = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap();
+        assert!(
+            text.contains(diagnostic),
+            "unexpected writer failure {text}"
+        );
+        assert_eq!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed),
+            "writer retained its allocation"
+        );
+    }
+}
+
 fn spawn_task_harness(
-    buffer: &mut TestBuffer,
     data_capacity: u32,
     flags: u32,
     mode: OverflowMode,
@@ -610,6 +724,7 @@ fn spawn_task_harness(
     backpressure_timeout: std::time::Duration,
     idle_timeout: Option<std::time::Duration>,
 ) -> TaskHarness {
+    let mut buffer = TestBuffer::new(data_capacity);
     let base = buffer.base();
     let len = buffer.len();
     let ring = unsafe { SinkRing::init(base, len, data_capacity, flags, mode).unwrap() };
@@ -625,7 +740,7 @@ fn spawn_task_harness(
         base_offset: 0,
     };
     let (observed, stopped) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(run_sink_task(
+    let writer = run_sink_task(
         SinkSource::Test(rx, Some(observed)),
         ring,
         config,
@@ -633,7 +748,12 @@ fn spawn_task_harness(
         std::sync::Arc::clone(&stop),
         SinkExitGuard::new(std::sync::Arc::clone(&exited), || {}),
         (),
-    ));
+    );
+    let mut task = tokio::task::JoinSet::new();
+    task.spawn(async move {
+        writer.await;
+        buffer
+    });
     TaskHarness {
         stopped,
         tx,
@@ -647,9 +767,7 @@ fn spawn_task_harness(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_raw_mode_records_chunks_and_eof() {
     let cap: u32 = 4096;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         0,
         OverflowMode::Block,
@@ -660,14 +778,20 @@ async fn task_raw_mode_records_chunks_and_eof() {
     for seq in 0..3u64 {
         harness
             .tx
-            .send(Ok(bytes::Bytes::from(patterned(seq, 50))))
+            .send_timeout(
+                Ok(bytes::Bytes::from(patterned(seq, 50))),
+                std::time::Duration::from_secs(2),
+            )
             .await
             .unwrap();
     }
     drop(harness.tx); // channel close = EOF
-    harness.task.await.unwrap();
+    let mut buffer = finish_writer(harness.task, 3000).await;
     assert!(
-        harness.stopped.await.is_err(),
+        tokio::time::timeout(std::time::Duration::from_secs(1), harness.stopped)
+            .await
+            .unwrap()
+            .is_err(),
         "EOF must not stop a finished peer"
     );
     assert!(harness.exited.fired());
@@ -702,9 +826,7 @@ async fn task_framed_mode_emits_messages_and_faults() {
         max_frame_bytes: 256,
     };
     let cap: u32 = 4096;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         FLAG_FRAMING,
         OverflowMode::Block,
@@ -724,12 +846,18 @@ async fn task_framed_mode_emits_messages_and_faults() {
     let (first, second) = wire.split_at(frame_a.len() + 7);
     harness
         .tx
-        .send(Ok(bytes::Bytes::copy_from_slice(first)))
+        .send_timeout(
+            Ok(bytes::Bytes::copy_from_slice(first)),
+            std::time::Duration::from_secs(2),
+        )
         .await
         .unwrap();
     harness
         .tx
-        .send(Ok(bytes::Bytes::copy_from_slice(second)))
+        .send_timeout(
+            Ok(bytes::Bytes::copy_from_slice(second)),
+            std::time::Duration::from_secs(2),
+        )
         .await
         .unwrap();
     // A frame claiming more than max_frame_bytes is a wire fault.
@@ -737,10 +865,13 @@ async fn task_framed_mode_emits_messages_and_faults() {
     oversized[0..2].copy_from_slice(&1000u16.to_le_bytes());
     harness
         .tx
-        .send(Ok(bytes::Bytes::from(oversized)))
+        .send_timeout(
+            Ok(bytes::Bytes::from(oversized)),
+            std::time::Duration::from_secs(2),
+        )
         .await
         .unwrap();
-    harness.task.await.unwrap();
+    let mut buffer = finish_writer(harness.task, 3000).await;
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_ERROR
@@ -761,9 +892,7 @@ async fn task_framed_mode_emits_messages_and_faults() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_block_mode_stalls_without_consumer_heartbeat() {
     let cap: u32 = MIN_DATA_CAPACITY;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         0,
         OverflowMode::Block,
@@ -774,30 +903,33 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
     let started = std::time::Instant::now();
     // More bytes than the ring holds, and nobody drains.
     for seq in 0..16u64 {
-        if harness
+        match harness
             .tx
-            .send(Ok(bytes::Bytes::from(patterned(seq, 200))))
+            .send_timeout(
+                Ok(bytes::Bytes::from(patterned(seq, 200))),
+                std::time::Duration::from_secs(2),
+            )
             .await
-            .is_err()
         {
-            break;
+            Ok(()) => (),
+            Err(tokio::sync::mpsc::error::SendTimeoutError::Closed(_)) => break,
+            Err(tokio::sync::mpsc::error::SendTimeoutError::Timeout(_)) => {
+                panic!("sink input stalled")
+            }
         }
     }
-    let mut task = harness.task;
-    match tokio::time::timeout(std::time::Duration::from_secs(3), &mut task).await {
-        Ok(done) => done.unwrap(),
-        Err(_) => {
-            // Join before releasing the borrowed ring storage.
-            task.abort();
-            let _ = task.await;
-            panic!("full ring never reported a stall");
-        }
-    }
+    let mut buffer = finish_writer(harness.task, 3000).await;
     assert!(
         started.elapsed() >= std::time::Duration::from_millis(80),
         "fullness alone must not trigger an early stall"
     );
-    assert_eq!(harness.stopped.await.unwrap(), 0);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), harness.stopped)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_STALLED
@@ -817,9 +949,7 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_stop_commits_closed_terminal() {
     let cap: u32 = 4096;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         0,
         OverflowMode::Block,
@@ -829,12 +959,21 @@ async fn task_stop_commits_closed_terminal() {
     );
     harness
         .tx
-        .send(Ok(bytes::Bytes::from(patterned(0, 20))))
+        .send_timeout(
+            Ok(bytes::Bytes::from(patterned(0, 20))),
+            std::time::Duration::from_secs(2),
+        )
         .await
         .unwrap();
     harness.stop.fire();
-    harness.task.await.unwrap();
-    assert_eq!(harness.stopped.await.unwrap(), 0);
+    let mut buffer = finish_writer(harness.task, 3000).await;
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), harness.stopped)
+            .await
+            .unwrap()
+            .unwrap(),
+        0
+    );
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_CLOSED
@@ -888,7 +1027,7 @@ fn exit_guard_fires_on_panic_unwind() {
 
 /// The task future dropped before it ever ran (abort / runtime teardown)
 /// still reports exit and runs the callback once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
     let cap: u32 = 4096;
     let mut buffer = TestBuffer::new(cap);
@@ -916,11 +1055,15 @@ async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
                 calls.fetch_add(1, Ordering::SeqCst);
             }
         }),
-        (),
+        buffer,
     ));
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // Current-thread runtime and no yield between spawn and abort.
     task.abort();
-    let _ = task.await;
+    let err = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(err.is_cancelled());
     assert!(exited.fired());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     drop(tx);
@@ -954,50 +1097,55 @@ async fn task_exit_callback_runs_once_after_eof() {
                 calls.fetch_add(1, Ordering::SeqCst);
             }
         }),
-        (),
+        buffer,
     ));
     drop(tx);
-    task.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), task)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(exited.fired());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 /// A stop that lands before the task ever parks must still end it: the
 /// source stays idle, so only the stop can wake the task.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn task_stop_fired_before_first_poll_exits_on_idle_source() {
+    stop_idle_source().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_stop_races_idle_source_startup() {
     for _ in 0..50 {
-        let cap: u32 = 4096;
-        let mut buffer = TestBuffer::new(cap);
-        let harness = spawn_task_harness(
-            &mut buffer,
-            cap,
-            0,
-            OverflowMode::Block,
-            None,
-            std::time::Duration::from_secs(5),
-            None,
-        );
-        harness.stop.fire();
-        let exited = tokio::time::timeout(std::time::Duration::from_millis(500), harness.task)
-            .await
-            .is_ok();
-        assert!(exited, "stop fired right after spawn did not end the task");
-        assert!(harness.exited.fired());
-        assert_eq!(
-            harness.counters.task_state.load(Ordering::Acquire),
-            TASK_CLOSED
-        );
-        drop(harness.tx);
+        stop_idle_source().await;
     }
+}
+
+async fn stop_idle_source() {
+    let cap: u32 = 4096;
+    let harness = spawn_task_harness(
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    harness.stop.fire();
+    finish_writer(harness.task, 500).await;
+    assert!(harness.exited.fired());
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_CLOSED
+    );
+    drop(harness.tx);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_wire_reset_carries_app_code() {
     let cap: u32 = 4096;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         0,
         OverflowMode::Block,
@@ -1007,14 +1155,17 @@ async fn task_wire_reset_carries_app_code() {
     );
     harness
         .tx
-        .send(Err(SinkWireError {
-            kind: RecordType::Reset,
-            code: "E_STREAM_RESET",
-            aux: 42,
-        }))
+        .send_timeout(
+            Err(SinkWireError {
+                kind: RecordType::Reset,
+                code: "E_STREAM_RESET",
+                aux: 42,
+            }),
+            std::time::Duration::from_secs(2),
+        )
         .await
         .unwrap();
-    harness.task.await.unwrap();
+    let mut buffer = finish_writer(harness.task, 3000).await;
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_RESET
@@ -1028,9 +1179,7 @@ async fn task_wire_reset_carries_app_code() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_drop_newest_survives_full_ring_and_idle_deadline_ends_it() {
     let cap: u32 = MIN_DATA_CAPACITY;
-    let mut buffer = TestBuffer::new(cap);
     let harness = spawn_task_harness(
-        &mut buffer,
         cap,
         FLAG_DROP_NEWEST,
         OverflowMode::DropNewest,
@@ -1043,20 +1192,28 @@ async fn task_drop_newest_survives_full_ring_and_idle_deadline_ends_it() {
     // the idle deadline (heartbeat frozen) eventually ends the task.
     let start = std::time::Instant::now();
     loop {
-        if harness
+        match harness
             .tx
-            .send(Ok(bytes::Bytes::from(patterned(0, 200))))
+            .send_timeout(
+                Ok(bytes::Bytes::from(patterned(0, 200))),
+                std::time::Duration::from_secs(2),
+            )
             .await
-            .is_err()
         {
-            break;
+            Ok(()) => (),
+            Err(tokio::sync::mpsc::error::SendTimeoutError::Closed(_)) => break,
+            Err(tokio::sync::mpsc::error::SendTimeoutError::Timeout(_)) => {
+                panic!("sink input stalled")
+            }
         }
         if start.elapsed() > std::time::Duration::from_secs(3) {
             panic!("idle deadline never fired");
         }
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
-    harness.task.await.unwrap();
+    let buffer = finish_writer(harness.task, 3000).await;
+    let dropped = &buffer.0[OFF_DROPPED_RECORDS / 8];
+    assert!(*dropped > 0, "this sink must report drops");
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_STALLED

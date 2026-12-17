@@ -321,8 +321,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
-    "digest": "a10a86776e61249f0ffcb12bc00878070524249ea92a39a395731c1aa0386c4e",
-    "reason": "Supply explicit initial HTTP/3 frame state for client-side test streams. No client defaults change."
+    "digest": "43a79e312a6af8bb9f203f3a34a8e878fe7185345e7e5ff9d1c20e0d66ba546a",
+    "reason": "Exercise retired primary and fragmented secondary CONNECT input against exact parser diagnostics. No change to connection or capsule behavior."
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
@@ -776,8 +776,8 @@
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "06c96b09701491e42c64bbe11331144a74d90b29eb72cc190a1b075bfec405ff",
-    "reason": "Reject a zero-test exit when proving slot exhaustion and permit return with an isolated process."
+    "digest": "7d420fa8e224a14f5253ce7752dda6e01fd15e008434873af4d8bbdf76d4cce0",
+    "reason": "Give the simulated writer ownership of backing storage and bound cancellation and join checks. Validate every span before reading ring records and correct consecutive drop offsets."
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",

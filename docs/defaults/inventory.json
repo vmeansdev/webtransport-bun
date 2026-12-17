@@ -2012,7 +2012,7 @@
     "sha256": "f18b167f09a5198602a6f139c9a195d08f923786b1205ccca739993810ca1c6a"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "dc6c3c3cf87e06f74ef1fdeb46fb5d4d1f742ea453ed32e249d616677e0872ba",
+    "sha256": "b94d932ca700bbeddeb97f6d67669536a699a8983a58a9d61b0a49d42c5a6f4a",
     "candidates": [
       "aux: 0,",
       "header_bytes: 8,",
@@ -3486,7 +3486,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/connect_client.rs": {
-    "sha256": "58904f4055022f8e5f137bcabba2ec9b5e7b49269029ebf0dc83a5836bfff0b7",
+    "sha256": "8161eb5fb9cf59fa8e9985cd842c417ccc102495cfc418187d389d4f150c03ef",
     "candidates": [
       "connect_self_opened: true,",
       "..Session::default()",
