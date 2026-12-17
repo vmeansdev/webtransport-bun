@@ -4870,5 +4870,29 @@
     "native",
     "session::tests::queued_drain_applies_one_deadline_to_in_progress_streams",
     "queued stream exceeded caller deadline"
+  ],
+  "2641": [
+    "tools/load/scale-latency.ts",
+    "if (exported === seconds) return true;",
+    "if (exported === seconds) return false;",
+    "tools/load/distributed-scale.test.ts",
+    "histogram totals must round-trip",
+    "accept exported half-step sum"
+  ],
+  "2642": [
+    "tools/load/scale-latency.ts",
+    "if (nearest / 1e9 === seconds) return true;",
+    "if (!Number.isSafeInteger(nearest) || nearest / 1e9 === seconds) return true;",
+    "tools/load/distributed-scale.test.ts",
+    "histogram totals must round-trip",
+    "reject impossible large sum"
+  ],
+  "2643": [
+    "tools/load/scale-latency.ts",
+    "sumSecs > 0 && !nativeSumExists(sumSecs)",
+    "sumSecs >= 1e-9 && !nativeSumExists(sumSecs)",
+    "tools/load/distributed-scale.test.ts",
+    "histogram totals must round-trip",
+    "reject half a nanosecond"
   ]
 }

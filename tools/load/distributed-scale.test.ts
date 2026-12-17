@@ -2503,3 +2503,35 @@ test("failed native discard cannot certify an idle RSS warmup", async () => {
 		pending.resolve();
 	}
 });
+
+test("histogram totals must round-trip through native integer nanoseconds", () => {
+	const sample = { le: [10], cumulativeCount: [1_000_000], count: 1_000_000 };
+	// 450000 observations at 10s plus 7ns and zeros. Multiplication back
+	// to nanoseconds rounds to n+0.5 even though this is a real export.
+	const exact = 4_500_000_000_000_007n;
+	expect(
+		latencyEvidence({ ...sample, sumSecs: Number(exact) / 1e9 }).status,
+		"accept exported half-step sum",
+	).toBe("observed");
+	// At this magnitude the f64 nanosecond spacing is two. Adjacent
+	// representable inputs straddle a seconds value that cannot be emitted.
+	const lower = Number(9_007_200_000_000_012n) / 1e9;
+	const upper = Number(9_007_200_000_000_014n) / 1e9;
+	const gap = 9_007_200.000000013;
+	expect(lower).toBeLessThan(gap);
+	expect(upper).toBeGreaterThan(gap);
+	expect(latencyEvidence({ ...sample, sumSecs: lower }).status).toBe(
+		"observed",
+	);
+	expect(latencyEvidence({ ...sample, sumSecs: upper }).status).toBe(
+		"observed",
+	);
+	expect(
+		latencyEvidence({ ...sample, sumSecs: gap }).status,
+		"reject impossible large sum",
+	).toBe("invalid");
+	expect(
+		latencyEvidence({ ...sample, sumSecs: 0.5e-9 }).status,
+		"reject half a nanosecond",
+	).toBe("invalid");
+});

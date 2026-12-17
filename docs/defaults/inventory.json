@@ -6553,7 +6553,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "4dbdde6a4c1bc29c6ff1f177472277d416f8d5faf48e651c66cfd59faabc1761",
+    "sha256": "738348710baccfc127d0b2a1449ac3b8dfa3ca6dd2a8059870706195c8910b7f",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7657,7 +7657,7 @@
     ]
   },
   "tools/load/scale-latency.ts": {
-    "sha256": "ba7ccf9c27447fbcd0c46c3a943ba5db0c85f920ad8b687d3a9df93d134cb1b7"
+    "sha256": "47bfe23ce9ce039422730b5e5e19910962638c476400b9988a0c72424df0b109"
   },
   "tools/load/scale-residency-report.ts": {
     "sha256": "1cce94195d696f0fbe8e8c23c605a6c1f7fc3f4be1a0f3a5c932c294158c9de6",
@@ -7860,12 +7860,14 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "13ba60ecb2886ba01c0cdd29d467b5f7448ea64a5b352bf699861517d93b04c9",
+    "sha256": "fafd20a2aec49ab74dd22fba82f112fec73ec1d4868f31b42b3bc398b9c249ce",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
       "const WORKFLOW = join(ROOT, \".github\", \"workflows\", \"soak-long.yml\");",
       "const VALIDATOR = join(ROOT, \"scripts\", \"validate-soak-inputs.sh\");",
+      "peakSessions: 0,",
+      "peakStreams: 0,",
       "version: 1,",
       "segmentCount: 2,",
       "durationSeconds: 21_600,",
@@ -7968,6 +7970,9 @@
       "streamTasksActive: 1,",
       "queuedBytesGlobal: 65536,",
       "timeout: 2_000,",
+      "segmentCount: 5,",
+      "durationSeconds: 17280,",
+      "timeout: 5000,",
       "datagramsSent: patch.datagramsSent ?? 1_000_000,",
       "datagramsReceived: patch.datagramsReceived ?? 990_000,",
       "datagramBatchResolved: 64,",
@@ -8367,7 +8372,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "6967c651863e9e494a52c73be3a03ce0bcd3ab935aad5a6de29fa6950513c9f1",
+    "sha256": "94810f769c1da731abe1026d4b1b3d0ae392a43db1f2882ae58dc6b6f3012646",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",

@@ -1,5 +1,23 @@
 import type { HistogramSnapshot } from "../../packages/webtransport/src/shared/metrics-types.ts";
 
+// Native exports u128 nanoseconds as f64, then divides by 1e9. The
+// inverse multiplication can round the other way. Fall back to the
+// monotone forward conversion when the nearest integer misses.
+function nativeSumExists(seconds: number) {
+	const nearest = Math.round(seconds * 1e9);
+	if (nearest / 1e9 === seconds) return true;
+	let low = 0n,
+		high = (1n << 128n) - 1n;
+	while (low <= high) {
+		const mid = (low + high) >> 1n;
+		const exported = Number(mid) / 1e9;
+		if (exported === seconds) return true;
+		if (exported < seconds) low = mid + 1n;
+		else high = mid - 1n;
+	}
+	return false;
+}
+
 export function latencyEvidence(snapshot?: HistogramSnapshot | null) {
 	if (!snapshot) return { status: "absent" } as const;
 	const { le, cumulativeCount, count, sumSecs } = snapshot;
@@ -48,9 +66,9 @@ export function latencyEvidence(snapshot?: HistogramSnapshot | null) {
 	// order as the native exporter. Overflow observations exceed the last edge.
 	minNs += BigInt(count - previous) * (lastNs + 1n);
 	maxNs += BigInt(count - previous) * ((1n << 64n) - 1n);
-	const nearest = Math.round(sumSecs * 1e9);
+
 	if (
-		(Number.isSafeInteger(nearest) && nearest / 1e9 !== sumSecs) ||
+		(sumSecs > 0 && !nativeSumExists(sumSecs)) ||
 		sumSecs < Number(minNs) / 1e9 ||
 		sumSecs > Number(maxNs) / 1e9
 	)

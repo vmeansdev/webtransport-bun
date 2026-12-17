@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "8dbcd2eca335cd8918090db39a7c328fc804f2a47a99aebe587e294524df9b1d",
-    "reason": "Exercise in-window, missing and late bulk counts and warmup reports independently with unchanged release thresholds."
+    "digest": "843843aaffb2afa5c8841df756170c120eac1859a301b765a704ab875f159250",
+    "reason": "Exercise forward conversion of large native nanosecond totals and reject unreachable doubles."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
@@ -176,8 +176,8 @@
   },
   "file/tools/load/scale-latency.ts": {
     "decision": "no-default",
-    "digest": "557c670f1b0fe23514b86c06afa187738728e3cdeedcb075d52d765ba4e72aa0",
-    "reason": "Reject impossible histogram sums at nanosecond precision including finite bounds and overflow bins."
+    "digest": "04ca889f9a1146328cfaecbd45d3b37cc02224788c18cb2d2458a7b819240be8",
+    "reason": "Resolve ambiguous rounding using native forward conversion for latency evidence without changing alert thresholds."
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "828262bc36c7c8104e7119e34a6462c3e644d01d6438a61a1ae12fcf43369896",
-    "reason": "Reject contradictory, fractional and impossible aggregate delivery counters in newly sealed soak fixtures."
+    "digest": "dce8232c099dc8881780d39a3a7f55558fbd9def5b242d50b0de8e81f0f2c046",
+    "reason": "Reproduce invalid predecessor, duplicate evidence, wrong duration and inconsistent state hashes under the real workflow shell."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "3a1491e10f92a2804d6b0021986146e6c73cf0af360051d6bbb0e82567333983",
-    "reason": "Require H7 segment totals to match the measured main-load counters and recompute delivery fractions before grading."
+    "digest": "20ef697c3fcb52b03911492b63a713169db31dd9f5f94cefba441a630919acac",
+    "reason": "Recompute both soak state commitments during handoff and aggregation while retaining the existing criteria."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
