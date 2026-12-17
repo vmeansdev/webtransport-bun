@@ -976,7 +976,12 @@
   },
   "file/crates/native/src/async_ops.rs": {
     "decision": "no-default",
-    "digest": "b88364697b59b3a1d1eab918fbdedb50c5cf877a032f989825055d8f425b4ae7",
-    "reason": "Adds owner-scoped async operation accounting and tests for pending counts, kind breakdown and owner cleanup. Existing operation kinds, sentinel and fallback values are unchanged; no performance or resource defaults change."
+    "digest": "9f8e27cf82a2b27bb563f832d0cf550dcc6c6a4774d2eb0d887973fcabf845b2",
+    "reason": "Extract test module to its sibling while preserving owner accounting, operation kinds and defaults."
+  },
+  "file/crates/native/src/async_ops_tests.rs": {
+    "decision": "no-default",
+    "digest": "9426cb1349a33ff85525eda3eabd3f08f6a433f3845ec9a43a79d37c08144ee2",
+    "reason": "Move the eight owner-accounting tests unchanged to a test-only sibling; all literal values are fixture identities and expected counters."
   }
 }

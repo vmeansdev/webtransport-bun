@@ -56,7 +56,7 @@
     ]
   },
   "crates/native/src/async_ops.rs": {
-    "sha256": "cd61408e44297f17f10d4125afbb0b17f8c2e8c928348d6d09622ed8aa4bdbe3",
+    "sha256": "d86c110458f019c3122d5d2e297a2cb1580f9f1c653c6e3731af1e5637f7fe3d",
     "candidates": [
       "const KIND_COUNT: usize = 3;",
       "const KIND_NAMES: [&str; KIND_COUNT] = [\"datagram\", \"stream\", \"lifecycle\"];",
@@ -65,6 +65,9 @@
       ".unwrap_or(0)",
       ".unwrap_or_else(|| \"none\".to_string())"
     ]
+  },
+  "crates/native/src/async_ops_tests.rs": {
+    "sha256": "d321620cd7c0ef6888a1119ea5194585cd2bef196a33049bc6897296e1f85bae"
   },
   "crates/native/src/client.rs": {
     "sha256": "8b06c1777da7f17d8f38dc2cd4cec611eb602619e7de132a490da6b6f6f3d9f8"
