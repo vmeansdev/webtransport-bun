@@ -562,7 +562,18 @@ for (const overflow of ["block", "drop-newest"] as const) {
 			);
 			await Promise.resolve();
 			expect(released).toBe(overflow === "block" ? 0 : 1);
-			const records = [reader.next(0)!, reader.next(0)!];
+			const records: SinkRecord[] = [];
+			const iter = reader[Symbol.asyncIterator]();
+			try {
+				// The second read returns the first record's space to the producer.
+				for (let i = 0; i < 2; i++) {
+					const next = await nextWithTimeout(iter, 1000, "free sink capacity");
+					if (next.done) throw new Error("sink ended before pressure relief");
+					records.push(next.value);
+				}
+			} finally {
+				await iter.return?.();
+			}
 			await waitFor(
 				() => stream.resumed,
 				(n) => n > 0,
