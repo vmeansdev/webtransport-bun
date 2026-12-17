@@ -1518,5 +1518,13 @@
     "packages/webtransport/test/wasm/endpoint/wasm-stream-missing-half.test.ts",
     "stop.*outgoing uni",
     "write diagnostic consumed once"
+  ],
+  "2003": [
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "let after = sockets();",
+    "const orphan = await Bun.udpSocket({hostname:\"127.0.0.1\", port:0}); globalThis.orphan = orphan; orphan.unref(); let after = sockets();",
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "with its stream objects still referenced",
+    "no retained socket after close"
   ]
 }
