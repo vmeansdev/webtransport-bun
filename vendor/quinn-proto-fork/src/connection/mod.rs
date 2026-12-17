@@ -3680,6 +3680,16 @@ impl Connection {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_pto_count(&self) -> u32 {
+        self.pto_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_write_limit(&self) -> u64 {
+        self.streams.write_limit()
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_last_ack_eliciting(&self) -> u64 {
         self.spaces[SpaceId::Data].largest_ack_eliciting_sent
     }

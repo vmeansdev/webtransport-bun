@@ -576,8 +576,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
     "decision": "no-default",
-    "digest": "cc85de028120812f1e47a9a9fb6f388c63fac2be79037ed1d6f182b6f02b8832",
-    "reason": "Add cfg(test) getters for ACK eliciting progress and timer deadlines without changing protocol logic or timer defaults."
+    "digest": "ca0d42fd20107931f191538d053ee5142680b965439df0706e042c6f6223695e",
+    "reason": "Add test-only observations for peer state assertions with no changes to connection settings or wire behavior."
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "6c5caa9c6a5a5b9c483a564e09967b3494996b0f34d9be279be98a657a30887b",
-    "reason": "Verify exact credit, FIN, liveness deadlines, early reservations and frame identities under the existing Quinn fixture settings."
+    "digest": "32b6add7ea523a9995ebca04a793f7b6a5784430bec5702aa015ecfc9ea5cfc7",
+    "reason": "Distinguish close versus prior acknowledgements, stream wake identity and protocol progression under the same vendored protocol defaults."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
@@ -946,7 +946,7 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/util.rs": {
     "decision": "no-default",
-    "digest": "bcfa739fe7b0a8f92079a20c4c7cb5b62a603d0a207557dd7902f4d09b0f2908",
-    "reason": "Expose packet captures for deterministic ACK and frame attribution only in the Quinn fixture."
+    "digest": "902c905415b6e37fd4bdd5b799ad8e91e9c75d5630eb569fcc30c4b9a8dfc649",
+    "reason": "Test-only packet capture and deterministic peer processing controls pin the actual close ACK and PTO state without tuning the runtime."
   }
 }

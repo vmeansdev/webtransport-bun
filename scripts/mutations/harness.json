@@ -13535,6 +13535,406 @@
     "leave in call order",
     "every public send must follow native success"
   ],
+  "4460": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.state = State::Closed(state::Closed { reason });",
+    "self.state = State::Closed(state::Closed { reason }); self.error = Some(ConnectionError::LocallyClosed);",
+    "quinn-proto",
+    "tests::lifecycle",
+    "local close stays silent"
+  ],
+  "4461": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.state = State::Closed(state::Closed { reason });",
+    "self.state = State::Closed(state::Closed { reason }); self.error = Some(ConnectionError::LocallyClosed);",
+    "quinn-proto",
+    "tests::draft_version_compat",
+    "local close stays silent"
+  ],
+  "4462": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; let mut bytes=chunk.bytes.to_vec(); bytes[0]^=1; chunk.bytes=bytes.into(); return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::finish_stream_simple",
+    "reassembled payload"
+  ],
+  "4463": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; let mut bytes=chunk.bytes.to_vec(); bytes[0]^=1; chunk.bytes=bytes.into(); return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::congestion",
+    "reassembled payload"
+  ],
+  "4464": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; let mut bytes=chunk.bytes.to_vec(); bytes[0]^=1; chunk.bytes=bytes.into(); return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::zero_rtt_happypath",
+    "reassembled payload"
+  ],
+  "4465": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; let mut bytes=chunk.bytes.to_vec(); bytes[0]^=1; chunk.bytes=bytes.into(); return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::key_update_reordered",
+    "reassembled payload"
+  ],
+  "4466": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; let mut bytes=chunk.bytes.to_vec(); bytes[0]^=1; chunk.bytes=bytes.into(); return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "reassembled payload"
+  ],
+  "4467": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; chunk.offset+=1; return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::finish_stream_simple",
+    "reassembled offset"
+  ],
+  "4468": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; chunk.offset+=1; return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::key_update_reordered",
+    "reassembled offset"
+  ],
+  "4469": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.path\n            .congestion\n            .window()\n            .saturating_sub(self.path.in_flight.bytes)",
+    "65_536",
+    "quinn-proto",
+    "tests::congestion",
+    "bounded congestion fill"
+  ],
+  "4470": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.path\n            .congestion\n            .window()\n            .saturating_sub(self.path.in_flight.bytes)",
+    "65_536",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "bounded congestion fill"
+  ],
+  "4471": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.path.total_recvd\n    }",
+    "self.path.total_recvd + 1\n    }",
+    "quinn-proto",
+    "tests::migration",
+    "new path received bytes"
+  ],
+  "4472": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "buf.write(frame::FrameType::IMMEDIATE_ACK);\n            sent.non_retransmits",
+    "buf.write(frame::FrameType::PING);\n            sent.non_retransmits",
+    "quinn-proto",
+    "tests::migration",
+    "path response requests ACK"
+  ],
+  "4473": [
+    "vendor/quinn-proto-fork/src/connection/streams/state.rs",
+    "buf.write_var(max);\n            stats.max_stream_data",
+    "buf.write_var(max+1);\n            stats.max_stream_data",
+    "quinn-proto",
+    "tests::finish_stream_flow_control_reordered",
+    "delayed stream credit"
+  ],
+  "4474": [
+    "vendor/quinn-proto-fork/src/frame.rs",
+    "const SIZE_BOUND: usize = 1 + 8;",
+    "const SIZE_BOUND: usize = 1 + 7;",
+    "quinn-proto",
+    "tests::datagram_recv_buffer_overflow",
+    "DATAGRAM type plus eight-byte length"
+  ],
+  "4475": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.conn.events.push_back(Event::DatagramsUnblocked);",
+    "self.conn.events.push_back(Event::DatagramsUnblocked); self.conn.events.push_back(Event::DatagramsUnblocked);",
+    "quinn-proto",
+    "tests::path_changes_unblock_oversized_datagrams",
+    "one unblock transition"
+  ],
+  "4476": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "Some(limit.min(max_size as u64) as usize)",
+    "Some(limit.min(max_size as u64) as usize - usize::from(self.conn.path.current_mtu()==1200))",
+    "quinn-proto",
+    "tests::oversized_datagrams_trigger_unblock",
+    "reduced datagram maximum"
+  ],
+  "4477": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.rem_cids.active_seq()\n    }",
+    "let n=self.rem_cids.active_seq(); if n==1 {n-1} else {n}\n    }",
+    "quinn-proto",
+    "tests::cid_retirement",
+    "retirement 2623"
+  ],
+  "4478": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.rem_cids.active_seq()\n    }",
+    "let n=self.rem_cids.active_seq(); if n>1 {n-1} else {n}\n    }",
+    "quinn-proto",
+    "tests::cid_retirement",
+    "retirement 2639"
+  ],
+  "4479": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.spaces[SpaceId::Data].largest_ack_eliciting_sent\n    }",
+    "0\n    }",
+    "quinn-proto",
+    "tests::out_of_order_ack_eliciting_packet_triggers_ack",
+    "number gap"
+  ],
+  "4480": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.spaces[SpaceId::Data].largest_ack_eliciting_sent\n    }",
+    "0\n    }",
+    "quinn-proto",
+    "tests::ack_frequency_ack_sent_after_reordered_packets_below_threshold",
+    "number gap"
+  ],
+  "4481": [
+    "vendor/quinn-proto-fork/src/connection/streams/state.rs",
+    "buf.write_var(self.max_remote[dir as usize]);",
+    "buf.write_var(self.max_remote[dir as usize]+1);",
+    "quinn-proto",
+    "tests::stream_id_limit",
+    "uni limit after consumption"
+  ],
+  "4482": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "let id = StreamId::new(self.state.side, dir, self.state.next[dir as usize] - 1);",
+    "let id = StreamId::new(self.state.side, dir, self.state.next[dir as usize] - 1 + 1);",
+    "quinn-proto",
+    "tests::stream_id_limit",
+    "first client uni identity"
+  ],
+  "4483": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; chunk.offset+=1; return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "limited ordered offset"
+  ],
+  "4484": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk=chunk; chunk.offset+=1; return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "limited ordered offset"
+  ],
+  "4485": [
+    "vendor/quinn-proto-fork/src/connection/streams/state.rs",
+    "self.connection_unblocked.push_back(id);",
+    "let _ = id;",
+    "quinn-proto",
+    "tests::connection_credit_leaves_no_stream_asleep",
+    "pending writer lost wake"
+  ],
+  "4486": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "builder.pad_to(probe_size);",
+    "builder.pad_to(if self.side.is_client() && probe_size == 1326 { probe_size-1 } else {probe_size});",
+    "quinn-proto",
+    "tests::connect_lost_mtu_probes_do_not_trigger_congestion_control",
+    "client MTU wire sequence"
+  ],
+  "4487": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "builder.pad_to(probe_size);",
+    "builder.pad_to(if self.side.is_server() && probe_size == 1262 { probe_size-1 } else {probe_size});",
+    "quinn-proto",
+    "tests::connect_lost_mtu_probes_do_not_trigger_congestion_control",
+    "server MTU wire sequence"
+  ],
+  "4488": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "builder.pad_to(probe_size);",
+    "builder.pad_to(if self.side.is_client() && probe_size == 1326 { probe_size-1 } else {probe_size});",
+    "quinn-proto",
+    "tests::connect_runs_mtud_again_after_600_seconds",
+    "client MTU wire sequence"
+  ],
+  "4489": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "builder.pad_to(probe_size);",
+    "builder.pad_to(if self.side.is_client() && probe_size == 1420 { probe_size-1 } else {probe_size});",
+    "quinn-proto",
+    "tests::connect_runs_mtud_again_after_600_seconds",
+    "client MTU wire sequence"
+  ],
+  "4490": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "builder.pad_to(probe_size);",
+    "builder.pad_to(if self.side.is_server() && probe_size == 1389 { probe_size-1 } else {probe_size});",
+    "quinn-proto",
+    "tests::connect_runs_mtud_again_after_600_seconds",
+    "server MTU wire sequence"
+  ],
+  "4491": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "const BLACK_HOLE_THRESHOLD: usize = 3;",
+    "const BLACK_HOLE_THRESHOLD: usize = 2;",
+    "quinn-proto",
+    "tests::blackhole_after_mtu_change_repairs_itself",
+    "black hole loss epoch"
+  ],
+  "4492": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.stats.path.congestion_events += 1;\n                self.path.congestion.on_congestion_event(",
+    "self.stats.path.congestion_events += 2;\n                self.path.congestion.on_congestion_event(",
+    "quinn-proto",
+    "tests::blackhole_after_mtu_change_repairs_itself",
+    "one congestion event per lost burst"
+  ],
+  "4493": [
+    "vendor/quinn-proto-fork/src/connection/stats.rs",
+    "Frame::Ack(_) => self.acks += 1,",
+    "Frame::Ack(_) => self.acks += u64::from(self.datagram < 20),",
+    "quinn-proto",
+    "tests::pure_sender_voluntarily_acks",
+    "voluntary ACK cadence"
+  ],
+  "4494": [
+    "vendor/quinn-proto-fork/src/connection/stats.rs",
+    "self.datagrams += datagrams;",
+    "self.datagrams += datagrams + 1;",
+    "quinn-proto",
+    "tests::voluntary_ack_with_large_datagrams",
+    "voluntary datagram accounting"
+  ],
+  "4495": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "trace!(\"dropping short packet during handshake\");",
+    "trace!(\"dropping short packet during handshake\"); self.stats.frame_rx.stream+=1;",
+    "quinn-proto",
+    "tests::handshake_1rtt_handling",
+    "no early 1-RTT processing"
+  ],
+  "4496": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.pto_count = self.pto_count.saturating_add(1);",
+    "self.pto_count = self.pto_count.saturating_add(2);",
+    "quinn-proto",
+    "tests::tail_loss_small_segment_size",
+    "first PTO epoch"
+  ],
+  "4497": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.pto_count = self.pto_count.saturating_add(1);",
+    "self.pto_count = self.pto_count.saturating_add(2);",
+    "quinn-proto",
+    "tests::handshake_anti_deadlock_probe",
+    "first PTO epoch"
+  ],
+  "4498": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.pto_count = self.pto_count.saturating_add(1);",
+    "self.pto_count = self.pto_count.saturating_add(2);",
+    "quinn-proto",
+    "tests::initial_retransmit",
+    "first PTO epoch"
+  ],
+  "4499": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.spaces[SpaceId::Data].largest_ack_eliciting_sent\n    }",
+    "u64::MAX\n    }",
+    "quinn-proto",
+    "tests::connection_close_sends_acks",
+    "closing ACK covers ping"
+  ],
+  "4500": [
+    "vendor/quinn-proto-fork/src/tests/util.rs",
+    "for (packet, buffer) in self.server.outbound.drain(..) {\n            let packet_size = packet_size(&packet, &buffer);",
+    "for (packet, buffer) in self.server.outbound.drain(..) {\n            let packet_size = packet_size(&packet, &buffer);\n            let packet_size = packet_size+1;",
+    "quinn-proto",
+    "tests::server_can_send_3_inital_packets",
+    "initial amplification budget"
+  ],
+  "4501": [
+    "vendor/quinn-proto-fork/src/tests/util.rs",
+    "for (packet, buffer) in self.server.outbound.drain(..) {\n            let packet_size = packet_size(&packet, &buffer);",
+    "for (packet, buffer) in self.server.outbound.drain(..) {\n            let packet_size = packet_size(&packet, &buffer);\n            let packet_size = packet_size+1;",
+    "quinn-proto",
+    "tests::handshake_anti_deadlock_probe",
+    "initial amplification budget"
+  ],
+  "4502": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "debug!(\n                \"ignoring initial for connection {} due to saturation\",\n                dst_cid\n            );\n            return None;",
+    "buf.push(0); return Some(DatagramEvent::Response(Transmit {destination: addresses.remote, size: 1, ecn:None,segment_size:None,src_ip:None}));",
+    "quinn-proto",
+    "tests::silently_drop_rejected_initials",
+    "saturated listener silent"
+  ],
+  "4503": [
+    "vendor/quinn-proto-fork/src/connection/streams/state.rs",
+    "self.connection_unblocked.push_back(id);",
+    "let _ = id;",
+    "quinn-proto",
+    "tests::credit_driver_sweep_control",
+    "pending writer lost wake"
+  ],
+  "4504": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.path\n            .congestion\n            .window()\n            .saturating_sub(self.path.in_flight.bytes)",
+    "if self.path.in_flight.bytes>0 { u64::from(self.current_mtu()) } else {self.path.congestion.window()}",
+    "quinn-proto",
+    "tests::close_is_not_blocked_by_congestion_control",
+    "no room for another full datagram"
+  ],
+  "4505": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "if let Some(x) = self.events.pop_front() {\n            return Some(x);",
+    "if let Some(x) = self.events.pop_front() {\n            if self.side.is_server() && matches!(x,Event::Connected) {return self.poll();} return Some(x);",
+    "quinn-proto",
+    "tests::zero_rtt_happypath",
+    "resumed connection event"
+  ],
+  "4506": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "if let Some(x) = self.events.pop_front() {\n            return Some(x);",
+    "if let Some(x) = self.events.pop_front() {\n            if self.side.is_server() && matches!(x,Event::Connected) {return self.poll();} return Some(x);",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "resumed connection event"
+  ],
+  "4507": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "if let Some(x) = self.events.pop_front() {\n            return Some(x);",
+    "if let Some(x) = self.events.pop_front() {\n            if self.side.is_server() && matches!(x,Event::Connected) {return self.poll();} return Some(x);",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "resumed connection event"
+  ],
+  "4508": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "Ok(self.write_source(&mut ByteSlice::from_slice(data))?.bytes)",
+    "let n=self.write_source(&mut ByteSlice::from_slice(data))?.bytes; Ok(n-usize::from(n==11970))",
+    "quinn-proto",
+    "tests::idle_holders_do_not_dilute_connection_credit_share",
+    "busy writer used all credit"
+  ],
+  "4509": [
+    "vendor/quinn-proto-fork/src/tests/util.rs",
+    "self.captured_packets.extend(packet);",
+    "self.captured_packets.extend(packet.map(|mut p|{p.push(1);p}));",
+    "quinn-proto",
+    "tests::single_ack_eliciting_packet_triggers_ack_after_delay",
+    "single delayed ACK"
+  ],
   "4560": [
     "scripts/release-evidence/claims/browser-cases.ts",
     "\"SPKI hash matches openssl SPKI hash\"",

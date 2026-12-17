@@ -41,6 +41,7 @@ pub(super) struct Pair {
     pub(super) latency: Duration,
     /// Number of spin bit flips
     pub(super) spins: u64,
+    pub(super) wire_sizes: Option<[Vec<usize>; 2]>,
     last_spin: bool,
 }
 
@@ -83,6 +84,7 @@ impl Pair {
             mtu: DEFAULT_MTU,
             latency: Duration::ZERO,
             spins: 0,
+            wire_sizes: None,
             last_spin: false,
             congestion_experienced: false,
         }
@@ -143,6 +145,9 @@ impl Pair {
         self.client.drive(self.time, self.server.addr);
         for (packet, buffer) in self.client.outbound.drain(..) {
             let packet_size = packet_size(&packet, &buffer);
+            if let Some(record) = &mut self.wire_sizes {
+                record[0].push(packet_size);
+            }
             if packet_size > self.mtu {
                 info!(packet_size, "dropping packet (max size exceeded)");
                 continue;
@@ -172,6 +177,9 @@ impl Pair {
         self.server.drive(self.time, self.client.addr);
         for (packet, buffer) in self.server.outbound.drain(..) {
             let packet_size = packet_size(&packet, &buffer);
+            if let Some(record) = &mut self.wire_sizes {
+                record[1].push(packet_size);
+            }
             if packet_size > self.mtu {
                 info!(packet_size, "dropping packet (max size exceeded)");
                 continue;
