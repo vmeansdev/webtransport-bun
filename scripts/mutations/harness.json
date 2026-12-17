@@ -3742,5 +3742,45 @@
     "wasm",
     "endpoint::tests::tls_zero_rtt::client_ticket_vault_fails_closed_without_store_host_or_valid_blob",
     "hostless import must not select localhost"
+  ],
+  "2441": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "new Uint8Array(REPLY).fill(5)",
+    "new Uint8Array(REPLY).fill(6)",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "wasm server.*reads the reply",
+    "reply must preserve every byte"
+  ],
+  "2442": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "session.close({ code: 4000, reason: \"done\" });",
+    "session.close({ code: 0, reason: \"unexpected\" });",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "wasm server.*reads the reply",
+    "intentional close required after finish"
+  ],
+  "2443": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const ROUNDS = 6;",
+    "const ROUNDS = 0;",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "wasm server.*reads the reply",
+    "all six rounds required"
+  ],
+  "2444": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const REPLY = 100_000;",
+    "const REPLY = 10;",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "wasm server.*reads the reply",
+    "full 100000-byte reply required"
+  ],
+  "2445": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const go = await readWithTimeout(\n\t\taccepted.value.readable.getReader(),\n\t\tWAIT_MS,\n\t\t\"go\",\n\t);",
+    "const go = {done:true};",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "wasm server.*reads the reply",
+    "server must see the write before replying"
   ]
 }

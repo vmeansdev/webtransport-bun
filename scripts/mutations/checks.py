@@ -16,7 +16,7 @@ class RunnerChecks(unittest.TestCase):
         from harness import CASES
         from run import kind, needs_both_engines
 
-        for number in [2342, 2343, 2344, 2358, 2359, 2360, 2361, 2362]:
+        for number in [2342, 2343, 2344, 2358, 2359, 2360, 2361, 2362, 2441, 2442, 2443, 2444, 2445]:
             self.assertTrue(needs_both_engines(CASES[number][3]))
             self.assertEqual(kind(number), "wasm-fixtures")
         self.assertFalse(needs_both_engines("test/native/streams/ordinary.test.ts"))
