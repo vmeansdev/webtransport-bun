@@ -637,7 +637,7 @@ it("R5E10 fetch checks original publish bytes and accepts a separate candidate a
 	const commit = fixture.commit;
 	const version = TAG.slice(1);
 	const name = `webtransport-bun-webtransport-${version}.tgz`;
-	const bytes = "opaque fixture tarball bytes";
+	const bytes = "x".repeat(64 * 1024) + "trailing bytes";
 	const release = writeTree(inputDir(fixture, "release"), {
 		[name]: `${bytes}changed`,
 		"candidate-identity.json": {

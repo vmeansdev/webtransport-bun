@@ -1791,6 +1791,14 @@
     "R5E11 explicit interop verification",
     "interop verification must run discovery"
   ],
+  "2091": [
+    "scripts/release-evidence/cli/publish-input.ts",
+    "digest.update(chunk.subarray(0, n));",
+    "digest.update(chunk.subarray(0, n)); break;",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "R5E10",
+    "tarball digest mismatch"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",
