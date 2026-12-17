@@ -92,7 +92,7 @@
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
     "digest": "bfbdff0c09e31408f9d49ec9cd6a5bbb9308c8a80e89b10ea1b304dd416620b5",
-    "reason": "Keep the shared reconnect interval separate from the unchanged ten-second cleanup grace, and reject every incomplete producer."
+    "reason": "Keep the original workload deadline and ten-second join grace separate. The cleanup serialization comment now describes the actual fail-closed join."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -307,12 +307,12 @@
   "file/crates/wasm/src/endpoint/stream_read.rs": {
     "decision": "no-default",
     "digest": "51a5fcd7e8c3c4aa3e846def2909e48d3ff2deacdb597f5961bde47f83b10ffa",
-    "reason": "Carry request header state into ingress validation without increasing read-ahead."
+    "reason": "Co-locate self-bidi reading with the existing outcome handler, including CONNECT phase initialization. Batching and read pressure remain unchanged."
   },
   "file/crates/wasm/src/endpoint/stream_read_one.rs": {
     "decision": "no-default",
     "digest": "fcef13cda66144ea8b47068d297427145205f452519bd2747d0c3f56bee2b635",
-    "reason": "Route subsequent chunks after a secondary CONNECT transition to the active parser within the existing read budget."
+    "reason": "Keep promotion of a secondary CONNECT in this pump while moving the existing self-bidi branch to stream_read.rs. No budget or queue changes."
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
