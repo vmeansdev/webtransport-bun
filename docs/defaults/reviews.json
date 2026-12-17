@@ -991,7 +991,7 @@
   },
   "file/crates/native/src/client_pool_tests.rs": {
     "decision": "no-default",
-    "digest": "51a40a7fad8937d4d51167eb410052158c55585c0b85293b1be22fcbef2e1480",
+    "digest": "a050656b31e649de0351b13affee61a76df859b60cd1d1beaf6e68196036fb65",
     "reason": "Verify endpoint pooling test or mutation routing and evidence. No shipped defaults or resource policy changes."
   }
 }

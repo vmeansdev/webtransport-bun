@@ -350,7 +350,7 @@
     ]
   },
   "crates/native/src/client_pool_tests.rs": {
-    "sha256": "13af981c46900b35c683a56418835ba25022bf735983cdde6213c19c1bb2f897",
+    "sha256": "ad2bc887a03c0cc0706a1cc5ec0b5e29d2945c94cd0b36013a4aca54a477868c",
     "candidates": [
       "shape(30_000, 10_000, 0, &Limits::default())",
       "port: 443,",

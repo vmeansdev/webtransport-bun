@@ -85,6 +85,7 @@ class AggregateChecks(unittest.TestCase):
             import pool_cases
             actual = {n for n in CASES.keys() | pool_cases.TARGETS.keys() if runner.kind(n) == shard}
             self.assertEqual(actual, ids)
+            self.assertEqual({n for n in runner.REQUIRED if runner.selection_shard(n) == shard}, ids)
             self.assertTrue(all(n in pool_cases.TARGETS or CASES[n][3] == "native" for n in ids))
             self.assertEqual(len(re.findall(r"shard: " + shard + r" \}", workflow)), 1)
             artifact = "evidence/probes-Linux-" + shard

@@ -750,7 +750,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2369 detected mutations and this one equivalent case.
+The combined expected result is 2389 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence
@@ -766,8 +766,8 @@ The original limits and release promotion rules remain unchanged.
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 2346 IDs, including 389,
-390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2337. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 2388 IDs, including 389,
+390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2379. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

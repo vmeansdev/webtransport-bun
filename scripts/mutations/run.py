@@ -108,6 +108,10 @@ def needs_both_engines(suite):
 
 from split_shards import SPLITS
 
+def selection_shard(number):
+    return kind(number) if number in harness.CASES or 5565 <= number <= 5596 else "core"
+
+
 def kind(number):
     if 5565 <= number <= 5596:
         return "rust-pool"
@@ -347,7 +351,7 @@ def main():
     if args.shard:
         if args.ids:
             parser.error("choose either shard or ids")
-        ids = [i for i in ids if (kind(i) if i in harness.CASES else "core") == args.shard]
+        ids = [i for i in ids if selection_shard(i) == args.shard]
         if not ids:
             parser.error("empty shard")
     unavailable = set(TARGETS) - supported
