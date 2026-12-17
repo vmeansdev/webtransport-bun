@@ -8012,13 +8012,13 @@
     "sha256": "cf1223a2e2dc110d85bf87b0b6f82eae68576dd9b78a2c655ee28866d13c1632"
   },
   "tools/load/procfs-observer-readers.py": {
-    "sha256": "1046156da566972071efb8df757a3d2f245f280c0e395d4fd4126e042bc0b5ae"
+    "sha256": "5bca8cba4530e04b87301a001e3b4eabc63ef9ab06944ca90d120ab7e8e2cb70"
   },
   "tools/load/procfs-observer-selftest.py": {
-    "sha256": "00a99e577f97acd0336bb6fac10b69ea1a1e07e56755e5d4564d53259c5f5b99"
+    "sha256": "eaad1683f84a8e0b0db700a94daf66e51ef4af36ec83dc6cc72224cbefcb0da0"
   },
   "tools/load/procfs-observer.py": {
-    "sha256": "b44b8b6cf22e24ef797b8f5b0c48e7caf061205b8ab0e2cbfdbc598a2c4f1581"
+    "sha256": "3cdefe5a3d8fc69a826695d1e4279b94d8d8537ca6e25716d72174869676e51f"
   },
   "tools/load/rss-cycle-repeat.ts": {
     "sha256": "bd1529d7a16aae99c2065cdb9b9010ea2e623df5041c388a46a2362b79ff7abe",

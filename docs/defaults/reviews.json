@@ -1101,17 +1101,17 @@
   },
   "file/tools/load/procfs-observer.py": {
     "decision": "no-default",
-    "digest": "2e9e8541d9ce10db504d37948af83faae8d252c3d3fc7735404cb8b3c4c2ba75",
-    "reason": "Bound observation of the diagnostic campaign by wall and CPU time and preserve partial samples separately from release claims. No transport controls."
+    "digest": "29b8071f7bcd9da05f2e94334a6bc65c4f6a8635e18e1453370ed799553cf99c",
+    "reason": "Exclude only the verified sampling process after checking child and socket ownership so self-enumeration cannot invalidate unrelated descriptors. No production changes."
   },
   "file/tools/load/procfs-observer-readers.py": {
     "decision": "no-default",
-    "digest": "a171e9dab4b37ceb098f2925cc5831a6f3119080905ae6fd30e08c45f9938011",
-    "reason": "Read Linux counters with byte and FD budgets and revalidate socket identities. Missing data is not a measured zero."
+    "digest": "d73c49b61969cbe74126e07b968f5422bced8d8630ac8fde48fec5407c995426",
+    "reason": "Read literal CPU quota and period and bound self inspection. Six-second diagnostic samples trade temporal resolution for coverage under the existing observer CPU limit."
   },
   "file/tools/load/procfs-observer-selftest.py": {
     "decision": "no-default",
-    "digest": "e75068c499f26521391011b95fe240db3d1c52bd8692b8c926556ba2ef12bdbe",
-    "reason": "Exercise bounded parser and lifecycle fixtures for observer failure, truncation and reset outside the workload interval. No runtime configuration change."
+    "digest": "2e29a35a2858a69d18f3d32cb674e2a605f0bc38cb5473aa417495027f6abc0f",
+    "reason": "Check a live UDP sibling and stale ownership and validate cgroup readings with bounded local fixtures. No shipped settings change."
   }
 }

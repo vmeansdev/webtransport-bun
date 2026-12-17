@@ -7,7 +7,13 @@ socket-inode reuse after FD close, disappearing process, cleanup/exit on
 SIGTERM (partial output preserved, exit 0), and policy mutations (unsafe
 cgroup path rejected, gauge mem/memory variant accepted). Missing values
 must stay "missing", never zero. Prints PASS/FAIL per control; exit 0 only
-when every control passes.
+when every control passes. OBS47 controls: pair-verified observer self
+identity (excluded when pid+starttime match, never exempt when stale),
+real loopback UDP siblings held open with no traffic attributed by the
+real observer, a vanishing external FD never re-attributed, self
+UDP/children checks, and cpu.max kept literal + parsed into quota (max or
+numeric) and period with malformed distinct from missing. All bounded
+offline fixtures on real or synthetic procfs; no campaign runs.
 """
 import json
 import os
@@ -18,11 +24,23 @@ import sys
 import tempfile
 import time
 
-ROOT = tempfile.mkdtemp(prefix="obs39-selftest.")
+ROOT = os.environ.get("OBS39_SELFTEST_DIR") or tempfile.mkdtemp(prefix="obs39-selftest.")
 PROC = os.path.join(ROOT, "proc")
 SYS = os.path.join(ROOT, "sys")
 OUT = os.path.join(ROOT, "out.jsonl")
 FAILURES = []
+UDP4000 = ("   sl  local_address rem_address   st "
+           "tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+           "0: 0100007F:1F90 00000000:0000 07 00000000:00000000 00:00000000"
+           " 00000000 1000        0 555 1 0 0 2 0\n"
+           "1: 0100007F:1F91 00000000:0000 07 00000000:00000000 00:00000000"
+           " 00000000 1000        0 556 1 0 0 2 0\n"
+           "2: 0100007F:1F92 00000000:0000 07 00000000:00000000 00:00000000"
+           " 00000000 1000        0 777 1 0 0 2 0\n"
+           "3: 00000000:1F90 00000000:0000 07 00000000:00000000 00:00000000"
+           " 00000000 1000 0 4421 2 0000000000000000 123\n"
+           "4: 0000007F:1234 00000000:0000 07 00000000:00000000 00:00000000"
+           " 00000000 1000 0 4422 2 0000000000000000 55\n")
 os.environ["OBS39_PROC_ROOT"] = PROC
 os.environ["OBS39_SYS_ROOT"] = SYS
 os.environ["OBS39_INTERVAL_S"] = "0.2"
@@ -90,19 +108,23 @@ def build():
     # reuse-canary helper: starttime is bumped during the mutation phase
     write(f"{PROC}/4003/stat", stat_line(4003, 4001, "helper", 777))
     mkdir(f"{PROC}/4003/fd")
+    # OBS47: external FD holder whose FD vanishes mid-run, plus cpu.max
+    # numeric / malformed / missing fixtures
+    for pid, path in ((4006, "/foo"), (4007, "/foo-num"),
+                      (4008, "/foo-bad"), (4009, "/foo-empty")):
+        write(f"{PROC}/{pid}/stat", stat_line(pid, 4000, "sleep", 5000 + pid))
+        write(f"{PROC}/{pid}/cgroup", f"0::{path}\n")
+        mkdir(f"{PROC}/{pid}/fd")
+        mkdir(f"{PROC}/{pid}/ns")
+        os.link(net_path, os.path.join(PROC, str(pid), "ns/net"))
+    os.symlink("socket:[4422]", f"{PROC}/4006/fd/9")
+    write(f"{SYS}/foo-num/cpu.stat",
+          "usage_usec 1000\nnr_throttled 0\nthrottled_usec 0\n")
+    write(f"{SYS}/foo-num/cpu.max", "250000 100000\n")
+    write(f"{SYS}/foo-bad/cpu.max", "max max\n")
+    mkdir(f"{SYS}/foo-empty")
     # net tables (only under the anchor: first netns representative)
-    write(f"{PROC}/4000/net/udp", "   sl  local_address rem_address   st "
-          "tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
-          "0: 0100007F:1F90 00000000:0000 07 00000000:00000000 00:00000000"
-          " 00000000 1000        0 555 1 0 0 2 0\n"
-          "1: 0100007F:1F91 00000000:0000 07 00000000:00000000 00:00000000"
-          " 00000000 1000        0 556 1 0 0 2 0\n"
-          "2: 0100007F:1F92 00000000:0000 07 00000000:00000000 00:00000000"
-          " 00000000 1000        0 777 1 0 0 2 0\n"
-          "3: 00000000:1F90 00000000:0000 07 00000000:00000000 00:00000000"
-          " 00000000 1000 0 4421 2 0000000000000000 123\n"
-          "4: 0000007F:1234 00000000:0000 07 00000000:00000000 00:00000000"
-          " 00000000 1000 0 4422 2 0000000000000000 55\n")
+    write(f"{PROC}/4000/net/udp", UDP4000)
     write(f"{PROC}/4000/net/udp6", "  sl  local_address "
           "rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid"
           " timeout inode\n")
@@ -122,9 +144,9 @@ def build():
     write(f"{SYS}/foo-sub/cpu.max", "max 200000\n")
 
 
-def read_lines():
+def read_lines(path=OUT):
     try:
-        with open(OUT, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             raw = handle.read()
     except OSError:
         return []
@@ -137,14 +159,14 @@ def read_lines():
     return out
 
 
-def wait_samples(minimum, deadline=15.0):
+def wait_samples(minimum, deadline=15.0, path=OUT):
     end = time.monotonic() + deadline
     while time.monotonic() < end:
-        lines = [l for l in read_lines() if l.get("type") == "sample"]
+        lines = [l for l in read_lines(path) if l.get("type") == "sample"]
         if len(lines) >= minimum:
             return lines
         time.sleep(0.1)
-    return [l for l in read_lines() if l.get("type") == "sample"]
+    return [l for l in read_lines(path) if l.get("type") == "sample"]
 
 
 class SpyOS:
@@ -251,6 +273,7 @@ def main():
     write (f"{PROC}/4000/net/sockstat", "sockets: used 41\nUDP: inuse 4" " mem 9\n")
     os.remove(f"{PROC}/4001/fd/3")
     os.remove(f"{PROC}/4001/fd/4")
+    os.remove(f"{PROC}/4006/fd/9")
     os.symlink("socket:[556]", f"{PROC}/4001/fd/6")
     write(f"{PROC}/4003/stat", stat_line(4003, 4001, "helper", 1111))
     shutil.rmtree(f"{PROC}/4010")
@@ -289,7 +312,10 @@ def main():
        isinstance(procs(first[0]).get(4001, {}).get("cgroupInode"), int)
        and isinstance(procs(first[0]).get(4002, {}).get("cgroupInode"), int)
        and procs(first[0])[4001]["cgroupInode"] != procs(first[0])[4002]["cgroupInode"]
-       and procs(first[0]).get(4002, {}).get("cgroupCpuMax") == [200000])
+       and procs(first[0]).get(4002, {}).get("cgroupCpuMax", {}).get("state") == "ok"
+       and procs(first[0]).get(4002, {}).get("cgroupCpuMax", {}).get("quota") == "max"
+       and procs(first[0]).get(4002, {}).get("cgroupCpuMax", {}).get("period") == 200000
+       and procs(first[0]).get(4002, {}).get("cgroupCpuMax", {}).get("literal") == "max 200000")
     ck("smaps-anon-field-parsed", procs(first[0]).get(4001, {}).get("smaps", {}).get("rssAnonKb") == 400)
     _ent = [e for s in first for n in s["nets"] for g in n["udpRows"] for e in g["entries"]]
     ck("udp-hex-ports-and-drops",
@@ -298,7 +324,10 @@ def main():
     ck("safe-cgroup-stat-and-max-read",
        procs(first[0]).get(4001, {}).get("cgroupCpuStat", {}).get("usage_usec")
        == 5000
-       and procs(first[0]).get(4001, {}).get("cgroupCpuMax") == [100000])
+       and procs(first[0]).get(4001, {}).get("cgroupCpuMax", {}).get("state") == "ok"
+       and procs(first[0]).get(4001, {}).get("cgroupCpuMax", {}).get("quota") == "max"
+       and procs(first[0]).get(4001, {}).get("cgroupCpuMax", {}).get("period") == 100000
+       and procs(first[0]).get(4001, {}).get("cgroupCpuMax", {}).get("literal") == "max 100000")
     ck("allowed-cpus-all-expands",
        procs(first[0]).get(4002, {}).get("allowedCpus") == 32
        or isinstance(procs(first[0]).get(4002, {}).get("allowedCpus"), int))
@@ -319,6 +348,36 @@ def main():
               if r2.get("inode") == 777 and r2.get("state") == "attributed"
               and r2.get("pid") == 4002]
     ck("unchanged-identity-stays-attributed", len(stable) >= 2)
+    held4422 = [r2 for s in first for n in [net(s)] for r in n["udpRows"]
+                for r2 in r["entries"]
+                if r2.get("inode") == 4422 and r2.get("state") == "attributed"
+                and r2.get("pid") == 4006]
+    ck("external-held-fd-attributed-while-present", len(held4422) >= 1)
+    gone_reattr = [r2 for n in late for r in n["udpRows"] for r2 in r["entries"]
+                   if r2.get("inode") == 4422 and r2.get("state") == "attributed"]
+    ck("vanished-external-fd-never-reattributed", gone_reattr == [])
+    cmax7 = procs(first[0]).get(4007, {}).get("cgroupCpuMax", {})
+    ck("cgroup-cpumax-numeric-parsed",
+       cmax7.get("state") == "ok" and cmax7.get("quota") == 250000
+       and cmax7.get("period") == 100000
+       and cmax7.get("literal") == "250000 100000")
+    cmax8 = procs(first[0]).get(4008, {}).get("cgroupCpuMax", {})
+    ck("cgroup-cpumax-malformed-distinct-from-missing",
+       cmax8.get("state") == "malformed" and cmax8.get("quota") == "missing"
+       and cmax8.get("period") == "missing" and cmax8.get("literal") == "max max")
+    cmax9 = procs(first[0]).get(4009, {}).get("cgroupCpuMax", {})
+    ck("cgroup-cpumax-missing-distinct-from-malformed",
+       cmax9.get("state") == "missing" and cmax9.get("literal") == "missing")
+    ck("self-identity-recorded-and-observer-unobserved",
+       header.get("selfPid") == proc.pid
+       and isinstance(header.get("selfStarttime"), int)
+       and header.get("selfUdp") == "none"
+       and header.get("selfUdpStatus") == "ok"
+       and all(s.get("selfIdentity") == {"pid": header.get("selfPid"),
+                                         "starttime": header.get("selfStarttime")}
+               and s.get("selfExcluded") is False
+               and s.get("selfStalePidSeen") is False
+               and s.get("selfChildren") == "none" for s in samples))
     resets = [n for n in late if "snmp.InDatagrams" in n["counterResets"]]
     ck("counter-reset-flagged", len(resets) >= 1)
     negative = [n["counterDeltas"]["snmp.InDatagrams"] for n in late
@@ -351,9 +410,252 @@ def main():
     rlimit_burn_control()
     truncated_table_control()
     stop_file_control()
-    shutil.rmtree(ROOT)
+    parse_self_units()
+    self_identity_control()
+    live_udp_control()
+    if not os.environ.get("OBS39_SELFTEST_DIR"):
+        shutil.rmtree(ROOT)
     print("FAILURES:", FAILURES if FAILURES else "none")
     return 1 if FAILURES else 0
+
+
+def wait_for_sample(path, pred, deadline=12.0):
+    end = time.monotonic() + deadline
+    while time.monotonic() < end:
+        for s in (l for l in read_lines(path) if l.get("type") == "sample"):
+            if pred(s):
+                return s
+        time.sleep(0.1)
+    return None
+
+
+def parse_self_units():
+    """cpu.max grammar units + default caps + observer self-checks."""
+    p = obs.parse_cpu_max
+    ck("cpumax-unit-quota-max",
+       p("max 100000\n", "ok") == {"state": "ok", "literal": "max 100000",
+                                   "quota": "max", "period": 100000})
+    ck("cpumax-unit-quota-numeric",
+       p("250000 100000\n", "ok") == {"state": "ok", "literal": "250000 100000",
+                                      "quota": 250000, "period": 100000})
+    ck("cpumax-unit-malformed-not-missing",
+       p("max", "ok")["state"] == "malformed"
+       and p("", "ok")["state"] == "malformed"
+       and p("junk max", "ok")["state"] == "malformed"
+       and p("junk max", "ok")["literal"] == "invalid")
+    ck("cpumax-unit-missing", p(None, "missing")["state"] == "missing")
+    scrubbed = {k: v for k, v in os.environ.items() if not k.startswith("OBS39_")}
+    code = ("import importlib, sys; sys.path.insert(0, sys.argv[1]); "
+            "m = importlib.import_module('procfs-observer-readers'); "
+            "print(m.INTERVAL, m.WALL_LIMIT, m.CPU_LIMIT_S)")
+    out = subprocess.run([sys.executable, "-c", code,
+                          os.path.dirname(os.path.abspath(__file__))],
+                         capture_output=True, text=True, env=scrubbed)
+    ck("defaults-interval-6s-wall-149s-cpu-1s",
+       out.stdout.split()[:3] == ["6.0", "149.0", "1.0"])
+    import socket
+    held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    held.bind(("127.0.0.1", 0))
+    with_socket = obs.self_no_udp([0, 0])
+    held.close()
+    without_socket = obs.self_no_udp([0, 0])
+    ck("self-udp-socket-detected-then-none",
+       with_socket == {"udpSockets": "present", "status": "incomplete"}
+       and without_socket == {"udpSockets": "none", "status": "ok"})
+    ck("self-no-children-verified", obs.self_no_children([0, 0]) == "none")
+
+
+def self_identity_control():
+    """Observer's own PID present in the observed procfs: with the verified
+    pid+starttime pair it must be excluded and the identity recorded in every
+    sample; after a stale starttime (pid reuse) it must NOT be exempted."""
+    out_path = os.path.join(ROOT, "selfid.jsonl")
+    env_id = dict(os.environ, OBS39_PROC_ROOT=PROC, OBS39_SYS_ROOT=SYS,
+                  OBS39_INTERVAL_S="0.2", OBS39_CPU_S="1", OBS39_WALL_S="30")
+    ip = subprocess.Popen(
+        [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "procfs-observer.py"),
+         "--out", out_path, "--parent-pid", "4000"], env=env_id)
+    try:
+        real_start = int(obs.tail_fields(open(f"/proc/{ip.pid}/stat").read())[1][19])
+    except (OSError, IndexError):
+        real_start = None
+    ck("self-identity-observer-started", real_start is not None)
+    if real_start is None:
+        ip.terminate()
+        ip.wait(timeout=10)
+        return
+    write(f"{PROC}/{ip.pid}/stat", stat_line(ip.pid, 4000, "python3", real_start))
+    mkdir(f"{PROC}/{ip.pid}/fd")
+    os.symlink("socket:[4421]", f"{PROC}/{ip.pid}/fd/9")
+    excluded = wait_for_sample(out_path, lambda s: s.get("selfExcluded") is True)
+    write(f"{PROC}/{ip.pid}/stat", stat_line(ip.pid, 4000, "python3", real_start + 777))
+    stale = wait_for_sample(out_path, lambda s: s.get("selfStalePidSeen") is True)
+    time.sleep(0.3)
+    ip.send_signal(signal.SIGTERM)
+    rc = ip.wait(timeout=10)
+    lines = read_lines(out_path)
+    head = lines[0] if lines else {}
+    sm = [l for l in lines if l.get("type") == "sample"]
+    identity = {"pid": ip.pid, "starttime": real_start}
+    stale_index = sm.index(stale) if stale in sm else len(sm)
+    attributed_self = [e for s in sm[:stale_index] for n in s["nets"]
+                       for g in n["udpRows"] for e in g["entries"]
+                       if e.get("state") == "attributed" and e.get("pid") == ip.pid]
+    ck("self-header-identity-recorded",
+       head.get("selfPid") == ip.pid and head.get("selfStarttime") == real_start)
+    ck("self-pair-verified-excluded-identity-in-every-sample",
+       excluded is not None and all(s.get("selfIdentity") == identity for s in sm))
+    ck("self-identity-never-attributed-while-verified",
+       attributed_self == [] and stale is not None)
+    ck("stale-self-pid-not-exempt",
+       stale is not None and stale.get("selfExcluded") is False
+       and ip.pid in {p["pid"] for p in stale["processes"]})
+    ck("self-identity-control-exit-zero", rc == 0)
+    shutil.rmtree(f"{PROC}/{ip.pid}", ignore_errors=True)
+
+
+def live_udp_control():
+    """Bounded live control on the REAL /proc: loopback ephemeral UDP
+    siblings (explicit AF_INET + SOCK_DGRAM; the default socket() is TCP
+    and was the old negative-evidence trap), no traffic. Directly owned
+    Popens only: no shell, no interpolation, no PID reads used to signal.
+    Shutdown is the cooperative stop file plus a bounded reap of every
+    owned child. Timeout, missing sample or ambiguous evidence fails."""
+    d = os.path.dirname(os.path.abspath(__file__))
+    a_txt = os.path.join(ROOT, "udp-close.txt")
+    b_txt = os.path.join(ROOT, "udp-hold.txt")
+    out_path = os.path.join(ROOT, "live.jsonl")
+    stop_path = os.path.join(ROOT, "live.stop")
+    close_py = os.path.join(ROOT, "udp-close.py")
+    hold_py = os.path.join(ROOT, "udp-hold.py")
+    write(close_py, "import os, socket, sys, time\n"
+                    "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+                    "s.bind(('127.0.0.1', 0))\n"
+                    "open(sys.argv[1], 'w').write(f'{os.getpid()} {s.getsockname()[1]}\\n')\n"
+                    "time.sleep(2.5)\n"
+                    "s.close()\n"
+                    "open(sys.argv[1], 'a').write(f'{int(time.monotonic_ns())}\\n')\n"
+                    "time.sleep(4)\n")
+    write(hold_py, "import os, socket, sys, time\n"
+                   "s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n"
+                   "s.bind(('127.0.0.1', 0))\n"
+                   "open(sys.argv[1], 'w').write(f'{os.getpid()} {s.getsockname()[1]}\\n')\n"
+                   "time.sleep(7)\n")
+    live_env = {k: v for k, v in os.environ.items() if not k.startswith("OBS39_")}
+    live_env.update({"OBS39_INTERVAL_S": "0.4", "OBS39_WALL_S": "20",
+                     "OBS39_CPU_S": "1"})
+    mine = os.getpid()
+    ca = subprocess.Popen([sys.executable, close_py, a_txt], env=live_env)
+    cb = subprocess.Popen([sys.executable, hold_py, b_txt], env=live_env)
+    ip = subprocess.Popen([sys.executable, os.path.join(d, "procfs-observer.py"),
+                           "--out", out_path, "--parent-pid", str(mine),
+                           "--stop-file", stop_path], env=live_env)
+    procs = [ca, cb, ip]
+
+    def reap():
+        write(stop_path, "")
+        for p in procs:
+            try:
+                p.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                try:
+                    p.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait(timeout=4)
+
+    try:
+        lim = time.monotonic() + 6.0
+
+        def tokens(path, count):
+            parts = []
+            while time.monotonic() < lim:
+                try:
+                    parts = open(path).read().split()
+                except OSError:
+                    parts = []
+                if len(parts) >= count:
+                    return parts
+                time.sleep(0.05)
+            return parts
+
+        aa, bb = tokens(a_txt, 3), tokens(b_txt, 2)
+        # each fixture reports its OWN os.getpid(); that must be exactly the
+        # owned Popen pid -- identity comes from our own child handles, never
+        # from a passed-in or shell-read pid
+        reported = (len(aa) == 3 and len(bb) == 2
+                    and int(aa[0]) == ca.pid and int(bb[0]) == cb.pid)
+        ck("live-siblings-reported", reported)
+        if not reported:
+            # ambiguous or missing fixture evidence must fail, never skip
+            ck("live-header-self-pid-is-owned-observer", False)
+            for nm in ("live-held-udp-sibling-attributed-by-real-observer",
+                       "live-real-observer-self-excluded",
+                       "live-vanishing-fd-never-reattributed",
+                       "live-observer-final-stopped-file"):
+                ck(nm, False)
+            return
+        pid_a, port_a, close_ns = int(aa[0]), int(aa[1]), int(aa[2])
+        pid_b, port_b = int(bb[0]), int(bb[1])
+
+        def entries(sample):
+            return [e for n in sample["nets"] for g in n["udpRows"]
+                    for e in g["entries"]]
+
+        def attributed_to(sample, port, pid):
+            return any(e.get("port") == port and e.get("state") == "attributed"
+                       and e.get("pid") == pid for e in entries(sample))
+
+        head = [l for l in read_lines(out_path) if l.get("type") == "header"]
+        ck("live-header-self-pid-is-owned-observer",
+           bool(head) and head[0].get("selfPid") == ip.pid)
+        held = wait_for_sample(out_path, lambda s: attributed_to(s, port_b, pid_b), 6.0)
+        closing = wait_for_sample(out_path, lambda s: attributed_to(s, port_a, pid_a), 6.0)
+        self_ex = wait_for_sample(out_path, lambda s: s.get("selfExcluded") is True, 6.0)
+        post = []
+        pend = time.monotonic() + 6.0
+        while time.monotonic() < pend:
+            post = [s for s in (l for l in read_lines(out_path) if l.get("type") == "sample")
+                    if isinstance(s.get("monoNs"), int)
+                    and s["monoNs"] > close_ns + 1_000_000_000]
+            if len(post) >= 3:
+                break
+            time.sleep(0.2)
+        write(stop_path, "")
+        try:
+            rc_ip = ip.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            ip.terminate()
+            rc_ip = ip.wait(timeout=6)
+        for p in (ca, cb):
+            try:
+                p.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                p.terminate()
+                p.wait(timeout=6)
+        all_lines = read_lines(out_path)
+        all_samples = [l for l in all_lines if l.get("type") == "sample"]
+        finals = [l for l in all_lines if l.get("type") == "final"]
+        post = [s for s in all_samples
+                if isinstance(s.get("monoNs"), int)
+                and s["monoNs"] > close_ns + 1_000_000_000]
+        ck("live-held-udp-sibling-attributed-by-real-observer",
+           held is not None and closing is not None
+           and sum(1 for s in all_samples if attributed_to(s, port_b, pid_b)) >= 2)
+        ck("live-real-observer-self-excluded",
+           self_ex is not None and bool(all_samples)
+           and all(s.get("selfExcluded") is True for s in all_samples))
+        ck("live-vanishing-fd-never-reattributed",
+           len(post) >= 3
+           and all(not any(e.get("port") == port_a for e in entries(s)) for s in post)
+           and all(not any(e.get("pid") == pid_a and e.get("state") == "attributed"
+                           for e in entries(s)) for s in post))
+        ck("live-observer-final-stopped-file",
+           rc_ip == 0 and bool(finals)
+           and finals[-1].get("stopReason") == "stopped-file")
+    finally:
+        reap()
 
 
 def rlimit_burn_control():
@@ -380,6 +682,7 @@ def rlimit_burn_control():
        rc == 0 and 1 <= len(samples) <= 120
        and final.get("stopReason") == "cpu-budget")
     ck ("rlimit-row-overflow-flagged", any (n["rowOverflow"] is True for s in samples for n in s["nets"]))
+    write(f"{PROC}/4000/net/udp", UDP4000)
 
 
 
@@ -437,6 +740,8 @@ ALLOWED_STRINGS = {
     "signalled", "snmp.InDatagrams", "snmp.InErrors", "snmp.InCsumErrors",
     "snmp.NoPorts", "snmp.OutDatagrams", "truncated", "udp", "udp6",
     "unknown", "wall-or-cpu",
+    "invalid", "malformed", "max", "max 100000", "max 200000", "250000 100000",
+    "max max", "none", "present",
 }
 
 

@@ -3,13 +3,22 @@
 
 Launched in the background immediately before the foreground campaign in the
 same step, bound to the shell parent PID plus its starttime. Samples every
-2s for at most 150s while spending at most one CPU second of its own; JSONL
+6s for at most 149s while spending at most one CPU second of its own; JSONL
 is flushed per line so partial output survives any deadline, budget, or
 signal. Emits numbers and fixed roles only — never cmdlines, env, IPs,
 credentials or payloads. Missing or unreadable data is never reported as
 zero. udp and udp6 are read once per network namespace per sample; socket
 row attribution re-verifies PID, starttime, FD and inode after the snapshot,
 and observed drop deltas are lower bounds only (residual and timing kept).
+Scanning a process's own /proc fd directory opens a temporary dir FD that
+appears in its own listing and then vanishes, poisoning FD status and
+attribution in every sample: the observer excludes its own verified identity
+(os.getpid() paired with its startup starttime — never PID-only, never
+role-based) from observation and records that identity in every sample.
+cpu.max is kept as a bounded literal and parsed into quota (max or numeric)
+plus period, with malformed distinct from missing. The observer self-checks
+that it holds no UDP sockets and spawns no children; a failed check is
+unknown/incomplete, never assumed.
 """
 import importlib
 import itertools
@@ -184,6 +193,10 @@ def main(argv):
         print("anchor pid gone before first sample", file=sys.stderr)
         return 3
     anchor_start = int(fields[19])
+    self_pid = os.getpid()
+    self_start = obs.self_starttime()
+    self_udp = obs.self_no_udp([0, 0])
+    self_children = obs.self_no_children([0, 0])
     deadline = time.monotonic() + obs.WALL_LIMIT
     memory, tracked, first_seen, seq = {}, {}, {}, 0
     next_at = time.monotonic()
@@ -195,7 +208,10 @@ def main(argv):
             "wallLimitS": obs.WALL_LIMIT, "cpuLimitS": obs.CPU_LIMIT_S,
             "cpuHardCap": "rlimit-cpu", "cpuHardCapValueS": cpu_cap,
             "anchorPid": anchor, "anchorStarttime": anchor_start,
-            "selfStarttime": obs.self_starttime(), "stopFileRequested": bool(stop_file),
+            "selfPid": self_pid, "selfStarttime": self_start,
+            "selfUdp": self_udp["udpSockets"], "selfUdpStatus": self_udp["status"],
+            "selfChildren": self_children,
+            "stopFileRequested": bool(stop_file),
             "limits": {"observedProcesses": obs.OBSERVE_CAP, "discovery": obs.DISCOVERY_CAP,
                        "fdEntries": obs.FD_CAP, "socketRows": obs.SOCK_ROWS,
                        "readBytes": obs.READ_CAP, "sampleBytes": obs.SAMPLE_CAP},
@@ -224,6 +240,28 @@ def main(argv):
             if started > deadline:
                 break
             observed, disc_overflow = discover(anchor, anchor_start, budget)
+            # Self exclusion requires ALL of: pair-verified identity (only
+            # os.getpid() WITH the matching startup starttime; a same-PID-
+            # different-starttime entry is a recycled process and is never
+            # exempted) AND this sample's own proofs that self holds no UDP
+            # socket and has no children. Any unproven state leaves the
+            # observer observed like every other process: attribution, not
+            # a silent identity-only exemption.
+            self_udp = obs.self_no_udp(budget)
+            self_children = obs.self_no_children(budget)
+            self_ok = (self_udp["udpSockets"] == "none" and self_udp["status"] == "ok"
+                       and self_children == "none")
+            self_identity = {"pid": self_pid, "starttime": self_start}
+            kept, self_excluded, self_stale = [], False, False
+            for pid, role, want in observed:
+                if pid == self_pid:
+                    if self_ok and self_start != "missing" and want == self_start:
+                        self_excluded = True
+                        continue
+                    if want != self_start:
+                        self_stale = True
+                kept.append((pid, role, want))
+            observed = kept
             processes, gone = [], []
             budget_hit = False
             for pid, role, want in observed:
@@ -267,6 +305,9 @@ def main(argv):
                 "sampleBytes": budget[0],
                 "sampleBytesExhausted": budget[0] >= obs.SAMPLE_CAP,
                 "processReadBudgetHit": budget_hit,
+                "selfIdentity": self_identity, "selfExcluded": self_excluded,
+                "selfStalePidSeen": self_stale,
+                "selfChildren": self_children, "selfExclusionAllowed": self_ok,
                 "processes": processes, "nets": nets,
                 "pressure": obs.pressures(budget),
                 "netnsOverflow": ns_overflow,

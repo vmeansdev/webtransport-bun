@@ -13,10 +13,11 @@ SOCK_ROWS = 16384
 HEXDIG = "0123456789abcdefABCDEF"
 OBSERVE_CAP = 16
 NS_CAP = 8
-INTERVAL = float(os.environ.get("OBS39_INTERVAL_S", "2.0"))
-WALL_LIMIT = float(os.environ.get("OBS39_WALL_S", "150.0"))
+INTERVAL = float(os.environ.get("OBS39_INTERVAL_S", "6.0"))
+WALL_LIMIT = float(os.environ.get("OBS39_WALL_S", "149.0"))
 CPU_LIMIT_S = float(os.environ.get("OBS39_CPU_S", "1.0"))
 TERM_GRACE = 4.0
+SELF_FD_PROBE = 4096
 CLK = os.sysconf("SC_CLK_TCK")
 
 
@@ -169,7 +170,7 @@ def proc_entry(pid, budget, want_starttime=None):
         entry["cgroupCpuStat"] = stat_status if stat_status != "ok" else {
             k: int(v[0]) for k, v in kv_lines(stat_text, wanted).items()}
         quota, qstatus = read(f"{SYSROOT}{cpath}/cpu.max", budget)
-        entry["cgroupCpuMax"] = (numbers(quota) if quota else "missing")
+        entry["cgroupCpuMax"] = parse_cpu_max(quota, qstatus)
     try:
         entry["netnsInode"] = os.stat(f"{PROC}/{pid}/ns/net").st_ino
     except OSError:
@@ -291,3 +292,99 @@ def self_cpu_rss(budget):
     rss = next((int(p.split()[1]) for p in (roll or "").splitlines() if p.startswith("Rss:") and p.split()[1:2]
                 and p.split()[1].isdigit()), "missing")
     return cpu_s, rss
+
+
+def parse_cpu_max(text, status):
+    """cpu.max literal kept under a fixed grammar (max or bounded numeric
+    tokens only); quota ('max' or positive int) and period parsed;
+    malformed is distinct from missing."""
+    if text is None:
+        return {"state": "missing", "literal": "missing",
+                "quota": "missing", "period": "missing"}
+    literal = " ".join(text.split())
+
+    def keep(lit):
+        toks = lit.split()
+        ok = bool(toks) and len(lit) <= 40 and all(
+            t == "max" or (t.isdigit() and 0 < int(t) <= 10**12) for t in toks)
+        return lit if ok else "invalid"
+
+    if status != "ok":
+        return {"state": status, "literal": keep(literal),
+                "quota": "missing", "period": "missing"}
+    toks = literal.split()
+    if len(toks) == 2 and toks[1].isdigit() and 0 < int(toks[1]) <= 10**12:
+        if toks[0] == "max":
+            return {"state": "ok", "literal": literal, "quota": "max",
+                    "period": int(toks[1])}
+        if toks[0].isdigit() and 0 < int(toks[0]) <= 10**12:
+            return {"state": "ok", "literal": literal, "quota": int(toks[0]),
+                    "period": int(toks[1])}
+    return {"state": "malformed", "literal": keep(literal),
+            "quota": "missing", "period": "missing"}
+
+
+def self_no_udp(budget):
+    """Self UDP proof by FULL /proc/self/fd enumeration: scandir keeps the
+    dirfd open for the whole iteration (stable listing; its own fd entry
+    readlinks to /proc/self/fd and is skipped, no transient race). Every
+    fd counts against the caller budget and both caps; over-cap ->
+    truncated, unreadable -> unknown, never a guess. Socket fds absent
+    from the own UDP tables are not UDP (TCP/unix): no intersection is a
+    legitimate none."""
+    socks, seen = [], 0
+    try:
+        with os.scandir("/proc/self/fd") as it:
+            for entry in it:
+                seen += 1
+                budget[1] += 1
+                if seen > SELF_FD_PROBE or budget[1] > FD_CAP:
+                    return {"udpSockets": "unknown", "status": "truncated"}
+                if not entry.name.isdigit():
+                    return {"udpSockets": "unknown", "status": "unknown"}
+                try:
+                    target = os.readlink(f"/proc/self/fd/{entry.name}")
+                except OSError:
+                    return {"udpSockets": "unknown", "status": "unknown"}
+                if target == "/proc/self/fd":
+                    continue
+                if target.startswith("socket:["):
+                    inner = target[8:-1]
+                    if not inner.isdigit():
+                        return {"udpSockets": "unknown", "status": "unknown"}
+                    socks.append(int(inner))
+    except OSError:
+        return {"udpSockets": "unknown", "status": "unknown"}
+    if not socks:
+        return {"udpSockets": "none", "status": "ok"}
+    inodes = set()
+    for proto in ("udp", "udp6"):
+        text, status = read(f"/proc/self/net/{proto}", budget)
+        if text is None or status != "ok":
+            return {"udpSockets": "unknown", "status": "unknown"}
+        for line in text.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) > 9 and parts[9].isdigit():
+                inodes.add(int(parts[9]))
+    if inodes & set(socks):
+        return {"udpSockets": "present", "status": "incomplete"}
+    return {"udpSockets": "none", "status": "ok"}
+
+
+def self_no_children(budget):
+    """The observer never spawns children: enumerate own thread dirs with
+    iter_dir (dirfd held open, stable listing), count entries against
+    the caller budget. Truncation, empty list or unreadable children
+    file reject to unknown; none is never assumed."""
+    tasks, truncated = iter_dir("/proc/self/task", 8)
+    budget[1] += len(tasks)
+    if truncated or not tasks or budget[1] > FD_CAP:
+        return "unknown"
+    found = False
+    for task in tasks:
+        kids, status = read(f"/proc/self/task/{task}/children", budget)
+        if kids is None or status != "ok":
+            return "unknown"
+        if numbers(kids):
+            found = True
+    return "present" if found else "none"
