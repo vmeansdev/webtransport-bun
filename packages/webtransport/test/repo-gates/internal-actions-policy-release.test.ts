@@ -172,6 +172,43 @@ describe("GitHub Actions release policy", () => {
 		}
 	});
 
+	it("R5E19 keeps unfixed HIGH and CRITICAL findings in every blocking Trivy scan", () => {
+		const scan = readFileSync(
+			join(PROJECT_ROOT, ".github/workflows/trivy.yml"),
+			"utf8",
+		);
+		for (const [workflow, job, label, library] of [
+			[scan, "trivy-fs", "Run Trivy filesystem scan", false],
+			[scan, "trivy-deps", "Run Trivy dependency scan", true],
+			[RELEASE_WORKFLOW, "security", "Trivy filesystem scan", false],
+			[
+				RELEASE_WORKFLOW,
+				"security",
+				"Trivy vulnerability scan (libraries)",
+				true,
+			],
+		] as const) {
+			const steps = parseWorkflow(workflow).jobs?.[job]?.steps ?? [];
+			const index = requiredStep(
+				steps,
+				(step) =>
+					step.name === label &&
+					String(step.uses).startsWith("aquasecurity/trivy-action@"),
+			);
+			expect(
+				steps[index]?.with,
+				`mandatory findings missing from ${label}`,
+			).toMatchObject({
+				"scan-type": "fs",
+				"scan-ref": ".",
+				"ignore-unfixed": false,
+				severity: "CRITICAL,HIGH",
+				"exit-code": "1",
+				...(library ? { scanners: "vuln", "vuln-type": "library" } : {}),
+			});
+		}
+	});
+
 	it("makes exact package consumers release-blocking for the release workflow across all supported operating systems", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
 		const packageConsumers = workflow.jobs?.["package-consumers"];
@@ -209,6 +246,18 @@ describe("GitHub Actions release policy", () => {
 		for (const lane of lanes) {
 			expect(RELEASE_TOOLCHAIN.node).toContain(String(lane["node-version"]));
 		}
+	});
+
+	it("R5E20 manual Pages dispatch cannot deploy a development build", () => {
+		const pages = parseWorkflow(
+			readFileSync(join(PROJECT_ROOT, ".github/workflows/pages.yml"), "utf8"),
+		);
+		expect(pages.on).toHaveProperty("workflow_dispatch");
+		expect(pages.jobs?.build?.if, "Pages dispatch must require main").toBe(
+			"github.ref == 'refs/heads/main'",
+		);
+		expect(pages.jobs?.deploy?.needs).toBe("build");
+		expect(pages.jobs?.deploy).not.toHaveProperty("if");
 	});
 
 	it("pins the release exact-package path to the Rust and wasm policy toolchain", () => {

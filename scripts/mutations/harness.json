@@ -1527,6 +1527,46 @@
     "with its stream objects still referenced",
     "no retained socket after close"
   ],
+  "2046": [
+    ".github/workflows/trivy.yml",
+    "format: table\n          ignore-unfixed: false",
+    "format: table\n          ignore-unfixed: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E19",
+    "mandatory findings missing from Run Trivy filesystem scan"
+  ],
+  "2047": [
+    ".github/workflows/trivy.yml",
+    "vuln-type: library\n          ignore-unfixed: false",
+    "vuln-type: library\n          ignore-unfixed: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E19",
+    "mandatory findings missing from Run Trivy dependency scan"
+  ],
+  "2048": [
+    ".github/workflows/release.yml",
+    "format: table\n          ignore-unfixed: false",
+    "format: table\n          ignore-unfixed: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E19",
+    "mandatory findings missing from Trivy filesystem scan"
+  ],
+  "2049": [
+    ".github/workflows/release.yml",
+    "vuln-type: library\n          ignore-unfixed: false",
+    "vuln-type: library\n          ignore-unfixed: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E19",
+    "mandatory findings missing from Trivy vulnerability scan (libraries)"
+  ],
+  "2050": [
+    ".github/workflows/pages.yml",
+    "    if: github.ref == 'refs/heads/main'",
+    "    if: always()",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E20",
+    "Pages dispatch must require main"
+  ],
   "2051": [
     "scripts/release-evidence/claims/command-matrix.ts",
     "doc.platform?.os === lane.os",
