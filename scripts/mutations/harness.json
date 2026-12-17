@@ -13026,7 +13026,7 @@
   "4303": [
     "vendor/quinn-proto-fork/src/connection/mod.rs",
     "ecn: if self.path.sending_ecn {",
-    "ecn: if self.path.sending_ecn && self.stats.path.sent_plpmtud_probes < 4 {",
+    "ecn: if self.path.sending_ecn && !(self.side.is_client() && self.stats.frame_tx.ping > self.stats.path.sent_plpmtud_probes) {",
     "quinn-proto",
     "tests::lifecycle",
     "client ECN wire marking"
@@ -16182,6 +16182,14 @@
     "quinn-proto",
     "tests::idle_holders_do_not_dilute_connection_credit_share",
     "exceeded fixture credit"
+  ],
+  "5036": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "ecn: if self.path.sending_ecn {",
+    "ecn: if self.path.sending_ecn && !(self.side.is_server() && self.stats.frame_tx.ping > self.stats.path.sent_plpmtud_probes) {",
+    "quinn-proto",
+    "tests::lifecycle",
+    "server ECN wire marking"
   ],
   "90801": [
     "tools/load/soak-addon.ts",

@@ -224,12 +224,27 @@ fn lifecycle() {
     assert!(pair.client_conn_mut(client_ch).using_ecn());
     assert!(pair.server_conn_mut(server_ch).using_ecn());
 
+    // Separate the requested PING from path MTU discovery probes.
+    let before = pair.client_conn_mut(client_ch).stats();
+    assert_eq!(before.frame_tx.ping, before.path.sent_plpmtud_probes);
+    assert!(pair.server.inbound.is_empty());
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
     assert_eq!(
         pair.server.inbound.front().expect("client ping").1,
         Some(EcnCodepoint::Ect0),
         "client ECN wire marking"
+    );
+    let after = pair.client_conn_mut(client_ch).stats();
+    assert_eq!(after.frame_tx.ping, before.frame_tx.ping + 1);
+    pair.drive();
+    assert!(pair.client.inbound.is_empty());
+    pair.server_conn_mut(server_ch).ping();
+    pair.drive_server();
+    assert_eq!(
+        pair.client.inbound.front().expect("server ping").1,
+        Some(EcnCodepoint::Ect0),
+        "server ECN wire marking"
     );
     pair.drive();
     const REASON: &[u8] = b"whee";

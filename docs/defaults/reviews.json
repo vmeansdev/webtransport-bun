@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "b5f6e91da5970cfd51154d37bb592e6449ebc7da9b0ac28b26cc0fb3ab657f52",
-    "reason": "Validate the initial ACK request and every adaptive update and require exact indexed GSO delivery on the no-loss test path."
+    "digest": "4ccc8b719a0c0e57bccad40c55b8b99cc1e76c0231f16170deda9ee8feaef11b",
+    "reason": "Distinguish both explicit ECN probe directions from path MTU discovery without changing transport defaults."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
