@@ -706,8 +706,8 @@
   },
   "file/vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
     "decision": "no-default",
-    "digest": "fddfc0fdd53680d35b1de8a155b7ae7acc5a96c9d50d2fab0f1d7042452bce1d",
-    "reason": "Reject HTTP/2 reserved types before length and consume complete extension frames within the existing allocation ceiling."
+    "digest": "4a1f97ac0e0c209e4fe5840f9c6d803452dd7715cd119046e76cedb3a54f4fcf",
+    "reason": "Reject GOAWAY payloads with trailing data after the one permitted identifier, preserving all earlier framing limits."
   },
   "file/vendor/wtransport-fork/wtransport-proto/src/frame/cancellation_tests.rs": {
     "decision": "no-default",
@@ -726,8 +726,8 @@
   },
   "file/vendor/wtransport-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "6bbf6ee3b52393e28adfd243b6623b2b5fcb2368757b7b61b892d98057a5f9da",
-    "reason": "Record the local framing changes and preserve existing resource policy during upstream updates."
+    "digest": "2bf2ac6624cde8808b9e99dfb3e01750ba08027cf42b9551f88a37d54fa830f8",
+    "reason": "Record the GOAWAY error and role checks in the vendored maintenance ledger without changing defaults."
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
@@ -858,5 +858,10 @@
     "decision": "no-default",
     "digest": "2cae54627cb7c5c5eafe167b9d133d4b75776029a2489c96bc31ff9567335cb5",
     "reason": "Signal completion only after both terminal callbacks and drain cleanup. No queue size or deadline change."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/streams/settings.rs": {
+    "decision": "no-default",
+    "digest": "2a930ffb1c733e6a0d04dcc72422fd302b469c50b11f39891e6d48de9c3921ac",
+    "reason": "Validate GOAWAY payload, sender role and nonincreasing IDs before updating the drain watch. No negotiated limit changes."
   }
 }

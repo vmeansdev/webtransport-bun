@@ -189,7 +189,8 @@ impl<'a> Frame<'a> {
         Frame::new(FrameKind::Goaway, Cow::Owned(payload), None)
     }
 
-    /// Returns the identifier carried by a [`FrameKind::Goaway`] frame.
+    /// Returns the identifier carried by a [`FrameKind::Goaway`] frame,
+    /// or `None` if the payload is not exactly one complete variable-length integer.
     ///
     /// # Panics
     ///
@@ -198,7 +199,8 @@ impl<'a> Frame<'a> {
         assert!(matches!(self.kind, FrameKind::Goaway));
 
         let mut payload = self.payload();
-        payload.get_varint()
+        let id = payload.get_varint()?;
+        payload.is_empty().then_some(id)
     }
 
     /// Creates a new frame of type [`FrameKind::Data`].

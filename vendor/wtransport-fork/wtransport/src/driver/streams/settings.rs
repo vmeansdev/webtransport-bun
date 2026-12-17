@@ -150,19 +150,28 @@ impl RemoteSettingsStream {
             } else if matches!(frame.kind(), FrameKind::Goaway) {
                 // The peer will not take on new sessions. The ones already running are
                 // unaffected, so this is a notification rather than a failure.
-                let id = frame.goaway_id();
+                // RFC 9114 sections 7.1 and 7.2.6. A GOAWAY has exactly one
+                // identifier. A server sends a client-initiated bidirectional
+                // stream ID, while a client sends a push ID.
+                let Some(id) = frame.goaway_id() else {
+                    return DriverError::Proto(ErrorCode::Frame);
+                };
+                let source = self.stream.as_ref().expect("frame requires control stream");
+                if !source.stream.id().is_client_initiated() && id.into_inner() & 3 != 0 {
+                    return DriverError::Proto(ErrorCode::Id);
+                }
                 debug!("Peer sent GOAWAY (id: {:?})", id);
 
                 // RFC 9114 section 5.2: a repeated GOAWAY may only shrink the range of
                 // requests the peer is still willing to handle. Raising the identifier
                 // would take back a promise already made about what went unprocessed.
-                if let (Some(id), Some(previous)) = (id, *self.goaway_id.borrow()) {
+                if let Some(previous) = *self.goaway_id.borrow() {
                     if id > previous {
                         return DriverError::Proto(ErrorCode::Id);
                     }
                 }
 
-                self.goaway_id.send_replace(id);
+                self.goaway_id.send_replace(Some(id));
                 self.draining.send_replace(true);
             } else if !matches!(frame.kind(), FrameKind::Exercise(_)) {
                 return DriverError::Proto(ErrorCode::FrameUnexpected);
@@ -234,6 +243,96 @@ mod tests {
             sender.write_all(&[4, 0]).await.unwrap();
             assert!(matches!(owner.run().await, DriverError::Proto(ErrorCode::FrameUnexpected)));
         }).await;
+    }
+
+    #[cfg(all(feature = "self-signed", feature = "dangerous-configuration"))]
+    #[tokio::test]
+    async fn goaway_validates_payload_role_and_nonincreasing_ids_before_publication() {
+        use crate::driver::streams::test_support::{bounded, pair};
+        use crate::driver::streams::uniremote::StreamUniRemoteQuic;
+
+        // A terminal reserved frame bounds successful cases. This drives every
+        // preceding frame without relying on a delay to observe the last ID.
+        type Case = (bool, &'static [u8], ErrorCode, Option<u64>);
+        let cases: &[Case] = &[
+            (true, &[7, 0], ErrorCode::Frame, None),
+            (true, &[7, 1, 0x40], ErrorCode::Frame, None),
+            (true, &[7, 2, 4, 0], ErrorCode::Frame, None),
+            (true, &[7, 1, 1], ErrorCode::Id, None),
+            (true, &[7, 1, 2], ErrorCode::Id, None),
+            (true, &[7, 1, 3], ErrorCode::Id, None),
+            (true, &[7, 1, 4, 7, 1, 8], ErrorCode::Id, Some(4)),
+            (
+                true,
+                &[7, 1, 8, 7, 1, 8],
+                ErrorCode::FrameUnexpected,
+                Some(8),
+            ),
+            (
+                true,
+                &[7, 1, 8, 7, 2, 0x40, 4],
+                ErrorCode::FrameUnexpected,
+                Some(4),
+            ),
+            (false, &[7, 1, 3], ErrorCode::FrameUnexpected, Some(3)),
+            (true, &[7, 1, 0], ErrorCode::FrameUnexpected, Some(0)),
+            (false, &[7, 1, 0], ErrorCode::FrameUnexpected, Some(0)),
+            (
+                true,
+                &[7, 8, 255, 255, 255, 255, 255, 255, 255, 252],
+                ErrorCode::FrameUnexpected,
+                Some((1u64 << 62) - 4),
+            ),
+            (
+                false,
+                &[7, 8, 255, 255, 255, 255, 255, 255, 255, 255],
+                ErrorCode::FrameUnexpected,
+                Some((1u64 << 62) - 1),
+            ),
+            (true, &[7, 1, 8, 7, 0], ErrorCode::Frame, Some(8)),
+            (false, &[7, 1, 3, 7, 2, 1, 0], ErrorCode::Frame, Some(3)),
+        ];
+        for &(from_server, frames, error, last) in cases {
+            let (_server, _client, server, client) = pair().await;
+            bounded(async {
+                let (local, remote) = if from_server {
+                    (&server, &client)
+                } else {
+                    (&client, &server)
+                };
+                let mut sender = local.open_uni().await.unwrap();
+                sender.write_all(&[0, 4, 0]).await.unwrap();
+                sender.write_all(frames).await.unwrap();
+                sender.write_all(&[2]).await.unwrap();
+
+                let stream = StreamUniRemoteQuic::accept_uni(remote)
+                    .await
+                    .unwrap()
+                    .upgrade()
+                    .await
+                    .unwrap();
+                let draining = Arc::new(watch::channel(false).0);
+                let goaway = Arc::new(watch::channel(None).0);
+                let mut owner = RemoteSettingsStream::empty(draining.clone(), goaway.clone());
+                owner.set_stream(stream);
+                let result = owner.run().await;
+                assert!(
+                    matches!(result, DriverError::Proto(code) if code == error),
+                    "GOAWAY validation result {frames:?}: {result:?}"
+                );
+                assert_eq!(
+                    *goaway.borrow(),
+                    last.map(|value| VarInt::try_from_u64(value).unwrap()),
+                    "last valid GOAWAY {frames:?}"
+                );
+                assert_eq!(
+                    *draining.borrow(),
+                    last.is_some(),
+                    "drain publication {frames:?}"
+                );
+            })
+            .await;
+        }
     }
 
     #[test]

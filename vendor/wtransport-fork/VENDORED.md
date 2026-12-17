@@ -31,3 +31,12 @@ Re-vendoring a new fork revision means re-applying these changes, or upstreaming
 them to the fork first. The vendored tests need the fork's features:
 `cargo test -p wtransport --features dangerous-configuration,self-signed,quinn`
 from this directory (without them the integration tests compile to nothing).
+
+### Validate incoming GOAWAY before publishing drain state
+
+RFC 9114 §§7.1, 7.2.6 and 5.2 require one complete variable-length
+identifier. Accept nonminimal encodings. Reject malformed payloads with
+H3_FRAME_ERROR, server IDs outside the client bidirectional stream space
+and increasing IDs with H3_ID_ERROR. Client push IDs have no stream-bit
+restriction. Preserve the last valid ID and drain state on rejection.
+The settings-stream tests send raw control frames from both peer roles.

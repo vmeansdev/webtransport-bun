@@ -9791,7 +9791,7 @@
     "sha256": "a9721013249c7d2bb4c950d90f8d85de8ce645e003a816b7a295dc4552710fec"
   },
   "vendor/wtransport-fork/VENDORED.md": {
-    "sha256": "553dfd7caa57a018510803a466e9d780e8aa23c745ab83a720a1270bd045fa48"
+    "sha256": "31052c10a134d14f5a2d93f0e3f500a7e33ec8066deb946ad06432ef14f7325a"
   },
   "vendor/wtransport-fork/clippy.toml": {
     "sha256": "172029cebfe934f3ddde4b29fa0a411bed15e2e7eb6a9a10def5308c7bf952f0"
@@ -9871,7 +9871,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
-    "sha256": "1ab3781e22c189466e740a9ce42aa1cf2e839b0910e0ab365c506c7e1a2a080c",
+    "sha256": "b8cb4510e7b1e15cabf7f6833f987d935e978c082fd605090f72a597ddf6009f",
     "candidates": [
       "const MAX_PARSE_PAYLOAD_ALLOWED: usize = 4096;",
       "Cow::Owned(Default::default()),",
@@ -10210,13 +10210,15 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/streams/settings.rs": {
-    "sha256": "f64b9fb24eb3f30a94a05c0dbd0ef8faddbd8ff163fa3f313237984af67e9280",
+    "sha256": "6a7e2f9fec24b1035a04572de93444d5eddc2be0bd64a9bc6172795a23ca184b",
     "candidates": [
       "VarInt::try_from_u64(qpack_max_table_capacity).unwrap_or(VarInt::MAX),",
       "settings: watch::channel(None).0,",
       "frame_reader: wtransport_proto::frame::FrameReader::default(),",
       "self.frame_reader = wtransport_proto::frame::FrameReader::default();",
-      "let mut owner = RemoteSettingsStream::empty(Arc::new(watch::channel(false).0), Arc::new(watch::channel(None).0));"
+      "let mut owner = RemoteSettingsStream::empty(Arc::new(watch::channel(false).0), Arc::new(watch::channel(None).0));",
+      "let draining = Arc::new(watch::channel(false).0);",
+      "let goaway = Arc::new(watch::channel(None).0);"
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/streams/test_support.rs": {
