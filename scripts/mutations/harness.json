@@ -7862,5 +7862,85 @@
     "native",
     "session::tests::late_datagrams_stay_queued_after_discard_deadline",
     "late datagram consumed bulk=true elapsed=30"
+  ],
+  "3176": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "nowMs: Date.now(),",
+    "nowMs: 0,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "move with real datagram traffic",
+    "snapshot uses epoch milliseconds"
+  ],
+  "3177": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "datagramsIn: params.datagramsIn,",
+    "datagramsIn: params.datagramsOut,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "move with real datagram traffic",
+    "manager counts only received packets"
+  ],
+  "3178": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "datagramsOut: params.datagramsOut,",
+    "datagramsOut: params.datagramsIn,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "move with real datagram traffic",
+    "manager counts both sends"
+  ],
+  "3179": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "datagramsIn: this.datagrams.inCount,",
+    "datagramsIn: this.datagrams.outCount,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "move with real datagram traffic",
+    "session counts only received packets"
+  ],
+  "3180": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "datagramsOut: this.datagrams.outCount,",
+    "datagramsOut: this.datagrams.inCount,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "move with real datagram traffic",
+    "session counts both sends"
+  ],
+  "3181": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesSent: live?.bytesSent ?? 0,",
+    "bytesSent: 1,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "zero on drain",
+    "sent bytes include all requests"
+  ],
+  "3182": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesReceived: live?.bytesReceived ?? 0,",
+    "bytesReceived: 1,",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "zero on drain",
+    "received bytes include all echoes"
+  ],
+  "3183": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(data.length===512?new Uint8Array(512).fill(7):data);",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "zero on drain",
+    "drain preserves distinct payload bytes"
+  ],
+  "3184": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "return this.#session.maxDatagramSize;",
+    "return 1200;",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "wraps session shape",
+    "wrapper tracks negotiated limit"
+  ],
+  "3185": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "return this.#session.metricsSnapshot();",
+    "const {streamsIdle,...snapshot}=this.#session.metricsSnapshot();return snapshot;",
+    "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
+    "wraps session shape",
+    "wrapper includes idle stream gauge"
   ]
 }
