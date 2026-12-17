@@ -1,3 +1,4 @@
+use super::vault::VAULTS;
 use super::*;
 
 fn name(host: &str) -> ServerName<'static> {
@@ -237,6 +238,20 @@ fn vault_cache_stays_at_cap_and_evicts_oldest_token() {
     assert!(take_vault(&cache, &tokens[4]).is_some());
     // Tokens keep their sequential shape.
     assert!(tokens[0].starts_with("wt0rtt-vault-") && tokens[0].len() == 13 + 16);
+}
+
+/// An import that cannot build its TLS configuration leaves the vault for a
+/// corrected call: the tickets in it exist nowhere else.
+#[test]
+fn a_failed_import_keeps_the_vault() {
+    let token = stash_vault(&VAULTS, vec![(name("kept.example"), TicketQueue::new())]);
+    let bad_ca = r#"{"tls":{"caPem":"not a certificate"}}"#;
+    assert!(import_vault_inner(bad_ca, &token).is_err());
+    let good = r#"{"tls":{"insecureSkipVerify":true}}"#;
+    assert_eq!(import_vault_inner(good, &token), Ok(true));
+    assert_eq!(import_vault_inner(good, &token), Ok(false));
+    // An unknown token never gets as far as building anything.
+    assert_eq!(import_vault_inner(bad_ca, &token), Ok(false));
 }
 
 #[test]

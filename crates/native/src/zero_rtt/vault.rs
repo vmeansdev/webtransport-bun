@@ -76,6 +76,14 @@ pub(super) fn stash_vault(cache: &VaultCache, contents: VaultContents) -> String
     token
 }
 
+fn holds_vault(cache: &VaultCache, token: &str) -> bool {
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&token.to_owned())
+        .is_some()
+}
+
 pub(super) fn take_vault(cache: &VaultCache, token: &str) -> Option<VaultContents> {
     cache
         .lock()
@@ -88,10 +96,15 @@ pub(super) fn import_vault_inner(
     token: &str,
 ) -> std::result::Result<bool, String> {
     let (key, ca_pem, pinned_hashes) = identity_from_opts_json(opts_json)?;
+    if !holds_vault(&VAULTS, token) {
+        return Ok(false);
+    }
+    // Built before the vault is taken, and outside its lock: a build that
+    // fails must not cost the tickets.
+    let (_, store) = shared_tls_for_identity(&key, ca_pem.as_deref(), &pinned_hashes)?;
     let Some(contents) = take_vault(&VAULTS, token) else {
         return Ok(false);
     };
-    let (_, store) = shared_tls_for_identity(&key, ca_pem.as_deref(), &pinned_hashes)?;
     store.absorb(contents);
     Ok(true)
 }
