@@ -12,6 +12,10 @@ pub fn try_acquire_per_ip_session_with_prefix(
     // defaults live in `RateLimits::default`, not here.
     let burst = burst_limit;
     let prefix_burst = prefix_burst_limit;
+    // A denied session has no later close to reclaim an empty map entry.
+    if burst == 0 || prefix_burst == 0 {
+        return false;
+    }
     let peer_ip = peer_ip.to_canonical();
     let prefix = ip_prefix(peer_ip);
 

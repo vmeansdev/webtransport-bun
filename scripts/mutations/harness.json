@@ -542,5 +542,21 @@
     "packages/webtransport/test/native/session/liveness-close-contract.test.ts",
     "vanishes mid-backlog",
     "live peer before forced shutdown"
+  ],
+  "1876": [
+    "crates/native/src/rate_limit/acquire.rs",
+    "burst == 0 || prefix_burst == 0",
+    "prefix_burst == 0",
+    "native",
+    "rate_limit::tests::zero_ip_burst_refuses_without_allocating_session_keys",
+    "zero IP cap retained an address key"
+  ],
+  "1877": [
+    "crates/native/src/rate_limit/acquire.rs",
+    "burst == 0 || prefix_burst == 0",
+    "burst == 0",
+    "native",
+    "rate_limit::tests::zero_prefix_burst_refuses_without_allocating_session_keys",
+    "zero prefix cap retained a subnet key"
   ]
 }
