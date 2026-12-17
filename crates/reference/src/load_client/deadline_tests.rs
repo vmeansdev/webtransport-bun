@@ -338,11 +338,8 @@ fn truncated_period_cannot_create_a_phantom_datagram() {
             .unwrap();
         let (_, mut lane) = rx.try_recv().unwrap().unwrap();
         let count = rate * 60;
-        assert_eq!(
-            reg.0.lock().unwrap().outstanding,
-            count,
-            "scheduled count must be exact"
-        );
+        let assigned = reg.0.lock().unwrap().outstanding;
+        assert_eq!(assigned, count, "scheduled count must be exact");
         for i in 1..=count {
             let at = lane.eligible;
             assert!(at < end);

@@ -2549,7 +2549,7 @@
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "0ce04450960eaeecb5a6551cd03e95292ea9f814253721989b3710ba55c55c8c",
+    "sha256": "68c2bf6fc3f53da2dc42765f2ad0132484390a5d9ae21b3e5932e68db26f3fcc",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",

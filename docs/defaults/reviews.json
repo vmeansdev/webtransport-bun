@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "417fabf785b7444603ebc456fe4f2239fb600a93866122bd9a410305c6720d98",
-    "reason": "Check exact schedules including non-divisor rates and the unchanged 200 Hz mixed load."
+    "digest": "06e82d57adaa5e7704cd15123a842ac5ff7a9ae0b23aed348d11c39fa153c77f",
+    "reason": "Release the registration lock before checking assigned slots so a failing assertion cannot poison cleanup."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
