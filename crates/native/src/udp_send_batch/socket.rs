@@ -5,7 +5,8 @@ use super::*;
 pub(crate) struct BatchedUdpSocket {
     pub(super) inner: Arc<dyn AsyncUdpSocket>,
     pub(super) direct_socket: std::net::UdpSocket,
-    pub(super) tx: SyncSender<QueuedTransmit>,
+    /// Taken only by Drop, so the flusher sees its queue close at once.
+    pub(super) tx: Option<SyncSender<QueuedTransmit>>,
     pub(super) backpressure: Arc<Backpressure>,
     pub(super) budget: Arc<OutputBudget>,
     pub(super) flusher: Option<std::thread::JoinHandle<()>>,
@@ -63,7 +64,7 @@ impl BatchedUdpSocket {
         Ok(Self {
             inner,
             direct_socket,
-            tx,
+            tx: Some(tx),
             backpressure,
             budget: OutputBudget::new(batch),
             flusher: Some(flusher),
@@ -79,6 +80,9 @@ impl Drop for BatchedUdpSocket {
             io::ErrorKind::ConnectionAborted,
             "UDP batch socket closed",
         ));
+        // A flusher waiting for its next transmit wakes on the closed queue
+        // rather than at its next control poll, up to 100 ms later.
+        drop(self.tx.take());
         if let Some(flusher) = self.flusher.take() {
             // Waking a cancelled task can release its last socket reference on
             // this very flusher. It is already cancelled and will return from
@@ -117,7 +121,10 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 let mut queued =
                     QueuedTransmit::new(transmit, self.backpressure.diagnostics.as_ref());
                 queued._capacity = Some(credit);
-                match self.tx.try_send(queued) {
+                let Some(tx) = &self.tx else {
+                    return RingEnqueue::Disconnected;
+                };
+                match tx.try_send(queued) {
                     Ok(()) => RingEnqueue::Accepted,
                     Err(TrySendError::Full(queued)) => {
                         queued.rejected();

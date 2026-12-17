@@ -7,6 +7,8 @@ pub(super) enum PrioritySend {
     Sent,
     WouldBlock,
     GsoFallback,
+    /// Refused as too large: skipped, as a lost packet.
+    Oversized,
     Error(io::Error),
 }
 
@@ -49,6 +51,7 @@ where
                 restore();
                 restored = true;
             }
+            PrioritySend::Oversized => return Ok(()),
             PrioritySend::Error(error) => {
                 crate::datagram_reflector::record_ring_direct_error();
                 return Err(error);
@@ -97,6 +100,10 @@ where
             "reflector ring bypass sent a partial UDP datagram",
         )),
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => PrioritySend::WouldBlock,
+        Err(error) if is_oversized(&error) => {
+            OVERSIZED.fetch_add(1, Ordering::Relaxed);
+            PrioritySend::Oversized
+        }
         Err(error) => PrioritySend::Error(error),
     }
 }
@@ -253,6 +260,10 @@ where
         match send(&segment) {
             Ok(()) => offset = end,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if is_oversized(&error) => {
+                OVERSIZED.fetch_add(1, Ordering::Relaxed);
+                offset = end;
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 wait()?;
                 continue;

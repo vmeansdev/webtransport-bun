@@ -63,6 +63,16 @@ const CONTROL_POLL: Duration = Duration::from_millis(100);
 // helper is also compiled by non-Linux unit tests where libc is not imported.
 #[cfg(any(target_os = "linux", test))]
 const EIO_RAW_OS_ERROR: i32 = 5;
+/// A datagram larger than the path or the socket allows. quinn's MTU probes
+/// meet it, and quinn-udp counts it as a lost packet, not a failed socket.
+#[cfg(unix)]
+const EMSGSIZE_RAW_OS_ERROR: i32 = libc::EMSGSIZE;
+#[cfg(windows)]
+const EMSGSIZE_RAW_OS_ERROR: i32 = 10040; // WSAEMSGSIZE
+
+fn is_oversized(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendEagainMode {
@@ -202,6 +212,8 @@ pub(crate) struct Stats {
     pub congestion_dropped: u64,
     pub errors: u64,
     pub max_batch: u64,
+    /// Datagrams the kernel refused as too large, skipped rather than sent.
+    pub oversized: u64,
 }
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -212,6 +224,7 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 static CONGESTION_DROPPED: AtomicU64 = AtomicU64::new(0);
 static ERRORS: AtomicU64 = AtomicU64::new(0);
 static MAX_BATCH_SEEN: AtomicU64 = AtomicU64::new(0);
+static OVERSIZED: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn stats() -> Stats {
     Stats {
@@ -223,6 +236,7 @@ pub(crate) fn stats() -> Stats {
         congestion_dropped: CONGESTION_DROPPED.load(Ordering::Relaxed),
         errors: ERRORS.load(Ordering::Relaxed),
         max_batch: MAX_BATCH_SEEN.load(Ordering::Relaxed),
+        oversized: OVERSIZED.load(Ordering::Relaxed),
     }
 }
 
@@ -238,6 +252,8 @@ use backpressure::{Backpressure, RingPoller};
 use driver::StoredError;
 #[cfg(any(target_os = "linux", test))]
 use driver::{drive_send_batch, SendBatchOutcome};
+#[cfg(all(test, not(target_os = "linux")))]
+use flusher::flush;
 #[cfg(target_os = "linux")]
 use flusher::send_one_fallback;
 #[cfg(not(target_os = "linux"))]

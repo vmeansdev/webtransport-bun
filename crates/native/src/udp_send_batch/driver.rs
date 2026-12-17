@@ -66,6 +66,12 @@ where
             }
             Ok(sent) => offset += sent,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            // sendmmsg reports an error only for the first message it was
+            // given: that one is skipped, the rest are sent.
+            Err(error) if is_oversized(&error) => {
+                OVERSIZED.fetch_add(1, Ordering::Relaxed);
+                offset += 1;
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => match mode {
                 SendEagainMode::Wait => {
                     if let Err(error) = wait_writable() {

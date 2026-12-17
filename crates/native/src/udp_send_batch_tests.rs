@@ -443,7 +443,7 @@ where
     let socket = Arc::new(BatchedUdpSocket {
         inner,
         direct_socket: raw,
-        tx,
+        tx: Some(tx),
         backpressure,
         budget: OutputBudget::new(2),
         flusher: Some(flusher),
@@ -1595,4 +1595,140 @@ fn prefilled_flusher_emits_full_batches_then_the_ordered_tail() {
             vec![vec![4]]
         ]
     );
+}
+
+fn emsgsize() -> io::Error {
+    io::Error::from_raw_os_error(EMSGSIZE_RAW_OS_ERROR)
+}
+
+/// An MTU probe larger than the path is a lost packet, as quinn-udp treats it,
+/// not the end of the socket: the messages around it still go out.
+#[test]
+fn an_oversized_message_in_a_batch_is_skipped_and_the_rest_sent() {
+    let before = stats().oversized;
+    let mut calls = Vec::new();
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, remaining| {
+            calls.push((offset, remaining));
+            match offset {
+                1 => Err(emsgsize()),
+                _ => Ok(1),
+            }
+        },
+        || panic!("nothing blocks"),
+    );
+    assert_eq!(outcome, SendBatchOutcome::Complete { sent: 3 });
+    assert_eq!(calls, [(0, 3), (1, 2), (2, 1)]);
+    assert!(
+        stats().oversized > before,
+        "counted apart from sent messages"
+    );
+
+    // Any other refusal still ends the socket.
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(io::ErrorKind::PermissionDenied.into()),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert!(
+        matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
+        if error.kind == io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[test]
+fn an_oversized_segment_in_the_fallback_is_skipped_and_the_rest_sent() {
+    let owned = segmented_output();
+    let mut sent = Vec::new();
+    drive_fallback(
+        &owned,
+        |segment| {
+            if segment.contents == [2, 3] {
+                return Err(emsgsize());
+            }
+            sent.push(segment.contents.to_vec());
+            Ok(())
+        },
+        || panic!("nothing blocks"),
+    )
+    .unwrap();
+    assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+}
+
+#[test]
+fn an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure() {
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(emsgsize())),
+        PrioritySend::Oversized
+    ));
+    let mut enqueued = false;
+    let result = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::Oversized,
+        || {
+            enqueued = true;
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    );
+    assert!(result.is_ok());
+    assert!(
+        !enqueued,
+        "a skipped datagram is not sent again through the ring"
+    );
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(io::ErrorKind::PermissionDenied.into())),
+        PrioritySend::Error(_)
+    ));
+}
+
+/// The real kernel refusal: a datagram over the UDP size limit between two
+/// that fit.
+#[test]
+fn a_flush_delivers_both_datagrams_around_an_oversized_one() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let state = wtransport::quinn::udp::UdpSocketState::new((&sender).into()).unwrap();
+    let queued = |contents: &[u8]| {
+        let transmit = Transmit {
+            destination: receiver.local_addr().unwrap(),
+            ecn: None,
+            contents,
+            segment_size: None,
+            src_ip: None,
+        };
+        QueuedTransmit::new(&transmit, None)
+    };
+    let pending = [queued(&[1]), queued(&vec![0; 70_000]), queued(&[2])];
+    flush(&sender, &state, &pending, &Backpressure::default()).expect("the socket stays usable");
+    let mut buf = [0; 8];
+    for expected in [1, 2] {
+        let len = receiver.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..len], &[expected]);
+    }
+}
+
+#[test]
+fn dropping_an_idle_socket_does_not_wait_out_the_flusher_poll() {
+    let (runtime, socket) = local_socket();
+    let socket = Arc::into_inner(socket).expect("sole owner");
+    // Let the flusher reach its wait for the next transmit.
+    std::thread::sleep(Duration::from_millis(50));
+    let started = std::time::Instant::now();
+    drop(socket);
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(30), "drop took {took:?}");
+    drop(runtime);
 }
