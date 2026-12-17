@@ -7318,5 +7318,165 @@
     "native",
     "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
     "locked bidi pull missed lifecycle wake"
+  ],
+  "3132": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "new Uint8Array(500).fill(tag)",
+    "new Uint8Array(500).fill(tag).fill(0,1)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "parked server sendDatagrams",
+    "complete parked payload"
+  ],
+  "3133": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "reasons.push(error);",
+    "reasons.push({code:error.code});",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "parked server sendDatagrams",
+    "typed waiting-byte refusal"
+  ],
+  "3134": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const { wait, timeout } = counterDelta(rig, before);",
+    "const actual=counterDelta(rig,before);const wait=actual.wait+1,timeout=actual.timeout;",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "full budget all send",
+    "each waiting call counts exactly once"
+  ],
+  "3135": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const pending =\n\t\t\tmode === \"byob\"",
+    "const pending = true ? Promise.resolve({done:true}) : mode === \"byob\"",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "read pending on",
+    "read must be pending before closing"
+  ],
+  "3136": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "mode === \"byob\"\n\t\t\t\t? (() =>",
+    "false\n\t\t\t\t? (() =>",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "concurrent byob",
+    "exercise BYOB reader"
+  ],
+  "3137": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "new Uint8Array(1000).fill(i)",
+    "new Uint8Array(1000).fill(0)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a client counts every inbound",
+    "delivered datagrams have unique sequence numbers"
+  ],
+  "3138": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const offered = [500, 501, 900];",
+    "const offered=[500,502,900];",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "an inbound datagram over",
+    "one byte beyond size limit"
+  ],
+  "3139": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "writer.write(new Uint8Array(1050).fill(i + 1))",
+    "writer.write(new Uint8Array(1050).fill(1))",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "two unread datagrams",
+    "independent unread payloads"
+  ],
+  "3140": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "owner.has(held)",
+    "owner.has({})",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a server stream open waiting",
+    "same live stream owner"
+  ],
+  "3141": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const bytes = new Uint8Array(5000);",
+    "const bytes=new Uint8Array(5);",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "oversize sendDatagram is refused",
+    "oversize facade input"
+  ],
+  "3142": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "expect(next.value, \"entire budget filler delivered\")",
+    "expect(next.value.slice(0,1), \"entire budget filler delivered\")",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a server sendDatagram on a full",
+    "entire budget filler delivered"
+  ],
+  "3143": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const wasm = await run(\"wasm\");",
+    "const wasm=native;",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "oversize sendDatagram is refused",
+    "exercise both implementations"
+  ],
+  "3144": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "writer.write(bytes)",
+    "writer.write(Uint8Array.of(9))",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "oversize sendDatagram is refused",
+    "oversize facade write discarded before marker"
+  ],
+  "3145": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "settledWithin(secondSend, 30)",
+    "settledWithin(Promise.resolve(), 30)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a waiting server sendDatagram counts once",
+    "small follower cannot overtake head"
+  ],
+  "3146": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "settledWithin(waiting, 50)",
+    "settledWithin(Promise.resolve(), 50)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a server stream open waiting",
+    "stream refusal must wait for available credit"
+  ],
+  "3147": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const send = rig.session.sendDatagram(new Uint8Array(1200));",
+    "const send = rig.session.sendDatagram(new Uint8Array(1200).fill(3));",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a server sendDatagram on a full",
+    "unblocked datagram reaches client"
+  ],
+  "3148": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "maxQueuedBytesPerSession: 8192,",
+    "maxQueuedBytesPerSession: 100,",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "an oversize server",
+    "legal server boundary must fit independently of queue cap"
+  ],
+  "3149": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "new Uint8Array(501)",
+    "new Uint8Array(500)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "an oversize server",
+    "one byte over server maximum must fail"
+  ],
+  "3150": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "settledWithin(tail, 20)",
+    "settledWithin(head, 20)",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "each time out on their own deadline",
+    "later send keeps its own deadline"
+  ],
+  "3151": [
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "const closed = writer.closed.then(",
+    "const ignored=writer.closed.catch(()=>{}); const closed=Promise.resolve().then(",
+    "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
+    "a client datagram send that does not fit",
+    "client writer errors on refused datagram"
   ]
 }
