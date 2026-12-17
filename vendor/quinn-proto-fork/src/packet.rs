@@ -1160,6 +1160,9 @@ mod routed_header_tests {
         }
         assert_eq!(packet.header_data.as_ref(), expected);
         assert_eq!(packet.payload.as_ref(), body);
+        if let Header::Initial(initial) = &packet.header {
+            assert_eq!(initial.token.as_ref(), &[7, 8, 9], "Initial token offset");
+        }
         let mut encoded = Vec::new();
         let partial = packet.header.encode(&mut encoded);
         encoded.extend_from_slice(body);
@@ -1181,7 +1184,6 @@ mod routed_header_tests {
             panic!("expected Initial")
         };
         assert_eq!((h.dst_cid, h.src_cid, h.version), (dst(), src(), 1));
-        assert_eq!(h.token.as_ref(), &[7, 8, 9], "Initial token offset");
     }
 
     fn check_long(header: &[u8], first: u8, kind: LongType, space: SpaceId) {

@@ -9433,7 +9433,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/packet.rs": {
-    "sha256": "7f353a8b973dd97ec9f212599c00438bfda85408bb7835df8e59ce0eb57c9b1e",
+    "sha256": "68ae0b9693ea0efb61cce95e531068b8feece849a792f661b4c440be5df3f04e",
     "candidates": [
       ".unwrap_or(dgram_len);",
       "pub(crate) const LONG_HEADER_FORM: u8 = 0x80;",

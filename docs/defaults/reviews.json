@@ -436,8 +436,8 @@
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
-    "digest": "340a11c4b0922f7e408878e4bf240c45926f793971f17cb4ac64071ded37cdf7",
-    "reason": "Preserve short header fields inline, defer extended header allocation until packet length validation, and bound wire lengths before narrowing. Revalidate memory and long-packet cost on both engines. No transport defaults change."
+    "digest": "4461d540aacaaba7af9241b12ac122da9e98a68de54fe0355ee9996e222bec67",
+    "reason": "Assert the decoded Initial token before re-encoding, isolating offset failures from later cursor checks. Layout and wire length changes remain subject to performance qualification."
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
