@@ -16621,7 +16621,7 @@
     "return this.datagrams.send(data).catch(error => { this.close = () => {}; throw error; });",
     "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
     "WASM sequential opens after a rejected write",
-    "bidi after queue refusal and close"
+    "first close dispatches once"
   ],
   "5185": [
     "tools/load/soak-addon.ts",
