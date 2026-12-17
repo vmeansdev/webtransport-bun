@@ -37,9 +37,24 @@ impl WtEndpoint {
             st.buf.extend_from_slice(data);
             if st.kind.is_none() {
                 if let Some((k, n)) = crate::varint::decode(&st.buf) {
-                    st.kind = Some(k);
-                    if !(k == h3::frame::HEADERS && st.is_bidi) {
-                        st.buf.drain(..n);
+                    if self.is_server && st.is_bidi && k != h3::frame::WT_BIDI {
+                        // This is an HTTP request, even when it opens with
+                        // GREASE. Type zero here is DATA, not a uni control
+                        // stream. Reject before admission can mask the error.
+                        if ConnectPhase::Request.forbids(k) {
+                            self.close_conn_protocol_error(
+                                h,
+                                H3_FRAME_UNEXPECTED,
+                                b"unexpected request frame",
+                            );
+                            return;
+                        }
+                        st.kind = Some(h3::frame::HEADERS);
+                    } else {
+                        st.kind = Some(k);
+                        if !(k == h3::frame::HEADERS && st.is_bidi) {
+                            st.buf.drain(..n);
+                        }
                     }
                 } else {
                     return;

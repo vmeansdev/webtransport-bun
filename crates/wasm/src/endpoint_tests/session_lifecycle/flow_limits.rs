@@ -28,7 +28,7 @@ fn the_servers_grants_follow_its_2xx_and_break_nothing() {
     let (mut server, mut client, _cid) = establish_pair(2);
     let sconn = only_conn(&server);
     pump(&mut client, &mut server, 40);
-    // The client drops a DATA frame that arrives before the 2xx, so its
+    // The client rejects DATA before the 2xx, so its
     // flow record holding the three grants proves they were written after
     // the response headers.
     assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);

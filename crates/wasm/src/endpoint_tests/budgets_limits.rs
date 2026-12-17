@@ -721,6 +721,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -826,6 +827,7 @@ fn process_in_stream_rate_limits_server_stream_opens() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );

@@ -18,6 +18,7 @@ impl WtEndpoint {
                     wt_session_id: None,
                     handle: None,
                     connect_admitted: false,
+                    request_headers_seen: false,
                     buf: Vec::new(),
                 });
             }

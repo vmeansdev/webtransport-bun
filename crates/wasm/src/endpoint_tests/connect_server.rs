@@ -33,6 +33,7 @@ fn concurrent_request_streams_do_not_interleave() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: vec![0x01], // incomplete HEADERS frame
         },
     );
@@ -89,6 +90,7 @@ fn two_connect_sessions_succeed_when_max_is_two() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: h3::encode_connect_request("localhost", "/b"),
         },
     );
@@ -135,6 +137,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
+                request_headers_seen: false,
                 buf: h3::encode_connect_request("localhost", "/b"),
             },
         );
@@ -147,6 +150,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
+                request_headers_seen: false,
                 buf: h3::encode_connect_request("localhost", "/c"),
             },
         );
@@ -212,48 +216,18 @@ fn parse_server_connect_rejects_oversized_and_drains_non_headers() {
         "oversized HEADERS must close with H3_EXCESSIVE_LOAD"
     );
 
-    let (mut server2, h2, sid2) = server_with_request({
-        let mut buf = Vec::new();
-        crate::varint::encode(0x00, &mut buf); // DATA frame
-        crate::varint::encode(3, &mut buf);
-        buf.extend_from_slice(&[1, 2, 3]);
-        // Then a CONNECT so the loop continues after draining DATA.
-        buf.extend_from_slice(&h3::encode_connect_request("localhost", "/"));
-        buf
-    });
-    // Force kind to HEADERS so parse_server_connect runs; DATA is just bytes
-    // in the buffer decoded as a non-headers frame first.
-    server2
-        .sessions
-        .get_mut(&h2)
-        .unwrap()
-        .in_streams
-        .get_mut(&sid2)
-        .unwrap()
-        .kind = Some(h3::frame::HEADERS);
-    // Rebuild buffer: DATA then CONNECT
-    let mut buf = Vec::new();
-    crate::varint::encode(0x00, &mut buf);
-    crate::varint::encode(3, &mut buf);
-    buf.extend_from_slice(&[1, 2, 3]);
+    let mut buf = h3::frame_wrap(0x21, &[1, 2, 3]);
     buf.extend_from_slice(&h3::encode_connect_request("localhost", "/"));
-    server2
-        .sessions
-        .get_mut(&h2)
-        .unwrap()
-        .in_streams
-        .get_mut(&sid2)
-        .unwrap()
-        .buf = buf;
+    let (mut server2, h2, sid2) = server_with_request(buf);
     server2.parse_server_connect(h2, sid2);
     assert!(
-        server2.sessions.get(&h2).unwrap().established,
-        "DATA frame must be drained then CONNECT establishes"
+        server2.sessions[&h2].established,
+        "GREASE permits subsequent CONNECT"
     );
 }
 
 #[test]
-fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
+fn parse_server_connect_rejects_invalid_qpack_and_repeated_headers() {
     let mut bad = Vec::new();
     crate::varint::encode(h3::frame::HEADERS, &mut bad);
     // Claim a small payload of invalid QPACK bytes.
@@ -272,7 +246,7 @@ fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
 
     let (mut server2, h2, sid2) = server_with_request(h3::encode_connect_request("localhost", "/"));
     server2.parse_server_connect(h2, sid2);
-    // Second identical CONNECT on the same stream id should be a no-op.
+    // A second HEADERS frame is invalid after CONNECT (RFC 9114 §4.4).
     server2
         .sessions
         .get_mut(&h2)
@@ -281,9 +255,22 @@ fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
         .get_mut(&sid2)
         .unwrap()
         .buf = h3::encode_connect_request("localhost", "/");
-    let before = format!("{:?}", server2.events);
+    assert!(matches!(
+        server2.poll_event(),
+        Some(WtEvent::SessionEstablished {
+            conn: 1,
+            session_id: 0
+        })
+    ));
     server2.parse_server_connect(h2, sid2);
-    assert_eq!(format!("{:?}", server2.events), before);
+    assert!(matches!(
+        server2.poll_event(),
+        Some(WtEvent::ConnectionClosed {
+            conn: 1,
+            code: 0x105,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -337,17 +324,17 @@ fn parse_client_connect_oversized_and_status_edges() {
     let mut client3 = WtEndpoint::new(false, caddr, saddr).unwrap();
     client3.handle_to_id.insert(h, 3);
     client3.id_to_handle.insert(3, h);
-    let mut data_then_ok = Vec::new();
-    crate::varint::encode(0x00, &mut data_then_ok);
-    crate::varint::encode(1, &mut data_then_ok);
-    data_then_ok.push(9);
-    data_then_ok.extend_from_slice(&h3::encode_connect_response_ok());
+    let mut grease_then_ok = Vec::new();
+    crate::varint::encode(0x21, &mut grease_then_ok);
+    crate::varint::encode(1, &mut grease_then_ok);
+    grease_then_ok.push(9);
+    grease_then_ok.extend_from_slice(&h3::encode_connect_response_ok());
     client3.sessions.insert(
         h,
         Session {
             connect_stream: Some(sid),
             connect_self_opened: true,
-            connect_rx: data_then_ok,
+            connect_rx: grease_then_ok,
             ..Session::default()
         },
     );
@@ -390,6 +377,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
+                request_headers_seen: false,
                 buf: Vec::new(),
             },
         );
@@ -481,6 +469,7 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: true,
+                request_headers_seen: false,
                 buf: Vec::new(),
             },
         );

@@ -17,7 +17,7 @@ impl WtEndpoint {
                 .get(&h)
                 .and_then(|s| s.pending_client_connects.get(&stream_id))
             {
-                Some(pending) => decode_frame_header(&pending.rx),
+                Some(pending) => decode_connect_header(&pending.rx, ConnectPhase::Response),
                 None => return,
             };
             let (header, total, ftype) = match hdr {
@@ -27,6 +27,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;

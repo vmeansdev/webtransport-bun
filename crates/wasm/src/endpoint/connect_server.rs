@@ -13,7 +13,16 @@ impl WtEndpoint {
                 .get(&h)
                 .and_then(|s| s.in_streams.get(&stream_id))
             {
-                Some(st) => decode_frame_header(&st.buf),
+                Some(st) => {
+                    let phase = if self.sessions[&h].is_wt_connect(stream_id) {
+                        ConnectPhase::Tunnel
+                    } else if st.request_headers_seen {
+                        ConnectPhase::Other
+                    } else {
+                        ConnectPhase::Request
+                    };
+                    decode_connect_header(&st.buf, phase)
+                }
                 None => return,
             };
             let (header, total, ftype) = match hdr {
@@ -23,6 +32,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;
@@ -61,6 +78,7 @@ impl WtEndpoint {
             let (already_this, active) = match self.sessions.get_mut(&h) {
                 Some(s) => {
                     if let Some(st) = s.in_streams.get_mut(&stream_id) {
+                        st.request_headers_seen = true;
                         st.buf.drain(..total);
                     }
                     (s.is_wt_connect(stream_id), s.active_wt_count())
@@ -146,7 +164,7 @@ impl WtEndpoint {
                 s.connect_deadline = None;
             }
             self.handshake_reservations.remove(&h);
-            // After the 2xx above: the client drops any DATA frame that
+            // After the 2xx above: the client rejects any DATA frame that
             // arrives before the response headers.
             self.on_session_established(h, stream_id);
             self.push_event(WtEvent::SessionEstablished {

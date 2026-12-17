@@ -379,7 +379,7 @@ fn pending_client_connect_deadline_expires_in_handle_timeout() {
 }
 
 #[test]
-fn parse_pending_client_connect_qpack_blocked_invalid_and_data_skip() {
+fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
     use quinn_proto::{Dir, Side};
     // Blocked RIC against empty decoder with capacity>0 and max_blocked=0 → protocol close.
     let (mut client, h, _conn_id) = client_with_established_peer(2);
@@ -437,10 +437,10 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_data_skip() {
         .iter()
         .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })));
 
-    // Non-HEADERS DATA drained, then 200 establishes.
+    // Unknown extension drained, then 200 establishes.
     let (mut client, h, conn_id) = client_with_established_peer(2);
     let pending_sid = StreamId::new(Side::Client, Dir::Bi, 12);
-    let mut rx = h3::frame_wrap(h3::frame::DATA, b"xx");
+    let mut rx = h3::frame_wrap(0x21, b"xx");
     rx.extend_from_slice(&h3::encode_status_response("200"));
     client
         .sessions

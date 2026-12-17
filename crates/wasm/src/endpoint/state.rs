@@ -15,6 +15,8 @@ pub(super) struct InStream {
     pub(super) handle: Option<u32>,
     /// Server request/CONNECT stream passed admission (cap + rate limit).
     pub(super) connect_admitted: bool,
+    /// HTTP request HEADERS have been decoded, including declined requests.
+    pub(super) request_headers_seen: bool,
     pub(super) buf: Vec<u8>,
 }
 
@@ -245,6 +247,8 @@ impl CapacityWaitQueue {
 
 /// Result of trying to read one H3 frame header from a buffer.
 pub(super) enum FrameHdr {
+    /// This type is forbidden here, even if its length has not arrived.
+    Unexpected,
     /// Not enough bytes buffered yet — wait for more.
     Incomplete,
     /// Advertised length exceeds `MAX_H3_FRAME_SIZE`; the connection must close.

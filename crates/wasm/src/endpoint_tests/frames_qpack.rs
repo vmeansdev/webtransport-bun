@@ -14,7 +14,7 @@ fn decode_frame_header_never_panics_on_random_input() {
     for _ in 0..100_000 {
         let len = (next() as usize) % 32;
         let buf: Vec<u8> = (0..len).map(|_| next() as u8).collect();
-        let _ = decode_frame_header(&buf);
+        let _ = decode_connect_header(&buf, ConnectPhase::Other);
     }
 }
 
@@ -25,13 +25,19 @@ fn decode_frame_header_rejects_oversized_frame() {
     let mut buf = Vec::new();
     crate::varint::encode(0x00, &mut buf); // ftype
     crate::varint::encode(MAX_H3_FRAME_SIZE + 1, &mut buf); // oversized length
-    assert!(matches!(decode_frame_header(&buf), FrameHdr::TooLarge));
+    assert!(matches!(
+        decode_connect_header(&buf, ConnectPhase::Other),
+        FrameHdr::TooLarge
+    ));
 
     // A within-cap frame whose payload hasn't fully arrived is Incomplete.
     let mut small = Vec::new();
     crate::varint::encode(0x00, &mut small);
     crate::varint::encode(100, &mut small);
-    assert!(matches!(decode_frame_header(&small), FrameHdr::Incomplete));
+    assert!(matches!(
+        decode_connect_header(&small, ConnectPhase::Other),
+        FrameHdr::Incomplete
+    ));
 }
 
 #[test]
@@ -41,7 +47,7 @@ fn decode_frame_header_ready_path_and_incomplete_splits() {
     crate::varint::encode(3, &mut buf);
     buf.extend_from_slice(&[1, 2, 3]);
     assert!(matches!(
-        decode_frame_header(&buf),
+        decode_connect_header(&buf, ConnectPhase::Other),
         FrameHdr::Ready {
             ftype: h3::frame::HEADERS,
             total: 5,
@@ -49,8 +55,14 @@ fn decode_frame_header_ready_path_and_incomplete_splits() {
         }
     ));
 
-    assert!(matches!(decode_frame_header(&[]), FrameHdr::Incomplete));
-    assert!(matches!(decode_frame_header(&[0x40]), FrameHdr::Incomplete));
+    assert!(matches!(
+        decode_connect_header(&[], ConnectPhase::Other),
+        FrameHdr::Incomplete
+    ));
+    assert!(matches!(
+        decode_connect_header(&[0x40], ConnectPhase::Other),
+        FrameHdr::Incomplete
+    ));
 }
 
 #[test]
@@ -79,6 +91,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -92,6 +105,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -105,6 +119,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -118,6 +133,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -526,6 +542,7 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -567,6 +584,7 @@ fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
+                request_headers_seen: false,
                 buf: Vec::new(),
             },
         );

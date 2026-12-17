@@ -297,6 +297,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
+            request_headers_seen: false,
             buf: Vec::new(),
         },
     );
@@ -562,7 +563,7 @@ fn closing_a_session_with_unidirectional_streams_does_not_trap() {
 }
 
 /// A secondary CONNECT stream past its 200 carries only session capsules: DATA
-/// frames are fed to the capsule assembler, every other frame type is dropped,
+/// frames are fed to the capsule assembler, unknown extensions are skipped,
 /// and an unknown stream is a no-op rather than a spin.
 #[test]
 fn extra_connect_stream_feeds_only_data_frames_to_the_capsule_parser() {
@@ -578,12 +579,12 @@ fn extra_connect_stream_feeds_only_data_frames_to_the_capsule_parser() {
 
     let sess = server.sessions.get_mut(&h).expect("session");
     sess.extra_sessions.insert(extra);
-    // A non-DATA frame on a secondary CONNECT is discarded, not buffered.
+    // An unknown extension on a secondary CONNECT is discarded.
     sess.extra_rx
         .entry(extra)
         .or_default()
         .extend_from_slice(&h3::frame_wrap(
-            h3::frame::HEADERS,
+            0x21,
             &crate::capsule::encode_close(17, b"must be ignored"),
         ));
     server.parse_extra_connect_capsules(h, extra);
@@ -893,6 +894,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
+                request_headers_seen: false,
                 // 0x40 starts a two-byte varint. The second byte is still missing.
                 buf: vec![0x40],
             },

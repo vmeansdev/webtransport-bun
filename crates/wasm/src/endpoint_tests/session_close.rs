@@ -251,6 +251,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
                         wt_session_id: None,
                         handle: None,
                         connect_admitted: false,
+                        request_headers_seen: false,
                         buf: h3::encode_connect_request("localhost", "/"),
                     },
                 );

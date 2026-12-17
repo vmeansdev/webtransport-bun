@@ -229,10 +229,38 @@ pub(super) const QPACK_ENCODER_STREAM_ERROR: u32 = 0x0201;
 pub(super) const QPACK_DECODER_STREAM_ERROR: u32 = 0x0202;
 pub(super) const MAX_PENDING_EVENTS: usize = 65_536;
 
-pub(super) fn decode_frame_header(buf: &[u8]) -> FrameHdr {
+/// RFC 9114 §§4.1, 4.4 and 7.2. Unknown extensions remain skippable.
+/// WT_STREAM is only valid as the opening signal of a new bidi stream
+/// (draft-ietf-webtrans-http3 §4.3), never as a framed capsule.
+#[derive(Clone, Copy)]
+pub(super) enum ConnectPhase {
+    Request,
+    Response,
+    Tunnel,
+    Other,
+}
+
+impl ConnectPhase {
+    pub(super) fn forbids(self, kind: u64) -> bool {
+        match kind {
+            h3::frame::DATA => matches!(self, Self::Request | Self::Response),
+            h3::frame::HEADERS => matches!(self, Self::Tunnel),
+            // PUSH_PROMISE is server-to-client only, outside a tunnel.
+            0x05 => matches!(self, Self::Request | Self::Tunnel),
+            // Reserved HTTP/2 types, control-only frames and WT_STREAM.
+            0x02..=0x04 | 0x06..=0x09 | 0x0d | h3::frame::WT_BIDI => true,
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn decode_connect_header(buf: &[u8], phase: ConnectPhase) -> FrameHdr {
     let Some((ftype, n1)) = crate::varint::decode(buf) else {
         return FrameHdr::Incomplete;
     };
+    if phase.forbids(ftype) {
+        return FrameHdr::Unexpected;
+    }
     let Some((flen, n2)) = crate::varint::decode(&buf[n1..]) else {
         return FrameHdr::Incomplete;
     };

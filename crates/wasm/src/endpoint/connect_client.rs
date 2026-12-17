@@ -13,7 +13,16 @@ impl WtEndpoint {
                     return;
                 };
                 (
-                    decode_frame_header(&s.connect_rx),
+                    decode_connect_header(
+                        &s.connect_rx,
+                        if s.connect_closed {
+                            ConnectPhase::Other
+                        } else if s.established {
+                            ConnectPhase::Tunnel
+                        } else {
+                            ConnectPhase::Response
+                        },
+                    ),
                     s.established,
                     s.connect_closed,
                     s.connect_stream,
@@ -26,6 +35,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;
@@ -107,7 +124,7 @@ impl WtEndpoint {
 
     /// Client: a secondary CONNECT stream past its 200 carries only session
     /// capsules (§6). Unlike the primary and server paths this buffer exists
-    /// solely for them, so every non-DATA frame is discarded.
+    /// solely for them. Unknown extension frames are skipped.
     pub(super) fn parse_extra_connect_capsules(
         &mut self,
         h: ConnectionHandle,
@@ -122,7 +139,7 @@ impl WtEndpoint {
                 else {
                     return;
                 };
-                decode_frame_header(buf)
+                decode_connect_header(buf, ConnectPhase::Tunnel)
             };
             let (header, total, ftype) = match hdr {
                 FrameHdr::Ready {
@@ -131,6 +148,14 @@ impl WtEndpoint {
                     ftype,
                 } => (header, total, ftype),
                 FrameHdr::Incomplete => return,
+                FrameHdr::Unexpected => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_FRAME_UNEXPECTED,
+                        b"unexpected CONNECT frame",
+                    );
+                    return;
+                }
                 FrameHdr::TooLarge => {
                     self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"H3 frame too large");
                     return;

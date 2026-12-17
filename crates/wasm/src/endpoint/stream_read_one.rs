@@ -72,7 +72,7 @@ impl WtEndpoint {
         &mut self,
         h: ConnectionHandle,
         id: StreamId,
-        kind: ProtocolStream,
+        mut kind: ProtocolStream,
     ) -> ReadOutcome {
         let mut final_outcome = ReadOutcome::Open;
         for _ in 0..MAX_READ_BATCHES_PER_PUMP {
@@ -105,6 +105,15 @@ impl WtEndpoint {
                             pending.rx.extend_from_slice(&data);
                         }
                         self.parse_pending_client_connect(h, id);
+                        // A 2xx may promote this stream in the middle of
+                        // a bounded read batch. Later chunks are capsules.
+                        if self
+                            .sessions
+                            .get(&h)
+                            .is_some_and(|s| s.extra_sessions.contains(&id))
+                        {
+                            kind = ProtocolStream::Extra;
+                        }
                     }
                     ProtocolStream::Extra => {
                         if let Some(s) = self.sessions.get_mut(&h) {
@@ -113,6 +122,10 @@ impl WtEndpoint {
                         self.parse_extra_connect_capsules(h, id);
                     }
                 }
+            }
+            if self.locally_closed.contains(&h) {
+                // A protocol error takes precedence over FIN in this read.
+                return ReadOutcome::Open;
             }
             final_outcome = outcome;
             if should_stop_read_batch(outcome == ReadOutcome::Open, made_progress) {
