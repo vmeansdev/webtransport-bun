@@ -6691,7 +6691,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "4b317caf7730e5b99b383cacae9c98a58648f0a2719105234c371c822f21b03a",
+    "sha256": "fb4e127ea46c7b0157152ab8927612fb5e2fe9409de6feebe1ca3f2cde7bba11",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6703,6 +6703,19 @@
       "queuedBytesGlobal: 0,",
       "rateLimitedCount: 0,",
       "limitExceededCount: 0,",
+      "rssMb: 10,",
+      "heapUsedMb: 1,",
+      "externalMb: 1,",
+      "arrayBuffersMb: 0,",
+      "sessionsActive: 4,",
+      "streamTasksActive: 20,",
+      "sessionTasksActive: 4,",
+      "attemptedSessions: 2,",
+      "acceptedSessions: 1,",
+      "rejectedSessions: 1,",
+      "limitExceededDelta: 1,",
+      "rateLimitedDelta: 0,",
+      "admissionShedCount: 1,",
       "exitCode: 0,",
       "exitedWithinMs: 875,",
       "lastSampleRssMb: 51,",
@@ -6775,7 +6788,8 @@
       "sessions: 1,",
       "streamsPerSec: 1,",
       "datagramsPerSec: 1,",
-      "expect(source).not.toContain(\"Math.max(1, serverSessionCaps[i] ?? 1)\");",
+      "sessions: 10000,",
+      "serverCount: 2,",
       "rssMb: 50,",
       "heapUsedMb: 1,",
       "externalMb: 1,",
@@ -6858,6 +6872,9 @@
       "sessionsActive: 20,",
       "streamTasksActive: 100,",
       "limitExceededCount: 32,",
+      "sessionsActive: 10,",
+      "sessionTasksActive: 10,",
+      "streamTasksActive: 50,",
       "limitExceededCount: 3,",
       "attemptedSessions: 3,",
       "acceptedSessions: 0,",
@@ -7115,7 +7132,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "d84cd6520b6b79a9211f97fe015acc7a39ef078d8d5eece0906a3ffa5e56a762",
+    "sha256": "582254fb7474bf01edcc53ebe12a180d40fc6b7b04f3e4517510cc340c231278",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",

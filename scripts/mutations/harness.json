@@ -14735,6 +14735,262 @@
     "use the server_id label",
     "active group labels for WebTransportHandshakeFailureRatioHigh"
   ],
+  "4700": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesSent: live?.bytesSent ?? 0,",
+    "bytesSent: 42,",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "bytesSent advances after both sessions are ready"
+  ],
+  "4701": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesSent: live?.bytesSent ?? 0,",
+    "bytesSent: 2 * (live?.bytesSent ?? 0),",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "bytesSent matches the relay delta"
+  ],
+  "4702": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "packetsSent: live?.packetsSent ?? 0,",
+    "packetsSent: 42,",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "packetsSent advances after both sessions are ready"
+  ],
+  "4703": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "packetsSent: live?.packetsSent ?? 0,",
+    "packetsSent: 2 * (live?.packetsSent ?? 0),",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "packetsSent matches the relay delta"
+  ],
+  "4704": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesReceived: live?.bytesReceived ?? 0,",
+    "bytesReceived: 42,",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "bytesReceived advances after both sessions are ready"
+  ],
+  "4705": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesReceived: live?.bytesReceived ?? 0,",
+    "bytesReceived: 2 * (live?.bytesReceived ?? 0),",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "bytesReceived matches the relay delta"
+  ],
+  "4706": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "packetsReceived: live?.packetsReceived ?? 0,",
+    "packetsReceived: 42,",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "packetsReceived advances after both sessions are ready"
+  ],
+  "4707": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "packetsReceived: live?.packetsReceived ?? 0,",
+    "packetsReceived: 2 * (live?.packetsReceived ?? 0),",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "packetsReceived matches the relay delta"
+  ],
+  "4708": [
+    "tools/load/distributed-scale.ts",
+    "current.streamTasksActive >= persistent &&",
+    "true &&",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "persistent task floor and integral owners"
+  ],
+  "4709": [
+    "tools/load/distributed-scale.ts",
+    "current.streamTasksActive >= persistent &&",
+    "current.streamTasksActive > persistent &&",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "five persistent owners per session"
+  ],
+  "4710": [
+    "tools/load/distributed-scale.ts",
+    "Number.isSafeInteger(baseline.streamTasksActive) &&\n\t\tNumber.isSafeInteger(current.streamTasksActive) &&",
+    "true &&",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "persistent task floor and integral owners"
+  ],
+  "4711": [
+    "tools/load/distributed-scale.ts",
+    "evidence.recoveredGauges !== null &&",
+    "false && evidence.recoveredGauges !== null &&",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "recovered sample must retain all owners"
+  ],
+  "4712": [
+    "tools/load/distributed-scale.ts",
+    "evidence.steadyStateBeforeOverload,\n\t\t\tevidence.postOverloadGauges,",
+    "evidence.steadyStateBeforeOverload,\n\t\t\tevidence.recoveredGauges ? evidence.steadyStateBeforeOverload : evidence.postOverloadGauges,",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "final sample independently retains all owners"
+  ],
+  "4713": [
+    "tools/load/distributed-scale.ts",
+    "return config.serverCount * warmupSessionsPerServer();",
+    "return config.sessions >= 10000 ? config.sessions : config.serverCount * warmupSessionsPerServer();",
+    "tools/load/distributed-scale.test.ts",
+    "sizes the RSS warmup",
+    "one warmup session per server even at scale"
+  ],
+  "4714": [
+    "tools/load/distributed-scale.ts",
+    "serverObservedPeerIps.add(session.peer.ip);",
+    "if (false) serverObservedPeerIps.add(session.peer.ip);",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "use observed session peer"
+  ],
+  "4715": [
+    "tools/load/distributed-scale.ts",
+    "const { sourceIdentityCount, sourcePrefixCount } = sourceIdentityProof;",
+    "const sourceIdentityCount = clientSummaries.length, {sourcePrefixCount} = sourceIdentityProof;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "one identity despite four requested sessions"
+  ],
+  "4716": [
+    "tools/load/distributed-scale.ts",
+    "return runOverloadPhase(config, clientBin, servers, serverSessionCaps);",
+    "if (false) return runOverloadPhase(config, clientBin, servers, serverSessionCaps); return {failures:[],clientSummaries:[],evidence:emptyOverloadEvidence(aggregateGauges([]))};",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "one actual excess phase"
+  ],
+  "4717": [
+    "tools/load/distributed-scale.ts",
+    "failures.push(...overloadResult.failures);",
+    "if(false) failures.push(...overloadResult.failures);",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "propagate overload runner failures"
+  ],
+  "4718": [
+    "tools/load/distributed-scale.ts",
+    "failures.push(...evaluateOverloadEvidence(overloadResult.evidence));",
+    "if(false) failures.push(...evaluateOverloadEvidence(overloadResult.evidence));",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "evaluate over-cap attempts"
+  ],
+  "4719": [
+    "tools/load/distributed-scale.ts",
+    "const closeResults = await Promise.all(\n\t\t\tservers.map((server) => closeCampaignServer(server)),",
+    "const closeResults = await Promise.all(\n\t\t\tservers.map((server) => false ? closeCampaignServer(server) : server.close()),",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "normal close exactly once"
+  ],
+  "4720": [
+    "tools/load/distributed-scale.ts",
+    "if (!serversClosed) {\n\t\t\tawait Promise.allSettled(",
+    "if (false && !serversClosed) {\n\t\t\tawait Promise.allSettled(",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "exceptional close exactly once"
+  ],
+  "4721": [
+    "tools/load/distributed-scale.ts",
+    "const task = runProbeStreamHandlers(",
+    "const task = true ? Promise.resolve() : runProbeStreamHandlers(",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "campaign handlers for probe"
+  ],
+  "4722": [
+    "tools/load/distributed-scale.ts",
+    "const task = exerciseServerStreamProbe(",
+    "const task = true ? Promise.resolve() : exerciseServerStreamProbe(",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "campaign handlers for drain-all"
+  ],
+  "4723": [
+    "tools/load/distributed-scale.ts",
+    "const task = echoProbeAndDrain(",
+    "const task = true ? Promise.resolve() : echoProbeAndDrain(",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "campaign handlers for probe"
+  ],
+  "4724": [
+    "tools/load/distributed-scale.ts",
+    "await echoProbeAndDrain(",
+    "if (false) await echoProbeAndDrain(",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "campaign handlers for drain-all"
+  ],
+  "4725": [
+    "tools/load/distributed-scale.ts",
+    "const iterator = session\n",
+    "if(true) return; const iterator = session\n",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "campaign handlers for single-reader"
+  ],
+  "4726": [
+    "tools/load/distributed-scale.ts",
+    "await session.sendDatagram(data);",
+    "if(false) await session.sendDatagram(data);",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "single-reader sends the actual input"
+  ],
+  "4727": [
+    "tools/load/distributed-scale.ts",
+    "value: await awaitTerminatedChild(exitPromise, terminateGraceMs).catch(",
+    "value: true ? await exitPromise : await awaitTerminatedChild(exitPromise, terminateGraceMs).catch(",
+    "tools/load/distributed-scale.test.ts",
+    "A06 supervises",
+    "deadline triggers final bounded reap"
+  ],
+  "4728": [
+    "tools/load/distributed-scale.ts",
+    "String(plan.requestedSessions),\n\t\t\"--duration\",",
+    "String(plan.clientIndex < 0 ? 1 : 4),\n\t\t\"--duration\",",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "supervised warmup and primary session counts"
+  ],
+  "4729": [
+    "tools/load/distributed-scale.ts",
+    "const result = await runCommandWithBoundedOutput(command, {",
+    "const result = plan.clientIndex >= 0 ? {stdout:\"sessions ok=2 err=0\",stderr:\"\",exitCode:0} : await runCommandWithBoundedOutput(command, {",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "supervised warmup and primary session counts"
+  ],
+  "4730": [
+    "tools/load/distributed-scale.ts",
+    "current.streamsActive <= baseline.streamsActive",
+    "current.streamsActive === baseline.streamsActive",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "overload phase did not recover to its steady-state gauge baseline"
+  ],
+  "4731": [
+    "tools/load/distributed-scale.ts",
+    "current.queuedBytesGlobal <= baseline.queuedBytesGlobal",
+    "current.queuedBytesGlobal === baseline.queuedBytesGlobal",
+    "tools/load/distributed-scale.test.ts",
+    "requires overload rejection",
+    "overload phase did not recover to its steady-state gauge baseline"
+  ],
   "4800": [
     "crates/reference/src/load_client/stats.rs",
     "counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);",

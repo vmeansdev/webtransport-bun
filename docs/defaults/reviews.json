@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "1713b73e3f52c3e1f22684e0309493601effe82766ffe3d9eb92fbbcaa373e81",
-    "reason": "Capture independent summary snapshots, observe both discard transitions at the fourth setup completion, and verify partial session refusal counts. No production settings changed."
+    "digest": "3367696afb7170c6a3b185de4c632bbaa6f3a5aa5d8454469b87e1266b47da78",
+    "reason": "Exercise campaign branching with controlled process and server doubles and independent overload task gauges. No defaults change."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "273679c72ed90a9488ced435f46e073f4c5342d2bde1b2e4874ccf76b3f8708a",
-    "reason": "Enforce the existing 95 percent datagram floor on mixed ingress after reconciling setup counts separately per port."
+    "digest": "92e3905d130fd79c46ec3a515c1bac44439bacf30815bb932bb10ac801fd012f",
+    "reason": "Enforce the existing five persistent stream tasks per session and check recovered samples against the same authoritative baseline."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

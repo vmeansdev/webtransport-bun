@@ -1212,6 +1212,11 @@ export function recoveredToSteadyBaseline(
 		finished > 0 &&
 		finished <= baseline.streamsActive - current.streamsActive;
 	return (
+		Number.isSafeInteger(baseline.sessionsActive) &&
+		baseline.sessionsActive >= 0 &&
+		Number.isSafeInteger(baseline.streamTasksActive) &&
+		Number.isSafeInteger(current.streamTasksActive) &&
+		current.streamTasksActive >= persistent &&
 		current.sessionsActive === baseline.sessionsActive &&
 		current.sessionTasksActive === baseline.sessionTasksActive &&
 		(current.streamTasksActive === baseline.streamTasksActive || discarded) &&
@@ -2225,6 +2230,15 @@ export function evaluateOverloadEvidence(evidence: OverloadEvidence): string[] {
 		failures.push(
 			`overload phase attempted ${evidence.attemptedSessions} sessions but shed none; quiescence alone is not shed-and-recover evidence`,
 		);
+	}
+	if (
+		evidence.recoveredGauges !== null &&
+		!recoveredToSteadyBaseline(
+			evidence.steadyStateBeforeOverload,
+			evidence.recoveredGauges,
+		)
+	) {
+		failures.push("overload phase reported an inconsistent recovered sample");
 	}
 	if (evidence.recoveredGauges === null) {
 		failures.push(

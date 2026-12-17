@@ -111,6 +111,28 @@ describe("wasm backend facade (P3)", () => {
 				{ wtMaxSessions: 2 },
 			);
 
+			// Independently account for actual client UDP traffic, including any ACKs.
+			const wire = {
+				bytesSent: 0,
+				packetsSent: 0,
+				bytesReceived: 0,
+				packetsReceived: 0,
+			};
+			const udp = relay.endpoint(clientAddr);
+			const observed: typeof udp = {
+				send(data, dest) {
+					wire.bytesSent += data.byteLength;
+					wire.packetsSent++;
+					udp.send(data, dest);
+				},
+				onPacket(receive) {
+					udp.onPacket((data, from) => {
+						wire.bytesReceived += data.byteLength;
+						wire.packetsReceived++;
+						receive(data, from);
+					});
+				},
+			};
 			let clientManager:
 				| Awaited<ReturnType<typeof connectWasm>>["manager"]
 				| undefined;
@@ -118,7 +140,7 @@ describe("wasm backend facade (P3)", () => {
 				const { session: primarySession, manager: clientMgr } =
 					await connectWasm(
 						wasm,
-						relay.endpoint(clientAddr),
+						observed,
 						"localhost",
 						"127.0.0.1:5544",
 						"127.0.0.1:4433",
@@ -136,6 +158,8 @@ describe("wasm backend facade (P3)", () => {
 				);
 				expect(primarySession.sessionId).not.toBe(secondarySession.sessionId);
 
+				const before = primarySession.connectionStats();
+				const baseline = { ...wire };
 				const primaryEcho: Uint8Array[] = [];
 				const secondaryEcho: Uint8Array[] = [];
 				primarySession.onDatagram((d) => {
@@ -176,10 +200,38 @@ describe("wasm backend facade (P3)", () => {
 					"facade.ready",
 				);
 				const stats = await primary.getStats();
-				expect(stats.bytesSent).toBeGreaterThan(0);
-				expect(stats.packetsSent).toBeGreaterThan(0);
-				expect(stats.bytesReceived).toBeGreaterThan(0);
-				expect(stats.packetsReceived).toBeGreaterThan(0);
+				expect(
+					stats.bytesSent - before.bytesSent,
+					"bytesSent advances after both sessions are ready",
+				).toBeGreaterThan(0);
+				expect(
+					stats.bytesSent - before.bytesSent,
+					"bytesSent matches the relay delta",
+				).toBe(wire.bytesSent - baseline.bytesSent);
+				expect(
+					stats.packetsSent - before.packetsSent,
+					"packetsSent advances after both sessions are ready",
+				).toBeGreaterThan(0);
+				expect(
+					stats.packetsSent - before.packetsSent,
+					"packetsSent matches the relay delta",
+				).toBe(wire.packetsSent - baseline.packetsSent);
+				expect(
+					stats.bytesReceived - before.bytesReceived,
+					"bytesReceived advances after both sessions are ready",
+				).toBeGreaterThan(0);
+				expect(
+					stats.bytesReceived - before.bytesReceived,
+					"bytesReceived matches the relay delta",
+				).toBe(wire.bytesReceived - baseline.bytesReceived);
+				expect(
+					stats.packetsReceived - before.packetsReceived,
+					"packetsReceived advances after both sessions are ready",
+				).toBeGreaterThan(0);
+				expect(
+					stats.packetsReceived - before.packetsReceived,
+					"packetsReceived matches the relay delta",
+				).toBe(wire.packetsReceived - baseline.packetsReceived);
 
 				await expect(
 					clientMgr.openSession(primarySession.conn),

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	__TESTING__,
 	connect,
@@ -90,6 +91,247 @@ const ZERO_GAUGES: FinalGauges = {
 	limitExceededCount: 0,
 };
 
+// Exercise the real control flow, including nested callbacks and finally.
+// Give copied declarations lexical test doubles in a temporary module. The
+// production module never accepts a test switch or a dependency override.
+async function campaignFixture() {
+	const ts = await import("typescript");
+	const file = new URL("./distributed-scale.ts", import.meta.url);
+	const text = readFileSync(file, "utf8");
+	const tree = ts.createSourceFile(
+		file.pathname,
+		text,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const declaration = (name: string) => {
+		const fn = tree.statements.find(
+			(node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
+		);
+		if (!fn) throw new Error("missing campaign declaration " + name);
+		return fn.getText(tree).replace(/^export /, "");
+	};
+	const dir = mkdtempSync(join(tmpdir(), "scale-wiring-"));
+	TEMP_ROOTS.push(dir);
+	const path = join(dir, "campaign.ts");
+	const moduleText = text.replace(
+		/from "(\.\.?\/[^"]+)"/g,
+		(_, spec) => "from " + JSON.stringify(new URL(spec, file).href),
+	);
+	writeFileSync(
+		path,
+		moduleText +
+			`
+        export function campaign({Bun, crypto, ensureClientBinary, generateLocalhostCert, createServer,
+            runCommandWithBoundedOutput, checkPrimary, sampleComparatorMemory, getMemorySample,
+            runOverloadPhase, closeCampaignServer, runProbeStreamHandlers, exerciseServerStreamProbe,
+            echoProbeAndDrain, drainSessionStreamsBeforeDeadline, drainSessionDatagramsBeforeDeadline}) {
+            ${declaration("runLoadClient")}
+            ${declaration("warmNativeServerForRssBaseline")}
+            ${declaration("runOneCampaign")}
+            return runOneCampaign;
+        }
+        export function supervisor(awaitTerminatedChild) {
+            ${declaration("runCommandWithBoundedOutput")}
+            return runCommandWithBoundedOutput;
+        }
+    `,
+	);
+	return (await import(pathToFileURL(path).href)) as {
+		campaign(
+			mocks: object,
+		): (config: ScaleCampaignConfig) => Promise<RunSummary>;
+		supervisor(
+			reap: typeof awaitTerminatedChild,
+		): typeof runCommandWithBoundedOutput;
+	};
+}
+
+test("A09 campaign executes workload branches and propagates excess admissions", async () => {
+	const fixture = await campaignFixture();
+	for (const mode of ["probe", "drain-all", "single-reader"] as const) {
+		const events: string[] = [];
+		const launches: string[] = [];
+		const echoes: number[][] = [];
+		const memory = {
+			rssMb: 10,
+			heapUsedMb: 1,
+			externalMb: 1,
+			arrayBuffersMb: 0,
+		};
+		const steady = {
+			...ZERO_GAUGES,
+			sessionsActive: 4,
+			streamTasksActive: 20,
+			sessionTasksActive: 4,
+		};
+		let admit: () => void;
+		let cleanup = false;
+		let samples = 0;
+		const run = fixture.campaign({
+			crypto: { randomUUID: () => "fixture" },
+			Bun: {
+				sleep: () => new Promise<void>((resolve) => setImmediate(resolve)),
+			},
+			generateLocalhostCert: () => ({ cleanup() {} }),
+			ensureClientBinary: async () => "controlled-client",
+			getMemorySample: () => memory,
+			sampleComparatorMemory: async () => {
+				if (++samples === 3 && cleanup) throw Error("stop before normal close");
+				return memory;
+			},
+			createServer: ({
+				onSession,
+			}: {
+				onSession: (session: unknown) => void;
+			}) => {
+				admit = () =>
+					onSession({
+						peer: { ip: "192.0.2.77" },
+						incomingDatagrams() {
+							events.push("reader");
+							return {
+								[Symbol.asyncIterator]() {
+									const items = [new TextEncoder().encode("fixture:0:1:0")];
+									return {
+										next: async () =>
+											items.length
+												? { done: false, value: items.shift() }
+												: { done: true },
+									};
+								},
+							};
+						},
+						async sendDatagram(data: Uint8Array) {
+							echoes.push([...data]);
+						},
+					});
+				return {
+					address: { port: 4433 },
+					metricsSnapshot: () => ZERO_GAUGES,
+					close: async () => {},
+				};
+			},
+			checkPrimary: () => {}, // Transcript parsing is tested independently.
+			runCommandWithBoundedOutput: async (command: string[]) => {
+				const n = command[command.indexOf("--sessions") + 1]!;
+				launches.push(n);
+				admit();
+				return {
+					...validConfigClientSummary(),
+					stdout:
+						"sessions ok=" +
+						n +
+						" err=0\ndatagrams sent=1 err=0\nstreams opened=1 err=0\n",
+				};
+			},
+			drainSessionDatagramsBeforeDeadline: async (
+				_: unknown,
+				_deadline: number,
+				count: (n: number) => void,
+			) => count(1),
+			drainSessionStreamsBeforeDeadline: async (
+				_: unknown,
+				_deadline: number,
+				count: () => void,
+			) => count(),
+			runOverloadPhase: async () => {
+				events.push("overload");
+				return {
+					failures: ["injected overload failure"],
+					clientSummaries: [],
+					evidence: {
+						attemptedSessions: 2,
+						acceptedSessions: 1,
+						rejectedSessions: 1,
+						limitExceededDelta: 1,
+						rateLimitedDelta: 0,
+						admissionShedCount: 1,
+						steadyStateBeforeOverload: steady,
+						postOverloadGauges: steady,
+						recoveredGauges: steady,
+					},
+				};
+			},
+			echoProbeAndDrain: async () => {
+				events.push("echo");
+			},
+			runProbeStreamHandlers: async () => {
+				events.push("incoming");
+			},
+			exerciseServerStreamProbe: async () => {
+				events.push("outgoing");
+			},
+			closeCampaignServer: async () => {
+				events.push("close");
+				return {};
+			},
+		});
+		const config = {
+			...validConfig(),
+			workloadMode: mode,
+			clientCount: mode === "probe" ? 2 : 1,
+		};
+		const report = await awaitWithTimeout(
+			"controlled campaign",
+			run(config),
+			5000,
+		);
+		expect(launches, "supervised warmup and primary session counts").toEqual(
+			mode === "probe" ? ["1", "2", "2"] : ["1", "4"],
+		);
+		expect(
+			report.sourceIdentityProof.identities,
+			"use observed session peer",
+		).toEqual(["192.0.2.77"]);
+		expect(
+			report.sourceIdentityCount,
+			"one identity despite four requested sessions",
+		).toBe(1);
+		expect(
+			events.filter((e) => e === "overload"),
+			"one actual excess phase",
+		).toEqual(["overload"]);
+		expect(report.failures, "propagate overload runner failures").toContain(
+			"injected overload failure",
+		);
+		expect(report.failures, "evaluate over-cap attempts").toContain(
+			"overload phase admitted sessions beyond the configured cap",
+		);
+		expect(
+			events.filter((e) => e === "close"),
+			"normal close exactly once",
+		).toEqual(["close"]);
+		expect(
+			events.filter((e) => e !== "overload" && e !== "close"),
+			"campaign handlers for " + mode,
+		).toEqual(
+			mode === "probe"
+				? ["echo", "incoming", "echo", "incoming"]
+				: mode === "drain-all"
+					? ["echo", "outgoing"]
+					: ["reader", "outgoing"],
+		);
+		expect(echoes, "single-reader sends the actual input").toEqual(
+			mode === "single-reader"
+				? [[...new TextEncoder().encode("fixture:0:1:0")]]
+				: [],
+		);
+		if (mode === "probe") {
+			events.length = 0;
+			cleanup = true;
+			samples = 0;
+			await expect(
+				awaitWithTimeout("controlled cleanup", run(config), 5000),
+			).rejects.toThrow("stop before normal close");
+			expect(
+				events.filter((e) => e === "close"),
+				"exceptional close exactly once",
+			).toEqual(["close"]);
+		}
+	}
+}, 15000);
+
 describe("Task 14 distributed scale evidence", () => {
 	test("parses bounded process RSS samples and records exit telemetry", () => {
 		expect(parseProcessRssMb("  61440\n")).toBe(60);
@@ -114,21 +356,6 @@ describe("Task 14 distributed scale evidence", () => {
 			exitSignal: null,
 			exitedWithinMs: 875,
 		});
-	});
-
-	test("the live harness uses server observations and an explicit overload phase", () => {
-		const source = readFileSync(
-			new URL("./distributed-scale.ts", import.meta.url),
-			"utf8",
-		);
-		expect(source).toContain("serverObservedPeerIps.add(session.peer.ip)");
-		expect(source).toContain("runOverloadPhase(");
-		expect(source).toContain(
-			"evaluateOverloadEvidence(overloadResult.evidence)",
-		);
-		expect(source).not.toMatch(
-			/clientSummaries\.filter\([\s\S]*?sourceIdentityCount/,
-		);
 	});
 
 	test("records the selected native transport policy for memory evidence", () => {
@@ -329,11 +556,14 @@ describe("Task 14 distributed scale evidence", () => {
 			validConfig().serverCount,
 		);
 
-		const source = readFileSync(
-			new URL("./distributed-scale.ts", import.meta.url),
-			"utf8",
-		);
-		expect(source).not.toContain("Math.max(1, serverSessionCaps[i] ?? 1)");
+		expect(
+			plannedWarmupSessions({
+				...validConfig(),
+				sessions: 10000,
+				serverCount: 2,
+			}),
+			"one warmup session per server even at scale",
+		).toBe(2);
 	});
 
 	test("records real allocator relief diagnostics instead of a hard-coded stub", () => {
@@ -923,7 +1153,12 @@ describe("Task 14 distributed scale evidence", () => {
 	});
 
 	test("requires overload rejection counters and recovery to the steady baseline", () => {
-		const steady = { ...ZERO_GAUGES, sessionsActive: 10 };
+		const steady = {
+			...ZERO_GAUGES,
+			sessionsActive: 10,
+			sessionTasksActive: 10,
+			streamTasksActive: 50,
+		};
 		const recovered = {
 			...steady,
 			limitExceededCount: 3,
@@ -940,7 +1175,34 @@ describe("Task 14 distributed scale evidence", () => {
 			recoveredGauges: recovered,
 			recoveryDurationMs: 10,
 		};
-		expect(evaluateOverloadEvidence(valid)).toEqual([]);
+		expect(
+			evaluateOverloadEvidence(valid),
+			"five persistent owners per session",
+		).toEqual([]);
+		// Equal task counts cannot certify recovery if both snapshots are deficient.
+		for (const streamTasksActive of [0, 49, 50.5]) {
+			const deficient = { ...steady, streamTasksActive };
+			expect(
+				recoveredToSteadyBaseline(deficient, deficient),
+				"persistent task floor and integral owners",
+			).toBe(false);
+		}
+		expect(
+			evaluateOverloadEvidence({
+				...valid,
+				recoveredGauges: { ...recovered, streamTasksActive: 49 },
+			}),
+			"recovered sample must retain all owners",
+		).toEqual(["overload phase reported an inconsistent recovered sample"]);
+		expect(
+			evaluateOverloadEvidence({
+				...valid,
+				postOverloadGauges: { ...recovered, streamTasksActive: 49 },
+			}),
+			"final sample independently retains all owners",
+		).toEqual([
+			"overload phase did not recover to its steady-state gauge baseline",
+		]);
 		expect(
 			evaluateOverloadEvidence({
 				...valid,
@@ -1575,8 +1837,13 @@ describe("Task 14 distributed scale evidence", () => {
 	});
 
 	test("A06 supervises a hung process and preserves a normal exit", async () => {
+		const reaps: number[] = [];
+		const supervisor = (await campaignFixture()).supervisor((exit, grace) => {
+			reaps.push(grace);
+			return awaitTerminatedChild(exit, grace);
+		});
 		const run = (source: string) =>
-			runCommandWithBoundedOutput([process.execPath, "-e", source], {
+			supervisor([process.execPath, "-e", source], {
 				outerTimeoutMs: 1000,
 				terminateGraceMs: 300,
 				drainTimeoutMs: 500,
@@ -1598,6 +1865,7 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(hung.stdout.trim()).toBe("started");
 		expect(hung.timedOut, "A06 hung process must time out").toBe(true);
 		expect(hung.exitCode).not.toBe(0);
+		expect(reaps, "deadline triggers final bounded reap").toEqual([300]);
 	}, 10000);
 
 	test("A06 rejects completion after the deadline before the outer watchdog", async () => {
