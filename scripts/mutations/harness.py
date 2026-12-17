@@ -44,6 +44,26 @@ def evaluate(code, output, pattern, message, rust, shell=False):
     return "detected" if failed and message in "\n".join(diagnostic) else "wrong-failure"
 
 
+def invert_source(number, original, before, after):
+    """Apply the exact edit and any ownership changes required by this probe."""
+    source = original.replace(before, after)
+    if number == 5564:
+        # Keep a strong sender only for the lifetime of the retained session
+        # logger. A leaked sender would prevent callback release and hide the
+        # intended post-session delivery failure behind a timeout.
+        edits = (
+            ("tx: self.tx.downgrade(),\n            debug: self.debug,\n            target: self.debug.then",
+             "tx: self.tx.downgrade(),\n            _keepalive: None,\n            debug: self.debug,\n            target: self.debug.then"),
+            ("tx: self.tx.downgrade(),\n            debug: self.debug,\n            target: None,",
+             "tx: self.tx.downgrade(),\n            _keepalive: Some(self.tx.clone()),\n            debug: self.debug,\n            target: None,"),
+        )
+        for old, new in edits:
+            if source.count(old) != 1:
+                raise ValueError(f"{number}: missing or ambiguous ownership edit")
+            source = source.replace(old, new)
+    return source
+
+
 def probe(number, work, output, revision, env, run):
     path, before, after, suite, pattern, message = CASES[number]
     file = work / path
@@ -80,7 +100,7 @@ def probe(number, work, output, revision, env, run):
     phases, codes, hashes = {}, {}, {}
     try:
         for phase in PHASES:
-            source = original.replace(before, after) if phase == "inverted" else original
+            source = invert_source(number, original, before, after) if phase == "inverted" else original
             file.write_text(source)
             hashes[phase] = hashlib.sha256(file.read_bytes()).hexdigest()
             log = output / f"{number}-{phase}.log"

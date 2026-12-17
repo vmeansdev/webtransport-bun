@@ -18310,5 +18310,13 @@
     "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
     "fixture archive rejects a missing export",
     "missing export must fail import"
+  ],
+  "5564": [
+    "crates/native/src/client_log.rs",
+    "pub(crate) struct ClientLog {\n    tx: WeakSender<LogEvent>,",
+    "pub(crate) struct ClientLog {\n    tx: WeakSender<LogEvent>,\n    _keepalive: Option<Sender<LogEvent>>,",
+    "native",
+    "client_log::tests::session_log_cannot_send_after_channel_owner_drops",
+    "no post-session-end event may reach the callback"
   ]
 }

@@ -454,7 +454,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2357 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2358 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -692,6 +692,7 @@ failure fails the suite.
 | 5508–5522 | Check inclusive warmup latency limits, supported modes, inactive latency, and independently selected workload scenarios. |
 | 5500–5500 | Verify selected server close before delivery and tolerate immediate ACK transmission. |
 | 5501–5507 | ACK cadence helper preserves customized transport and requests relaxed fields |
+| 5564 | Verify a retained client logger cannot deliver after its channel owner drops while the batcher is still alive. |
 | 5557–5563 | Verify executable WASM setup conditions and commands, native identity consistency, and distinct valid and missing package exports. |
 | 5545–5556 | Verify per-owner registration identity, exact operation counts and drops, absent lookups and busy-owner retention and removal. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |

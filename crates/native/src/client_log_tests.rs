@@ -245,3 +245,42 @@ fn the_batcher_ends_and_releases_the_callback_when_the_connect_and_session_drop_
     session.emit(ClientLogEvent::StreamLimit { bidi: true });
     assert_eq!(delivered.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn session_log_cannot_send_after_channel_owner_drops() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (released_tx, released_rx) = std::sync::mpsc::channel::<()>();
+    let sink = Arc::clone(&delivered);
+    let deliver = move |batch: Vec<LogEvent>| {
+        let _released_with_the_task = &released_tx;
+        sink.lock()
+            .unwrap()
+            .extend(batch.into_iter().map(|e| e.msg));
+    };
+    let chan = open_client_log_channel(rt.handle(), Some(deliver), false).unwrap();
+    let session = chan.for_session("client-1", "10.0.0.7", 4433);
+    drop(chan);
+    // The batcher is still alive and has not run on this current-thread runtime.
+    session.emit(ClientLogEvent::SessionEnded {
+        reason: Some("E_SESSION_IDLE_TIMEOUT"),
+    });
+    drop(session);
+    rt.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while released_rx.try_recv() != Err(std::sync::mpsc::TryRecvError::Disconnected) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the batcher released its callback");
+    });
+    assert_eq!(
+        *delivered.lock().unwrap(),
+        Vec::<String>::new(),
+        "no post-session-end event may reach the callback"
+    );
+}

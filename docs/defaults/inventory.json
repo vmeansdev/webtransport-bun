@@ -319,7 +319,7 @@
     ]
   },
   "crates/native/src/client_log_tests.rs": {
-    "sha256": "48d1eb061b69643c3d412ccb6690a43359c951f8a24f729f60299c37181d99c7",
+    "sha256": "726b983bcb5c0bca0480386e3a33c5576d28e633475eac67492f751aeec2fd10",
     "candidates": [
       "fn channel(debug: bool) -> (ClientLogChannel, mpsc::Receiver<LogEvent>) {",
       "let (tx, rx) = mpsc::channel(CLIENT_LOG_CAPACITY);",

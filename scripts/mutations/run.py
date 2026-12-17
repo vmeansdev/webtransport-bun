@@ -109,6 +109,8 @@ def needs_both_engines(suite):
 from split_shards import SPLITS
 
 def kind(number):
+    if number == 5564:
+        return "rust-lifecycle"
     if 5557 <= number <= 5563:
         return "repo-policy"
     for shard, ids in SPLITS.items():
