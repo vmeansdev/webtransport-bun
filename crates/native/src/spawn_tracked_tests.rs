@@ -431,10 +431,19 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
         if stage == "reserved" {
             assert!(doomed.is_err(), "{stage}: no session was accepted");
         } else {
-            let doomed = doomed.expect("accepted before the panic");
-            tokio::time::timeout(bound, doomed.closed())
-                .await
-                .unwrap_or_else(|_| panic!("{stage}: the peer must see the close"));
+            // The close can overtake the connect's own completion: either way
+            // the peer is told the session ended because of the panic.
+            let closed = match doomed {
+                Ok(doomed) => tokio::time::timeout(bound, doomed.closed())
+                    .await
+                    .unwrap_or_else(|_| panic!("{stage}: the peer must see the close")),
+                Err(wtransport::error::ConnectingError::ConnectionError(error)) => error,
+                Err(other) => panic!("{stage}: the session must open, got {other:?}"),
+            };
+            let wtransport::error::ConnectionError::ApplicationClosed(close) = closed else {
+                panic!("{stage}: expected the panic close, got {closed:?}");
+            };
+            assert_eq!(close.reason(), b"panic teardown", "{stage}");
             let event = tokio::time::timeout(bound, events.recv()).await;
             let Ok(Some(SessionEvent::Accepted(doomed_info))) = event else {
                 panic!("{stage}: expected the doomed session, got {event:?}");
