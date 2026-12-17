@@ -200,7 +200,7 @@ export function createDocTruthRunner() {
 		}
 	};
 
-	function runPolicy(mutate?: (fixture: Fixture, root: string) => void) {
+	function preparePolicy(mutate?: (fixture: Fixture, root: string) => void) {
 		const root = mkdtempSync(join(tmpdir(), "wt-doc-truth-"));
 		roots.push(root);
 		mkdirSync(join(root, "docs"), { recursive: true });
@@ -395,16 +395,67 @@ export function createDocTruthRunner() {
 			JSON.stringify(manifest),
 		);
 
-		return spawnSync(process.execPath, ["scripts/check-doc-truth.ts"], {
-			cwd: PROJECT_ROOT,
-			env: {
-				...process.env,
-				CHECK_DOC_TRUTH_ROOT: root,
-				CHECK_DOC_TRUTH_ROOT_UNSAFE_TEST_SEAM: "1",
-			},
-			encoding: "utf8",
-		});
+		return root;
 	}
 
-	return { runPolicy, cleanup };
+	function runPreparedPolicy(root: string, deadline?: number) {
+		return runBoundedCommand(
+			process.execPath,
+			["scripts/check-doc-truth.ts"],
+			{
+				cwd: PROJECT_ROOT,
+				env: {
+					...process.env,
+					CHECK_DOC_TRUTH_ROOT: root,
+					CHECK_DOC_TRUTH_ROOT_UNSAFE_TEST_SEAM: "1",
+				},
+			},
+			deadline,
+		);
+	}
+	function runPolicy(mutate?: (fixture: Fixture, root: string) => void) {
+		return runPreparedPolicy(preparePolicy(mutate));
+	}
+
+	return { runPolicy, preparePolicy, runPreparedPolicy, cleanup };
+}
+
+type CommandOptions = { cwd: string; env: NodeJS.ProcessEnv };
+type CommandDependencies = {
+	now: () => number;
+	spawn: typeof spawnSync;
+};
+export function runBoundedCommand(
+	command: string,
+	args: string[],
+	options: CommandOptions,
+	deadline?: number,
+	deps: CommandDependencies = {
+		now: () => performance.now(),
+		spawn: spawnSync,
+	},
+) {
+	const start = deps.now();
+	// Reserve time for fixture restoration and cleanup within the shared budget.
+	const remaining =
+		deadline === undefined ? undefined : Math.floor(deadline - start - 250);
+	if (remaining !== undefined && remaining <= 0)
+		throw new Error(
+			`doc-truth budget exhausted before spawn; elapsed=${start}`,
+		);
+	const result = deps.spawn(command, args, {
+		...options,
+		encoding: "utf8",
+		...(remaining === undefined
+			? {}
+			: { timeout: remaining, killSignal: "SIGKILL" }),
+	});
+	const elapsed = deps.now() - start;
+	if (result.error || result.signal || result.status === null)
+		throw new Error(
+			`doc-truth infrastructure failure after ${elapsed}ms: status=${result.status} signal=${result.signal} error=${result.error?.message ?? "none"} stdout=${result.stdout} stderr=${result.stderr}`,
+		);
+	if (deadline !== undefined && deps.now() >= deadline)
+		throw new Error(`doc-truth shared deadline exceeded after ${elapsed}ms`);
+	return result;
 }

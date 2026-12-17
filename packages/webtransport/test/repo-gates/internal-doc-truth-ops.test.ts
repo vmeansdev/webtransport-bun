@@ -1,11 +1,25 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { createDocTruthRunner, PROJECT_ROOT } from "../helpers/doc-truth-setup";
+import {
+	createDocTruthRunner,
+	PROJECT_ROOT,
+	runBoundedCommand,
+} from "../helpers/doc-truth-setup";
 
-const { runPolicy, cleanup } = createDocTruthRunner();
+const { runPolicy, preparePolicy, runPreparedPolicy, cleanup } =
+	createDocTruthRunner();
 afterEach(cleanup);
+
+function expectPolicyFailure(
+	result: { status: number | null; stderr: string | null },
+	diagnostic: string,
+	label: string,
+) {
+	expect(result.status).toBe(1);
+	expect(result.stderr, label).toContain(diagnostic);
+}
 
 // Check rendered Markdown so inert comments and fenced examples cannot
 // stand in for live anchors, inline documentation or table rows.
@@ -364,40 +378,93 @@ describe("operational alert examples", () => {
 	});
 
 	it("rejects broken relative cross-links in AGENTS.md and docs/", () => {
-		const brokenAgents = runPolicy((_fixture, root) => {
-			writeFileSync(
-				join(root, "AGENTS.md"),
+		const deadline = performance.now() + 5000;
+		let primary: unknown;
+		let failed = false;
+		try {
+			const root = preparePolicy();
+			const run = (file: string, text: string) => {
+				const path = join(root, file);
+				const original = existsSync(path) ? readFileSync(path) : undefined;
+				let primary: unknown;
+				let failed = false;
+				try {
+					writeFileSync(path, text);
+					return runPreparedPolicy(root, deadline);
+				} catch (error) {
+					failed = true;
+					primary = error;
+					throw error;
+				} finally {
+					try {
+						if (original === undefined) rmSync(path, { force: true });
+						else writeFileSync(path, original);
+						if (
+							original === undefined
+								? existsSync(path)
+								: !readFileSync(path).equals(original)
+						)
+							throw new Error(`fixture restoration mismatch: ${file}`);
+					} catch (error) {
+						if (failed)
+							throw new AggregateError(
+								[primary, error],
+								"doc-truth restoration failed",
+							);
+						throw error;
+					}
+				}
+			};
+			const brokenAgents = run(
+				"AGENTS.md",
 				"# Map\n- Broken: [missing](docs/DOES_NOT_EXIST.md)\n",
 			);
-		});
-		expect(brokenAgents.status).toBe(1);
-		expect(brokenAgents.stderr, "missing link source map").toContain(
-			'AGENTS.md: broken relative link "docs/DOES_NOT_EXIST.md"',
-		);
-		expect(brokenAgents.stderr).toContain("broken relative link");
-		expect(brokenAgents.stderr).toContain("docs/DOES_NOT_EXIST.md");
+			expectPolicyFailure(
+				brokenAgents,
+				'AGENTS.md: broken relative link "docs/DOES_NOT_EXIST.md"',
+				"missing link source map",
+			);
+			expect(brokenAgents.stderr).toContain("broken relative link");
+			expect(brokenAgents.stderr).toContain("docs/DOES_NOT_EXIST.md");
 
-		const brokenDocs = runPolicy((_fixture, root) => {
-			writeFileSync(
-				join(root, "docs", "GUIDE.md"),
+			const brokenDocs = run(
+				"docs/GUIDE.md",
 				"# Guide\nSee [spec](NO_SUCH_FILE.md#section).\n",
 			);
-		});
-		expect(brokenDocs.status).toBe(1);
-		expect(brokenDocs.stderr).toContain("docs/GUIDE.md");
-		expect(brokenDocs.stderr).toContain("NO_SUCH_FILE.md#section");
+			expect(brokenDocs.status).toBe(1);
+			expect(brokenDocs.stderr).toContain("docs/GUIDE.md");
+			expect(brokenDocs.stderr).toContain("NO_SUCH_FILE.md#section");
 
-		const escaping = runPolicy((_fixture, root) => {
-			writeFileSync(
-				join(root, "docs", "GUIDE.md"),
+			const escaping = run(
+				"docs/GUIDE.md",
 				"# Guide\nSee [outside](../../outside.md).\n",
 			);
-		});
-		expect(escaping.status).toBe(1);
-		expect(escaping.stderr, "escape source and destination").toContain(
-			'docs/GUIDE.md: relative link "../../outside.md" escapes the repository root',
-		);
-		expect(escaping.stderr).toContain("escapes the repository root");
+			expectPolicyFailure(
+				escaping,
+				'docs/GUIDE.md: relative link "../../outside.md" escapes the repository root',
+				"escape source and destination",
+			);
+			expect(escaping.stderr).toContain("escapes the repository root");
+		} catch (error) {
+			failed = true;
+			primary = error;
+			throw error;
+		} finally {
+			try {
+				cleanup();
+				if (performance.now() >= deadline)
+					throw new Error(
+						"doc-truth shared deadline exceeded including cleanup",
+					);
+			} catch (error) {
+				if (failed)
+					throw new AggregateError(
+						[primary, error],
+						"doc-truth cleanup failed",
+					);
+				throw error;
+			}
+		}
 	});
 
 	it("ignores external URLs, anchors, and code blocks when checking cross-links", () => {
@@ -465,5 +532,73 @@ describe("operational alert examples", () => {
 		});
 		expect(contradictory.status).toBe(1);
 		expect(contradictory.stderr).toContain("with no environment override");
+	});
+});
+
+describe("doc-truth process budget", () => {
+	it("rejects infrastructure failures and unrelated diagnostics within the shared budget", () => {
+		const options = { cwd: ".", env: {} };
+		let now = 100;
+		const timeouts: number[] = [];
+		const signals: string[] = [];
+		const fake = (result: object, elapsed = 0) => ({
+			now: () => now,
+			spawn: ((
+				_command: string,
+				_args: string[],
+				opts: { timeout: number; killSignal: string },
+			) => {
+				timeouts.push(opts.timeout);
+				signals.push(opts.killSignal);
+				now += elapsed;
+				return result;
+			}) as unknown as typeof import("node:child_process").spawnSync,
+		});
+		const ok = {
+			status: 0,
+			signal: null,
+			error: undefined,
+			stderr: "",
+			stdout: "",
+		};
+		const valid = runBoundedCommand("cli", [], options, 5100, fake(ok));
+		expect(valid.status).toBe(0);
+		const rejected = { ...ok, status: 1, stderr: "intended rejection" };
+		expectPolicyFailure(
+			runBoundedCommand("cli", [], options, 5100, fake(rejected)),
+			"intended rejection",
+			"fixture",
+		);
+		expect(() =>
+			expectPolicyFailure(
+				runBoundedCommand("cli", [], options, 5100, fake(rejected)),
+				"different",
+				"fixture",
+			),
+		).toThrow();
+		for (const result of [
+			{ ...ok, status: null, error: new Error("spawn failed") },
+			{ ...ok, status: null, error: new Error("ETIMEDOUT") },
+			{ ...ok, status: null, signal: "SIGTERM" },
+			{ ...ok, status: null },
+		])
+			expect(() =>
+				runBoundedCommand("cli", [], options, 5100, fake(result)),
+			).toThrow("infrastructure");
+		timeouts.length = 0;
+		signals.length = 0;
+		for (let i = 0; i < 3; i++)
+			runBoundedCommand("cli", [], options, 5100, fake(ok, 1600));
+		expect(timeouts).toEqual([4750, 3150, 1550]);
+		expect(signals).toEqual(["SIGKILL", "SIGKILL", "SIGKILL"]);
+		const before = timeouts.length;
+		expect(() => runBoundedCommand("cli", [], options, 5100, fake(ok))).toThrow(
+			"budget exhausted",
+		);
+		expect(timeouts.length).toBe(before);
+		now = 100;
+		expect(() =>
+			runBoundedCommand("cli", [], options, 5100, fake(ok, 5000)),
+		).toThrow("deadline");
 	});
 });
