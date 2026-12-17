@@ -1561,6 +1561,20 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(hung.exitCode).not.toBe(0);
 	}, 10000);
 
+	test("A06 rejects completion after the deadline before the outer watchdog", async () => {
+		const late = async () => {
+			await Bun.sleep(100);
+			return { code: 0, signal: null };
+		};
+		await expect(
+			awaitTerminatedChild(late(), 20),
+			"late child exit must reject",
+		).rejects.toThrow("child.exited timed out after 20ms");
+		await expect(
+			closeCampaignServer({ close: late }, 20),
+			"late server close must reject",
+		).rejects.toThrow("server.close timed out after 20ms");
+	});
 	test("A06 bounds final child reap and actual server close", async () => {
 		const pending = new Promise<never>(() => {});
 		const exit = { code: 7, signal: null };

@@ -22,6 +22,7 @@ jobs:
           - { os: ubuntu-24.04, shard: core }
           - { os: windows-latest, shard: core }
           - { os: ubuntu-24.04, shard: harness }
+          - { os: ubuntu-24.04, shard: rust-fixtures }
           - { os: ubuntu-24.04, shard: wasm-fixtures }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -77,4 +78,4 @@ jobs:
           pattern: probes-*
           path: evidence
       - name: Check both ledgers against the checked-out revision
-        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures
+        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures

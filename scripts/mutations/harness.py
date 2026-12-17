@@ -9,11 +9,15 @@ CASES = {int(k): v for k, v in json.loads(Path(__file__).with_suffix(".json").re
 PHASES = ("original", "inverted", "restored")
 
 
-def evaluate(code, output, pattern, message, rust):
+def evaluate(code, output, pattern, message, rust, shell=False):
     if code is None or re.search(r"this test timed out after|test timed out after", output):
         return "timeout"
     if code < 0 or "panic in a destructor during cleanup" in output:
         return "abort"
+    if shell:
+        if code == 0:
+            return "pass"
+        return "detected" if code == 1 and output.strip() == message else "wrong-failure"
     if rust:
         if f"test {pattern} ... ok" in output and "test result: ok. 1 passed;" in output and code == 0:
             return "pass"
@@ -26,7 +30,18 @@ def evaluate(code, output, pattern, message, rust):
         if code == 0 and all(status == "pass" for status, _ in matches) and " 0 fail" in output:
             return "pass"
         failed = code == 1 and any(status == "fail" for status, _ in matches)
-    return "detected" if failed and message in output else "wrong-failure"
+    # Bun prints adjacent source (including comments) before the diagnostic.
+    # Only the emitted failure, never a source line or test title, can kill.
+    diagnostic = []
+    active = False
+    for line in output.splitlines():
+        if re.match(r"^\s*\d+ \||^\((?:pass|fail|skip)\)|^\s+at ", line):
+            active = False
+        elif (rust and " panicked at " in line) or (not rust and re.match(r"^(?:error|\w*Error):", line)):
+            active = True
+        if active:
+            diagnostic.append(line)
+    return "detected" if failed and message in "\n".join(diagnostic) else "wrong-failure"
 
 
 def probe(number, work, output, revision, env, run):
@@ -38,6 +53,12 @@ def probe(number, work, output, revision, env, run):
     rust = path.endswith(".rs")
     command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
+    if suite == "wasm":
+        command = ["cargo", "test", "--locked", "--manifest-path", "crates/wasm/Cargo.toml",
+                   "--features", "dev-insecure", "--lib", "--", pattern, "--exact"]
+    shell = suite.endswith(".test.sh")
+    if shell:
+        command = ["bash", suite]
     phases, codes, hashes = {}, {}, {}
     try:
         for phase in PHASES:
@@ -48,7 +69,7 @@ def probe(number, work, output, revision, env, run):
             code = run(command, work, env, log, 180 if rust else 35)
             codes[phase] = code
             text = log.read_text(errors="replace")
-            phases[phase] = evaluate(code, text, pattern, message, rust)
+            phases[phase] = evaluate(code, text, pattern, message, rust, shell)
             if file.read_text() != source:
                 raise RuntimeError(f"{number}: source changed under test")
     finally:

@@ -68,7 +68,12 @@ def disposition(number, results):
 
 def kind(number):
     if number in harness.CASES:
-        return "wasm-fixtures" if 1840 <= number < 1850 else "harness"
+        suite = harness.CASES[number][3]
+        if suite in ("native", "wasm"):
+            return "rust-fixtures"
+        if "/wasm/" in suite or "/cross-engine/" in suite:
+            return "wasm-fixtures"
+        return "harness"
     if number in ADDON:
         return "addon"
     return "wasm" if TARGETS[number][0].startswith("crates/wasm/") else "native"
@@ -105,7 +110,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures"])
+    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -147,7 +152,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures"):
+            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
@@ -159,10 +164,12 @@ def main():
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                 elif group == "wasm-fixtures":
+                    if any("/cross-engine/" in harness.CASES[i][3] for i in selected):
+                        settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                     settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"
                     if run(["bun", "run", "build:wasm"], work, settings, output / "fixtures.log", 480) != 0:
                         raise RuntimeError("wasm fixture build failed")
-                else:
+                elif group != "rust-fixtures":
                     instrument(work, selected)
                     binary = compile_target(work, group, output, settings)
                 for number in selected:

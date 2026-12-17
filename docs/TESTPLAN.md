@@ -421,13 +421,13 @@ the installed addon. Allow up to 20 minutes per build and 45 seconds per
 test process. Each run prints a new evidence directory under
 `.release-evidence/`. Use `--output PATH` to choose a new directory.
 
-The harness and WASM fixture shards use exact substitutions in a temporary archive.
+The harness, Rust fixture and WASM fixture shards use exact substitutions in a temporary archive.
 Their ledger records source hashes and exit codes for all three phases and the required
 diagnostic. These probes include deliberately corrupted fixtures as well as product changes.
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 138 probes from the
+The manifest in `scripts/mutations/targets.py` selects 156 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -446,6 +446,9 @@ failure fails the suite.
 | 1814–1819, 1835–1839, 1850 | Check reclamation, latency rank, final child and server deadlines, individual stream opens, setup exclusion, independent delivery and offer floors and FIN. |
 | 1820–1832, 1851–1858 | Verify deadline accounting, timer phases, G6 wire clocks, admission and outcome attribution, including zero dwell. |
 | 1840–1845 | Observe real WASM abuse protections, peer isolation and diagnostic redaction. |
+| 1878–1884 | Check error event types, missing pacer methods, the expiry boundary, immediate batch credit, parked zero-byte sends and agreement between H7 and main-load counters. |
+| 1893–1895 | Bound unrelayed WASM writes and reject false blocking or progress beyond the configured send window. |
+| 1885–1892 | Reject empty or failed WASM links, incorrect archives, failed browser dependency checks and contradictory H7 delivery totals. |
 | 1876–1877 | A zero IP or prefix limit must refuse without retaining an empty key. |
 | 1860–1875 | Challenge close timers, admission evidence, typed failures, detached task shutdown, sub-microsecond precision and peer liveness before forced exit. |
 | 1701 | A fallback read abandoned before delivery must leave buffered bytes uncounted until a replacement reader receives them. |
@@ -493,19 +496,19 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 137 detected mutations and this one equivalent case.
+The combined expected result is 155 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 136 IDs, including 389,
-390 and 535. macOS covers 133. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 154 IDs, including 389,
+390 and 535. macOS covers 151. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
 
-Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures` on downloaded artifacts.
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
 host, source, test, containment and structural flags, three phase outcomes and verdict.

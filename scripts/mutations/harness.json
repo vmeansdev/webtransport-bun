@@ -124,16 +124,16 @@
     "return awaitWithTimeout(\"server.close\", server.close(), timeoutMs);",
     "return server.close();",
     "tools/load/distributed-scale.test.ts",
-    "A06 bounds",
-    "test guard timed out after 1000ms"
+    "A06 rejects completion",
+    "late server close must reject"
   ],
   "1817": [
     "tools/load/distributed-scale.ts",
     "return awaitWithTimeout(\"child.exited\", exit, Math.max(graceMs, 1));",
     "return exit;",
     "tools/load/distributed-scale.test.ts",
-    "A06 bounds",
-    "test guard timed out after 1000ms"
+    "A06 rejects completion",
+    "late child exit must reject"
   ],
   "1818": [
     "tools/load/distributed-scale.ts",
@@ -558,5 +558,149 @@
     "native",
     "rate_limit::tests::zero_prefix_burst_refuses_without_allocating_session_keys",
     "zero prefix cap retained a subnet key"
+  ],
+  "1878": [
+    "packages/webtransport/test/cross-engine/onsession-failure.test.ts",
+    "(e) => logs.push(e),",
+    "(e) => logs.push({...e,type:\"incorrect\"}),",
+    "packages/webtransport/test/cross-engine/onsession-failure.test.ts",
+    "onSession (throws|rejects)",
+    "failure log event type"
+  ],
+  "1879": [
+    "packages/webtransport/test/native/internals/internal-pacer-stats-forward.test.ts",
+    "const forwards = pacerStatsForwards({});",
+    "const forwards = pacerStatsForwards({});\n\t\tObject.setPrototypeOf(forwards,{__pacerStatsJson:()=> \"{}\"});",
+    "packages/webtransport/test/native/internals/internal-pacer-stats-forward.test.ts",
+    "omits the properties",
+    "missing accessor must be unreadable"
+  ],
+  "1880": [
+    "crates/native/src/session_registry.rs",
+    "if !first && Instant::now() >= deadline {",
+    "if !first && Instant::now() > deadline {",
+    "native",
+    "session_registry::tests::parked_release_obeys_the_deadline_even_when_both_are_ready",
+    "parked release at 100ms must respect the absolute deadline"
+  ],
+  "1881": [
+    "crates/native/src/session_registry.rs",
+    "if !first && Instant::now() >= deadline {",
+    "if Instant::now() >= deadline {",
+    "native",
+    "session_registry::tests::exhausted_batch_deadline_still_permits_immediate_capacity",
+    "an immediate batch element may use available credit"
+  ],
+  "1882": [
+    "tools/load/soak-addon.ts",
+    "if (segment.mainLoad?.[field] !== value)",
+    "if (false)",
+    "tools/load/soak-addon.test.ts",
+    "rejects a resealed segment with contradictory datagramsSent",
+    "datagramsSent disagrees with mainLoad"
+  ],
+  "1883": [
+    "crates/native/src/session_registry/send_line.rs",
+    "self.parked_at_call = true;",
+    "self.parked_at_call = bytes != 0;",
+    "native",
+    "session_registry::tests::single_send_wait_starts_at_call_even_for_zero_bytes",
+    "an expired zero-byte send must not take released credit"
+  ],
+  "1884": [
+    "crates/native/src/session_registry/send_line.rs",
+    "metrics\n            .backpressure_wait_count\n            .fetch_add(1, Ordering::Relaxed);",
+    "let _ = metrics;",
+    "native",
+    "session_registry::tests::single_send_wait_starts_at_call_even_for_zero_bytes",
+    "a zero-byte send behind a predecessor counts at the call"
+  ],
+  "1885": [
+    "scripts/install-wasm-ubuntu.sh",
+    "test -s \"$work/probe.wasm\"",
+    "test -e \"$work/probe.wasm\"",
+    "scripts/install-wasm-ubuntu.test.sh",
+    "empty",
+    "unexpected pass empty"
+  ],
+  "1886": [
+    "scripts/install-wasm-ubuntu.sh",
+    "-o \"$work/probe.wasm\"",
+    "-o \"$work/probe.wasm\" || true",
+    "scripts/install-wasm-ubuntu.test.sh",
+    "ignored-link-failure",
+    "unexpected pass wasm-ld"
+  ],
+  "1887": [
+    "scripts/install-wasm-ubuntu.sh",
+    "\"$work/libprobe.a\" -o",
+    "\"$work/missing.a\" -o",
+    "scripts/install-wasm-ubuntu.test.sh",
+    "wrong-archive",
+    "linker did not receive the generated probe archive"
+  ],
+  "1888": [
+    "scripts/verify-firefox-ubuntu.sh",
+    "install-deps --dry-run firefox",
+    "install-deps --dry-run firefox || true",
+    "scripts/verify-firefox-ubuntu.test.sh",
+    "ignored-cli",
+    "unexpected Firefox plan success: failed"
+  ],
+  "1889": [
+    "tools/load/soak-addon.ts",
+    "delivery.deliveryRatio !== ratio",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "recomputes the delivery fraction",
+    "deliveryRatio disagrees with datagram counters"
+  ],
+  "1890": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(value) || value < 0) {\n\t\t\tthrow new Error(`${label} has invalid",
+    "!Number.isFinite(value) || value < 0) {\n\t\t\tthrow new Error(`${label} has invalid",
+    "tools/load/soak-addon.test.ts",
+    "requires safe integer datagramsSent",
+    "invalid datagramsSent"
+  ],
+  "1891": [
+    "tools/load/soak-addon.ts",
+    "delivery.datagramsReceived > delivery.datagramsSent",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "rejects more echoes",
+    "datagramsReceived exceeds datagramsSent"
+  ],
+  "1892": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(datagramsSent) ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "rejects unsafe aggregate totals",
+    "unsafe aggregate datagram totals"
+  ],
+  "1893": [
+    "crates/wasm/src/endpoint_tests/helpers.rs",
+    "let n = server.stream_write(s as u32, &chunk);",
+    "let n = 1_i64;",
+    "wasm",
+    "endpoint::tests::shutdown_close::close_all_sends_the_connection_close_while_stream_data_waits_on_congestion",
+    "unrelayed writes never blocked"
+  ],
+  "1894": [
+    "crates/wasm/src/endpoint_tests/helpers.rs",
+    "let n = server.stream_write(s as u32, &chunk);",
+    "let n = 0_i64;",
+    "wasm",
+    "endpoint::tests::shutdown_close::close_all_sends_the_connection_close_while_stream_data_waits_on_congestion",
+    "send window blocked before any payload was queued"
+  ],
+  "1895": [
+    "crates/wasm/src/endpoint_tests/helpers.rs",
+    "let n = server.stream_write(s as u32, &chunk);",
+    "let n = chunk.len() as i64;",
+    "wasm",
+    "endpoint::tests::shutdown_close::close_all_sends_the_connection_close_while_stream_data_waits_on_congestion",
+    "unacknowledged writes exceeded send window"
   ]
 }

@@ -24,6 +24,13 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(classify(name="other"), "test-missing")
         self.assertEqual(classify(fragment="different"), "wrong-failure")
 
+    def test_harness_source_frame_is_not_a_diagnostic(self):
+        from harness import evaluate as check
+        text = "3 | // intended\nerror: unrelated\n(fail) selected\n 1 fail"
+        self.assertEqual(check(1, text, "selected", "intended", False), "wrong-failure")
+        self.assertEqual(check(1, text, "selected", "unrelated", False), "detected")
+        self.assertEqual(check(None, text, "selected", "unrelated", False), "timeout")
+
     def test_both_controls_must_pass(self):
         self.assertEqual(disposition(150, ["pass", "detected", "pass"]), "killed")
         self.assertEqual(disposition(150, ["pass"] * 3), "survived")
