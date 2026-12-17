@@ -13,33 +13,47 @@
 #   test, tests, testdata, fixtures or __fixtures__)
 set -euo pipefail
 
+# Match raw index names before escaping them for display. Git's default
+# line output quotes some names, hiding both directory prefixes and suffixes.
 list_paths() {
   if [ "${1:-}" = "--stdin" ]; then
-    cat
+    tr '\n' '\0'
   else
-    repo_root="$(git rev-parse --show-toplevel)"
-    git -C "$repo_root" ls-files
+    repo_root="$(git rev-parse --show-toplevel)" || return 1
+    git -C "$repo_root" ls-files -z
   fi
 }
 
-offending="$(
-  list_paths "${1:-}" | awk '
-    /^\.release-evidence\// || /^\.bench-evidence\// || /^\.scratch\// || /^docs\/superpowers\// { print; next }
-    /\.jsonl$/ {
-      if ($0 ~ /(^|\/)(test|tests|testdata|fixtures|__fixtures__)\//) next
-      print
-    }
-  '
-)"
-
-if [ -n "$offending" ]; then
-  count="$(printf '%s\n' "$offending" | wc -l | tr -d ' ')"
-  echo "check-tracked-hygiene: $count tracked path(s) are campaign/evidence material that must stay out of the repository:" >&2
-  printf '%s\n' "$offending" | head -50 | sed 's/^/  /' >&2
-  if [ "$count" -gt 50 ]; then
-    echo "  ... ($((count - 50)) more)" >&2
+check_paths() {
+  count=0
+  examples=()
+  while IFS= read -r -d '' path || [ -n "$path" ]; do
+    case "$path" in
+      .release-evidence/*|.bench-evidence/*|.scratch/*|docs/superpowers/*) ;;
+      *.jsonl)
+        case "/$path" in
+          */test/*|*/tests/*|*/testdata/*|*/fixtures/*|*/__fixtures__/*) continue ;;
+        esac ;;
+      *) continue ;;
+    esac
+    count=$((count + 1))
+    if [ "$count" -le 50 ]; then
+      case "$path" in
+        *[[:cntrl:]]*) printf -v path '%q' "$path" ;;
+      esac
+      examples+=("$path")
+    fi
+  done
+  if [ "$count" -gt 0 ]; then
+    echo "check-tracked-hygiene: $count tracked path(s) are campaign/evidence material that must stay out of the repository:" >&2
+    printf '  %s\n' "${examples[@]}" >&2
+    if [ "$count" -gt 50 ]; then
+      echo "  ... ($((count - 50)) more)" >&2
+    fi
+    echo "Attach evidence to the candidate pre-release with scripts/release-evidence.ts (see docs/RELEASE_CHECKLIST.md) and remove these with 'git rm --cached'." >&2
+    return 1
   fi
-  echo "Attach evidence to the candidate pre-release with scripts/release-evidence.ts (see docs/RELEASE_CHECKLIST.md) and remove these with 'git rm --cached'." >&2
-  exit 1
-fi
+}
+
+list_paths "${1:-}" | check_paths
 echo "check-tracked-hygiene: ok"

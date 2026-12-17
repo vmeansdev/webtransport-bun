@@ -43,9 +43,17 @@ describe("check-tracked-hygiene", () => {
 		const result = runStdin(["README.md", path]);
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain(path);
+		expect(result.stderr).not.toContain("README.md");
 	});
 
-	test("checks the git index, including staged files", () => {
+	test.each([
+		".release-evidence/x.json",
+		".release-evidence/é.json",
+		"logs/é.jsonl",
+		...(process.platform === "win32"
+			? []
+			: ["logs/a\tb.jsonl", ".scratch/a\nb"]),
+	])("checks staged path %j even when Git quotes it", (path) => {
 		const dir = mkdtempSync(join(tmpdir(), "wtb-hygiene-"));
 		try {
 			const git = (...args: string[]) => {
@@ -57,15 +65,21 @@ describe("check-tracked-hygiene", () => {
 				writeFileSync(join(dir, rel), "x\n");
 			};
 			git("init", "-q");
+			git("config", "core.quotePath", "true");
 			write("README.md");
-			git("add", "README.md");
+			write("test/data/é.jsonl");
+			git("add", "-f", "README.md", "test/data/é.jsonl");
 			const clean = Bun.spawnSync(["bash", SCRIPT], { cwd: dir });
 			expect(clean.exitCode).toBe(0);
-			write(".release-evidence/x.json");
-			git("add", "-f", ".release-evidence/x.json");
+			write(path);
+			git("add", "-f", path);
 			const dirty = Bun.spawnSync(["bash", SCRIPT], { cwd: dir });
-			expect(dirty.exitCode).toBe(1);
-			expect(dirty.stderr.toString()).toContain(".release-evidence/x.json");
+			expect(dirty.exitCode, "staged path must be refused").toBe(1);
+			const diagnostic = dirty.stderr.toString();
+			expect(diagnostic).toContain(
+				path.replaceAll("\n", "\\n").replaceAll("\t", "\\t"),
+			);
+			expect(diagnostic).not.toContain("README.md");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

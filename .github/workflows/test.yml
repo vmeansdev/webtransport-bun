@@ -621,6 +621,9 @@ jobs:
         # Run the fork's flow-control and stream scheduling tests on each OS.
         if: runner.os != 'Windows'
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo test (vendored wtransport-proto with product async support)
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async
       - name: cargo check (fuzz targets)
         # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
         # so without this a change that breaks a fuzz target lands unnoticed.
@@ -699,6 +702,12 @@ jobs:
         if: runner.os == 'Linux'
         run: node scripts/verify-stream-progress.mjs
         timeout-minutes: 1
+      - name: Check test contracts and execution targets
+        if: runner.os == 'Linux'
+        run: bun scripts/check-test-contracts.ts
+      - name: Example stream collection
+        if: runner.os == 'Linux'
+        run: bun test examples/stream-limit.test.ts
       - name: Tooling and release gate unit tests
         if: runner.os == 'Linux'
         run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts
@@ -719,6 +728,10 @@ jobs:
       - name: Interop (Chromium)
         run: cd tools/interop && bun install --frozen-lockfile && bun run install:browsers && bun run prepare:interop && bun run playwright test
         timeout-minutes: 5
+      - name: Chromium with advertised dynamic QPACK capacity
+        if: runner.os == 'Linux'
+        run: cd tools/interop && bun run playwright test -c playwright.qpack.config.ts
+        timeout-minutes: 3
       - name: Smoke test (bun add from package)
         run: |
           bun run --cwd packages/webtransport build
@@ -800,6 +813,9 @@ jobs:
       - name: Benchmark (handshake)
         run: bun run bench:handshake
         timeout-minutes: 3
+      - name: Reference admission and recovery
+        run: bun run test:overload
+        timeout-minutes: 2
       - name: Overload-addon test
         run: bun run test:overload-addon
         timeout-minutes: 3
