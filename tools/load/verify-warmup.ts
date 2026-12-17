@@ -20,7 +20,7 @@ function requireEvidence(ok: unknown, message: string): asserts ok {
 	if (!ok) throw new Error(message);
 }
 export function validateWarmupWorkload(
-	c: Pick<Artifact["config"], "workloadMode" | "minDeliveryRatio">,
+	c: { workloadMode: string; minDeliveryRatio: number },
 ) {
 	requireEvidence(
 		["probe", "drain-all", "single-reader"].includes(c.workloadMode) &&

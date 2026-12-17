@@ -308,3 +308,5 @@ Push `vX.Y.Z-rc.N` (the `rc.6` run is the first to prove this path), let `releas
 ## Canary and nightly channels
 - `channels.yml` builds `canary` from every development commit whose push `test` run is green and `nightly` once a day from development's newest green commit, publishing to the rolling `channel-canary` / `channel-nightly` pre-releases and, when the repository variable `CHANNELS_NPM_PUBLISH` is `true`, to npm `@canary` / `@nightly` (docs/BRANCHING.md).
 - Release candidates stay tag-driven: `vX.Y.Z-rc.N` on `main`, npm `@next` once `publish.yml` stages one and a maintainer approves it. No rc has reached npm so far as of 2026-12-12. Git tags exist for rc.2 through rc.5. Only rc.5 has a GitHub pre-release. Both 24h and 72h soaks must pass on the frozen candidate.
+
+The macOS matrix runs the live descriptor check through `bun scripts/darwin-tooling-gate.ts`. The blocking command records the selected named pass and requires complete output. The Linux tooling suite remains unchanged. An lsof stderr warning fails the check.

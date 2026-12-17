@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "7c155d6d511059c10f908d270aef3960f676bf57c93230e34a71afca04f2da0d",
-    "reason": "Verify protocol, example and QPACK suites plus precise WASM artifact errors under CI. No change to production behavior or timeout defaults."
+    "digest": "0e9a10d3f7e0ce7d2d49d675acd185b45d720b10b4f009196c46ca07e4573fa3",
+    "reason": "Run the bounded live Darwin descriptor gate and record its exact release proof command on macOS."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -956,8 +956,8 @@
   },
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
-    "digest": "1effb9352981877002624444098279abdfb0964488c8789e636d5a37f41515b8",
-    "reason": "Validate supported warmup workload modes before replaying traffic and latency evidence."
+    "digest": "6e757fbec1a75af4b0b6281eee667a4839ac454a9b54b57b0de37f091eeeeeea",
+    "reason": "Validate the workload mode as an incoming string before replaying warmup traffic and latency evidence."
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",

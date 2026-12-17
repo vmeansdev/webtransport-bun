@@ -50,6 +50,13 @@ export const targets: Target[] = [
 			"bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts",
 	},
 	{
+		match: /^tools\/load\/soak-addon\.test\.ts$/,
+		job: "test",
+		condition: "runner.os == 'macOS'",
+		command:
+			'bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "darwin-live-descriptors" -- bun scripts/darwin-tooling-gate.ts',
+	},
+	{
 		match: /^scripts\/check-defaults\.test\.py$/,
 		job: "test",
 		condition: linux,

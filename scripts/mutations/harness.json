@@ -17519,6 +17519,78 @@
     "warmup replays server port accounting",
     "function did not throw"
   ],
+  "5450": [
+    "scripts/darwin-tooling-gate.ts",
+    "if (code !== 0) throw Error(\"Darwin tooling command failed\");",
+    "if (false) throw Error(\"Darwin tooling command failed\");",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin tooling rejects command failure",
+    "Darwin tooling command failed"
+  ],
+  "5451": [
+    "scripts/darwin-tooling-gate.ts",
+    "results.length !== 1",
+    "false",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin tooling rejects missing selection",
+    "Darwin tooling named result missing"
+  ],
+  "5452": [
+    "scripts/darwin-tooling-gate.ts",
+    "result?.[1] !== \"pass\"",
+    "false",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin tooling rejects skips and extra cases",
+    "Darwin tooling named result missing"
+  ],
+  "5453": [
+    "scripts/darwin-tooling-gate.ts",
+    "counts.join(\",\") !== \"1 pass,0 fail\"",
+    "false",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin tooling rejects malformed counts",
+    "Darwin tooling counts invalid"
+  ],
+  "5454": [
+    "scripts/darwin-tooling-gate.ts",
+    "size > outputLimit",
+    "false",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin tooling rejects truncated output",
+    "Darwin tooling output truncated"
+  ],
+  "5455": [
+    ".github/workflows/test.yml",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'macOS'\n        timeout-minutes: 2\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/darwin-tooling-gate.ts",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'Linux'\n        timeout-minutes: 2\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/darwin-tooling-gate.ts",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin workflow requires macOS",
+    "Darwin workflow must block on macOS"
+  ],
+  "5456": [
+    ".github/workflows/test.yml",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'macOS'\n        timeout-minutes: 2\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/darwin-tooling-gate.ts",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'macOS'\n        timeout-minutes: 20\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/darwin-tooling-gate.ts",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin workflow requires deadline",
+    "Darwin workflow deadline missing"
+  ],
+  "5457": [
+    ".github/workflows/test.yml",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'macOS'\n        timeout-minutes: 2\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/darwin-tooling-gate.ts",
+    "      - name: Darwin live descriptor tooling gate\n        if: runner.os == 'macOS'\n        timeout-minutes: 2\n        run: >-\n          bun scripts/record-command.ts --out \"$RUNNER_TEMP/release-evidence\"\n          --name \"darwin-live-descriptors\" --\n          bun scripts/other.ts",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Darwin workflow records wrapper",
+    "Darwin workflow recorder mismatch"
+  ],
+  "5458": [
+    ".github/workflows/test.yml",
+    "      - name: Tooling and release gate unit tests\n        if: runner.os == 'Linux'\n        run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts",
+    "      - name: Tooling and release gate unit tests\n        if: runner.os == 'Linux'\n        run: bun test scripts/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts",
+    "scripts/darwin-tooling-gate.test.ts",
+    "Linux workflow retains tooling suite",
+    "Linux workflow tooling changed"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

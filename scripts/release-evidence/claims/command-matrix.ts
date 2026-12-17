@@ -117,6 +117,13 @@ export function checkMatrix(
 				],
 			});
 		}
+		if (id === "cross-platform-matrix") {
+			lanes.push({
+				name: "darwin-live-descriptors",
+				os: "darwin",
+				command: ["bun", "scripts/darwin-tooling-gate.ts"],
+			});
+		}
 	} else if (id === "supply-chain-provenance") {
 		if (!tag || !RELEASE_TAG.test(tag))
 			return ["supply-chain proof requires the bound candidate tag"];

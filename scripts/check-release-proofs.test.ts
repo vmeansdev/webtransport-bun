@@ -104,7 +104,20 @@ test("R5E2 platform proof requires cargo and package commands per system", () =>
 			"**/test/wasm/**",
 		]),
 	]);
+	records.push(
+		lane("darwin-live-descriptors", "darwin", [
+			"bun",
+			"scripts/darwin-tooling-gate.ts",
+		]),
+	);
 	expect(commands("cross-platform-matrix", records)).toBe("");
+	expect(
+		commands(
+			"cross-platform-matrix",
+			records.filter((r) => r.name !== "darwin-live-descriptors"),
+		),
+		"Darwin tooling evidence is mandatory",
+	).toContain("missing exact command lane darwin-live-descriptors");
 	expect(
 		commands(
 			"cross-platform-matrix",
