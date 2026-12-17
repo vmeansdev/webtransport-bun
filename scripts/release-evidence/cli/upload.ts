@@ -152,6 +152,7 @@ export function uploadCommand(args: Args): void {
 				entryBytes.get(entry.asset) as Uint8Array,
 				registry,
 				root,
+				tag,
 			),
 		);
 	for (const file of extraFiles)

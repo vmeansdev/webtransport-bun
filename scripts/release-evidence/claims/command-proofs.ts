@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { RELEASE_FAULT_PROFILES } from "../../../tools/interop/udp-fault-proxy.ts";
 import {
+	browserCases,
+	consistentPackets,
+	validBrowserConfig,
+} from "./browser-cases.ts";
+import {
 	isObject,
 	parsedJson,
 	positiveInt,
@@ -11,24 +16,22 @@ import type { ProofContext, ProofSpec } from "./types.ts";
 // ---------------------------------------------------------------------------
 // validators
 
-type CommandRecord = {
-	schemaVersion: number;
-	kind: string;
-	commit: string;
-	command: string[];
-	exitCode: number;
-	platform?: { os?: string };
-};
-
+import {
+	checkMatrix,
+	type RecordFile,
+	summaryMatches,
+} from "./command-matrix.ts";
 export function commandRecords(
 	ctx: ProofContext,
 	spec: Extract<ProofSpec, { kind: "command-records" }>,
+	id: string,
 ): string[] {
 	const problems: string[] = [];
 	const docs = parsedJson(ctx.members);
 	const records = docs.filter(
 		(d) => isObject(d.doc) && d.doc.kind === "command",
-	) as { name: string; doc: CommandRecord }[];
+	) as RecordFile[];
+	problems.push(...checkMatrix(id, records, ctx.tag));
 	const minRecords = spec.minRecords ?? 1;
 	if (records.length < minRecords)
 		problems.push(
@@ -50,6 +53,8 @@ export function commandRecords(
 		if (!isObject(doc) || doc.kind !== "summary") continue;
 		if (doc.commit !== ctx.commit)
 			problems.push(`${name}: summary records another commit`);
+		if (!summaryMatches(name, doc.records, records))
+			problems.push(`${name}: summary does not match command identities`);
 		if (doc.recordCount !== records.length)
 			problems.push(
 				`${name}: summary recordCount does not match the bundled records`,
@@ -79,6 +84,7 @@ export function commandRecords(
 }
 
 type Spec = {
+	file?: unknown;
 	id?: unknown;
 	title?: unknown;
 	ok?: unknown;
@@ -100,6 +106,7 @@ function collectSpecs(suites: unknown, into: Spec[]): void {
 export function playwrightReport(
 	ctx: ProofContext,
 	spec: Extract<ProofSpec, { kind: "playwright-report" }>,
+	claimId: string,
 ): string[] {
 	const reports = parsedJson(ctx.members).filter(
 		(d) =>
@@ -108,8 +115,14 @@ export function playwrightReport(
 	if (reports.length === 0)
 		return ["no Playwright JSON report (config/suites/stats)"];
 	const problems = requireProvenance(ctx, "a Playwright report");
+	const lane = browserCases.get(claimId);
+	if (!lane || reports.length !== 1)
+		return ["expected exactly one registered browser report"];
+	const remaining = new Set(lane.cases.map((item) => JSON.stringify(item)));
 	for (const { name, doc } of reports) {
 		const report = doc as Record<string, unknown>;
+		if (!validBrowserConfig(claimId, report.config))
+			problems.push(`${name}: incorrect browser or server configuration`);
 		const stats = report.stats as Record<string, unknown>;
 		const minExpected = spec.minExpected ?? 1;
 		if (
@@ -135,7 +148,7 @@ export function playwrightReport(
 				!Array.isArray(spec.tests) ||
 				!spec.tests.length
 			) {
-				problems.push(name + ": missing Playwright spec identity or tests");
+				problems.push(`${name}: missing Playwright spec identity or tests`);
 				continue;
 			}
 			for (const test of spec.tests) {
@@ -145,16 +158,31 @@ export function playwrightReport(
 					test.results.length !== 1 ||
 					!isObject(test.results[0])
 				) {
-					problems.push(name + ": missing or retried Playwright execution");
+					problems.push(`${name}: missing or retried Playwright execution`);
 					continue;
 				}
 				const identity = JSON.stringify([spec.id, test.projectId]);
 				if (identities.has(identity))
-					problems.push(name + ": duplicate Playwright execution");
+					problems.push(`${name}: duplicate Playwright execution`);
 				identities.add(identity);
 				const result = test.results[0];
 				if (
+					test.projectId !== lane.project ||
+					test.projectName !== lane.project ||
+					!remaining.delete(JSON.stringify([spec.file, spec.title]))
+				)
+					problems.push(`${name}: unexpected browser case or project`);
+				if (
+					result.error !== undefined ||
+					result.errorLocation !== undefined ||
+					result.retry !== 0 ||
+					!Array.isArray(result.errors) ||
+					result.errors.length !== 0
+				)
+					problems.push(`${name}: contradictory browser result`);
+				if (
 					test.status === "skipped" &&
+					test.expectedStatus === "skipped" &&
 					result.status === "skipped" &&
 					spec.title === "getStats returns connection stats when available"
 				) {
@@ -164,19 +192,17 @@ export function playwrightReport(
 				if (
 					test.status !== "expected" ||
 					test.expectedStatus !== "passed" ||
-					result.status !== "passed" ||
-					result.retry !== 0 ||
-					!Array.isArray(result.errors) ||
-					result.errors.length !== 0
+					result.status !== "passed"
 				) {
-					problems.push(name + ": required Playwright case did not pass");
+					problems.push(`${name}: required Playwright case did not pass`);
 					continue;
 				}
 				passed++;
 			}
 		}
+		if (remaining.size) problems.push(`${name}: incomplete browser suite`);
 		if (stats.expected !== passed || stats.skipped !== skipped)
-			problems.push(name + ": Playwright totals disagree with executions");
+			problems.push(`${name}: Playwright totals disagree with executions`);
 		if (specs.some((s) => s.ok !== true))
 			problems.push(`${name}: a spec is not ok`);
 	}
@@ -204,6 +230,7 @@ export function faultMatrix(
 	const report = playwrightReport(
 		{ ...ctx, members: ctx.members.filter((m) => m.name !== records[0]?.name) },
 		{ kind: "playwright-report", minExpected: 1, files: [] },
+		"fault-matrix",
 	);
 	const problems = report.map((problem) => `report: ${problem}`);
 	const record = records[0]?.doc as Record<string, unknown>;
@@ -235,6 +262,8 @@ export function faultMatrix(
 			);
 		if (!profile) continue;
 		const stats = isObject(scenario.stats) ? scenario.stats : {};
+		if (!consistentPackets(profile, stats))
+			problems.push(`${name}: inconsistent packet accounting`);
 		if (scenario.payload !== `fault-matrix-${name}`)
 			problems.push(`${name}: payload did not round-trip`);
 		const injected = (key: string) => positiveInt(stats[key]);

@@ -65,6 +65,7 @@ export type ClaimRegistry = { schemaVersion: 1; claims: RegisteredClaim[] };
 export type ProofMember = { name: string; data: Uint8Array };
 
 export type ProofContext = {
+	tag?: string | null;
 	commit: string;
 	producerKind: "github-actions" | "local";
 	members: ProofMember[];

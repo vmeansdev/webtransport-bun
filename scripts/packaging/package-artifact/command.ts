@@ -195,8 +195,8 @@ export async function runSmokeCommand(
 		echoOnSuccess?: boolean;
 		timeoutMs?: number;
 	},
-): Promise<void> {
-	await runPackageCommand(command, args, {
+): Promise<string> {
+	return runPackageCommand(command, args, {
 		cwd: options.cwd,
 		echoOutput: options.echoOnSuccess !== false,
 		label: options.label,

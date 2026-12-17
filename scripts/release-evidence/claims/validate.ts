@@ -37,9 +37,9 @@ export function validateClaimProof(
 	}
 	switch (spec.kind) {
 		case "command-records":
-			return commandRecords(ctx, spec);
+			return commandRecords(ctx, spec, claim.id);
 		case "playwright-report":
-			return playwrightReport(ctx, spec);
+			return playwrightReport(ctx, spec, claim.id);
 		case "fault-matrix":
 			return faultMatrix(ctx, spec);
 		case "fuzz-release-smoke":

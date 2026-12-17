@@ -1527,6 +1527,142 @@
     "with its stream objects still referenced",
     "no retained socket after close"
   ],
+  "2051": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "doc.platform?.os === lane.os",
+    "doc.platform !== undefined",
+    "scripts/check-release-proofs.test.ts",
+    "R5E1",
+    "consumer cannot substitute OS"
+  ],
+  "2052": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "for (const lane of lanes) {",
+    "for (const lane of lanes) { if (lane.name.startsWith(\"bun-test-\")) continue;",
+    "scripts/check-release-proofs.test.ts",
+    "R5E2",
+    "cargo alone cannot certify packages"
+  ],
+  "2053": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "isDeepStrictEqual(doc.command, lane.command)",
+    "doc.command.join(\" \").includes(lane.command.join(\" \"))",
+    "scripts/check-release-proofs.test.ts",
+    "R5E3",
+    "echo cannot certify WASM"
+  ],
+  "2054": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "${tag.slice(1)}",
+    "1.0.0-rc.3",
+    "scripts/check-release-proofs.test.ts",
+    "R5E4",
+    "wrong npm version cannot certify candidate"
+  ],
+  "2055": [
+    "scripts/record-identity.ts",
+    "declared !== undefined && declared !== sha",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "R5E5",
+    "declared SHA cannot replace checkout"
+  ],
+  "2056": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "record.artifactSha256 !== entry.artifactSha256",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "R5E6",
+    "summary must match each record"
+  ],
+  "2057": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "if (remaining.size)",
+    "if (false)",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7",
+    "matching totals cannot certify partial browser suite"
+  ],
+  "2058": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "forwarded - duplicated === sent",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E8",
+    "fault proof requires packet conservation"
+  ],
+  "2059": [
+    "scripts/packaging/package-artifact/checksums.ts",
+    "missing.length || binaries.length !== expected.length",
+    "missing.length",
+    "scripts/check-release-proofs.test.ts",
+    "R5P1",
+    "unexpected release binary refused"
+  ],
+  "2060": [
+    "scripts/packaging/package-artifact/manifest.ts",
+    "!fileSet.has(currentLane)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "R5P2",
+    "package must contain canonical host ABI"
+  ],
+  "2061": [
+    "scripts/packaging/package-artifact/process-env.ts",
+    "delete env[name];",
+    "continue;",
+    "scripts/check-release-proofs.test.ts",
+    "R5P3",
+    "installed package cannot inherit addon override"
+  ],
+  "2062": [
+    "scripts/packaging/package-artifact/smoke.ts",
+    "lines.at(-1) !== marker",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "R5P4",
+    "empty or ambiguous smoke refused"
+  ],
+  "2063": [
+    "scripts/packaging/package-artifact/process-env.ts",
+    "parsed > 2147483647",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "R5P5",
+    "unsafe timer refused"
+  ],
+  "2064": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "result.error !== undefined",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7",
+    "browser error contradicts pass"
+  ],
+  "2065": [
+    "scripts/packaging/package-artifact/smoke.ts",
+    "pinned && observed !== pinned",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "R5P4",
+    "runtime version must match CI lane"
+  ],
+  "2066": [
+    "scripts/packaging/package-artifact/checksums.ts",
+    "missing.length || binaries.length !== expected.length",
+    "binaries.length !== expected.length",
+    "scripts/check-release-proofs.test.ts",
+    "R5P1",
+    "wrong release ABI refused"
+  ],
+  "2067": [
+    "scripts/packaging/package-artifact/process-env.ts",
+    "!/^[1-9]\\d*$/.test(raw)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "R5P5",
+    "unsafe timer refused"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",

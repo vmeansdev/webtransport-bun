@@ -211,7 +211,7 @@ export function verifyRelease(options: VerifyOptions): VerifyReport {
 			}
 			if (registry)
 				failures.push(
-					...entryAssetProblems(entry, data, registry, options.root),
+					...entryAssetProblems(entry, data, registry, options.root, tag),
 				);
 			failures.push(
 				...producerFailures(entry, repo, options.root, runCache, registry),

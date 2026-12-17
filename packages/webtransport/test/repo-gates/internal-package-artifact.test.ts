@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { envInteger } from "../../../../scripts/packaging/package-artifact/process-env.ts";
 import * as packageArtifact from "../../../../scripts/test-package-artifact.ts";
 
 const { runBoundedWindowsTreeKill } = packageArtifact;
@@ -722,7 +723,7 @@ function fixturePackFiles(omit: string[] = []): { path: string }[] {
 		"wasm-dist/web/webtransport_wasm.js",
 		"wasm-dist/web/webtransport_wasm.d.ts",
 		"wasm-dist/web/webtransport_wasm_bg.wasm",
-		`prebuilds/webtransport-native.${process.platform}-${process.arch}.node`,
+		`prebuilds/webtransport-native.${process.platform}-${process.arch}${process.platform === "linux" ? "-gnu" : process.platform === "win32" ? "-msvc" : ""}.node`,
 		"prebuilds/SHA256SUMS",
 	];
 	return paths.filter((p) => !omit.includes(p)).map((p) => ({ path: p }));
@@ -757,4 +758,37 @@ test("package manifest check derives targets from the given exports map", () => 
 			{ "./extra": { import: "./dist/extra.js", types: "./dist/extra.d.ts" } },
 		),
 	).toThrow(/dist\/extra\.js \(exports "\.\/extra"\)/);
+});
+
+test("R5P2 package manifest rejects a substituted ABI", () => {
+	const files = fixturePackFiles();
+	const binary = files.find((file) => file.path.endsWith(".node"));
+	if (!binary) throw new Error("Missing binary fixture");
+	binary.path = `prebuilds/webtransport-native.${process.platform}-${process.arch}-musl.node`;
+	expect(
+		() => packageArtifact.assertPackageManifest({ files }),
+		"package must contain canonical host ABI",
+	).toThrow("prebuilds/webtransport-native.");
+});
+
+test("R5P5 package deadlines accept canonical timer milliseconds", () => {
+	const key = "WT_TEST_PACKAGE_TIMEOUT";
+	const previous = process.env[key];
+	try {
+		delete process.env[key];
+		expect(envInteger(key, 1500)).toBe(1500);
+		for (const value of ["1", "2147483647"]) {
+			process.env[key] = value;
+			expect(envInteger(key, 0)).toBe(Number(value));
+		}
+		for (const value of ["2147483648", "3ms", "1.5", "01", "0", " 1", "1e2"]) {
+			process.env[key] = value;
+			expect(() => envInteger(key, 1000), "unsafe timer refused").toThrow(
+				"positive integer",
+			);
+		}
+	} finally {
+		if (previous === undefined) delete process.env[key];
+		else process.env[key] = previous;
+	}
 });

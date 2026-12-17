@@ -66,6 +66,7 @@ export function assetMembers(
 }
 
 export type InspectTarget = {
+	tag?: string | null;
 	commit: string;
 	status: EvidenceStatus;
 	claimIds: string[];
@@ -128,6 +129,7 @@ export function inspectMembers(
 		}
 		for (const problem of validateClaimProof(claim, {
 			commit: target.commit,
+			tag: target.tag,
 			producerKind: target.producerKind,
 			members,
 			root,

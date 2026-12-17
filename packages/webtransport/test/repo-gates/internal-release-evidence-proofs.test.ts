@@ -57,10 +57,29 @@ function faultMatrixEvidence(commit: string) {
 			profile: structuredClone(profile),
 			stats: {
 				seen: 120,
-				forwarded: 110,
-				dropped: profile.lossRate ? 9 : 0,
+				forwarded: profile.lossRate
+					? 111
+					: profile.blackHole
+						? 106
+						: profile.burstLoss
+							? 117
+							: profile.duplicateRate
+								? 127
+								: 120,
+				dropped: profile.lossRate
+					? 9
+					: profile.blackHole
+						? 14
+						: profile.burstLoss
+							? 3
+							: 0,
 				duplicated: profile.duplicateRate ? 7 : 0,
-				delayed: profile.delayMs || profile.jitterMs ? 110 : 0,
+				delayed:
+					profile.delayMs || profile.jitterMs
+						? 120
+						: profile.reorderRate
+							? 8
+							: 0,
 				reordered: profile.reorderRate ? 8 : 0,
 				blackHoled: profile.blackHole ? 14 : 0,
 				burstDropped: profile.burstLoss ? 3 : 0,
@@ -76,7 +95,10 @@ describe("fault-matrix proof", () => {
 	const claim = committedClaim("fault-matrix");
 	const encode = (value: unknown) =>
 		new TextEncoder().encode(JSON.stringify(value, null, 2));
-	const members = (evidence: unknown, report: unknown = playwrightReport()) => [
+	const members = (
+		evidence: unknown,
+		report: unknown = playwrightReport("fault-matrix"),
+	) => [
 		{ name: "fault-matrix.json", data: encode(evidence) },
 		{ name: "fault-matrix-report.json", data: encode(report) },
 	];
@@ -258,10 +280,32 @@ describe("fault-matrix proof", () => {
 		});
 	}
 
+	it("R5E8 fault proof conserves packets and binds the fault project", () => {
+		const matrix = faultMatrixEvidence(commit);
+		expect(check(matrix)).toBe("");
+		expect(check(matrix, "github-actions", playwrightReport())).toContain(
+			"incorrect browser or server configuration",
+		);
+		const stats = scenarioAt(matrix, 0).stats;
+		stats.forwarded++;
+		expect(check(matrix), "fault proof requires packet conservation").toContain(
+			"inconsistent packet accounting",
+		);
+		stats.forwarded--;
+		stats.seen = 0;
+		expect(check(matrix)).toContain("inconsistent packet accounting");
+		stats.seen = 120;
+		stats.delayed = 5;
+		expect(check(matrix)).toContain("inconsistent packet accounting");
+	});
 	it("refuses a failing report and unknown fields", () => {
 		const report = {
-			...playwrightReport(),
-			stats: { ...playwrightReport().stats, expected: 0, unexpected: 1 },
+			...playwrightReport("fault-matrix"),
+			stats: {
+				...playwrightReport("fault-matrix").stats,
+				expected: 0,
+				unexpected: 1,
+			},
 		};
 		expect(
 			check(faultMatrixEvidence(commit), "github-actions", report),
@@ -345,13 +389,19 @@ describe("supply-chain-provenance proof", () => {
 		"audit",
 		"signatures",
 	]);
+	install.platform.os = "linux";
+	audit.platform.os = "linux";
 	const summary = (count: number) => ({
 		schemaVersion: 1,
 		kind: "summary",
 		commit,
 		generatedAt: "2026-10-30T10:06:00.000Z",
 		recordCount: count,
-		records: [],
+		records: [install, audit].slice(-count).map(({ name, artifactSha256 }) => ({
+			name,
+			path: `commands/${name}.json`,
+			artifactSha256,
+		})),
 	});
 	const encode = (value: unknown) =>
 		new TextEncoder().encode(JSON.stringify(value, null, 2));
@@ -367,6 +417,7 @@ describe("supply-chain-provenance proof", () => {
 			...contentProblems(members, claim.proof.files),
 			...validateClaimProof(claim, {
 				commit,
+				tag: "v1.0.0-rc.1",
 				producerKind,
 				members,
 				root: PROJECT_ROOT,

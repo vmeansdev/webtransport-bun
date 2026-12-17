@@ -98,7 +98,16 @@ export function packageEvidence(
 	);
 	const contentProblems = inspectMembers(
 		scrubbed,
-		{ commit, status, claimIds, producerKind: producer.kind },
+		{
+			commit,
+			tag:
+				target.kind === "manifest"
+					? target.manifest.candidate.tag
+					: target.fragment.tag,
+			status,
+			claimIds,
+			producerKind: producer.kind,
+		},
 		registry,
 		root,
 	);

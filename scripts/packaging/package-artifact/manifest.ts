@@ -86,14 +86,14 @@ export function assertPackageManifest(
 	for (const [subpath, file] of targets) {
 		if (!fileSet.has(file)) missing.push(`${file} (exports "${subpath}")`);
 	}
-	const currentLane = new RegExp(
-		`^prebuilds/webtransport-native\\.${process.platform}-${process.arch}(?:-(?:msvc|gnu|musl))?\\.node$`,
-	);
-	if (!files.some((file) => currentLane.test(file))) {
-		missing.push(
-			`prebuilds/webtransport-native.${process.platform}-${process.arch}[variant].node`,
-		);
-	}
+	const abi =
+		process.platform === "linux"
+			? "-gnu"
+			: process.platform === "win32"
+				? "-msvc"
+				: "";
+	const currentLane = `prebuilds/webtransport-native.${process.platform}-${process.arch}${abi}.node`;
+	if (!fileSet.has(currentLane)) missing.push(currentLane);
 	if (!fileSet.has("prebuilds/SHA256SUMS")) {
 		missing.push("prebuilds/SHA256SUMS");
 	}

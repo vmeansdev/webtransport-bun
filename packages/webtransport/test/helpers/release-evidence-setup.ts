@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RegisteredClaim } from "../../../../scripts/release-claims.ts";
+import { browserCases } from "../../../../scripts/release-evidence/claims/browser-cases.ts";
 import { cargoFuzzTargets } from "../../../../tools/fuzz/targets.ts";
 
 export const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
@@ -477,7 +478,11 @@ export function nativeGates(commit: string) {
 			commit,
 			generatedAt: "2026-10-29T10:06:00.000Z",
 			recordCount: 2,
-			records: [],
+			records: ["cargo-test", "bun-test"].map((name) => ({
+				name,
+				path: `commands/${name}.json`,
+				artifactSha256: createHash("sha256").update(name).digest("hex"),
+			})),
 		},
 	};
 }
@@ -646,11 +651,13 @@ export function fuzzSmoke() {
 }
 
 /** Shape of a real Playwright 1.58 JSON report (sanitized). */
-export function playwrightReport() {
+export function playwrightReport(id = "chromium-native-interop") {
+	const lane = browserCases.get(id);
+	if (!lane) throw new Error("unknown browser lane");
 	const location = { file: "interop.pw.ts", line: 12, column: 3 };
 	return {
 		config: {
-			configFile: "<repo>/tools/interop/playwright.config.ts",
+			configFile: `<repo>/tools/interop/${lane.config}`,
 			rootDir: "<repo>/tools/interop/tests",
 			forbidOnly: false,
 			fullyParallel: false,
@@ -668,8 +675,8 @@ export function playwrightReport() {
 					repeatEach: 1,
 					retries: 0,
 					metadata: { actualWorkers: 1 },
-					id: "",
-					name: "",
+					id: lane.project,
+					name: lane.project,
 					testDir: "<repo>/tools/interop/tests",
 					testIgnore: [],
 					testMatch: ["**/*.@(spec|test).?(c|m)[jt]s?(x)"],
@@ -693,12 +700,13 @@ export function playwrightReport() {
 			version: "1.58.2",
 			workers: 1,
 			webServer: {
-				command: "bun run addon-server.ts",
+				command: lane.command,
+				name: "interop-webserver",
 				cwd: "<repo>/tools/interop",
 				url: "http://127.0.0.1:4434",
 				env: {
 					WEBTRANSPORT_INTEROP_HOST: "127.0.0.1",
-					WT_IDLE_TIMEOUT_MS: "60000",
+					WT_IDLE_TIMEOUT_MS: "5000",
 				},
 				reuseExistingServer: false,
 				timeout: 30000,
@@ -717,42 +725,40 @@ export function playwrightReport() {
 						file: "interop.pw.ts",
 						line: 5,
 						column: 6,
-						specs: [
-							{
-								title: "close … propagates to client",
-								ok: true,
-								tags: [],
-								tests: [
-									{
-										timeout: 30000,
-										annotations: [],
-										expectedStatus: "passed",
-										projectId: "",
-										projectName: "",
-										results: [
-											{
-												workerIndex: 0,
-												parallelIndex: 0,
-												status: "passed",
-												duration: 412,
-												errors: [],
-												stdout: [{ text: "datagram echo ok (64 bytes)\n" }],
-												stderr: [],
-												retry: 0,
-												startTime: "2026-10-30T10:54:50.679Z",
-												annotations: [],
-												attachments: [],
-											},
-										],
-										status: "expected",
-									},
-								],
-								id: "4bb17c2992a2b9ccc470-b943d8b34dac2aaa2236",
-								file: "interop.pw.ts",
-								line: location.line,
-								column: location.column,
-							},
-						],
+						specs: lane.cases.map(([file, title], index) => ({
+							title,
+							ok: true,
+							tags: [],
+							tests: [
+								{
+									timeout: 30000,
+									annotations: [],
+									expectedStatus: "passed",
+									projectId: lane.project,
+									projectName: lane.project,
+									results: [
+										{
+											workerIndex: 0,
+											parallelIndex: 0,
+											status: "passed",
+											duration: 412,
+											errors: [],
+											stdout: [{ text: "datagram echo ok (64 bytes)\n" }],
+											stderr: [],
+											retry: 0,
+											startTime: "2026-10-30T10:54:50.679Z",
+											annotations: [],
+											attachments: [],
+										},
+									],
+									status: "expected",
+								},
+							],
+							id: `4bb17c2992a2b9ccc470-${index.toString(16).padStart(20, "0")}`,
+							file,
+							line: location.line,
+							column: location.column,
+						})),
 					},
 				],
 			},
@@ -761,7 +767,7 @@ export function playwrightReport() {
 		stats: {
 			startTime: "2026-10-30T10:54:49.978Z",
 			duration: 727.4,
-			expected: 1,
+			expected: lane.cases.length,
 			skipped: 0,
 			unexpected: 0,
 			flaky: 0,
