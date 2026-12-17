@@ -2473,6 +2473,63 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
     .expect("bounded direct read");
 }
 
+/// A direct read whose bytes wait for receive budget used to ignore a stop
+/// until that budget freed or the backpressure deadline passed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_ends_a_direct_read_that_waits_for_budget() {
+    use super::read_single::ReadHandle;
+    let bound = std::time::Duration::from_secs(3);
+    let lb = loopback_pair().await;
+    for batched in [false, true] {
+        let opening = lb.client.open_bi().await.expect("open");
+        let (mut peer, _recv) = opening.await.expect("bidi");
+        peer.write_all(&[7; 8]).await.expect("write");
+        let accepted = tokio::time::timeout(bound, lb.server.accept_bi()).await;
+        let (send, recv) = accepted.expect("accepted in time").expect("accept");
+        let (_slot, guard) = server_slot(true);
+        let handle = Arc::new(ClientBidiStreamHandle::new_deferred(
+            recv, send, guard, None,
+        ));
+        let queued = Arc::new(AtomicU64::new(0));
+        let full = StreamBudget {
+            backpressure_timeout_ms: 60_000,
+            ..budget(&queued)
+        };
+        let held = full.max_stream;
+        assert!(full.try_reserve(held), "the stream budget is full");
+        *handle.budget.lock().unwrap() = Some(full);
+
+        let reader = Arc::clone(&handle);
+        let read = tokio::spawn(async move {
+            if batched {
+                let batch = read_deferred_direct_batch(reader.direct_ctx(), 8).await;
+                batch.map(|_| ())
+            } else {
+                reader.read_inner().await.map(|_| ())
+            }
+        });
+        // The bytes are already here, so the read is soon at the budget.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!read.is_finished(), "the read waits for budget");
+        handle.stop_sending_inner(9).expect("stop");
+        let outcome = tokio::time::timeout(bound, read)
+            .await
+            .expect("a stop ends the waiting read")
+            .expect("reader task");
+        assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
+        let stopped = tokio::time::timeout(bound, peer.stopped()).await;
+        assert!(
+            matches!(&stopped, Ok(wtransport::error::StreamWriteError::Stopped(code)) if code.into_inner() == 9),
+            "the peer hears the stop, got {stopped:?}"
+        );
+        assert_eq!(
+            queued.load(Ordering::Acquire),
+            held,
+            "the abandoned read holds no budget"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_deferred_uni_installs_one_receiver_even_when_ensured_twice() {
     let lb = loopback_pair().await;

@@ -110,10 +110,20 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
             handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
-        if !{
+        let reserved = {
             let _probe = await_probe::enter(&await_probe::DIRECT_BUDGET_WAIT);
-            b.reserve_or_wait(n as u64).await
-        } {
+            tokio::select! {
+                reserved = b.reserve_or_wait(n as u64) => reserved,
+                // A wait dropped here has reserved nothing.
+                _ = &mut notified => {
+                    recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
+                    drop(guard);
+                    handle.direct_ctx().ownership.end_direct_read_consumed();
+                    return Err(wt_from_reason("E_STREAM_RESET"));
+                }
+            }
+        };
+        if !reserved {
             recv_stream.stop(0);
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();
