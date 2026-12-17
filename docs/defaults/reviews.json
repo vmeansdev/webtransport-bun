@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "6eba8ca1274ce153911e2ba2a0a9669be031242b956ed9acc1d4c0c63730a6b4",
-    "reason": "Retain four-reconnect parser coverage alongside one and three reconnect fixtures."
+    "digest": "1058ef79970bc244b456dff75722f0024ed3454d02274c4b506fb01c539c5d62",
+    "reason": "Check exact warm and tail memory medians plus the complete recovered phase failure list."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
@@ -953,5 +953,15 @@
     "decision": "no-default",
     "digest": "27bc585683b355c6b9aebbe94ba6737684c9046372f827064cbc29141e6c6ed3",
     "reason": "Read issued ticket counts only in cfg(test) to distinguish the fast path from immediate dequeue."
+  },
+  "file/tools/load/verify-warmup.ts": {
+    "decision": "no-default",
+    "digest": "87fc91f5907b0d97a02fd45c8fa487ee2a1b6c216086fd10012e2e3431c0715e",
+    "reason": "Recompute warmup evidence from clean matched four and two hundred session campaigns without granting release promotion."
+  },
+  "file/tools/load/verify-warmup.test.ts": {
+    "decision": "no-default",
+    "digest": "41896d8fe22f7f16553ef0ddcd40db8ab50f56b20dbd442ff1e394bf3f836112",
+    "reason": "Reject mixed hosts, malformed runs and unmatched warmup controls before checking the median delta."
   }
 }

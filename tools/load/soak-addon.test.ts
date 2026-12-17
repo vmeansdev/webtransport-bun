@@ -3987,12 +3987,29 @@ describe("soak trend analysis", () => {
 			512 * 1024 * 1024,
 		);
 
-		expect(result.pass).toBe(true);
 		expect(
-			result.failures.some(
-				(failure) => failure.includes("RSS") || failure.includes("heap"),
-			),
-		).toBe(false);
+			result.failures,
+			"recovered phases have no drift or resource failures",
+		).toEqual([]);
+		expect(result.pass).toBe(true);
+		// The middle third contains 103/23 and the overload peak 185/48.
+		// The final three periodic samples contain two recovery readings.
+		expect(
+			result.phaseMedians["warm-reference"],
+			"middle third medians",
+		).toMatchObject({
+			count: 2,
+			rssMb: 144,
+			heapUsedMb: 35.5,
+		});
+		expect(
+			result.phaseMedians.tail,
+			"tail medians after recovery",
+		).toMatchObject({
+			count: 3,
+			rssMb: 104,
+			heapUsedMb: 24,
+		});
 	});
 
 	// Supply a separate healthy recovery window after every phase. With a

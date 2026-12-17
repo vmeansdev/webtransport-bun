@@ -16999,6 +16999,190 @@
     "ramp accounting excludes",
     "missing workload stream count"
   ],
+  "5260": [
+    "tools/load/verify-warmup.ts",
+    "eligibleForPromotion: false",
+    "eligibleForPromotion: true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison uses signed recomputed medians",
+    "comparison cannot promote"
+  ],
+  "5261": [
+    "tools/load/verify-warmup.ts",
+    "assertWarmupNotLoaded(observations)",
+    "[]",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison uses signed recomputed medians",
+    "reject excess median spread"
+  ],
+  "5262": [
+    "tools/load/verify-warmup.ts",
+    "c.sessions === 4 || c.sessions === 200",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison uses signed recomputed medians",
+    "reject extra lane"
+  ],
+  "5263": [
+    "tools/load/verify-warmup.ts",
+    "source.dirty === false",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "dirty build"
+  ],
+  "5264": [
+    "tools/load/verify-warmup.ts",
+    "^[a-f0-9]{40}$",
+    "^[a-f0-9]+$",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "short sha"
+  ],
+  "5265": [
+    "tools/load/verify-warmup.ts",
+    "^[a-f0-9]{64}$",
+    "^[a-f0-9]+$",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "unverified host"
+  ],
+  "5266": [
+    "tools/load/verify-warmup.ts",
+    "!processes.has(h.pid)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "duplicate process"
+  ],
+  "5267": [
+    "tools/load/verify-warmup.ts",
+    "sha: source.sha,",
+    "",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "different revision"
+  ],
+  "5268": [
+    "tools/load/verify-warmup.ts",
+    "host,\n\t\t\tconfig,",
+    "config,",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "different host"
+  ],
+  "5269": [
+    "tools/load/verify-warmup.ts",
+    "bun: a.bunVersion,",
+    "",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "different Bun"
+  ],
+  "5270": [
+    "tools/load/verify-warmup.ts",
+    "config,\n\t\t\tsha:",
+    "sha:",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "different traffic"
+  ],
+  "5271": [
+    "tools/load/verify-warmup.ts",
+    "metric: a.summary.memory.chargedMetric,",
+    "",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison reconciles Linux rollups",
+    "different charge sources"
+  ],
+  "5272": [
+    "tools/load/verify-warmup.ts",
+    "equal(s.failures, [])",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "failed campaign"
+  ],
+  "5273": [
+    "tools/load/verify-warmup.ts",
+    "client.exitCode === 0",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "child crash"
+  ],
+  "5274": [
+    "tools/load/verify-warmup.ts",
+    "w.processRestarted === false",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "process restart"
+  ],
+  "5275": [
+    "tools/load/verify-warmup.ts",
+    "count === (active ? c.serverCount : 0)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "loaded warmup"
+  ],
+  "5276": [
+    "tools/load/verify-warmup.ts",
+    "observed >= c.serverCount",
+    "observed >= 0",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "missing datagram"
+  ],
+  "5277": [
+    "tools/load/verify-warmup.ts",
+    "equal(m, expected)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison rejects inconsistent evidence",
+    "forged delta"
+  ],
+  "5278": [
+    "tools/load/verify-warmup.ts",
+    "Number((parts.charged / 1024).toFixed(3)) === phase.physFootprintMb",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison reconciles Linux rollups",
+    "rollup charge mismatch"
+  ],
+  "5279": [
+    "tools/load/verify-warmup.ts",
+    "raw.atMs > previous",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "unloaded comparison reconciles Linux rollups",
+    "rollup timestamp collision"
+  ],
+  "5280": [
+    "tools/load/soak-addon.ts",
+    "phaseMedians[\"warm-reference\"] = warmReference;",
+    "phaseMedians[\"warm-reference\"] = steadyState;",
+    "tools/load/soak-addon.test.ts",
+    "does not flag recovered overload peaks",
+    "middle third medians"
+  ],
+  "5281": [
+    "tools/load/soak-addon.ts",
+    "phaseMedians.tail = tailSummary;",
+    "phaseMedians.tail = steadyState;",
+    "tools/load/soak-addon.test.ts",
+    "does not flag recovered overload peaks",
+    "tail medians after recovery"
+  ],
+  "5282": [
+    "tools/load/soak-addon.ts",
+    "pass: failures.length === 0,\n\t\tfailures,\n\t\tphaseMedians,",
+    "pass: failures.length === 0,\n\t\tfailures: [...failures, \"charged memory drift\"],\n\t\tphaseMedians,",
+    "tools/load/soak-addon.test.ts",
+    "does not flag recovered overload peaks",
+    "recovered phases have no drift or resource failures"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

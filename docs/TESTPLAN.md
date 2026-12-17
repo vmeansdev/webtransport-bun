@@ -59,6 +59,8 @@ terminated before fixture cleanup. A timed-out child cannot supply a passing res
 
   Sampling is symmetric by contract: every comparator sample (cold-start, service-ready, pre-close, post-close) is taken after one identical purge+GC settle as the median of three readings by charged memory; the peak sample is the largest observed raw RSS (the workload loop sleeps one second between observations and can miss brief peaks) and is never purged, and the `maxRssMb` peak cap stays enforced on rss. Before the measured workload the same Bun process performs one bounded warmup pass with a fixed workload-independent shape — exactly 1 session, 1 stream/sec, 1 datagram/sec per server slot — so `serviceReady` excludes one-time initialization only and can never absorb load-proportional residual (an earlier revision warmed at the campaign session count; that was a loaded baseline and its passes are not comparable). The authoritative comparator is `chargedMb(postClose) <= chargedMb(serviceReady) * maxRecoveryRssRatio` (default `1.25`, unchanged). The cold-start diagnostic is an absolute residency delta — `chargedMb(postClose) - chargedMb(coldStart)` at most **6.1 MB on macOS** and **13.1 MB on Linux**, caps pre-registered from platform-floor accounting (macOS: page tables, pool-thread stacks, allocator metadata, JSC steady growth, one-time init; Linux additionally charges demand-paged executable and addon text, which its metric counts; derivations in `COLD_RESIDENCY_DELTA_CAP_MB_DARWIN` / `_LINUX` in `tools/load/distributed-scale.ts`; other platforms get the smaller cap) — because the previous ratio's ~20 MB denominator flipped its verdict on cold-sample noise; the ratio stays recorded as informational. A `review-required` diagnostic blocks promotion (`promotable: false`, non-zero exit; `LOAD_SCALE_ACK_REVIEW=1` acknowledges diagnostics-only runs and is refused for `.release-evidence/` paths) and is never hidden or converted into a pass; `tools/load/sign-cold-disposition.ts` records an auditable human disposition in a separate file that never mutates the artifact, never flips `promotable`, and reconciles to the distinct status "promotable-with-reviewed-cold-diagnostic". Evidence acceptance additionally requires `coldToServiceReadyDeltaMb` to agree within 1.0 MB (median) across 4-session and 200-session lanes (un-loaded-warmup proof), the 3-cycle in-process repeat (`tools/load/rss-cycle-repeat.ts`, cycle-3 ≤ cycle-1 × 1.05) plus one purge-disabled repeat arm (`WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1`) as the leak falsifier, three fresh strict smoke repetitions, the 20-session localization controls, and the release-shaped scale run plus matching `drain-all` control. On macOS, load testing verified the charged metric and allocator purge. Linux uses `smaps-lazyfree`. The historical Ubuntu x64 audit used a prebuild that bound `mi_collect` locally. Current glibc x64 builds use `malloc_trim`. Verify the loaded binary and record any process-level tuning separately. The [Linux x64 comparison](OPERATIONS.md#linux-x64-server-memory-after-drain) measured a lower recovery ratio with server thread caching disabled, but mixed-load cold residency still crossed the cap. [Historical Linux results](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) `bun tools/load/load-scale-addon.ts` is the loopback rehearsal wrapper over the same assertions and artifact shape and writes `.release-evidence/load/load-scale-artifact.json`.
 
+Run `bun tools/load/verify-warmup.ts four.json two-hundred.json` with all repetitions as additional paths. Collect each lane in a fresh process with `LOAD_SCALE_RESIDENCY_AUDIT=1`, a clean checkout, the standard addon and load client, and matching runtime, host, transport and campaign settings. Set the live-session floor for each lane. The verifier compares the median cold-to-ready deltas at 4 and 200 sessions, rejects a spread above 1 MiB and cannot grant release promotion. The hostname digest and kernel identify the reported environment. They do not authenticate the machine or binary. Retain independent build and host manifests. Mixed footprint availability within a comparator median or across phases invalidates the run. Consistent RSS fallback remains separately labeled.
+
 When per-close reports are present, `warmup.allocatorReliefApplied` requires a
 nonzero warmed server count and exactly that many successful warmup reports.
 Campaign close reports remain in `allocatorRelief` and cannot change the
@@ -452,7 +454,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2219 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2242 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -677,6 +679,8 @@ failure fails the suite.
 | 5200–5203 | Detect incorrect unidirectional stream refusals in both facade modes. |
 | 5220–5233 | Reject invalid memory readings and mixed charges, preserve signed recovery and certificate cleanup. |
 | 5240–5259 | Require the documented warmup cohorts and exact median boundary, valid identity counts and ramp diagnostics. |
+| 5260–5279 | Check matched warmup campaigns against actual comparator readings and reject mismatched or incomplete observations. |
+| 5280–5282 | Verify recovered soak medians and the complete failure list. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -731,14 +735,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2218 detected mutations and this one equivalent case.
+The combined expected result is 2241 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 2217 IDs, including 389,
-390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2208. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 2240 IDs, including 389,
+390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2231. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
