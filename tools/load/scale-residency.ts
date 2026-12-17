@@ -161,7 +161,9 @@ export function campaignClientFailures(a: Campaign) {
 	const url = (index: number, port: number) =>
 		`https://${a.config.clientLaunches?.[index]?.urlHost?.trim()}:${port}`;
 	for (const [i, c] of clientSummaries.entries()) {
-		if (typeof c.stdout !== "string")
+		if (c.okSessions === null || c.evidenceError !== undefined)
+			failures.push(`primary client ${i} incomplete statistics`);
+		else if (typeof c.stdout !== "string")
 			failures.push(`primary client ${i} missing transcript`);
 		else
 			try {
@@ -241,72 +243,7 @@ export function workloadFailures(a: Campaign): string[] {
 		s.serverStreamErrors !== 0
 	)
 		failures.push("service");
-	if (
-		evaluateWorkloadEvidence({
-			...s,
-			datagramsPerSec: 200,
-			streamsPerSec: 2,
-			workloadMode: "probe",
-			minDeliveryRatio: 0.95,
-		}).length
-	)
-		failures.push("traffic");
-	const clients = s.clientSummaries;
-	const ports = new Set(clients.map((c) => c.serverPort));
-	if (
-		clients.length !== 10 ||
-		ports.size !== 2 ||
-		s.serverDatagramSends !== 10000 ||
-		s.serverBidiStreamsOpened !== 20000 ||
-		s.serverUniStreamsOpened !== 10000 ||
-		s.serverStreamsAccepted !== 40000 ||
-		clients.some(
-			(c, i) =>
-				c.clientIndex !== i ||
-				c.requestedSessions !== 1000 ||
-				c.okSessions !== 1000 ||
-				c.successRate !== 1 ||
-				c.streamsOpened !== Number(c.loadStreamsOpened) + 4000 ||
-				c.sessionErrors !== 0 ||
-				c.streamErrors !== 0 ||
-				c.datagramErrors !== 0 ||
-				c.exitCode !== 0 ||
-				c.exitSignal !== null ||
-				[
-					c.timedOut,
-					c.forceKilled,
-					c.stdoutDrainTimedOut,
-					c.stderrDrainTimedOut,
-				].some((x) => x !== false) ||
-				!Number.isSafeInteger(c.skippedTicks) ||
-				!Number.isSafeInteger(c.datagramsSent) ||
-				c.datagramsSent - 1000 + (c.skippedTicks ?? NaN) !== 12000000 ||
-				!between(c.datagramsSent - 1000, 11400000, 12000000) ||
-				!Number.isSafeInteger(c.loadStreamsOpened) ||
-				!between(c.loadStreamsOpened, 114000, 120000),
-		)
-	)
-		failures.push("offer");
-	let total = 0;
-	for (const port of ports) {
-		const group = clients.filter((c) => c.serverPort === port);
-		const submitted = group.reduce((n, c) => n + c.datagramsSent - 1000, 0);
-		const received = s.serverDatagramsReceivedByPort[port] ?? NaN;
-		if (
-			!Number.isInteger(port) ||
-			!between(port, 1, 65535) ||
-			group.length !== 5 ||
-			!Number.isSafeInteger(received) ||
-			!between(received - 5000, submitted * 0.95, submitted)
-		)
-			failures.push("delivery");
-		total += received;
-	}
-	if (
-		total !== s.serverDatagramsReceived ||
-		Object.keys(s.serverDatagramsReceivedByPort).length !== 2
-	)
-		failures.push("port counts");
+	checkClientTraffic(s, failures);
 	const o = s.overloadEvidence;
 	if (
 		o.steadyStateBeforeOverload.sessionsActive !== 10000 ||
@@ -391,6 +328,94 @@ export function workloadFailures(a: Campaign): string[] {
 	)
 		failures.push("heap");
 	return failures;
+}
+
+// Reject absent primary measurements before summing per-port traffic.
+// A null submission count is unknown, never a zero or an inferred offer.
+function checkClientTraffic(s: Campaign["summary"], failures: string[]) {
+	if (
+		s.totalOkSessions === null ||
+		s.globalSuccessRate === null ||
+		s.fairnessGap === null ||
+		s.trafficAttribution?.clientWorkload.some(
+			(row) => row.datagrams === null || row.streams === null,
+		) ||
+		s.clientSummaries.some(
+			(c) =>
+				c.okSessions === null ||
+				c.datagramsSent === null ||
+				c.evidenceError !== undefined,
+		)
+	) {
+		failures.push("incomplete primary statistics");
+		return;
+	}
+	if (
+		evaluateWorkloadEvidence({
+			...s,
+			datagramsPerSec: 200,
+			streamsPerSec: 2,
+			workloadMode: "probe",
+			minDeliveryRatio: 0.95,
+		}).length
+	)
+		failures.push("traffic");
+	const clients = s.clientSummaries;
+	const ports = new Set(clients.map((c) => c.serverPort));
+	if (
+		clients.length !== 10 ||
+		ports.size !== 2 ||
+		s.serverDatagramSends !== 10000 ||
+		s.serverBidiStreamsOpened !== 20000 ||
+		s.serverUniStreamsOpened !== 10000 ||
+		s.serverStreamsAccepted !== 40000 ||
+		clients.some(
+			(c, i) =>
+				c.clientIndex !== i ||
+				c.requestedSessions !== 1000 ||
+				c.okSessions !== 1000 ||
+				c.successRate !== 1 ||
+				c.streamsOpened !== Number(c.loadStreamsOpened) + 4000 ||
+				c.sessionErrors !== 0 ||
+				c.streamErrors !== 0 ||
+				c.datagramErrors !== 0 ||
+				c.exitCode !== 0 ||
+				c.exitSignal !== null ||
+				[
+					c.timedOut,
+					c.forceKilled,
+					c.stdoutDrainTimedOut,
+					c.stderrDrainTimedOut,
+				].some((x) => x !== false) ||
+				!Number.isSafeInteger(c.skippedTicks) ||
+				!Number.isSafeInteger(c.datagramsSent) ||
+				c.datagramsSent - 1000 + (c.skippedTicks ?? NaN) !== 12000000 ||
+				!between(c.datagramsSent - 1000, 11400000, 12000000) ||
+				!Number.isSafeInteger(c.loadStreamsOpened) ||
+				!between(c.loadStreamsOpened, 114000, 120000),
+		)
+	)
+		failures.push("offer");
+	let total = 0;
+	for (const port of ports) {
+		const group = clients.filter((c) => c.serverPort === port);
+		const submitted = group.reduce((n, c) => n + c.datagramsSent - 1000, 0);
+		const received = s.serverDatagramsReceivedByPort[port] ?? NaN;
+		if (
+			!Number.isInteger(port) ||
+			!between(port, 1, 65535) ||
+			group.length !== 5 ||
+			!Number.isSafeInteger(received) ||
+			!between(received - 5000, submitted * 0.95, submitted)
+		)
+			failures.push("delivery");
+		total += received;
+	}
+	if (
+		total !== s.serverDatagramsReceived ||
+		Object.keys(s.serverDatagramsReceivedByPort).length !== 2
+	)
+		failures.push("port counts");
 }
 function between(n: unknown, min: number, max: number): n is number {
 	return typeof n === "number" && Number.isFinite(n) && n >= min && n <= max;

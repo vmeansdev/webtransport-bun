@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "1e72a01fd5ca30d2ccb10a58ca2aca596bf70ecde7d0a24b0ad49e75150fc44c",
-    "reason": "Add executable client termination, incomplete pipe and transcript rejection controls while retaining operation latency probes."
+    "digest": "42714296e3c6c91ffff8609a67a04385908bfc0eae3011c8bad30bd16f17f737",
+    "reason": "Verify failed and mixed-validity primaries cannot report fabricated zero traffic or earn a passing grade, even with independent server observations."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "f766d731cad746eb2251164b75faf3c10b3ef9c15af892bc7c34101d94187ca7",
-    "reason": "Keep every stress threshold and require complete primary and overload child status, pipe completion and explicit evidence of each policy refusal."
+    "digest": "14da13d60a87ee2d4ebdf49f57271a37f8c7732df9a98a2475a8efe4a3e2ab24",
+    "reason": "Keep failed primary admission and submission counters unknown in both JSON and returned reports. Preserve raw transcripts, server observations and every existing rejection condition."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "0d16323875cdc8c07aa0fe3a32d39dc7f3b545ec0e49db50f08a2ea1eeb3f97d",
-    "reason": "Use complete primary and excess client records in the evidence fixture, then independently break each required field."
+    "digest": "7dbd6eccd0df2b8abd502597b106ac988a72fda4a99f916e5190e0203df55676",
+    "reason": "Negative controls for missing primary measurements and incomplete traffic statistics, no deployment changes."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "68c70b25693359fbf0abf52e4994267b73baa548a27facb4796e57dd8418698e",
-    "reason": "Reject unsubstantiated overload attempts and incomplete process records before accepting the unchanged memory measurements."
+    "digest": "3edd5f32b1c7e23a06ded01f578e0e07f3a06215a662c5f41d75c16aa88af861",
+    "reason": "Reject incomplete primary client transcripts and nullable traffic before evaluating existing calibration limits."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",

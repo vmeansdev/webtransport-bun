@@ -34,6 +34,7 @@ import {
 	isPromotable,
 	nativeTransportPolicySnapshot,
 	parseLoadClientOutput,
+	reportedSummary,
 	plannedWarmupSessions,
 	ReaderSequence,
 	type RunSummary,
@@ -2141,4 +2142,114 @@ test("A06 Windows tree commands have their own deadline", () => {
 		args: ["/pid", "41", "/t", "/f"],
 		timeout: 2000,
 	});
+});
+
+test("aborted primary statistics remain unknown even with real server traffic", () => {
+	const missing = {
+		...validConfigClientSummary(),
+		clientIndex: 1,
+		serverPort: 4434,
+		requestedSessions: 1000,
+		successRate: 0,
+		evidenceError: "Error: primary process incomplete",
+		stdout: "load-client: arrival=uniform tick_hz=64 latency_stamp=false\n",
+		stderr:
+			"Error: incomplete tasks: overdue=13 panicked=0 cancelled=13 pending=0",
+		exitCode: 1,
+		okSessions: 0,
+		datagramsSent: 0,
+		streamsOpened: 0,
+		loadStreamsOpened: undefined,
+	};
+	const valid = {
+		...validConfigClientSummary(),
+		clientIndex: 0,
+		datagramsSent: 2,
+		streamsOpened: 6,
+		loadStreamsOpened: 2,
+	};
+	const base = {
+		clientSummaries: [valid],
+		totalOkSessions: 1,
+		globalSuccessRate: 1,
+		fairnessGap: 0,
+		serverDatagramsReceived: 100,
+		failures: [],
+		reviewRequired: [],
+	} as unknown as RunSummary;
+	expect(reportedSummary(base), "complete statistics unchanged").toBe(base);
+	const mixed = {
+		...base,
+		clientSummaries: [valid, missing],
+		trafficAttribution: {
+			serverLatencyScope: "campaign-including-setup" as const,
+			clientWorkload: [
+				{ clientIndex: 0, port: 4433, datagrams: 1, streams: 2 },
+				{ clientIndex: 1, port: 4434, datagrams: 0, streams: 0 },
+			],
+		},
+	};
+	const report = reportedSummary(mixed);
+	const artifact = buildArtifactDocument(validConfig(), mixed);
+	expect(artifact.promotable, "incomplete artifact is not promotable").toBe(
+		false,
+	);
+	expect(artifact.summary, "artifact and printed summary agree").toEqual(
+		report,
+	);
+	expect(
+		evaluateWorkloadEvidence({
+			datagramsPerSec: 200,
+			streamsPerSec: 2,
+			workloadMode: "probe",
+			clientSummaries: [missing],
+			serverDatagramSends: 1,
+			serverDatagramsReceived: 100,
+			serverBidiStreamsOpened: 2,
+			serverUniStreamsOpened: 1,
+			serverDatagramErrors: 0,
+			serverStreamErrors: 0,
+			p99HandshakeMs: 1,
+			p99DatagramEnqueueMs: 1,
+			p99StreamOpenMs: 1,
+		}),
+		"incomplete workload cannot be labeled zero",
+	).toEqual(["client traffic unknown: incomplete primary evidence"]);
+	expect(report.clientSummaries[0]).toEqual(valid);
+	expect(
+		report.clientSummaries[1],
+		"incomplete counters must be unknown",
+	).toMatchObject({
+		okSessions: null,
+		sessionErrors: null,
+		datagramsSent: null,
+		streamsOpened: null,
+		loadStreamsOpened: null,
+		datagramErrors: null,
+		streamErrors: null,
+		successRate: null,
+		stdout: missing.stdout,
+		stderr: missing.stderr,
+		exitCode: 1,
+	});
+	expect(
+		report.trafficAttribution?.clientWorkload,
+		"unknown counts cannot prove no sends",
+	).toEqual([
+		{ clientIndex: 0, port: 4433, datagrams: 1, streams: 2 },
+		{ clientIndex: 1, port: 4434, datagrams: null, streams: null },
+	]);
+	expect(report, "unknown admission and fairness").toMatchObject({
+		totalOkSessions: null,
+		globalSuccessRate: null,
+		fairnessGap: null,
+		serverDatagramsReceived: 100,
+	});
+	expect(isPromotable(report), "missing counters block promotion").toBe(false);
+	expect(
+		rampWorkloadFailures(validConfig(), missing),
+		"no fabricated offer count",
+	).toEqual([
+		"load-client 1 offered traffic unknown after ramp: incomplete evidence",
+	]);
 });

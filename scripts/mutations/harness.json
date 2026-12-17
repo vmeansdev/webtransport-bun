@@ -2295,6 +2295,110 @@
     "A07 server event evidence",
     "A07 reason remains typed"
   ],
+  "2219": [
+    "tools/load/distributed-scale.ts",
+    "datagramsSent: null,",
+    "datagramsSent: 0,",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "incomplete counters must be unknown"
+  ],
+  "2220": [
+    "tools/load/distributed-scale.ts",
+    "datagrams: null, streams: null",
+    "datagrams: 0, streams: 0",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "unknown counts cannot prove no sends"
+  ],
+  "2221": [
+    "tools/load/distributed-scale.ts",
+    "fairnessGap: null,",
+    "fairnessGap: 0,",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "unknown admission and fairness"
+  ],
+  "2222": [
+    "tools/load/distributed-scale.ts",
+    "promotable: isPromotable(report),",
+    "promotable: isPromotable(summary),",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "incomplete artifact is not promotable"
+  ],
+  "2223": [
+    "tools/load/distributed-scale.ts",
+    "summary: report,",
+    "summary,",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "artifact and printed summary agree"
+  ],
+  "2224": [
+    "tools/load/distributed-scale.ts",
+    "if (client.evidenceError)\n\t\treturn [",
+    "if (false)\n\t\treturn [",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "no fabricated offer count"
+  ],
+  "2225": [
+    "tools/load/distributed-scale.ts",
+    "if (incomplete)\n\t\tfailures.push(\"client traffic unknown:",
+    "if (false)\n\t\tfailures.push(\"client traffic unknown:",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "incomplete workload cannot be labeled zero"
+  ],
+  "2226": [
+    "tools/load/distributed-scale.ts",
+    "failures: [...summary.failures, \"incomplete primary client statistics\"],",
+    "failures: [...summary.failures],",
+    "tools/load/distributed-scale.test.ts",
+    "aborted primary statistics",
+    "incomplete artifact is not promotable"
+  ],
+  "2227": [
+    "tools/load/scale-residency.ts",
+    "if (c.okSessions === null || c.evidenceError !== undefined)",
+    "if (c.okSessions === null)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "retained primary error blocks calibration"
+  ],
+  "2228": [
+    "tools/load/scale-residency.ts",
+    "row.datagrams === null || row.streams === null",
+    "row.streams === null",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "unknown workload datagram attribution"
+  ],
+  "2229": [
+    "tools/load/scale-residency.ts",
+    "row.datagrams === null || row.streams === null",
+    "row.datagrams === null",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "unknown workload stream attribution"
+  ],
+  "2230": [
+    "tools/load/scale-residency.ts",
+    "failures.push(\"incomplete primary statistics\");",
+    "void 0;",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "unknown aggregate is not an offer"
+  ],
+  "2231": [
+    "tools/load/scale-residency.ts",
+    "if (c.okSessions === null || c.evidenceError !== undefined)",
+    "if (c.evidenceError !== undefined)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "null client cannot certify a transcript"
+  ],
   "2251": [
     "crates/native/src/client_stream/budget.rs",
     "(cap / 2).max(u64::from(cap != 0))",

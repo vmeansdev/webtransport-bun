@@ -285,7 +285,7 @@ test("hard failures cannot be erased by reporting an empty failure list", () => 
 	s.peakRssMb = s.memory.peak.rssMb = 1024.001;
 	s.finalGauges.queuedBytesGlobal = 1;
 	const client = s.clientSummaries[0];
-	if (!client) throw new Error("client fixture");
+	if (!client || client.okSessions === null) throw new Error("client fixture");
 	client.datagramsSent -= 600001;
 	client.skippedTicks = 600001;
 	s.serverDatagramsReceivedByPort[8001] = 57004999;
@@ -466,7 +466,7 @@ test("scale primary completion requires transcript and process agreement", () =>
 
 test("scale accepts the configured primary stream budget only with attributable errors", () => {
 	const c = fixture().summary.clientSummaries[0];
-	if (!c) throw Error("missing client");
+	if (!c || c.okSessions === null) throw Error("missing client");
 	const shape = {
 		url: "https://192.168.1.1:8000",
 		sessions: 1000,
@@ -517,4 +517,91 @@ test("scale refusal class agrees with server cause deltas", () => {
 	a.summary.overloadEvidence.limitExceededDelta = 63;
 	a.summary.overloadEvidence.rateLimitedDelta = 1;
 	expect(workloadFailures(a)).toEqual([]);
+});
+
+test("residency rejects incomplete primary statistics even after failure labels are erased", () => {
+	const a = fixture();
+	expect(workloadFailures(a)).toEqual([]);
+	const client = a.summary.clientSummaries[0];
+	if (!client || client.okSessions === null)
+		throw Error("missing primary client");
+	client.evidenceError = "Error: primary process incomplete";
+	expect(
+		workloadFailures(a),
+		"retained primary error blocks calibration",
+	).toContain("primary client 0 incomplete statistics");
+	delete client.evidenceError;
+	const incomplete = {
+		...client,
+		okSessions: null,
+		sessionErrors: null,
+		datagramsSent: null,
+		datagramErrors: null,
+		streamsOpened: null,
+		loadStreamsOpened: null,
+		streamErrors: null,
+		successRate: null,
+		skippedTicks: null,
+		expiredTicks: null,
+		lateSends: null,
+		maxScheduleLagNs: null,
+		maxSubmissionNs: null,
+	};
+	const failed: Campaign = {
+		...a,
+		summary: {
+			...a.summary,
+			totalOkSessions: null,
+			globalSuccessRate: null,
+			fairnessGap: null,
+			clientSummaries: [incomplete, ...a.summary.clientSummaries.slice(1)],
+			trafficAttribution: undefined,
+		},
+	};
+	const unknownTotals: Campaign = {
+		...failed,
+		summary: {
+			...failed.summary,
+			totalOkSessions: null,
+			globalSuccessRate: null,
+			fairnessGap: null,
+			clientSummaries: a.summary.clientSummaries,
+			trafficAttribution: undefined,
+		},
+	};
+	expect(
+		workloadFailures(unknownTotals),
+		"unknown aggregate is not an offer",
+	).toContain("incomplete primary statistics");
+	expect(
+		workloadFailures(failed),
+		"null client cannot certify a transcript",
+	).toContain("primary client 0 incomplete statistics");
+	expect(() => proposal([failed, fixture(2), fixture(3)])).toThrow(
+		"independent passing campaigns",
+	);
+	expect(assess(failed).eligibleForPromotion).toBe(false);
+	const attributed = fixture();
+	attributed.summary.trafficAttribution = {
+		serverLatencyScope: "campaign-including-setup",
+		clientWorkload: attributed.summary.clientSummaries.map((c) => ({
+			clientIndex: c.clientIndex,
+			port: c.serverPort,
+			datagrams: 12000000,
+			streams: 120000,
+		})),
+	};
+	expect(workloadFailures(attributed)).toEqual([]);
+	const first = attributed.summary.trafficAttribution.clientWorkload[0];
+	if (!first) throw Error("missing attribution");
+	Object.assign(first, { streams: null });
+	expect(
+		workloadFailures(attributed),
+		"unknown workload stream attribution",
+	).toContain("incomplete primary statistics");
+	Object.assign(first, { streams: 120000, datagrams: null });
+	expect(
+		workloadFailures(attributed),
+		"unknown workload datagram attribution",
+	).toContain("incomplete primary statistics");
 });

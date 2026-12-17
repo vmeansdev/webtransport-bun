@@ -1948,6 +1948,11 @@ export function evaluateWorkloadEvidence(input: {
 	}
 
 	const minDeliveryRatio = input.minDeliveryRatio ?? 0.95;
+	const incomplete = input.clientSummaries.some(
+		(client) => client.evidenceError,
+	);
+	if (incomplete)
+		failures.push("client traffic unknown: incomplete primary evidence");
 	const measured = input.clientSummaries.map((summary) =>
 		measuredClientTraffic(summary, workloadMode),
 	);
@@ -1956,7 +1961,7 @@ export function evaluateWorkloadEvidence(input: {
 		0,
 	);
 	const totalStreams = measured.reduce((sum, item) => sum + item.streams, 0);
-	if (workloadMode === "probe") {
+	if (!incomplete && workloadMode === "probe") {
 		for (const { port, datagrams, streams } of measured) {
 			if (
 				input.datagramsPerSec > 0 &&
@@ -1989,6 +1994,7 @@ export function evaluateWorkloadEvidence(input: {
 	}
 	if (
 		input.datagramsPerSec > 0 &&
+		!incomplete &&
 		(!Number.isSafeInteger(totalDatagrams) || totalDatagrams <= 0)
 	) {
 		failures.push(
@@ -2075,6 +2081,7 @@ export function evaluateWorkloadEvidence(input: {
 	}
 	if (
 		input.streamsPerSec > 0 &&
+		!incomplete &&
 		(!Number.isSafeInteger(totalStreams) || totalStreams <= 0)
 	) {
 		failures.push(
@@ -2493,6 +2500,10 @@ export function rampWorkloadFailures(
 	client: ClientSummary,
 ): string[] {
 	const failures: string[] = [];
+	if (client.evidenceError)
+		return [
+			`load-client ${client.clientIndex} offered traffic unknown after ramp: incomplete evidence`,
+		];
 	const seconds = client.requestedSessions * config.durationSec;
 	// Exactly one datagram echo probe per accepted session precedes the load.
 	const loadDatagrams = client.datagramsSent - client.okSessions;
@@ -3476,7 +3487,7 @@ async function runOneCampaign(
 					`load-client ${summary.clientIndex} against ${summary.serverPort} exited ${summary.exitCode}: ${summary.stderr || "no stderr"}`,
 				);
 			}
-			if (summary.okSessions === 0) {
+			if (!summary.evidenceError && summary.okSessions === 0) {
 				failures.push(
 					`load-client ${summary.clientIndex} on ${summary.serverPort} established zero sessions`,
 				);
@@ -3494,12 +3505,17 @@ async function runOneCampaign(
 			}
 		}
 
-		if (globalSuccessRate < config.minSuccessRate) {
+		const incomplete = clientSummaries.some((client) => client.evidenceError);
+		if (incomplete)
+			failures.push(
+				"client admission and fairness unknown: incomplete primary evidence",
+			);
+		else if (globalSuccessRate < config.minSuccessRate) {
 			failures.push(
 				`global success rate ${globalSuccessRate.toFixed(4)} below required ${config.minSuccessRate.toFixed(4)}`,
 			);
 		}
-		if (fairnessGap > config.maxFairnessGap) {
+		if (!incomplete && fairnessGap > config.maxFairnessGap) {
 			failures.push(
 				`fairness gap ${fairnessGap.toFixed(4)} exceeded ${config.maxFairnessGap.toFixed(4)}`,
 			);
@@ -3967,7 +3983,54 @@ export async function runScaleCampaign(config: ScaleCampaignConfig) {
 		config.artifactPath,
 		JSON.stringify(buildArtifactDocument(config, summary), null, 2),
 	);
-	return summary;
+	return reportedSummary(summary);
+}
+
+// Zero is a measurement. Do not publish parser placeholders as client
+// observations when the process failed or the transcript could not be verified.
+// Keep both raw pipes, process status and independent server observations.
+export function reportedSummary(summary: RunSummary) {
+	const clients = summary.clientSummaries ?? [];
+	const invalid = new Set(
+		clients.filter((c) => c.evidenceError).map((c) => c.clientIndex),
+	);
+	if (clients.length && !invalid.size) return summary;
+	const source = summary.trafficAttribution;
+	return {
+		...summary,
+		failures: [...summary.failures, "incomplete primary client statistics"],
+		totalOkSessions: null,
+		globalSuccessRate: null,
+		fairnessGap: null,
+		clientSummaries: clients.map((c) =>
+			!invalid.has(c.clientIndex)
+				? c
+				: {
+						...c,
+						okSessions: null,
+						sessionErrors: null,
+						datagramsSent: null,
+						datagramErrors: null,
+						streamsOpened: null,
+						loadStreamsOpened: null,
+						streamErrors: null,
+						successRate: null,
+						skippedTicks: null,
+						expiredTicks: null,
+						lateSends: null,
+						maxScheduleLagNs: null,
+						maxSubmissionNs: null,
+					},
+		),
+		trafficAttribution: source && {
+			...source,
+			clientWorkload: source.clientWorkload.map((row) =>
+				invalid.has(row.clientIndex)
+					? { ...row, datagrams: null, streams: null }
+					: row,
+			),
+		},
+	};
 }
 
 /**
@@ -4026,6 +4089,7 @@ export function buildArtifactDocument(
 	config: ScaleCampaignConfig,
 	summary: RunSummary,
 ) {
+	const report = reportedSummary(summary);
 	return {
 		createdAt: new Date().toISOString(),
 		...(residencyAudit() ? { residencyHost: residencyHost() } : {}),
@@ -4034,7 +4098,7 @@ export function buildArtifactDocument(
 			process.env.WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME ?? null,
 		rustcVersion: rustcVersion(),
 		source: sourceMetadata(),
-		...(summary.readerCounts
+		...(report === summary && summary.readerCounts
 			? {
 					readerWindow: {
 						durationSec: config.durationSec,
@@ -4064,11 +4128,11 @@ export function buildArtifactDocument(
 		authoritativeRssBaseline: RSS_AUTHORITATIVE_BASELINE,
 		rssBaselinePolicy: RSS_BASELINE_POLICY,
 		processIsolatedRss: processIsolatedRssTelemetry(),
-		promotable: isPromotable(summary),
+		promotable: isPromotable(report),
 		acknowledgedReviewRequired:
 			acknowledgedReviewRequested() && summary.reviewRequired.length > 0,
 		config,
-		summary,
+		summary: report,
 	};
 }
 

@@ -6543,7 +6543,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "9232372052d569cd990ee864887d9f008c1039ba607be876b451b51d25a54427",
+    "sha256": "6f9dd485f925aefd37ccac35776eae42ef50f17deaee088f394b287ad1234a4e",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6923,11 +6923,40 @@
       "stderrDrainTimedOut: false,",
       "durationMs: 1,",
       "timeout: 2000,",
-      "timeout: 2000,"
+      "timeout: 2000,",
+      "clientIndex: 1,",
+      "serverPort: 4434,",
+      "requestedSessions: 1000,",
+      "successRate: 0,",
+      "exitCode: 1,",
+      "okSessions: 0,",
+      "datagramsSent: 0,",
+      "streamsOpened: 0,",
+      "clientIndex: 0,",
+      "datagramsSent: 2,",
+      "streamsOpened: 6,",
+      "loadStreamsOpened: 2,",
+      "totalOkSessions: 1,",
+      "globalSuccessRate: 1,",
+      "fairnessGap: 0,",
+      "serverDatagramsReceived: 100,",
+      "datagramsPerSec: 200,",
+      "streamsPerSec: 2,",
+      "serverDatagramSends: 1,",
+      "serverDatagramsReceived: 100,",
+      "serverBidiStreamsOpened: 2,",
+      "serverUniStreamsOpened: 1,",
+      "serverDatagramErrors: 0,",
+      "serverStreamErrors: 0,",
+      "p99HandshakeMs: 1,",
+      "p99DatagramEnqueueMs: 1,",
+      "p99StreamOpenMs: 1,",
+      "exitCode: 1,",
+      "serverDatagramsReceived: 100,"
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "fa49c3ffadccc49ed59a78c20a6278fa85c86a8a6c4c4f9f374ee3ca8c2d5973",
+    "sha256": "3e33f91ce493794c22f0e4b1f871c10e49c8439a1274b46d28b5ece7297ae817",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -7097,6 +7126,7 @@
       "admissionShedCount: 0,",
       "closeDurationMs: 0,",
       "aborted: true,",
+      "const clients = summary.clientSummaries ?? [];",
       "timeout: 2000,",
       "process.env.WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME ?? null,",
       "probeTimeoutMs: process.env.LOAD_CLIENT_PROBE_TIMEOUT_MS ?? null,",
@@ -7624,7 +7654,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "abe763dc437c7580e0c6ecaae43a21e8fc928260db40a63047ca1af4c3339552",
+    "sha256": "c6578fa90b8a776d78a27570e0dab70bc982c5c231fa881c4535b855fecf7ff0",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -7747,11 +7777,13 @@
       "st: 2,",
       "maxErr: 0,",
       "maxStreamErrors: 1,",
-      "skipProbes: false,"
+      "skipProbes: false,",
+      "datagrams: 12000000,",
+      "streams: 120000,"
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "c7278e81218cbdec137aa09227471a67ff4c8b7746835e90729ca67a46656095",
+    "sha256": "eb64a8f4530e772bf69025e9ce92da4f2df86f82c06947c300feac5675d37e05",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",
@@ -7786,12 +7818,12 @@
       "clientIndex: 10 + i,",
       "requestedSessions: 32,",
       "duration: 5,",
+      "last = r?.atMs ?? 0;",
       "datagramsPerSec: 200,",
       "streamsPerSec: 2,",
       "minDeliveryRatio: 0.95,",
       "c.datagramsSent - 1000 + (c.skippedTicks ?? NaN) !== 12000000 ||",
-      "const received = s.serverDatagramsReceivedByPort[port] ?? NaN;",
-      "last = r?.atMs ?? 0;"
+      "const received = s.serverDatagramsReceivedByPort[port] ?? NaN;"
     ]
   },
   "tools/load/sign-cold-disposition.ts": {
