@@ -1,21 +1,46 @@
 use super::*;
 
-fn control_kinds(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int)> {
+// Walk a checked slice of the fixture's own storage. Never follow pointers or
+// compute the next address from lengths returned by the encoder under test.
+fn controls(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int, Vec<u8>)> {
     let mut ctrl = Ctrl([0u8; CTRL_LEN]);
     let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
-    encode_ctrl(&transmit, &mut ctrl, &mut hdr);
-    let mut kinds = Vec::new();
-    let mut cmsg = unsafe { libc::CMSG_FIRSTHDR(&hdr) };
-    while !cmsg.is_null() {
-        kinds.push(unsafe { ((*cmsg).cmsg_level, (*cmsg).cmsg_type) });
-        cmsg = unsafe { libc::CMSG_NXTHDR(&hdr, cmsg) };
+    let used = encode_ctrl(&transmit, &mut ctrl, &mut hdr);
+    assert_eq!(hdr.msg_control, ctrl.0.as_mut_ptr().cast());
+    assert_eq!(
+        hdr.msg_controllen as usize, used,
+        "advertised ancillary span"
+    );
+    let mut bytes = &ctrl.0[..used];
+    let mut entries = Vec::new();
+    while !bytes.is_empty() {
+        let header = &bytes[..std::mem::size_of::<libc::cmsghdr>()];
+        // SAFETY: bounded above, initialized bytes, integer fields only.
+        let msg = unsafe { header.as_ptr().cast::<libc::cmsghdr>().read_unaligned() };
+        let size = match (msg.cmsg_level, msg.cmsg_type) {
+            (libc::IPPROTO_IP, libc::IP_TOS) | (libc::IPPROTO_IPV6, libc::IPV6_TCLASS) => {
+                size_of::<libc::c_int>()
+            }
+            (libc::SOL_UDP, libc::UDP_SEGMENT) => size_of::<u16>(),
+            (libc::IPPROTO_IP, libc::IP_PKTINFO) => size_of::<libc::in_pktinfo>(),
+            (libc::IPPROTO_IPV6, libc::IPV6_PKTINFO) => size_of::<libc::in6_pktinfo>(),
+            other => panic!("unexpected ancillary kind {other:?}"),
+        };
+        let len = unsafe { libc::CMSG_LEN(size as u32) } as usize;
+        assert_eq!(msg.cmsg_len as usize, len, "ancillary payload length");
+        entries.push((
+            msg.cmsg_level,
+            msg.cmsg_type,
+            bytes[len - size..len].to_vec(),
+        ));
+        bytes = &bytes[unsafe { libc::CMSG_SPACE(size as u32) } as usize..];
     }
-    kinds
+    entries
 }
 
 #[test]
 fn direct_control_messages_preserve_ipv4_ecn_and_source_pktinfo() {
-    let kinds = control_kinds(OwnedTransmit {
+    let kinds = controls(OwnedTransmit {
         destination: "127.0.0.1:4433".parse().unwrap(),
         ecn: Some(EcnCodepoint::Ect0),
         contents: vec![1; 48],
@@ -25,15 +50,19 @@ fn direct_control_messages_preserve_ipv4_ecn_and_source_pktinfo() {
     assert_eq!(
         kinds,
         vec![
-            (libc::IPPROTO_IP, libc::IP_TOS),
-            (libc::IPPROTO_IP, libc::IP_PKTINFO),
+            (libc::IPPROTO_IP, libc::IP_TOS, 2i32.to_ne_bytes().to_vec()),
+            (
+                libc::IPPROTO_IP,
+                libc::IP_PKTINFO,
+                vec![0, 0, 0, 0, 127, 0, 0, 2, 0, 0, 0, 0]
+            ),
         ]
     );
 }
 
 #[test]
 fn direct_control_messages_preserve_ipv6_ecn_and_source_pktinfo() {
-    let kinds = control_kinds(OwnedTransmit {
+    let kinds = controls(OwnedTransmit {
         destination: "[::1]:4433".parse().unwrap(),
         ecn: Some(EcnCodepoint::Ce),
         contents: vec![1; 48],
@@ -43,8 +72,16 @@ fn direct_control_messages_preserve_ipv6_ecn_and_source_pktinfo() {
     assert_eq!(
         kinds,
         vec![
-            (libc::IPPROTO_IPV6, libc::IPV6_TCLASS),
-            (libc::IPPROTO_IPV6, libc::IPV6_PKTINFO),
+            (
+                libc::IPPROTO_IPV6,
+                libc::IPV6_TCLASS,
+                3i32.to_ne_bytes().to_vec()
+            ),
+            (
+                libc::IPPROTO_IPV6,
+                libc::IPV6_PKTINFO,
+                [std::net::Ipv6Addr::LOCALHOST.octets().as_slice(), &[0; 4]].concat()
+            ),
         ]
     );
 }
@@ -58,29 +95,23 @@ fn linux_encoder_preserves_gso_size_ecn_and_source_values() {
         segment_size: Some(1200),
         src_ip: Some("127.0.0.2".parse().unwrap()),
     };
-    let mut ctrl = Ctrl([0u8; CTRL_LEN]);
-    let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
-    let used = encode_ctrl(&transmit, &mut ctrl, &mut hdr);
-    assert!(used <= CTRL_LEN);
-    unsafe {
-        let ecn = libc::CMSG_FIRSTHDR(&hdr);
-        assert_eq!((*ecn).cmsg_type, libc::IP_TOS);
-        assert_eq!(
-            std::ptr::read_unaligned(libc::CMSG_DATA(ecn) as *const libc::c_int),
-            3
-        );
-        let gso = libc::CMSG_NXTHDR(&hdr, ecn);
-        assert_eq!((*gso).cmsg_type, libc::UDP_SEGMENT);
-        assert_eq!(
-            std::ptr::read_unaligned(libc::CMSG_DATA(gso) as *const u16),
-            1200
-        );
-        let source = libc::CMSG_NXTHDR(&hdr, gso);
-        assert_eq!((*source).cmsg_type, libc::IP_PKTINFO);
-        let info = std::ptr::read_unaligned(libc::CMSG_DATA(source) as *const libc::in_pktinfo);
-        assert_eq!(info.ipi_spec_dst.s_addr.to_ne_bytes(), [127, 0, 0, 2]);
-        assert!(libc::CMSG_NXTHDR(&hdr, source).is_null());
-    }
+    assert_eq!(
+        controls(transmit),
+        vec![
+            (libc::IPPROTO_IP, libc::IP_TOS, 3i32.to_ne_bytes().to_vec()),
+            (
+                libc::SOL_UDP,
+                libc::UDP_SEGMENT,
+                1200u16.to_ne_bytes().to_vec()
+            ),
+            (
+                libc::IPPROTO_IP,
+                libc::IP_PKTINFO,
+                vec![0, 0, 0, 0, 127, 0, 0, 2, 0, 0, 0, 0]
+            ),
+        ],
+        "complete ECN GSO and source controls"
+    );
 }
 
 #[test]

@@ -823,5 +823,10 @@
     "decision": "no-default",
     "digest": "2d47f29db67bbf8fe2eb1a0aefc0ddaf09e27182c4e19f5dafe240a62e349ed6",
     "reason": "Extract only stream callback and captured chunk type declarations, no values or runtime behavior."
+  },
+  "file/crates/native/src/udp_send_batch/linux_tests.rs": {
+    "decision": "no-default",
+    "digest": "0ef35366f11e6f4927737e15e8f7812f730e20c1c0e2f9a59ae6061933d1c4f8",
+    "reason": "Bound ancillary fixture reads independently of encoder output and check complete native control data on Linux."
   }
 }

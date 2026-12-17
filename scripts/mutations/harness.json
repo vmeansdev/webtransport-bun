@@ -10126,5 +10126,45 @@
     "early-data",
     "replayed_0rtt_flight_does_not_establish_a_second_session",
     "the captured flight must be one the server actually accepted"
+  ],
+  "3720": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    "match transmit.src_ip {",
+    "match transmit.src_ip.filter(|_| false) {",
+    "native",
+    "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
+    "complete ECN GSO and source controls"
+  ],
+  "3721": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    ".filter(|segment| *segment < transmit.contents.len())",
+    ".filter(|_| false)",
+    "native",
+    "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
+    "complete ECN GSO and source controls"
+  ],
+  "3722": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    "hdr.msg_controllen = used as _;",
+    "hdr.msg_controllen = 0;",
+    "native",
+    "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
+    "advertised ancillary span"
+  ],
+  "3723": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    "s6_addr: v6.octets(),",
+    "s6_addr: [0;16],",
+    "native",
+    "udp_send_batch::linux::tests::direct_control_messages_preserve_ipv6_ecn_and_source_pktinfo",
+    "left == right"
+  ],
+  "3724": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    "segment as u16);",
+    "segment as u16 + 1);",
+    "native",
+    "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
+    "complete ECN GSO and source controls"
   ]
 }
