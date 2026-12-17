@@ -1270,5 +1270,221 @@
     "load-client",
     "deadline::tests::long_waits_park_until_the_last_150_microseconds",
     "coalesced timer must wake before the next slot"
+  ],
+  "1972": [
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "session.sendDatagram(next.value),",
+    "session.sendDatagram(new Uint8Array(next.value.byteLength).fill(8)),",
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "datagrams echo,",
+    "datagram echo must preserve every byte"
+  ],
+  "1973": [
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "if (dropFirst && i === 0) continue;",
+    "if (dropFirst && i < 0) continue;",
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "after the first echo is lost",
+    "loss control must cause a retransmission"
+  ],
+  "1974": [
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "{ client: \"wasm\", server: \"native\" },",
+    "",
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "datagrams echo,",
+    "all four distinct client/server pairs"
+  ],
+  "1975": [
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "writer.write(Uint8Array.of(1)), WAIT_MS, \"client write\"",
+    "writer.write(Uint8Array.of(9)), WAIT_MS, \"client write\"",
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "a server reset with code 42",
+    "server received setup byte"
+  ],
+  "1976": [
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "} catch (error) {\n\t\texpect(\n\t\t\terror,",
+    "} catch (error) {\n\t\texpect(\n\t\t\t{...error as object},",
+    "packages/webtransport/test/cross-engine/cross-engine.test.ts",
+    "a server reset with code 42",
+    "cross-engine operation must reject with WebTransportError"
+  ],
+  "1977": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "self.unknown_sni_rejected_count\n                    .fetch_add(1, Ordering::Relaxed);",
+    "",
+    "native",
+    "server_tls::tests::sni_rules_handshakes_match_the_shared_fixture",
+    "unknown SNI rejection for a.b.example.com"
+  ],
+  "1978": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "self.default_cert_selections.fetch_add(1, Ordering::Relaxed);",
+    "",
+    "native",
+    "server_tls::tests::sni_rules_handshakes_match_the_shared_fixture",
+    "default selection for a.b.example.com"
+  ],
+  "1979": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {\n                        self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);",
+    "if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {",
+    "native",
+    "server_tls::tests::sni_rules_handshakes_match_the_shared_fixture",
+    "SNI selection for a.example.com"
+  ],
+  "1980": [
+    "crates/native/src/server_tls.rs",
+    "sni_server_names.sort();",
+    "sni_server_names.sort();\n        sni_server_names.retain(|name| name != \"other.example\");",
+    "native",
+    "server_tls::tests::sni_rules_removals_match_the_shared_fixture",
+    "canonical entries before removal"
+  ],
+  "1981": [
+    "crates/native/src/server_tls.rs",
+    "Ok(inner.certs_by_name.remove(&normalized).is_some())",
+    "let removed = inner.certs_by_name.remove(&normalized).is_some();\n        inner.certs_by_name.clear();\n        Ok(removed)",
+    "native",
+    "server_tls::tests::sni_rules_removals_match_the_shared_fixture",
+    "remaining names after removing"
+  ],
+  "1982": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "let inner = self.inner.read().ok()?;",
+    "let inner = self.inner.read().ok()?;\n        if client_hello.server_name() == Some(\"localhost\") { return None; }",
+    "native",
+    "server_tls::tests::default_dev_resolver_produces_cert",
+    "served_leaf(&tls_config, \"localhost\").is_some()"
+  ],
+  "1983": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "format!(\"failed to build certified key: {}\", e)",
+    "format!(\"failed to build certified key: {} not a key\", e)",
+    "native",
+    "server_tls::tests::parse_certified_key_rejects_malformed_key_material",
+    "error leaked decoded key bytes"
+  ],
+  "1984": [
+    "crates/native/src/server_tls/parse_config.rs",
+    "format!(\"failed to build certified key: {}\", e)",
+    "format!(\"failed to build certified key: {} {}\", e, key_pem.lines().nth(1).unwrap().get(..12).unwrap())",
+    "native",
+    "server_tls::tests::parse_certified_key_rejects_mismatched_cert_and_key",
+    "error disclosed a private key fragment"
+  ],
+  "1985": [
+    "tools/capacity/comparison.ts",
+    "kind === \"positive\" && a.score === \"pass\" && b.score === \"pass\"",
+    "kind === \"positive\" && b.score === \"pass\"",
+    "scripts/check-capacity.test.ts",
+    "match original scoring",
+    "positivePair"
+  ],
+  "1986": [
+    "tools/capacity/comparison.ts",
+    "b.value / a.value - 1",
+    "b.value / a.value - 1 + 0.0001",
+    "scripts/check-capacity.test.ts",
+    "match original scoring",
+    "toBeCloseTo"
+  ],
+  "1987": [
+    "tools/capacity/comparison.ts",
+    "a.value === 0 ? null",
+    "a.value === 0 ? 0",
+    "scripts/check-capacity.test.ts",
+    "match original scoring",
+    "toBeNull"
+  ],
+  "1988": [
+    "tools/capacity/comparison.ts",
+    "a.score !== expected || b.score !== expected",
+    "true",
+    "scripts/check-capacity.test.ts",
+    "match original scoring",
+    "toBe"
+  ],
+  "1989": [
+    "tools/capacity/comparison.ts",
+    "throw Error(\"Invalid traffic or underdrive\")",
+    "throw Error(\"wrong traffic rejection\")",
+    "scripts/check-capacity.test.ts",
+    "reject reused",
+    "Invalid traffic or underdrive"
+  ],
+  "1990": [
+    "tools/capacity/comparison.ts",
+    "throw Error(\"Missing provenance\")",
+    "throw Error(\"unrelated provenance rejection\")",
+    "scripts/check-capacity.test.ts",
+    "reject reused",
+    "Missing provenance"
+  ],
+  "1991": [
+    "scripts/verify-firefox-ubuntu.sh",
+    "version=$(bun run playwright --version)",
+    "version=$(bun run playwright --version) || true",
+    "scripts/verify-firefox-ubuntu.test.sh",
+    "status-after-version",
+    "unexpected Firefox plan success: failed-version"
+  ],
+  "1992": [
+    "tools/load/overload-evidence.ts",
+    "lines.length !== 11",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "unexpected stdout cannot certify overload"
+  ],
+  "1993": [
+    "tools/load/overload-evidence.ts",
+    "records(result.stderr);",
+    "records(result.stderr).filter((line) => !line.startsWith(\"load-client: arrival=\"));",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "metadata cannot hide stderr"
+  ],
+  "1994": [
+    "tools/load/overload-evidence.ts",
+    "rx < 15 * received",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "zero-byte echoes cannot certify overload"
+  ],
+  "1995": [
+    "tools/load/overload-evidence.ts",
+    "rx > 34 * received",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "oversized echoes cannot certify overload"
+  ],
+  "1996": [
+    "tools/load/overload-evidence.ts",
+    "lines[2] !== `load-client: summary ${summary}`",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload validates the entire emitted transcript",
+    "summary bytes must match receipt"
+  ],
+  "1997": [
+    "tools/load/overload-evidence.ts",
+    "line !== `load-client: session connect failed: ${refused}`",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload requires exactly the expected target-specific refusals",
+    "wrong reason cannot certify overload"
+  ],
+  "1998": [
+    "tools/load/overload-evidence.ts",
+    "errors.length !== denied",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload requires exactly the expected target-specific refusals",
+    "missing refusal cannot certify overload"
   ]
 }

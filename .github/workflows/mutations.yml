@@ -25,6 +25,7 @@ jobs:
           - { os: ubuntu-24.04, shard: rust-fixtures }
           - { os: ubuntu-24.04, shard: rust-wasm }
           - { os: ubuntu-24.04, shard: rust-admission }
+          - { os: ubuntu-24.04, shard: rust-tls }
           - { os: ubuntu-24.04, shard: wasm-fixtures }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -80,4 +81,4 @@ jobs:
           pattern: probes-*
           path: evidence
       - name: Check both ledgers against the checked-out revision
-        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission
+        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls

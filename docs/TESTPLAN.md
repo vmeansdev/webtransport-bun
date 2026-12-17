@@ -305,7 +305,12 @@ an error and all omitted slots. Cancellation also charges the unsent tail
 exactly once. One dedicated thread per load-client process
 starts the session window on its next assigned phase. The clock parks while
 idle, yields during sub-millisecond waits and can spin for the final 150
-microseconds. Budget one CPU core for it. Submissions never precede their
+microseconds. On macOS, for waits above 1 ms, park for half the time
+remaining before that spin window and recheck the absolute deadline.
+For a 2 ms gap this is (2,000 − 150) / 2 = 925 µs. A local timer control
+measured a median 2.18 ms for a requested 1.45 ms wait, enough to miss a
+500 Hz slot. This scheduling allowance is specific to the load generator.
+Budget one CPU core for it. Submissions never precede their
 absolute deadlines. After a stall the clock returns to phase gradually with
 at least 80% of a period between one submission finishing and the next
 starting on that session. At more than 250 periods of lag it skips stale
@@ -427,7 +432,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 227 probes from the
+The manifest in `scripts/mutations/targets.py` selects 254 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -453,6 +458,10 @@ failure fails the suite.
 | 1917–1924 | Detect miscounted admissions, incorrect session and echo outcomes and loss of WASM loader diagnostics. |
 | 1925–1932 | Require attributable handshake and idle failures, timely readmission and direct write error codes. |
 | 1933–1940 | Isolate histogram structure from sum feasibility and require termination when child exit events are absent. |
+| 1972–1976 | Require exact echo bytes and retain reader ownership across the first lost packet. |
+| 1977–1984 | Observe native TLS completion, resolver counters, removals and rejection reasons. |
+| 1985–1991 | Reject incorrect historical capacity comparisons and unsuccessful dependency verification. |
+| 1992–1998 | Reject duplicate, malformed and contradictory client observations in overload and canary runs. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
 | 1956–1967 | Exercise WASM handle ownership, timer bounds, FIN progress, stable rejection and path limits. |
@@ -506,19 +515,19 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 226 detected mutations and this one equivalent case.
+The combined expected result is 253 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 225 IDs, including 389,
-390 and 535. macOS covers 222. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 252 IDs, including 389,
+390 and 535. macOS covers 249. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
 
-Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission` on downloaded artifacts.
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
 host, source, test, containment and structural flags, three phase outcomes and verdict.
