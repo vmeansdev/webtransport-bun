@@ -201,8 +201,8 @@
   },
   "file/crates/native/src/rate_limit/acquire.rs": {
     "decision": "no-default",
-    "digest": "207f56a3b67c521c5adace470a08ec86cebfa07aab39c8c895d8a9825dd55664",
-    "reason": "Reject an explicitly zero IP or prefix cap before retaining a key, preserving refusal behavior and configured defaults."
+    "digest": "a65440eba5357398772fe5d391719c3ab23300bebed3a0fef1dfcf10a317ff98",
+    "reason": "All four IP and prefix acquisition and release updates retain the same bounds and SeqCst ordering."
   },
   "file/crates/native/src/rate_limit_tests.rs": {
     "decision": "no-default",
@@ -221,8 +221,8 @@
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
-    "digest": "286244720c0c84670b248070bf8c709826dd09312cd0f28ab013af1ccbb43036",
-    "reason": "Record that a single send parked synchronously even when its payload is empty. Preserve byte charges and FIFO order."
+    "digest": "62b374d51a6b1b095db92b92f53443e60baf38989805ace5647bfb6d5fba0c96",
+    "reason": "Waiting datagram bytes still use checked addition with Relaxed ordering on the session metric."
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
@@ -246,8 +246,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
-    "digest": "98e2a4e0002d9e6d75caa7f785912fed86939171c4c80b215621a98d635c3611",
-    "reason": "Isolate global contention and local stream credit at exact admission boundaries in tests. No changes to worker counts or byte caps."
+    "digest": "d851df9f73bc698d5c80dd45692065c1804803a46bc168c6768074ca4809d177",
+    "reason": "The test helper still checks subtraction from available global room using SeqCst on both paths."
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
@@ -371,8 +371,8 @@
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
-    "digest": "bb7f40ebd791fc18c46bb5847d80fd0bca128dbd611e5c1fc3f3ffd6d0088460",
-    "reason": "Respect an explicitly disabled global or session stream queue. Keep the existing minimum share for every positive budget and all shipped byte limits."
+    "digest": "d1f1d26fb5cf7dca1cd39ec09b77352c9ae3cef32d82247d9364c760fc53fe85",
+    "reason": "StreamBudget still checks addition and accepts equality at the maximum with AcqRel and Relaxed ordering."
   },
   "file/crates/native/src/client_stream/write_admit.rs": {
     "decision": "no-default",
@@ -551,8 +551,8 @@
   },
   "file/crates/native/src/server_metrics/counters.rs": {
     "decision": "no-default",
-    "digest": "49bf04cf6d3c4290c2028a256b08f486cbc6192762db8e63ff6a7618f2e53388",
-    "reason": "Notify pending global stream waiters when a provisional acquisition rolls back."
+    "digest": "021c0a75cc1779859497aa975cfbbe0ef2d0382f501025bfe6f976cdc2624de3",
+    "reason": "The five renamed server metric updates retain their original admission checks, counter arithmetic and memory orderings."
   },
   "file/crates/native/src/client_stream/guard.rs": {
     "decision": "no-default",
@@ -796,13 +796,13 @@
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",
-    "digest": "0e3e75db8fba37d3f88b4a2f87c3ca12e183e4eecd262dba6c87a139eda659d0",
-    "reason": "Recheck final queue refund after a terminal receive handoff."
+    "digest": "cac1372f2dabb8f12837a82db7147d56aa554e556aa7eff52aafb3e60b84484c",
+    "reason": "The renamed update still checks queued datagram byte addition for overflow with Relaxed ordering."
   },
   "file/crates/native/src/client/metrics.rs": {
     "decision": "no-default",
-    "digest": "5d20de06f586635a89d75beb1c81d6cea81e1363417bb8b9dae51028f70bbdb2",
-    "reason": "Clarify that the existing counter includes refused slots as well as bytes."
+    "digest": "307ca7bfbaa5e27c7faa0b6c469b883188367b90b5bf618d1bc66ca1b587a564",
+    "reason": "Client admission still requires n below cap before incrementing the counter with AcqRel and Acquire."
   },
   "file/packages/webtransport/src/shared/metrics-types.ts": {
     "decision": "no-default",
@@ -976,8 +976,8 @@
   },
   "file/crates/native/src/async_ops.rs": {
     "decision": "no-default",
-    "digest": "9f8e27cf82a2b27bb563f832d0cf550dcc6c6a4774d2eb0d887973fcabf845b2",
-    "reason": "Extract test module to its sibling while preserving owner accounting, operation kinds and defaults."
+    "digest": "e13e439e725de656a97df30ad0720c6e61b1282a59e0725c9a669cb50c8f7c8d",
+    "reason": "The try_update rename retains the saturating decrement when AsyncOpGuard drops and keeps AcqRel and Acquire."
   },
   "file/crates/native/src/async_ops_tests.rs": {
     "decision": "no-default",
@@ -1038,5 +1038,20 @@
     "decision": "no-default",
     "digest": "78b945cac0df16545f0b5e70d85af0160db436691db7ef330145b667b14398db",
     "reason": "Baseline toolchain fixtures and both toolchainHash sides moved consistently to 1.100.1; hash stays self-consistent."
+  },
+  "file/crates/native/src/client_pool/manager.rs": {
+    "decision": "no-default",
+    "digest": "d1fa04c2bda06be4a2a2d615bdd9451874c562dbb33f7cb51af00b77fc957be6",
+    "reason": "The renamed SeqCst update still limits active references to MAX_SESSIONS_PER_KEY for each pool entry."
+  },
+  "file/crates/native/src/client_stream/send_budget.rs": {
+    "decision": "no-default",
+    "digest": "6f6cdfc0c4d6fb464d48a4e2ebbc06f71da6552cca2eb9e80c252c334e20ff8d",
+    "reason": "Send budget reservations still reject overflow and amounts above the maximum with SeqCst ordering."
+  },
+  "file/crates/native/src/read_ownership.rs": {
+    "decision": "no-default",
+    "digest": "31044ca3c6d5ac0c2bf4bdab3fd1345471b431a65d1f5865dadabaa3a7c29ff3",
+    "reason": "The renamed ownership update still preserves the consumed state using AcqRel and Acquire ordering."
   }
 }

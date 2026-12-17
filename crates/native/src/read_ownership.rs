@@ -120,7 +120,7 @@ impl ReadOwnership {
     pub(crate) fn mark_bridged(&self) {
         let _ = self
             .0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 if current == ReadOwnershipState::Consumed as u8 {
                     None
                 } else {

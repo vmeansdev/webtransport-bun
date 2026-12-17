@@ -89,7 +89,7 @@ impl SendLinePlace {
         }
         self.session_metrics
             .datagram_bytes_waiting
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
                     .checked_add(bytes)
                     .and_then(|next| (next <= cap).then_some(next))

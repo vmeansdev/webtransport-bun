@@ -29,7 +29,7 @@ impl ServerMetrics {
 
     pub fn try_acquire_handshake(&self, max: u64) -> bool {
         self.handshakes_in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 (current < max).then_some(current + 1)
             })
             .is_ok()
@@ -37,7 +37,7 @@ impl ServerMetrics {
 
     pub fn release_handshake(&self) {
         self.handshakes_in_flight
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 Some(current.saturating_sub(1))
             })
             .ok();
@@ -46,7 +46,7 @@ impl ServerMetrics {
     /// Try to reserve n bytes against global budget using compare-and-swap.
     pub fn try_reserve_queued_bytes(&self, n: u64, max: u64) -> bool {
         self.queued_bytes_global
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
                     .checked_add(n)
                     .and_then(|next| (next <= max).then_some(next))
@@ -97,7 +97,7 @@ impl ServerMetrics {
             return ReserveQueuedBytes::Global;
         }
         let ok = session_queued
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
                     .checked_add(n)
                     .and_then(|next| (next <= session_max).then_some(next))
@@ -123,7 +123,7 @@ impl ServerMetrics {
     ) -> bool {
         let take = |counter: &AtomicU64, cap: u64| {
             counter
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                     (current < cap).then_some(current + 1)
                 })
                 .is_ok()

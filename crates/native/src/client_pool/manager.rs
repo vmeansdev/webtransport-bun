@@ -51,7 +51,7 @@ impl ClientPoolManager {
                     // acquirers each pass the cap and overshoot it by N-1.
                     if ent
                         .active_refs
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| {
+                        .try_update(Ordering::SeqCst, Ordering::SeqCst, |r| {
                             (r < MAX_SESSIONS_PER_KEY).then_some(r + 1)
                         })
                         .is_err()

@@ -94,7 +94,7 @@ impl StreamBudget {
 /// read of a refusal: see [`StreamBudget::release_send`].
 fn take(counter: &AtomicU64, n: u64, max: u64) -> bool {
     counter
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
             c.checked_add(n)
                 .and_then(|next| (next <= max).then_some(next))
         })

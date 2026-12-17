@@ -56,7 +56,7 @@
     ]
   },
   "crates/native/src/async_ops.rs": {
-    "sha256": "d86c110458f019c3122d5d2e297a2cb1580f9f1c653c6e3731af1e5637f7fe3d",
+    "sha256": "6378479036b415a8540a41f77de47847d406bd39a25b14554ee4043fdf32d578",
     "candidates": [
       "const KIND_COUNT: usize = 3;",
       "const KIND_NAMES: [&str; KIND_COUNT] = [\"datagram\", \"stream\", \"lifecycle\"];",
@@ -224,7 +224,7 @@
     ]
   },
   "crates/native/src/client/datagrams.rs": {
-    "sha256": "25ec87d82b81fbcabfcdf9961c66ddd3e1c2b5ee903e38513038a45dca1e34eb",
+    "sha256": "136b07991daaa881516f35d94fb19d60105b0af0e1ba0f71668388d62608805b",
     "candidates": [
       "pub(crate) const CLIENT_DATAGRAM_RECV_CAPACITY: usize = 256;",
       "const CLIENT_DATAGRAM_RETAIN_MAX_DEPTH: usize = 64;",
@@ -238,7 +238,7 @@
     ]
   },
   "crates/native/src/client/metrics.rs": {
-    "sha256": "07acb4e7255766c6c80d0e8ea975be00961321f89ea690cea6addc6565ee9bb6"
+    "sha256": "d016ef9bd713c230af708d199614c8c77eb5cdd1af7a6e75fefe124e33dc06aa"
   },
   "crates/native/src/client/registry.rs": {
     "sha256": "ed264881558a7fe96fdf1b8726fdc8c416ccc1c01747cf210d47c1e7d6e6c378",
@@ -343,7 +343,7 @@
     ]
   },
   "crates/native/src/client_pool/manager.rs": {
-    "sha256": "d99c6b4a7b665727185af5328a38b597650179e760bffc12f0fd7877634fad51",
+    "sha256": "03129dcd138f0de78a2d0e3b93f18b5781debd0696d7cc94295da1d446990f3e",
     "candidates": [
       ".unwrap_or(false);",
       "fn default() -> Self {"
@@ -414,7 +414,7 @@
     ]
   },
   "crates/native/src/client_stream/budget.rs": {
-    "sha256": "d33d8a4da75923ccdd5a7a1ee2286ebd4a05c4941f0a18c30bfe821d76226311"
+    "sha256": "c41ac8d96a98aac5620c753b7d8b71e9f8009079063600139dc959579b3c0e22"
   },
   "crates/native/src/client_stream/chunk.rs": {
     "sha256": "8b04024e6c5070dde02916245c6f38229cb217c971df84cb7ed5d828c7de4745",
@@ -524,7 +524,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_server_tests.rs": {
-    "sha256": "23e311ae3f11432fd7f5690dc1f2a2f89af67c2ec19b26e5c878c52b430ceb66",
+    "sha256": "24e2766522582556c6e9905216d36ceee15265c54daef05c2b46a12d31bc9d43",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -596,7 +596,7 @@
     ]
   },
   "crates/native/src/client_stream/send_budget.rs": {
-    "sha256": "1ce77b94a802dc3cc4301a375411833181d148f363cc96abfd145651c964a04d",
+    "sha256": "95623cf056ad38e0b648e64bbfb4a77a6a2f6fe10e92308562f7e9d0f4486913",
     "candidates": [
       "pub(super) const SEND_STEP_BYTES: usize = 16 * 1024;"
     ]
@@ -1141,7 +1141,7 @@
     ]
   },
   "crates/native/src/rate_limit/acquire.rs": {
-    "sha256": "4f3ea27e2330a05ddb7825deb506ba4cfabf560fa50e0f0c71ec5820d2115f29",
+    "sha256": "3ff20956bf8dd8586ec277fbd48f001b0d9c153b3f55187d776abf298d7ab075",
     "candidates": [
       ".unwrap_or(0);",
       ".unwrap_or(0);",
@@ -1196,7 +1196,7 @@
     ]
   },
   "crates/native/src/read_ownership.rs": {
-    "sha256": "9495e262f4581da1e840f9364e3f89b9e7524a9e0a9e109ad4d23a717415888e"
+    "sha256": "c802d84891dec06f3470ad69e6cf302dfdd08af73a30233b563ab611d48a8260"
   },
   "crates/native/src/registry_relief_tests.rs": {
     "sha256": "35ba839ea52c25c19a3b53a21a418cfd2223714ee64a98290dd6367e3e410c7a",
@@ -1355,7 +1355,7 @@
     ]
   },
   "crates/native/src/server_metrics/counters.rs": {
-    "sha256": "499727951bf0dfeaa72e9c03bccd562886f54e85ff7a1f59e694ed4352c69cf9"
+    "sha256": "97ffec7abecea150986e3267fa9f4fc7b2ee012ff20b43bce146d196a097e3fe"
   },
   "crates/native/src/server_metrics/snapshot.rs": {
     "sha256": "b9a2c6ce4b29cb792e89b591f0a867614f386db0be2150fd87e28819ee7d379d",
@@ -1693,7 +1693,7 @@
     ]
   },
   "crates/native/src/session_registry/send_line.rs": {
-    "sha256": "aa1a1abdd455387d54d729e27f9ced799be27fbe3ee1dd3c72a8f90f09512cd0",
+    "sha256": "f17720203e6f186feeaa772b41c00074cbd9ec6c4aa302ad4ba5712521f9a307",
     "candidates": [
       "self.tickets.lock().unwrap_or_else(|e| e.into_inner())",
       "parked_at_call: false,"

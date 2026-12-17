@@ -22,7 +22,7 @@ pub fn try_acquire_per_ip_session_with_prefix(
     let ip_ok = PER_IP_SESSIONS
         .entry((server_id, peer_ip))
         .or_insert_with(|| AtomicU64::new(0))
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             if n < burst {
                 Some(n + 1)
             } else {
@@ -37,7 +37,7 @@ pub fn try_acquire_per_ip_session_with_prefix(
     let prefix_ok = PER_PREFIX_SESSIONS
         .entry((server_id, prefix))
         .or_insert_with(|| AtomicU64::new(0))
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             if n < prefix_burst {
                 Some(n + 1)
             } else {
@@ -57,7 +57,7 @@ pub(super) fn release_per_ip_session_inner(server_id: u64, peer_ip: IpAddr) {
     let key = (server_id, peer_ip);
     if let Some(entry) = PER_IP_SESSIONS.get(&key) {
         let prev = entry
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 Some(n.saturating_sub(1))
             })
             .unwrap_or(0);
@@ -75,7 +75,7 @@ pub(super) fn release_per_prefix_session_inner(server_id: u64, prefix: IpAddr) {
     let key = (server_id, prefix);
     if let Some(entry) = PER_PREFIX_SESSIONS.get(&key) {
         let prev = entry
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
                 Some(n.saturating_sub(1))
             })
             .unwrap_or(0);

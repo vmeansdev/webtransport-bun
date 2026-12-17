@@ -58,7 +58,7 @@ impl Global {
 
     fn take(&self, ask: u64) -> Result<u64, Tier> {
         self.0
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |room| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |room| {
                 room.checked_sub(ask)
             })
             .map(|_| ask)

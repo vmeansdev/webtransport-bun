@@ -14,7 +14,7 @@ pub(super) fn try_reserve_client_queued_bytes(
 ) -> bool {
     metrics
         .queued_bytes
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             current
                 .checked_add(n)
                 .and_then(|next| (next <= budget_bytes).then_some(next))

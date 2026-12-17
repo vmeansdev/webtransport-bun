@@ -142,7 +142,7 @@ impl AsyncOpGuard {
 impl Drop for AsyncOpGuard {
     fn drop(&mut self) {
         self.ops.counts[self.index]
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 Some(current.saturating_sub(1))
             })
             .ok();

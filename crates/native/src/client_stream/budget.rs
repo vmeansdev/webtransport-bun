@@ -212,7 +212,7 @@ impl StreamBudget {
     /// before releasing them, such as marking the session ended.
     pub(super) fn try_counter(counter: &AtomicU64, n: u64, max: u64) -> bool {
         counter
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |c| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |c| {
                 c.checked_add(n)
                     .and_then(|next| (next <= max).then_some(next))
             })
