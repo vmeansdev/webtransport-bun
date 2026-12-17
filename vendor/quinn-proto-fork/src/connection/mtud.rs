@@ -334,6 +334,13 @@ impl SearchState {
 
         let next_mtu = (self.lower_bound as i32 + self.upper_bound as i32) / 2;
 
+        // With only one candidate left, rounding down can select the already
+        // confirmed lower bound, even after a larger probe failed.
+        if next_mtu == i32::from(self.lower_bound) {
+            return (self.upper_bound - self.lower_bound >= self.minimum_change)
+                .then_some(self.upper_bound);
+        }
+
         // Binary search stopping condition
         if ((next_mtu - self.last_probed_mtu as i32).unsigned_abs() as u16) < self.minimum_change {
             // Special case: if the upper bound is far enough, we want to probe it as a last
@@ -555,26 +562,81 @@ mod tests {
             let result = mtud.poll_transmit(now, probe_pn);
 
             if completed(mtud) {
-                break;
+                assert!(result.is_none(), "completion cannot return another probe");
+                return probed_sizes;
             }
 
             // "Send" next probe
             assert!(result.is_some());
             let probe_size = result.unwrap();
+            assert!(
+                probe_size > mtud.current_mtu(),
+                "probe must exceed the confirmed MTU"
+            );
+            assert_eq!(
+                mtud.in_flight_mtu_probe(),
+                Some(probe_pn),
+                "track the actual probe number"
+            );
             probed_sizes.push(probe_size);
 
             if probe_size <= link_payload_size_limit {
-                mtud.on_acked(SpaceId::Data, probe_pn, probe_size);
+                assert!(mtud.on_acked(SpaceId::Data, probe_pn, probe_size));
+                assert_eq!(
+                    mtud.current_mtu(),
+                    probe_size,
+                    "ACK confirms exactly the probed size"
+                );
             } else {
                 mtud.on_probe_lost();
             }
         }
-        probed_sizes
+        panic!("MTU search did not complete within 99 attempts");
+    }
+
+    #[test]
+    fn zero_minimum_change_resolves_single_byte_steps() {
+        let mut config = MtuDiscoveryConfig::default();
+        config.upper_bound(1201).minimum_change(0);
+        let mut mtud = MtuDiscovery::new(1200, 1200, None, config);
+        let sizes = drive_to_completion(&mut mtud, Instant::now(), 1201);
+        assert_eq!(sizes, [1201], "zero requests one-byte resolution");
+        assert_eq!(mtud.current_mtu(), 1201);
+    }
+
+    #[test]
+    fn zero_minimum_change_stops_after_three_single_byte_losses() {
+        let mut config = MtuDiscoveryConfig::default();
+        config.upper_bound(1201).minimum_change(0);
+        let mut mtud = MtuDiscovery::new(1200, 1200, None, config);
+        let sizes = drive_to_completion(&mut mtud, Instant::now(), 1200);
+        assert_eq!(sizes, [1201; 3], "give up after three losses");
+        assert_eq!(mtud.current_mtu(), 1200);
+    }
+
+    #[test]
+    fn positive_minimum_change_preserves_its_cutoff() {
+        for step in [1, 2, 19, 20, 21, 100] {
+            let mut config = MtuDiscoveryConfig::default();
+            config.minimum_change(step).upper_bound(1200 + step - 1);
+            let mut below = MtuDiscovery::new(1200, 1200, None, config.clone());
+            assert!(
+                drive_to_completion(&mut below, Instant::now(), 1500).is_empty(),
+                "below the explicit step must not probe"
+            );
+            config.upper_bound(1200 + step);
+            let mut exact = MtuDiscovery::new(1200, 1200, None, config);
+            assert_eq!(
+                drive_to_completion(&mut exact, Instant::now(), 1500),
+                [1200 + step],
+                "exact positive step must be probed"
+            );
+        }
     }
 
     #[test]
     fn black_hole_detector_ignores_burst_containing_non_suspicious_packet() {
-        let mut mtud = default_mtud();
+        let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());
         mtud.on_non_probe_lost(2, 1300);
         mtud.on_non_probe_lost(3, 1300);
         assert_eq!(mtud.black_hole_detector.largest_non_probe_lost(), Some(3));
@@ -588,7 +650,7 @@ mod tests {
 
     #[test]
     fn black_hole_detector_counts_burst_containing_only_suspicious_packets() {
-        let mut mtud = default_mtud();
+        let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());
         mtud.on_non_probe_lost(2, 1300);
         mtud.on_non_probe_lost(3, 1300);
         assert_eq!(mtud.black_hole_detector.largest_non_probe_lost(), Some(3));
@@ -630,32 +692,51 @@ mod tests {
 
     #[test]
     fn mtu_discovery_lost_two_packet_bursts_does_not_trigger_black_hole_detection() {
-        let mut mtud = default_mtud();
+        let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());
         let now = Instant::now();
 
         for i in 0..2 {
-            mtud.on_non_probe_lost(i, 1300);
+            mtud.on_non_probe_lost(2 * i, 1300);
             assert!(!mtud.black_hole_detected(now));
+            assert_eq!(mtud.current_mtu(), 1400);
         }
     }
 
     #[test]
     fn mtu_discovery_lost_four_packet_bursts_triggers_black_hole_detection_and_resets_timer() {
-        let mut mtud = default_mtud();
+        let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());
         let now = Instant::now();
-
-        for i in 0..4 {
-            // The packets are never contiguous, so each one has its own burst
-            mtud.on_non_probe_lost(i * 2, 1300);
+        for pn in [0, 2, 4] {
+            mtud.on_non_probe_lost(pn, 1300);
         }
-
+        assert!(
+            !mtud.black_hole_detected(now),
+            "three bursts must not trigger recovery"
+        );
+        assert_eq!(mtud.current_mtu(), 1400);
+        mtud.on_non_probe_lost(6, 1300);
         assert!(mtud.black_hole_detected(now));
-        assert_eq!(mtud.current_mtu, 1200);
-        if let Phase::Complete(next_mtud_activation) = mtud.state.unwrap().phase {
-            assert_eq!(next_mtud_activation, now + Duration::from_secs(60));
+        assert_eq!(
+            mtud.current_mtu(),
+            1200,
+            "black hole must reduce the active MTU"
+        );
+        let due = now + Duration::from_secs(60);
+        if let Phase::Complete(next_mtud_activation) = mtud.state.as_ref().unwrap().phase {
+            assert_eq!(next_mtud_activation, due);
         } else {
             panic!("Unexpected MTUD phase!");
         }
+        assert_eq!(
+            mtud.poll_transmit(due - Duration::from_millis(1), 7),
+            None,
+            "cooldown must not end early"
+        );
+        assert_eq!(
+            mtud.poll_transmit(due, 8),
+            Some(1326),
+            "resume at cooldown equality from fallback MTU"
+        );
     }
 
     #[test]
@@ -671,6 +752,11 @@ mod tests {
         assert!(completed(&mtud));
         assert_eq!(mtud.current_mtu, 1_471);
 
+        assert_eq!(
+            mtud.poll_transmit(now + Duration::from_millis(599_999), 42),
+            None,
+            "regular interval must not end early"
+        );
         // Polling after the interval has passed does (taking the current mtu as lower bound)
         assert_eq!(
             mtud.poll_transmit(now + Duration::from_secs(600), 43),
@@ -702,6 +788,7 @@ mod tests {
 
         // After the first probe is lost, it gets retransmitted twice
         let first_probe_size = probe_sizes.next().unwrap();
+        assert_eq!(first_probe_size, 1326);
         for _ in 0..2 {
             assert_eq!(probe_sizes.next().unwrap(), first_probe_size)
         }
@@ -709,10 +796,7 @@ mod tests {
         // After the third probe is lost, we decrement our probe size
         let fourth_probe_size = probe_sizes.next().unwrap();
         assert!(fourth_probe_size < first_probe_size);
-        assert_eq!(
-            fourth_probe_size,
-            first_probe_size - (first_probe_size - 1_200) / 2 - 1
-        );
+        assert_eq!(fourth_probe_size, 1262);
     }
 
     #[test]
@@ -786,6 +870,33 @@ mod tests {
     }
 
     #[test]
+    fn two_byte_step_does_not_repeat_the_known_lower_bound() {
+        let mut config = MtuDiscoveryConfig::default();
+        config.upper_bound(1204).minimum_change(2);
+        let mut mtud = MtuDiscovery::new(1200, 1200, None, config);
+        let sizes = drive_to_completion(&mut mtud, Instant::now(), 1200);
+        assert_eq!(
+            sizes, [1202; 3],
+            "one remaining byte is below a two-byte step"
+        );
+        assert_eq!(mtud.current_mtu(), 1200);
+    }
+
+    #[test]
+    fn single_remaining_candidate_after_loss_is_not_skipped() {
+        let mut config = MtuDiscoveryConfig::default();
+        config.upper_bound(1204).minimum_change(1);
+        let mut mtud = MtuDiscovery::new(1200, 1200, None, config);
+        let sizes = drive_to_completion(&mut mtud, Instant::now(), 1201);
+        assert_eq!(
+            sizes,
+            [1202, 1202, 1202, 1201],
+            "try the last eligible byte after loss"
+        );
+        assert_eq!(mtud.current_mtu(), 1201);
+    }
+
+    #[test]
     fn mtu_discovery_no_lost_probes_finds_maximum_udp_payload() {
         let mut config = MtuDiscoveryConfig::default();
         config.upper_bound(MAX_UDP_PAYLOAD);
@@ -811,15 +922,16 @@ mod tests {
             let probe_pn = i * 2 - 1;
             let other_pn = i * 2;
 
-            let result = mtud.poll_transmit(Instant::now(), probe_pn);
+            let result = mtud.poll_transmit(now, probe_pn);
 
             if completed(&mtud) {
+                assert!(result.is_none());
                 break;
             }
 
             // "Send" next probe
             assert!(result.is_some());
-            assert!(mtud.in_flight_mtu_probe().is_some());
+            assert_eq!(mtud.in_flight_mtu_probe(), Some(probe_pn));
 
             // Nothing else to send while the probe is in-flight
             assert_matches!(mtud.poll_transmit(now, other_pn), None);
@@ -827,13 +939,13 @@ mod tests {
             if i % 2 == 0 {
                 // ACK probe and ensure it results in an increase of current_mtu
                 let previous_max_size = mtud.current_mtu;
-                mtud.on_acked(SpaceId::Data, probe_pn, result.unwrap());
-                println!(
-                    "ACK packet {}. Previous MTU = {previous_max_size}. New MTU = {}",
-                    result.unwrap(),
-                    mtud.current_mtu
+                let size = result.unwrap();
+                assert!(mtud.on_acked(SpaceId::Data, probe_pn, size));
+                assert_eq!(mtud.current_mtu, size);
+                assert!(
+                    mtud.current_mtu > previous_max_size,
+                    "every successful round advances MTU"
                 );
-                // assert!(mtud.current_mtu > previous_max_size);
             } else {
                 mtud.on_probe_lost();
             }
@@ -907,7 +1019,7 @@ mod tests {
         let mut bhd = BlackHoleDetector::new(1200);
         bhd.on_non_probe_acked(0, 1500);
         for i in 0..(BLACK_HOLE_THRESHOLD + 1) {
-            bhd.on_non_probe_lost(i as u64 * 2, 1400);
+            bhd.on_non_probe_lost(i as u64 * 2 + 1, 1400);
         }
         assert!(bhd.black_hole_detected());
     }
@@ -963,7 +1075,7 @@ mod tests {
             "1300 byte losses preceding a 1400 byte delivery are not suspicious"
         );
         for i in 0..(BLACK_HOLE_THRESHOLD + 1) {
-            bhd.on_non_probe_lost((BLACK_HOLE_THRESHOLD as u64 + 1 + i as u64) * 2, 1300);
+            bhd.on_non_probe_lost((BLACK_HOLE_THRESHOLD as u64 + 1 + i as u64) * 2 + 1, 1300);
         }
         assert!(
             bhd.black_hole_detected(),

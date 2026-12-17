@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "fe62ad665c14b5643e75919b128d5d6d99adda5835eafe3acef0472c12aab998",
-    "reason": "Record additional datagram eviction and packet close wire tests."
+    "digest": "9976416314da8fc15ffc894dc83295ed3dc9fee17882774458fd56115edf038a",
+    "reason": "Record local MTU search termination fix, its explicit opt-in scope and rebase controls."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -633,5 +633,15 @@
     "decision": "no-default",
     "digest": "a24f0da0c1abf4f581a5fc0d3d6dbc48d304ce15f7071982358d07cac4656d4e",
     "reason": "Return the dedicated lifecycle notifier for stream acceptance instead of datagram capacity."
+  },
+  "file/vendor/quinn-proto-fork/src/config/transport.rs": {
+    "decision": "no-default",
+    "digest": "52bd9904b71b1bdefb1764da32fd6232e849211a38f4d5d6af4a4d2502e4fa7a",
+    "reason": "Normalize a zero discovery step to one byte without changing the shipped 20-byte default."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/mtud.rs": {
+    "decision": "no-default",
+    "digest": "b46a34b1aaaed457e8187ee6cf5164da0203a2ba8d024329dcfb0b4ff53c3f99",
+    "reason": "Avoid selecting confirmed sizes when the last failed probe narrows the search to one candidate."
   }
 }

@@ -8653,7 +8653,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "7c4453e4154691db575615b52b9dae9c1ef344cf04f4f6d35adad1c8d13f486d"
+    "sha256": "9f1c42ca2885fcc02f4a2c5dffcf8ab3807788c9d16d6f612e7adfd4fc1a1a78"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "286a51b5ccdf98bab3adde60f4b100fc205a18d5aadeec7e1825580da1b3ed78",
@@ -8715,7 +8715,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/config/transport.rs": {
-    "sha256": "6921939145be10e36b01f2e00a1bcd5264b0fb0ca6c9fa393fb1b5a450fab077",
+    "sha256": "9feda9eedc0422273b8741e83319e0a42471a3da0518231787b290b95fe125ca",
     "candidates": [
       "fn default() -> Self {",
       "const EXPECTED_RTT: u32 = 100; // ms",
@@ -8926,7 +8926,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mtud.rs": {
-    "sha256": "3a2917c053a6ec79e277a2fc895cf20ba8cde2b1fe8b3b8b1c96584062acf782",
+    "sha256": "c4e5736d5bff1b173b2b3b0661fcac85079f9ca50dc7f4c3dbacda665239a28b",
     "candidates": [
       "lost_probe_count: 0,",
       "suspicious_loss_bursts: Vec::with_capacity(BLACK_HOLE_THRESHOLD + 1),",
@@ -8935,7 +8935,16 @@
       "const BLACK_HOLE_THRESHOLD: usize = 3;",
       "let config = MtuDiscoveryConfig::default();",
       "let mut config = MtuDiscoveryConfig::default();",
+      "let mut config = MtuDiscoveryConfig::default();",
+      "let mut config = MtuDiscoveryConfig::default();",
+      "let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());",
+      "let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());",
+      "let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());",
+      "let mut mtud = MtuDiscovery::new(1400, 1200, None, MtuDiscoveryConfig::default());",
+      "let mut config = MtuDiscoveryConfig::default();",
       "let mut mtud = MtuDiscovery::new(1500, 1_200, Some(1400), MtuDiscoveryConfig::default());",
+      "let mut config = MtuDiscoveryConfig::default();",
+      "let mut config = MtuDiscoveryConfig::default();",
       "let mut config = MtuDiscoveryConfig::default();",
       "let mut config = MtuDiscoveryConfig::default();",
       "let mut config = MtuDiscoveryConfig::default();",

@@ -127,3 +127,15 @@ unordered delivery and require consistent retransmitted bytes.
 
 Datagram tests separate payload costs from metadata and count evictions.
 Close packet tests inspect the encoded padding, token, ACK ranges and reason.
+
+### Local MTU discovery fix
+
+The fork treats an explicit `MtuDiscoveryConfig::minimum_change(0)` as
+one-byte resolution. With zero, the upstream binary search could repeatedly
+send the same successful probe without reducing the search interval. One
+byte is the smallest positive increment of a UDP payload. At a one- or
+two-byte step, loss of a probe near the lower bound could also cause the
+search to probe the already confirmed size. The fork considers only the
+remaining larger candidate if it meets the requested step. The shipped
+20-byte default is unchanged. Keep the adjacent-size, loss and cooldown controls when
+rebasing. The WebTransport bindings do not set this option.

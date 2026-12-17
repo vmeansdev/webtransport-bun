@@ -7071,6 +7071,134 @@
     "R5E32 cleanup requires",
     "bounded cleanup uses monotonic elapsed time"
   ],
+  "3001": [
+    "vendor/quinn-proto-fork/src/config/transport.rs",
+    "self.minimum_change = value.max(1);",
+    "self.minimum_change = value;",
+    "quinn-proto",
+    "connection::mtud::tests::zero_minimum_change_resolves_single_byte_steps",
+    "probe must exceed the confirmed MTU"
+  ],
+  "3002": [
+    "vendor/quinn-proto-fork/src/config/transport.rs",
+    "self.minimum_change = value.max(1);",
+    "self.minimum_change = value.max(2);",
+    "quinn-proto",
+    "connection::mtud::tests::zero_minimum_change_resolves_single_byte_steps",
+    "zero requests one-byte resolution"
+  ],
+  "3003": [
+    "vendor/quinn-proto-fork/src/config/transport.rs",
+    "self.minimum_change = value.max(1);",
+    "self.minimum_change = 1;",
+    "quinn-proto",
+    "connection::mtud::tests::positive_minimum_change_preserves_its_cutoff",
+    "below the explicit step must not probe"
+  ],
+  "3004": [
+    "vendor/quinn-proto-fork/src/config/transport.rs",
+    "self.minimum_change = value.max(1);",
+    "self.minimum_change = value.max(2);",
+    "quinn-proto",
+    "connection::mtud::tests::positive_minimum_change_preserves_its_cutoff",
+    "exact positive step must be probed"
+  ],
+  "3005": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "if next_mtu == i32::from(self.lower_bound) {",
+    "if false {",
+    "quinn-proto",
+    "connection::mtud::tests::single_remaining_candidate_after_loss_is_not_skipped",
+    "probe must exceed the confirmed MTU"
+  ],
+  "3006": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "if next_mtu == i32::from(self.lower_bound) {",
+    "if false {",
+    "quinn-proto",
+    "connection::mtud::tests::two_byte_step_does_not_repeat_the_known_lower_bound",
+    "probe must exceed the confirmed MTU"
+  ],
+  "3007": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "return (self.upper_bound - self.lower_bound >= self.minimum_change)",
+    "return (self.upper_bound - self.lower_bound > self.minimum_change)",
+    "quinn-proto",
+    "connection::mtud::tests::single_remaining_candidate_after_loss_is_not_skipped",
+    "try the last eligible byte after loss"
+  ],
+  "3008": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "const MAX_PROBE_RETRANSMITS: usize = 3;",
+    "const MAX_PROBE_RETRANSMITS: usize = 2;",
+    "quinn-proto",
+    "connection::mtud::tests::zero_minimum_change_stops_after_three_single_byte_losses",
+    "give up after three losses"
+  ],
+  "3009": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "self.current_mtu = self.black_hole_detector.min_mtu;",
+    "();",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_lost_four_packet_bursts_triggers_black_hole_detection_and_resets_timer",
+    "black hole must reduce the active MTU"
+  ],
+  "3010": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "const BLACK_HOLE_THRESHOLD: usize = 3;",
+    "const BLACK_HOLE_THRESHOLD: usize = 2;",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_lost_four_packet_bursts_triggers_black_hole_detection_and_resets_timer",
+    "three bursts must not trigger recovery"
+  ],
+  "3011": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "if now < *next_mtud_activation {",
+    "if now <= *next_mtud_activation {",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_lost_four_packet_bursts_triggers_black_hole_detection_and_resets_timer",
+    "resume at cooldown equality from fallback MTU"
+  ],
+  "3012": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "if now < *next_mtud_activation {",
+    "if now + crate::Duration::from_millis(1) < *next_mtud_activation {",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_lost_four_packet_bursts_triggers_black_hole_detection_and_resets_timer",
+    "cooldown must not end early"
+  ],
+  "3013": [
+    "vendor/quinn-proto-fork/src/config/transport.rs",
+    "interval: Duration::from_secs(600),",
+    "interval: Duration::from_secs(599),",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_after_complete_reactivates_when_interval_elapsed",
+    "regular interval must not end early"
+  ],
+  "3014": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "self.phase = Phase::Complete(next_mtud_activation);\n                return None;",
+    "self.phase = Phase::Complete(next_mtud_activation);\n                return Some(current_mtu);",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_with_previous_peer_max_udp_payload_size_clamps_upper_bound",
+    "completion cannot return another probe"
+  ],
+  "3015": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "state.last_probed_mtu = probe_udp_payload_size;",
+    "state.last_probed_mtu = probe_udp_payload_size; state.in_flight_probe = Some(next_pn + 1);",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_with_1500_limit",
+    "track the actual probe number"
+  ],
+  "3016": [
+    "vendor/quinn-proto-fork/src/connection/mtud.rs",
+    "self.current_mtu = new_mtu;",
+    "self.current_mtu = new_mtu - 1;",
+    "quinn-proto",
+    "connection::mtud::tests::mtu_discovery_with_1500_limit",
+    "ACK confirms exactly the probed size"
+  ],
   "3101": [
     "tools/load/bench-lifecycle.ts",
     "code !== 0 ||",

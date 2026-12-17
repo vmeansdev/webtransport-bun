@@ -736,9 +736,10 @@ impl MtuDiscoveryConfig {
     }
 
     /// Specifies the minimum MTU change to stop the MTU discovery phase.
-    /// Defaults to 20.
+    /// Defaults to 20 bytes. Zero selects one-byte resolution, the smallest
+    /// possible change. This prevents repeatedly probing an unchanged MTU.
     pub fn minimum_change(&mut self, value: u16) -> &mut Self {
-        self.minimum_change = value;
+        self.minimum_change = value.max(1);
         self
     }
 }
