@@ -791,8 +791,8 @@
   },
   "file/packages/webtransport/src/sink/wasm-sink.ts": {
     "decision": "no-default",
-    "digest": "591338f0a5b062bb47b2eeaed42029f022e7488230f9af6e6a6a887a1f8a5ab3",
-    "reason": "Advance wire offset synchronously on written or dropped records, retaining prior reservation fault handling and all pressure limits."
+    "digest": "416887f46c09d78ddadb9599b9e301a830891cb98c014dde376091682809e184",
+    "reason": "Import and re-export the same stream contracts from the new type-only module while preserving synchronous offset accounting and reservation releases."
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",
@@ -818,5 +818,10 @@
     "decision": "no-default",
     "digest": "532c6bf5a62ba537e6c3aab855ed5f948e673d1e22a7571e0bc230710a80e91a",
     "reason": "Use nonblocking admission to the same 256-slot queue and yield after 64 immediate arrivals to bound poll time."
+  },
+  "file/packages/webtransport/src/sink/wasm-sink-stream.ts": {
+    "decision": "no-default",
+    "digest": "2d47f29db67bbf8fe2eb1a0aefc0ddaf09e27182c4e19f5dafe240a62e349ed6",
+    "reason": "Extract only stream callback and captured chunk type declarations, no values or runtime behavior."
   }
 }

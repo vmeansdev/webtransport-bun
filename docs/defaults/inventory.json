@@ -5595,8 +5595,11 @@
       "closing ??= (async () => {"
     ]
   },
+  "packages/webtransport/src/sink/wasm-sink-stream.ts": {
+    "sha256": "9730765341dfe2156349bb91c8f9decd4d8d016a288971b6c7615aa5ab6cde6c"
+  },
   "packages/webtransport/src/sink/wasm-sink.ts": {
-    "sha256": "f31b09ba0da907d16dacd15f41d126d69056820c19bf09fe5fde45b0b59278bf",
+    "sha256": "9b9dd3a9928185e901ab22834132be4864b90c498e70007144410763c1148979",
     "candidates": [
       "const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 5000;",
       "const TEXT_ENCODER = new TextEncoder();",
