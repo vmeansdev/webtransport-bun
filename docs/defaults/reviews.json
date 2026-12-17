@@ -753,5 +753,10 @@
     "decision": "no-default",
     "digest": "cd2749052cda53a0be9a01287f7dc2068593c8b31f33937062ccb9132cf9f353",
     "reason": "Observe TLS ticket insertion and consumption and actual early requests instead of assuming resumption after a delay. Test-only store delegates to rustls without altering shipped security policy."
+  },
+  "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
+    "decision": "no-default",
+    "digest": "fd7e458ac8058ac875c841e62833ed94fce07c45dffbf7ed27469ffcc8547a28",
+    "reason": "Use distinct endpoint connection identifiers and decode the close packet under verified congestion. Only loopback simulation tests change."
   }
 }

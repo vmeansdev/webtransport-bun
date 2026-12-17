@@ -9494,5 +9494,85 @@
     "packages/webtransport/test/unit/contract-boundaries.test.ts",
     "idle threshold includes",
     "sink alone prevents idle"
+  ],
+  "3590": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    assert_eq!(pair.client_streams(client_ch).send_streams(), 0);\n    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);\n    assert_matches!(",
+    "    assert_eq!(pair.client_streams(client_ch).send_streams(), 0);\n    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);\n    assert_matches!(",
+    "quinn-proto",
+    "tests::finish_stream_simple",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3591": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    // Receive-only streams do not get `StreamFinished` events\n    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);\n    assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);",
+    "    // Receive-only streams do not get `StreamFinished` events\n    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);\n    assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);",
+    "quinn-proto",
+    "tests::finish_stream_simple",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3592": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    pair.drive();\n    assert_matches!(\n        pair.client_conn_mut(client_ch).poll(),\n        Some(Event::ConnectionLost {\n            reason: ConnectionError::ConnectionClosed(ConnectionClose {",
+    "    pair.drive();\n    assert_matches!(\n        pair.client_conn_mut(server_ch).poll(),\n        Some(Event::ConnectionLost {\n            reason: ConnectionError::ConnectionClosed(ConnectionClose {",
+    "quinn-proto",
+    "tests::instant_server_close",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3593": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    let time = pair.time;\n    pair.server_conn_mut(server_ch)\n        .close(time, VarInt(42), Bytes::new());",
+    "    let time = pair.time;\n    pair.server_conn_mut(client_ch)\n        .close(time, VarInt(42), Bytes::new());",
+    "quinn-proto",
+    "tests::connection_close_sends_acks",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3594": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    pair.client\n        .connections\n        .get_mut(&client_ch)\n        .unwrap()\n        .recv_stream(s)",
+    "    pair.client\n        .connections\n        .get_mut(&server_ch)\n        .unwrap()\n        .recv_stream(s)",
+    "quinn-proto",
+    "tests::stop_opens_bidi",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3595": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    );\n    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);\n    assert_matches!(pair.server_streams(server_ch).accept(Dir::Bi), Some(stream) if stream == s);",
+    "    );\n    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);\n    assert_matches!(pair.server_streams(server_ch).accept(Dir::Bi), Some(stream) if stream == s);",
+    "quinn-proto",
+    "tests::stop_opens_bidi",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3596": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 1);",
+    "    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 1);",
+    "quinn-proto",
+    "tests::stop_opens_bidi",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3597": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "    assert!(!pair.client_conn_mut(client_ch).is_closed());\n    assert!(!pair.server_conn_mut(server_ch).is_closed());\n    assert_eq!(pair.client_conn_mut(client_ch).path_mtu(), 1452);",
+    "    assert!(!pair.client_conn_mut(client_ch).is_closed());\n    assert!(!pair.server_conn_mut(client_ch).is_closed());\n    assert_eq!(pair.client_conn_mut(client_ch).path_mtu(), 1452);",
+    "quinn-proto",
+    "tests::connect_runs_mtud_again_after_600_seconds",
+    "called `Option::unwrap()` on a `None` value"
+  ],
+  "3598": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "if !close && ack_eliciting && self.spaces[space_id].loss_probes == 0",
+    "if ack_eliciting && self.spaces[space_id].loss_probes == 0",
+    "quinn-proto",
+    "tests::close_is_not_blocked_by_congestion_control",
+    "the CONNECTION_CLOSE goes out at once"
+  ],
+  "3599": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "Close::Application(frame::ApplicationClose { error_code, reason }),",
+    "Close::Application(frame::ApplicationClose { error_code, reason: Bytes::new() }),",
+    "quinn-proto",
+    "tests::close_is_not_blocked_by_congestion_control",
+    "does not match"
   ]
 }

@@ -382,11 +382,23 @@ fn export_keying_material() {
     assert_eq!(&client_buf[..], &server_buf[..]);
 }
 
+// Keep the first client endpoint slot occupied without driving its connection.
+// The server sees only the real connection, so its local handle cannot alias
+// the client's. The spare endpoint state is dropped with the pair.
+fn reserve_client_slot(pair: &mut Pair) {
+    let _ = pair
+        .client
+        .connect(pair.time, client_config(), pair.server.addr, "localhost")
+        .unwrap();
+}
+
 #[test]
 fn finish_stream_simple() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
 
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
 
@@ -402,13 +414,13 @@ fn finish_stream_simple() {
     );
     assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     assert_eq!(pair.client_streams(client_ch).send_streams(), 0);
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Opened { dir: Dir::Uni }))
     );
     // Receive-only streams do not get `StreamFinished` events
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Uni), Some(stream) if stream == s);
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
 
@@ -594,31 +606,49 @@ fn congestion() {
 fn close_is_not_blocked_by_congestion_control() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    let (client_ch, server_ch) = pair.connect();
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     let mut queued = 0;
-    while queued < 1 << 20 {
+    for _ in 0..1024 {
         queued += pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
     }
-    let now = pair.time;
+    assert_eq!(queued, 1 << 20);
+    let mut now = pair.time;
     let conn = pair.client_conn_mut(client_ch);
     let mut buf = Vec::new();
     // Packets that are never acknowledged fill the congestion window, with
     // stream data still queued behind it.
-    loop {
+    for _ in 0..1024 {
         buf.clear();
         if conn.poll_transmit(now, 1, &mut buf).is_none() {
-            break;
+            if conn.congestion_window() <= u64::from(conn.current_mtu()) {
+                break;
+            }
+            // Advance past pacing delays without delivering any ACKs.
+            now += Duration::from_millis(1);
         }
     }
     assert!(conn.bytes_in_flight() > 0);
-
-    conn.close(now, VarInt(42), Bytes::new());
-    buf.clear();
+    assert!(conn.bytes_in_flight() < queued as u64);
     assert!(
-        conn.poll_transmit(now, 1, &mut buf).is_some(),
-        "the CONNECTION_CLOSE goes out at once"
+        conn.congestion_window() <= u64::from(conn.current_mtu()),
+        "no room for another full datagram"
     );
+
+    conn.close(now, VarInt(42), Bytes::from_static(b"congested"));
+    buf.clear();
+    let tx = conn
+        .poll_transmit(now, 1, &mut buf)
+        .expect("the CONNECTION_CLOSE goes out at once");
+    // Deliver only that packet. An unrelated transmission cannot pass.
+    pair.server
+        .inbound
+        .push_back((now, tx.ecn, BytesMut::from(&buf[..tx.size])));
+    pair.server.drive(now, pair.client.addr);
+    assert_matches!(pair.server_conn_mut(server_ch).poll(),
+        Some(Event::ConnectionLost { reason: ConnectionError::ApplicationClosed(
+            ApplicationClose { error_code: VarInt(42), ref reason }
+        )}) if reason.as_ref() == b"congested");
 }
 
 #[test]
@@ -1577,10 +1607,12 @@ fn instant_server_close() {
     let _guard = subscribe();
     let mut pair = Pair::default();
     info!("connecting");
-    pair.begin_connect(client_config());
+    reserve_client_slot(&mut pair);
+    let client_ch = pair.begin_connect(client_config());
     pair.drive_client();
     pair.server.drive_incoming(pair.time, pair.client.addr);
     let server_ch = pair.server.assert_accept();
+    assert_ne!(client_ch, server_ch);
     info!("closing");
     pair.server
         .connections
@@ -1589,7 +1621,7 @@ fn instant_server_close() {
         .close(pair.time, VarInt(42), Bytes::new());
     pair.drive();
     assert_matches!(
-        pair.client_conn_mut(server_ch).poll(),
+        pair.client_conn_mut(client_ch).poll(),
         Some(Event::ConnectionLost {
             reason: ConnectionError::ConnectionClosed(ConnectionClose {
                 error_code: TransportErrorCode::APPLICATION_ERROR,
@@ -1645,7 +1677,9 @@ fn idle_timeout() {
 fn connection_close_sends_acks() {
     let _guard = subscribe();
     let mut pair = Pair::default();
-    let (client_ch, _server_ch) = pair.connect();
+    reserve_client_slot(&mut pair);
+    let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
 
     let client_acks = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
 
@@ -1653,7 +1687,7 @@ fn connection_close_sends_acks() {
     pair.drive_client();
 
     let time = pair.time;
-    pair.server_conn_mut(client_ch)
+    pair.server_conn_mut(server_ch)
         .close(time, VarInt(42), Bytes::new());
 
     pair.drive();
@@ -2304,7 +2338,12 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
     // drained ahead of streams that did write, so tail streams never starve even when the
     // share floor or ceiling rounding lets early streams exhaust the round's credit.
     let _guard = subscribe();
-    for (streams, window) in [(64usize, 1_000u32), (64, 2_000), (256, 16_000), (300, 16_000)] {
+    for (streams, window) in [
+        (64usize, 1_000u32),
+        (64, 2_000),
+        (256, 16_000),
+        (300, 16_000),
+    ] {
         let (mut pair, client_ch, server_ch) = credit_pair(window);
         let mut accepted = Vec::new();
         let ids = (0..streams)
@@ -2395,14 +2434,16 @@ fn stopped_stream_with_spent_share_reports_stopped_immediately() {
 fn stop_opens_bidi() {
     let _guard = subscribe();
     let mut pair = Pair::default();
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect();
+    assert_ne!(client_ch, server_ch);
     assert_eq!(pair.client_streams(client_ch).send_streams(), 0);
     let s = pair.client_streams(client_ch).open(Dir::Bi).unwrap();
     assert_eq!(pair.client_streams(client_ch).send_streams(), 1);
     const ERROR: VarInt = VarInt(42);
     pair.client
         .connections
-        .get_mut(&server_ch)
+        .get_mut(&client_ch)
         .unwrap()
         .recv_stream(s)
         .stop(ERROR)
@@ -2413,9 +2454,9 @@ fn stop_opens_bidi() {
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Opened { dir: Dir::Bi }))
     );
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 0);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 0);
     assert_matches!(pair.server_streams(server_ch).accept(Dir::Bi), Some(stream) if stream == s);
-    assert_eq!(pair.server_conn_mut(client_ch).streams().send_streams(), 1);
+    assert_eq!(pair.server_conn_mut(server_ch).streams().send_streams(), 1);
 
     let mut recv = pair.server_recv(server_ch, s);
     let mut chunks = recv.read(false).unwrap();
@@ -3582,7 +3623,9 @@ fn connect_runs_mtud_again_after_600_seconds() {
 
     let mut pair = Pair::new(Default::default(), server_config);
     pair.mtu = 1400;
+    reserve_client_slot(&mut pair);
     let (client_ch, server_ch) = pair.connect_with(client_config);
+    assert_ne!(client_ch, server_ch);
     pair.drive();
 
     // Sanity check: the mtu has been discovered
@@ -3606,7 +3649,7 @@ fn connect_runs_mtud_again_after_600_seconds() {
     pair.time += Duration::from_secs(600);
     pair.drive();
     assert!(!pair.client_conn_mut(client_ch).is_closed());
-    assert!(!pair.server_conn_mut(client_ch).is_closed());
+    assert!(!pair.server_conn_mut(server_ch).is_closed());
     assert_eq!(pair.client_conn_mut(client_ch).path_mtu(), 1452);
     assert_eq!(pair.server_conn_mut(server_ch).path_mtu(), 1452);
 }
