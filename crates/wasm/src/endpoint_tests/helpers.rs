@@ -209,20 +209,38 @@ pub(super) fn establish_client_at(
 pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
     let chunk = vec![0xabu8; 64 * 1024];
     let mut bulk = Vec::new();
+    // Bound all attempts, including partial writes. A peer that receives
+    // no packets cannot replenish the connection's send window.
+    let mut attempts = 0;
+    let mut total = 0u64;
+    let window = server
+        .transport_settings
+        .session_window
+        .saturating_mul(server.wt_max_sessions());
     for _ in 0..64 {
         let s = server.open_stream(sconn, server_primary_session(server), false);
         assert!(s > 0);
-        let mut wrote = 0;
+        let before = total;
         loop {
+            attempts += 1;
+            assert!(attempts <= 1024, "unrelayed writes never blocked");
             let n = server.stream_write(s as u32, &chunk);
-            assert!(n >= 0);
+            assert!((0..=chunk.len() as i64).contains(&n));
             if n == 0 {
                 break;
             }
-            wrote += n;
+            total += n as u64;
+            assert!(
+                total <= window,
+                "unacknowledged writes exceeded send window"
+            );
         }
         bulk.push(s as u32);
-        if wrote == 0 {
+        if total == before {
+            assert!(
+                total > 0,
+                "send window blocked before any payload was queued"
+            );
             return bulk;
         }
     }

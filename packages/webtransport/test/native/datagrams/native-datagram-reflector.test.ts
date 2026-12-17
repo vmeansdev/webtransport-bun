@@ -261,11 +261,16 @@ describe("native datagram reflector", () => {
 			const snapshot = server.metricsSnapshot();
 			expect(snapshot.datagramReflectHold?.count).toBe(1);
 			const internal = snapshot as Record<string, unknown>;
+			expect(snapshot.sessionHighWater).toBe(1);
+			expect(snapshot.sessionReservations).toBe(1);
+			expect(snapshot.sessionCapRefusals).toBe(0);
 			const internalNames = Object.keys(internal).filter((key) =>
-				/^(datagramReflect|udpSendBatch|datagramPumps|quic)/.test(key),
+				/^(datagramReflect|udpSendBatch|datagramPumps|quic|sessionHighWater$|sessionReservations$|sessionCapRefusals$)/.test(
+					key,
+				),
 			);
 			expect(internalNames.sort()).toEqual([...INTERNAL_METRIC_KEYS].sort());
-			expect(new Set(internalNames).size).toBe(14 + 8 + 2 + 7);
+			expect(new Set(internalNames).size).toBe(14 + 8 + 2 + 7 + 3);
 			const missing = INTERNAL_METRIC_KEYS.filter((key) => !(key in internal));
 			expect(missing).toEqual([]);
 			const publicSnapshot = publicServer.metricsSnapshot();
