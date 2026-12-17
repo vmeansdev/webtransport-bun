@@ -44,6 +44,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          bun scripts/check-doc-truth.ts
           if [ "$(jq -r '.candidate.commit' docs/release-evidence-manifest.json)" = "null" ]; then
             echo "No candidate is bound; nothing to verify."
             exit 0

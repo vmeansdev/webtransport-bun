@@ -883,6 +883,17 @@ describe("GitHub Actions release policy", () => {
 				"bun scripts/release-evidence.ts verify --require-ready",
 			),
 		);
+		expect(
+			commands(checks[index]?.run).slice(0, 6),
+			"R5E18 unbound status must be validated before skipping verification",
+		).toEqual([
+			"set -euo pipefail",
+			"bun scripts/check-doc-truth.ts",
+			`if [ "$(jq -r '.candidate.commit' docs/release-evidence-manifest.json)" = "null" ]; then`,
+			'echo "No candidate is bound; nothing to verify."',
+			"exit 0",
+			"fi",
+		]);
 		expect(commands(checks[index]?.run).slice(-5)).toEqual([
 			`if [ "$(jq -r '.candidate.readiness' docs/release-status.json)" = "ready" ]; then`,
 			"bun scripts/release-evidence.ts verify --require-ready",

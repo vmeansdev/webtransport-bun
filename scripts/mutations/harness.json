@@ -1663,6 +1663,14 @@
     "R5P5",
     "unsafe timer refused"
   ],
+  "2068": [
+    ".github/workflows/release-evidence-verify.yml",
+    "bun scripts/check-doc-truth.ts",
+    "echo preflight",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "gates stable releases on the promoted evidence record",
+    "R5E18 unbound status must be validated before skipping verification"
+  ],
   "2071": [
     "scripts/release-evidence/claims/command-matrix.ts",
     "const selected =",
