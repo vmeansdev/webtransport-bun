@@ -125,9 +125,18 @@ fn snapshot_does_not_wait_for_unpublished_observation() {
         let result = rx.recv_timeout(Duration::from_secs(2));
         drop(writer);
         let (bins, n, sum) = result.expect("snapshot must not block behind a paused writer");
-        assert_eq!(bins[0], 0);
-        assert_eq!(bins[18], 1);
-        assert_eq!(n, 1);
-        assert_eq!(sum, 1.0);
+        assert_eq!(bins[0], 0, "inactive bin stays hidden");
+        assert_eq!(bins[18], 1, "committed second stays visible");
+        assert_eq!(n, 1, "only the published observation counts");
+        assert_eq!(sum, 1.0, "pending sum stays hidden");
     });
+
+    // Finish the staged observation through the normal publication path.
+    // The total is a shared generation counter, not a per-bank bin value.
+    h.observe(Duration::from_nanos(123));
+    let (bins, n, sum) = h.snapshot();
+    assert_eq!(n, 2, "publication advances the count");
+    assert_eq!(bins[0], 1, "published short observation appears");
+    assert_eq!(bins[18], 2, "both observations contribute at one second");
+    assert_eq!(sum, 1.000_000_123, "published sum includes both durations");
 }

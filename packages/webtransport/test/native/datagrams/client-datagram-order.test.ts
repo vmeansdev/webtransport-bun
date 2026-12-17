@@ -55,16 +55,38 @@ const {__TESTING__}=await import(${JSON.stringify(resolve(import.meta.dir, "../.
 const proto=__TESTING__.nativeAddonForTests.ClientSessionHandle.prototype;
 const park=proto.sendDatagram;
 let parked=0;
-proto.sendDatagram=function(...args){parked++;return park.apply(this,args);};
+// Inspect the exact bytes crossing the addon boundary before the network
+// can drop packets. Keep the actual native call synchronous in call order.
+const entries = [];
+proto.sendDatagram = function(data) {
+    parked++;
+    const bytes = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const entry = { tag: data.length >= 4 ? bytes.getUint32(0) : -1, waits: 0, settled: false,
+        valid: data.length === 8 && bytes.getUint32(4) === 0 };
+    entries.push(entry);
+    const pending = park.call(this, data);
+    return {
+        then(resolve, reject) {
+            entry.waits++;
+            return pending.then(value => {
+                entry.settled = true;
+                resolve(value);
+            }, reject);
+        },
+    };
+};
 const sends = [];
 for (let i = 0; i < 3000; i++) {
 	const b = new Uint8Array(8);
 	new DataView(b.buffer).setUint32(0, i);
-	sends.push(s.sendDatagram(b).then(() => "ok", (e) => e?.code ?? "error"));
+	sends.push(s.sendDatagram(b).then(() => entries[i]?.settled ? "ok" : "premature", (e) => e?.code ?? "error"));
 }
 const {withTimeout}=await import(${JSON.stringify(resolve(import.meta.dir, "../../helpers/harness.ts"))});const outcomes=await withTimeout(Promise.all(sends),10000,"all 3000 calls must settle");
 await Bun.sleep(300);
-console.log(JSON.stringify({parked,count:outcomes?.length,failed: outcomes ? outcomes.filter((o) => o !== "ok").length : -1 }));
+const tags = entries.every((entry, i) => entry.tag === i);
+const waited = entries.every(entry => entry.waits === 1);
+const intact = entries.every(entry => entry.valid);
+console.log(JSON.stringify({tags,waited,intact,parked,count:outcomes?.length,failed: outcomes ? outcomes.filter((o) => o !== "ok").length : -1 }));
 s.close();
 await s.closed;
 `,
@@ -97,9 +119,22 @@ await s.closed;
 			expect(result.parked, "every datagram must take the parking path").toBe(
 				3000,
 			);
-			expect(result.failed).toBe(0);
+			expect(
+				result.failed,
+				"every public send must follow native success",
+			).toBe(0);
 			expect(invalid, "each payload must be eight bytes").toBe(0);
 			if (receiveError) throw receiveError;
+			expect(result.tags, "each parking tag must match its call index").toBe(
+				true,
+			);
+			expect(result.waited, "each native thenable must be awaited once").toBe(
+				true,
+			);
+			expect(
+				result.intact,
+				"all native payloads must retain eight bytes and zero padding",
+			).toBe(true);
 			const outOfOrder = received.filter(
 				(tag, i) => i > 0 && tag <= (received[i - 1] as number),
 			).length;

@@ -11,8 +11,8 @@
   },
   "file/crates/native/src/histogram.rs": {
     "decision": "no-default",
-    "digest": "fd519fd1bd59c3e706eb8a3659e1118dcf9924183aa573ae43412c96821a6795",
-    "reason": "Publish coherent cumulative counts and nanosecond sums in two banks at existing bucket edges. No latency thresholds changed."
+    "digest": "f2a8ea7e8159fe9ee2a890bd9094048168b3e7c4626f5c794b37d9ee901dcbba",
+    "reason": "Assert the published count, cumulative bins and sum before and after a paused writer without changing bucket resolution."
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",

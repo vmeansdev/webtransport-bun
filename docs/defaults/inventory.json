@@ -933,7 +933,7 @@
     ]
   },
   "crates/native/src/histogram.rs": {
-    "sha256": "31d50ab1b688efde787db9310e83c8721b074bc80d5a55f3961a11064045dcef",
+    "sha256": "43a25ebe2e896221173eb4630459e288fb101f72f4db1b8ce926946171ba3cc5",
     "candidates": [
       "const NS: [u64; 22] = [",
       "pub const BUCKETS: [f64; NS.len()] = {",

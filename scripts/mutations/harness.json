@@ -13375,6 +13375,110 @@
     "installed page limits retries to stalled Firefox credit",
     "finished all writable streams"
   ],
+  "4400": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count + 1, sum as f64 / 1e9);",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "only the published observation counts"
+  ],
+  "4401": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count.min(1), sum as f64 / 1e9);",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "publication advances the count"
+  ],
+  "4402": [
+    "crates/native/src/histogram.rs",
+    "let bank = &self.banks[(count & 1) as usize];",
+    "let bank = &self.banks[1 - (count & 1) as usize];",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "inactive bin stays hidden"
+  ],
+  "4403": [
+    "crates/native/src/histogram.rs",
+    "let sum = bank.sum();",
+    "let sum = self.banks[1 - (count & 1) as usize].sum();",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "pending sum stays hidden"
+  ],
+  "4404": [
+    "crates/native/src/histogram.rs",
+    "running += bank.bins[i].load(Ordering::Acquire);",
+    "if i != 18 { running += bank.bins[i].load(Ordering::Acquire); }",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "committed second stays visible"
+  ],
+  "4405": [
+    "crates/native/src/histogram.rs",
+    "running += bank.bins[i].load(Ordering::Acquire);",
+    "if i != 0 { running += bank.bins[i].load(Ordering::Acquire); }",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "published short observation appears"
+  ],
+  "4406": [
+    "crates/native/src/histogram.rs",
+    "running += bank.bins[i].load(Ordering::Acquire);",
+    "running = bank.bins[i].load(Ordering::Acquire);",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "both observations contribute at one second"
+  ],
+  "4407": [
+    "crates/native/src/histogram.rs",
+    "sum as f64 / 1e9",
+    "(sum / 1000 * 1000) as f64 / 1e9",
+    "native",
+    "histogram::snapshot_does_not_wait_for_unpublished_observation",
+    "published sum includes both durations"
+  ],
+  "4408": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "new DataView(b.buffer).setUint32(0, i);",
+    "new DataView(b.buffer).setUint32(0, i === 2 ? 1 : i);",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "each parking tag must match its call index"
+  ],
+  "4409": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "\n    return {\n        then(resolve, reject) {\n            entry.waits++;\n            return pending.then(value => {\n                entry.settled = true;\n                resolve(value);\n            }, reject);\n        },\n    };",
+    "\n    const proxy = {\n        then(resolve, reject) {\n            entry.waits++;\n            return pending.then(value => {\n                entry.settled = true;\n                resolve(value);\n            }, reject);\n        },\n    };\n    if (entry.tag === 1) return pending.then(value => {entry.settled=true;return value;});\n    if (entry.tag === 2) void Promise.resolve(proxy);\n    return proxy;",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "each native thenable must be awaited once"
+  ],
+  "4410": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "const pending = park.call(this, data);",
+    "const pending = park.call(this, data); if (entry.tag === 2) return Promise.resolve(null);",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "every public send must follow native success"
+  ],
+  "4411": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "const bytes = new DataView(data.buffer, data.byteOffset, data.byteLength);\n    const entry = { tag: data.length >= 4 ? bytes.getUint32(0) : -1, waits: 0, settled: false,\n        valid: data.length === 8 && bytes.getUint32(4) === 0 };\n    entries.push(entry);\n    ",
+    "if (parked === 2) data = Uint8Array.of(...data, 0); const bytes = new DataView(data.buffer, data.byteOffset, data.byteLength);\n    const entry = { tag: data.length >= 4 ? bytes.getUint32(0) : -1, waits: 0, settled: false,\n        valid: data.length === 8 && bytes.getUint32(4) === 0 };\n    entries.push(entry);\n    data = data.subarray(0,8);",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "all native payloads must retain eight bytes and zero padding"
+  ],
+  "4412": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "const pending = park.call(this, data);",
+    "const pending = park.call(this, data); if (entry.tag === 1) return pending.then(() => { throw new Error(\"failed native send\"); });",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "every public send must follow native success"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
