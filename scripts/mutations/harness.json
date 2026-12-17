@@ -9790,5 +9790,29 @@
     "native",
     "stream_sink::tests::drop_newest_counts_and_discloses_gap",
     "left == right"
+  ],
+  "3650": [
+    "packages/webtransport/src/native/facade/webtransport-facade-helpers.ts",
+    "if (state === \"failed\") {\n\t\tthrow new DOMException(\"Transport has failed\", \"InvalidStateError\");",
+    "if (state === \"failed\") {return new DOMException(\"Transport has failed\",\"InvalidStateError\") as never;",
+    "packages/webtransport/test/unit/facade-failures.test.ts",
+    "getStats rejects failed state",
+    "failed stats must reject"
+  ],
+  "3651": [
+    "packages/webtransport/src/native/facade/webtransport-facade-helpers.ts",
+    "sessionPromise.then(\n\t\t(s) => {\n\t\t\ts.draining.then(",
+    "sessionPromise.then(\n\t\t(s) => {resolveDraining();s.draining.then(",
+    "packages/webtransport/test/unit/facade-failures.test.ts",
+    "draining observation settles",
+    "hold until drain signal"
+  ],
+  "3652": [
+    "packages/webtransport/src/sink/sink.ts",
+    "await native.sinkWaitExit(CLOSE_WAIT_MS);",
+    "void native.sinkWaitExit(CLOSE_WAIT_MS);",
+    "packages/webtransport/test/unit/native-paths.test.ts",
+    "an untouched reader opens",
+    "wait for producer exit"
   ]
 }
