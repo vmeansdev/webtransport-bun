@@ -9846,5 +9846,69 @@
     "packages/webtransport/test/unit/wasm-sink-clock.test.ts",
     "WASM sink preserves terminal and releases every queued reservation",
     "late release cannot reopen the terminal"
+  ],
+  "3670": [
+    "crates/native/src/client/datagram_read.rs",
+    "metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);\n            return true;",
+    "return true;",
+    "native",
+    "client::client_tests::close_with_a_full_client_queue_and_no_reader_settles",
+    "eight refused arrivals"
+  ],
+  "3671": [
+    "crates/native/src/client/datagram_read.rs",
+    "metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);\n            return true;",
+    "metrics.datagrams_in.fetch_add(1, Ordering::Relaxed);metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);\n            return true;",
+    "native",
+    "client::client_tests::overflow_preserves_fifo_and_recovers_after_a_read",
+    "accepted only"
+  ],
+  "3672": [
+    "crates/native/src/client/datagram_read.rs",
+    "metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);\n        return true;",
+    "return true;",
+    "native",
+    "client::client_tests::overflow_preserves_fifo_and_recovers_after_a_read",
+    "one byte and two slot refusals"
+  ],
+  "3673": [
+    "crates/native/src/client/datagram_read.rs",
+    "metrics.queued_bytes.fetch_sub(sz, Ordering::Relaxed);",
+    "{}",
+    "native",
+    "client::client_tests::close_either_side_of_last_check_settles_one_charge",
+    "refund only abandoned handoff"
+  ],
+  "3674": [
+    "crates/native/src/client/datagram_read.rs",
+    "lock_drain_and_refund(&rx, &metrics).await;",
+    "{}",
+    "native",
+    "client::client_tests::close_either_side_of_last_check_settles_one_charge",
+    "final drain owns raced handoff"
+  ],
+  "3675": [
+    "crates/native/src/client/datagram_read.rs",
+    "burst == 64",
+    "burst == 65",
+    "native",
+    "client::client_tests::ready_ingress_yields_during_acceptance_and_both_refusal_modes",
+    "bounded client receive burst"
+  ],
+  "3676": [
+    "crates/native/src/client/datagram_read.rs",
+    "if is_closed() {",
+    "if is_closed() && false {",
+    "native",
+    "client::client_tests::close_either_side_of_last_check_settles_one_charge",
+    "last close check decides handoff"
+  ],
+  "3677": [
+    "crates/native/src/client/config.rs",
+    "u32::try_from(effective).unwrap_or(u32::MAX)",
+    "effective as u32",
+    "native",
+    "client::client_tests::effective_max_datagram_size_is_the_smaller_of_config_and_path",
+    "left == right"
   ]
 }

@@ -793,5 +793,30 @@
     "decision": "no-default",
     "digest": "49854755053ffc89c142f3706cd3dfbd7e70e53d2857140cb316ab077e9a9e92",
     "reason": "Release failure takes priority over FIN with E_INTERNAL, attempting every queued release and retaining earlier terminals. No buffering or deadline limit changes."
+  },
+  "file/crates/native/src/client/datagrams.rs": {
+    "decision": "no-default",
+    "digest": "0e3e75db8fba37d3f88b4a2f87c3ca12e183e4eecd262dba6c87a139eda659d0",
+    "reason": "Recheck final queue refund after a terminal receive handoff."
+  },
+  "file/crates/native/src/client/metrics.rs": {
+    "decision": "no-default",
+    "digest": "5d20de06f586635a89d75beb1c81d6cea81e1363417bb8b9dae51028f70bbdb2",
+    "reason": "Clarify that the existing counter includes refused slots as well as bytes."
+  },
+  "file/packages/webtransport/src/shared/metrics-types.ts": {
+    "decision": "no-default",
+    "digest": "3ef63a2f22f13623c4913f68d41110945d7231d06c7add25d96742a2335c4d7e",
+    "reason": "Document native client slot overflow in the existing metric without changing the surface."
+  },
+  "file/crates/native/src/client/client_tests.rs": {
+    "decision": "no-default",
+    "digest": "bbabc9a0e1a9643e04ab577c5598e086f64401754aec4f80fb36c8f91a3ee2e6",
+    "reason": "Exercise full channels, close races, counted refusals and cooperative yielding with unchanged limits."
+  },
+  "file/crates/native/src/client/datagram_read.rs": {
+    "decision": "no-default",
+    "digest": "532c6bf5a62ba537e6c3aab855ed5f948e673d1e22a7571e0bc230710a80e91a",
+    "reason": "Use nonblocking admission to the same 256-slot queue and yield after 64 immediate arrivals to bound poll time."
   }
 }

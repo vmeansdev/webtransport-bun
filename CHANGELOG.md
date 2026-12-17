@@ -1302,6 +1302,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A full native client receive channel used to stall the reader and let
+  traffic accumulate in QUIC. The client now keeps pulling, drops the newest
+  arrival and increments `datagramsDroppedIncoming`. Send backpressure and
+  server admission limits are unchanged.
+
 - Native sessions release tracking records when the garbage collector reclaims
   their streams. A native `/portable` server now releases a stream handle at
   connection close even if the application keeps its read sink. Holding either

@@ -19,8 +19,8 @@ pub struct ClientMetrics {
     pub streams_uni_active: AtomicU64,
     /// Bytes charged to the datagram budget.
     pub queued_bytes: AtomicU64,
-    /// Inbound datagrams dropped because they did not fit the datagram
-    /// budget; `getStats().datagrams.droppedIncoming` adds the transport's.
+    /// Inbound datagrams dropped because they exceeded the channel or byte limit.
+    /// `getStats().datagrams.droppedIncoming` adds the transport's.
     pub datagrams_dropped: AtomicU64,
     /// The counters this session's stream budgets charge.
     pub(crate) stream_budget: Arc<crate::session_registry::SessionMetrics>,

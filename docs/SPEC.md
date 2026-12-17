@@ -1532,9 +1532,12 @@ Receive overflow policy (both engines):
    without a live session in `datagramsDropped`.
 2. A client never stops pulling: a datagram that does not fit the client
    session's budget is dropped, on both engines.
-3. A datagram that has been pulled but cannot be queued for the application
-   (the incoming channel is full, or it does not fit the budget) is dropped
-   and counted under `datagramsDropped` (queue-session reason).
+   The native client also refuses the newest arrival immediately when its
+   256-slot channel is full. It preserves queued FIFO order and counts each
+   refusal once in `datagramsDroppedIncoming`. WASM reports receive drops
+   through the manager's `datagramsDropped`. Outbound sends retain backpressure.
+3. On the server, a datagram already pulled that cannot be queued for the
+   application counts under `datagramsDropped` (queue-session reason).
 4. Overflow never closes the connection, and the engine never awaits an
    enqueue without also watching for close, so an application that does not
    read datagrams cannot keep its session alive after the peer closes.

@@ -62,10 +62,9 @@ pub(super) fn client_recv_payload(
 }
 
 /// How long the terminal task waits for the receive forwarder to signal exit
-/// before running its final drain anyway. With the forwarder's interruptible
-/// enqueue, a live forwarder always exits well inside this; expiry therefore
-/// means the task panicked or was killed by panic containment, and a dead
-/// forwarder cannot charge. This is panic insurance, not the mechanism.
+/// before running its final drain anyway. The receive wait watches close,
+/// and handoff never waits for a slot. A descheduled forwarder also drains
+/// on its own exit in case it outlives this deadline.
 pub(super) const FORWARDER_EXIT_WAIT: tokio::time::Duration = tokio::time::Duration::from_secs(1);
 
 /// The client half of the datagram send path, detached from the handle so a

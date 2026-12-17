@@ -51,6 +51,11 @@ fn effective_max_datagram_size_is_the_smaller_of_config_and_path() {
     assert_eq!(effective_max_datagram_size(1200, Some(1413)), 1200);
     assert_eq!(effective_max_datagram_size(1200, Some(900)), 900);
     assert_eq!(effective_max_datagram_size(usize::MAX, None), u32::MAX);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(
+        effective_max_datagram_size(u32::MAX as usize + 1, None),
+        u32::MAX
+    );
 }
 
 #[test]
@@ -1085,7 +1090,7 @@ async fn a_held_batch_releases_exactly_its_own_slots() {
         "a held batch releases its own slots and not one more"
     );
 
-    let native_queued = CLIENT_DATAGRAM_RECV_CAPACITY;
+    let native_queued = h.rx.try_lock().unwrap().len();
     assert_eq!(
         native_queued + held.len(),
         CLIENT_DATAGRAM_RECV_CAPACITY + batch_len,
@@ -1248,28 +1253,45 @@ async fn a_forwarder_that_never_signals_cannot_wedge_teardown() {
     assert_eq!(h.queued_bytes(), 0);
 }
 
-/// The required interleaving: the receive channel is FULL, no reader is
-/// attached, and the forwarder is parked mid-enqueue when the session
-/// closes. Teardown must still complete, fire the callback, and settle the
-/// bytes. Note that this passes on either design — the first drain frees
-/// the slot the forwarder is waiting for, so it unparks even without the
-/// select. `the_forwarder_refunds_everything_it_charged_on_its_own_exit` is
-/// the strict discriminator: it wedges the forwarder identically with no
-/// terminal drain at all, and an uninterruptible send hangs it forever.
+async fn wire_item(item: Option<bytes::Bytes>) -> Option<bytes::Bytes> {
+    match item {
+        Some(bytes) => Some(bytes),
+        None => std::future::pending().await,
+    }
+}
+
+/// A capacity-sized FIFO plus eight refusals. The next receive signals
+/// completion of every preceding handoff and remains pending until close.
+fn saturated_source(
+    capacity: usize,
+) -> (
+    impl FnMut() -> Option<bytes::Bytes>,
+    tokio::sync::oneshot::Receiver<()>,
+) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    let mut index = 0;
+    (
+        move || {
+            if index < capacity + 8 {
+                let item = payload(index as u8);
+                index += 1;
+                Some(item)
+            } else {
+                tx.take().unwrap().send(()).unwrap();
+                None
+            }
+        },
+        rx,
+    )
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_close_unparks_a_forwarder_blocked_on_a_full_receive_channel() {
+async fn close_with_a_full_client_queue_and_no_reader_settles() {
     let capacity = CLIENT_DATAGRAM_RECV_CAPACITY;
     let budget = (capacity as u64 + 1024) * PAYLOAD as u64;
     let h = DatagramTestHarness::new("batch-full-channel-close", capacity, budget);
-    let wire = Arc::new(TokioMutex::new({
-        let (wire_tx, wire_rx) = mpsc::channel::<bytes::Bytes>(capacity * 2);
-        for tag in 0..(capacity as u32 + 8) {
-            wire_tx.try_send(payload(tag as u8)).expect("wire slot");
-        }
-        drop(wire_tx);
-        wire_rx
-    }));
-
+    let (mut source, saturated) = saturated_source(capacity);
     let (done_guard, forwarder_exited) = ForwarderDoneGuard::new();
     let forwarder = {
         let tx = h.sender().clone();
@@ -1277,12 +1299,10 @@ async fn a_close_unparks_a_forwarder_blocked_on_a_full_receive_channel() {
         let metrics = Arc::clone(&h.metrics);
         let closed = Arc::clone(&h.closed);
         let notify = Arc::clone(&h.lifecycle_notify);
-        let wire = Arc::clone(&wire);
         tokio::spawn(async move {
             let _done = done_guard;
-            let source = &wire;
             run_client_datagram_forwarder(
-                move || async move { source.lock().await.recv().await },
+                move || wire_item(source()),
                 tx,
                 rx,
                 metrics,
@@ -1294,18 +1314,20 @@ async fn a_close_unparks_a_forwarder_blocked_on_a_full_receive_channel() {
         })
     };
 
-    // Wait until the forwarder is genuinely wedged: the channel is full and
-    // it has charged the payload it cannot hand over.
-    let full_at = (capacity as u64 + 1) * PAYLOAD as u64;
-    let deadline = tokio::time::Instant::now() + TEARDOWN_BOUND;
-    while h.queued_bytes() < full_at {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "forwarder never filled the channel (queued {})",
-            h.queued_bytes()
-        );
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    timeout(TEARDOWN_BOUND, saturated)
+        .await
+        .expect("source stalled")
+        .unwrap();
+    assert_eq!(h.queued_bytes(), capacity as u64 * PAYLOAD as u64);
+    assert_eq!(
+        h.metrics.datagrams_in.load(Ordering::Relaxed),
+        capacity as u64
+    );
+    assert_eq!(
+        h.metrics.datagrams_dropped.load(Ordering::Relaxed),
+        8,
+        "eight refused arrivals"
+    );
 
     let closed_callback = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&closed_callback);
@@ -1321,7 +1343,7 @@ async fn a_close_unparks_a_forwarder_blocked_on_a_full_receive_channel() {
         ),
     )
     .await
-    .expect("teardown must not deadlock against a send-parked forwarder");
+    .expect("teardown must wake the saturated forwarder");
 
     timeout(TEARDOWN_BOUND, forwarder)
         .await
@@ -1413,7 +1435,10 @@ async fn queued_ingress_does_not_acknowledge_a_delayed_reader() {
         let batch = timeout(TEARDOWN_BOUND, state.read_batch(32))
             .await
             .expect("reader EOF deadline");
-        let delivered = batch.map_or(0, |items| items.len());
+        let delivered = batch.map_or(0, |items| {
+            assert!(!items.is_empty(), "EOF must be None");
+            items.len()
+        });
         if delivered > 0 {
             let _ = ack.send(delivered);
         }
@@ -1593,34 +1618,19 @@ async fn a_close_while_the_forwarder_is_actively_delivering_settles_cleanly() {
     h.assert_queued_bytes_settles_to(0).await;
 }
 
-/// The forwarder's own exit-refund: whatever it charged but could not hand
-/// over comes back, without any terminal task running at all.
-///
-/// This is the strict falsifier for both the interruptible enqueue (an
-/// uninterruptible `send().await` on the full channel never returns, so the
-/// forwarder never exits) and the forwarder's self-drain (without it the
-/// four datagrams left in the channel strand their reservation).
+/// Without a terminal drain, only the forwarder's exit releases the queue.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_forwarder_refunds_everything_it_charged_on_its_own_exit() {
     let h = DatagramTestHarness::new("batch-forwarder-refund", 4, 1 << 20);
-    let wire = Arc::new(TokioMutex::new({
-        let (wire_tx, wire_rx) = mpsc::channel::<bytes::Bytes>(16);
-        for tag in 0..12u8 {
-            wire_tx.try_send(payload(tag)).expect("wire slot");
-        }
-        drop(wire_tx);
-        wire_rx
-    }));
-
+    let (mut source, saturated) = saturated_source(4);
     let tx = h.sender().clone();
     let rx = Arc::clone(&h.rx);
     let metrics = Arc::clone(&h.metrics);
     let closed = Arc::clone(&h.closed);
     let notify = Arc::clone(&h.lifecycle_notify);
     let forwarder = tokio::spawn(async move {
-        let source = &wire;
         run_client_datagram_forwarder(
-            move || async move { source.lock().await.recv().await },
+            move || wire_item(source()),
             tx,
             rx,
             metrics,
@@ -1631,13 +1641,12 @@ async fn the_forwarder_refunds_everything_it_charged_on_its_own_exit() {
         .await;
     });
 
-    // Wedge it on a full 4-slot channel, then close with no reader and no
-    // terminal drain: only the forwarder's own exit path can settle this.
-    let deadline = tokio::time::Instant::now() + TEARDOWN_BOUND;
-    while h.queued_bytes() < 5 * PAYLOAD as u64 {
-        assert!(tokio::time::Instant::now() < deadline, "never filled");
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    timeout(TEARDOWN_BOUND, saturated)
+        .await
+        .expect("source stalled")
+        .unwrap();
+    assert_eq!(h.queued_bytes(), 4 * PAYLOAD as u64);
+    assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 8);
     mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
 
     timeout(TEARDOWN_BOUND, forwarder)
@@ -2301,4 +2310,129 @@ fn environment_registration_installs_once_and_retries_failed_hooks() {
     })
     .unwrap();
     assert_eq!(installed, [7, 8, 9], "retry a failed hook installation");
+}
+
+#[tokio::test]
+async fn overflow_preserves_fifo_and_recovers_after_a_read() {
+    let h = DatagramTestHarness::new("client-overflow", 2, 16);
+    let send = |b| super::datagram_read::offer_received(h.sender(), &h.metrics, 16, b, || false);
+    assert!(send(payload(1)));
+    assert!(send(bytes::Bytes::from_static(&[0; 9])));
+    assert_eq!(h.sender().capacity(), 1, "byte refusal returned permit");
+    assert!(send(payload(2)));
+    assert!(send(bytes::Bytes::new()));
+    assert!(send(payload(3)));
+    assert_eq!(
+        h.metrics.datagrams_in.load(Ordering::Relaxed),
+        2,
+        "accepted only"
+    );
+    assert_eq!(
+        h.metrics.datagrams_dropped.load(Ordering::Relaxed),
+        3,
+        "one byte and two slot refusals"
+    );
+    assert_eq!(h.queued_bytes(), 16, "only accepted payloads charged");
+    assert_eq!(
+        timeout(BOUND, h.read_state().read_one()).await.unwrap(),
+        Some(payload(1))
+    );
+    assert!(send(payload(4)));
+    assert_eq!(
+        timeout(BOUND, h.read_state().read_batch(8)).await.unwrap(),
+        Some(vec![payload(2), payload(4)])
+    );
+    assert_eq!(h.metrics.datagrams_in.load(Ordering::Relaxed), 3);
+    assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 3);
+    assert_eq!(h.queued_bytes(), 0);
+}
+
+#[tokio::test]
+async fn close_either_side_of_last_check_settles_one_charge() {
+    for before_check in [true, false] {
+        let h = DatagramTestHarness::new("handoff-race", 1, 8);
+        let sent =
+            super::datagram_read::offer_received(h.sender(), &h.metrics, 8, payload(7), || {
+                assert_eq!(h.queued_bytes(), 8);
+                assert_eq!(h.sender().capacity(), 0);
+                let prior = h.closed.load(Ordering::Acquire);
+                mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
+                // Model a terminal drain just before the check, or immediately after the load.
+                super::drain_and_refund_queued_datagrams(&mut h.rx.try_lock().unwrap(), &h.metrics);
+                if before_check {
+                    h.closed.load(Ordering::Acquire)
+                } else {
+                    prior
+                }
+            });
+        assert_eq!(sent, !before_check, "last close check decides handoff");
+        assert_eq!(
+            h.queued_bytes(),
+            if sent { 8 } else { 0 },
+            "refund only abandoned handoff"
+        );
+        assert_eq!(
+            h.metrics.datagrams_in.load(Ordering::Relaxed),
+            u64::from(sent)
+        );
+        assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
+        timeout(
+            BOUND,
+            run_client_datagram_forwarder(
+                || async { panic!("closed forwarder polled wire") },
+                h.sender().clone(),
+                h.rx.clone(),
+                h.metrics.clone(),
+                8,
+                h.closed.clone(),
+                h.lifecycle_notify.clone(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(h.queued_bytes(), 0, "final drain owns raced handoff");
+        assert_eq!(h.sender().capacity(), 1);
+    }
+}
+
+#[tokio::test]
+async fn ready_ingress_yields_during_acceptance_and_both_refusal_modes() {
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+    };
+    for (capacity, budget, accepted) in [(100, 800, 64), (1, 800, 1), (100, 1, 0)] {
+        let h = DatagramTestHarness::new("client-ready-source", capacity, budget);
+        let pulled = std::cell::Cell::new(0);
+        let mut forward = std::pin::pin!(run_client_datagram_forwarder(
+            || {
+                let index = pulled.get();
+                pulled.set(index + 1);
+                std::future::ready((index < 96).then(|| payload(index as u8)))
+            },
+            h.sender().clone(),
+            h.rx.clone(),
+            h.metrics.clone(),
+            budget,
+            h.closed.clone(),
+            h.lifecycle_notify.clone()
+        ));
+        assert!(
+            forward
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending(),
+            "ready source monopolized runtime"
+        );
+        assert_eq!(pulled.get(), 64, "bounded client receive burst");
+        assert_eq!(h.metrics.datagrams_in.load(Ordering::Relaxed), accepted);
+        assert_eq!(
+            h.metrics.datagrams_dropped.load(Ordering::Relaxed),
+            64 - accepted
+        );
+        mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
+        timeout(BOUND, forward).await.unwrap();
+        assert_eq!(pulled.get(), 64);
+        assert_eq!(h.queued_bytes(), 0);
+    }
 }

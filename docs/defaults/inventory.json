@@ -66,7 +66,7 @@
     "sha256": "8b06c1777da7f17d8f38dc2cd4cec611eb602619e7de132a490da6b6f6f3d9f8"
   },
   "crates/native/src/client/client_tests.rs": {
-    "sha256": "27553d3c50548cc96d2691b5c0af9b85af3c70b384311e167f3d553e32701f4a",
+    "sha256": "bd86f1e3d78675c56d101c2e1b7fb688d560ab3e326efab36470caaacdd21a11",
     "candidates": [
       "const BOUND: Duration = Duration::from_secs(1);",
       "const TEARDOWN_BOUND: Duration = Duration::from_secs(5);",
@@ -119,6 +119,7 @@
       ".unwrap_or_else(|poisoned| poisoned.into_inner());",
       "let (observed, pending) = tokio::sync::oneshot::channel();",
       ".unwrap_or_else(|_| panic!(\"{lane}/{origin}: close must wake the read\"))",
+      "let (tx, rx) = tokio::sync::oneshot::channel();",
       "let (wire_tx, wire_rx) = mpsc::channel(64);",
       "let (release_reader, reader_gate) = tokio::sync::oneshot::channel();",
       "let (ack, mut acknowledged) = tokio::sync::oneshot::channel();",
@@ -209,14 +210,14 @@
     ]
   },
   "crates/native/src/client/datagram_read.rs": {
-    "sha256": "23e91f046df9d24c2c29e09b5dadad70a8105c5a238da684597f056a297193a9",
+    "sha256": "e76b0e350fc29fea87881a50919c6190d5d2314f38e8366d8605e270aad411cd",
     "candidates": [
       "let mut batch = Vec::with_capacity(cap);",
       "let (tx, rx) = oneshot::channel();"
     ]
   },
   "crates/native/src/client/datagrams.rs": {
-    "sha256": "8b1fc9b712005aef80f23b3b9dd5d907299c6301ca598ad87394e288b1c3b1a6",
+    "sha256": "25ec87d82b81fbcabfcdf9961c66ddd3e1c2b5ee903e38513038a45dca1e34eb",
     "candidates": [
       "pub(crate) const CLIENT_DATAGRAM_RECV_CAPACITY: usize = 256;",
       "const CLIENT_DATAGRAM_RETAIN_MAX_DEPTH: usize = 64;",
@@ -230,7 +231,7 @@
     ]
   },
   "crates/native/src/client/metrics.rs": {
-    "sha256": "f2a20777ad228843b6040c3ca6ced42ed4448d92cf71ade12373e3eed5bbe191"
+    "sha256": "07acb4e7255766c6c80d0e8ea975be00961321f89ea690cea6addc6565ee9bb6"
   },
   "crates/native/src/client/registry.rs": {
     "sha256": "ed264881558a7fe96fdf1b8726fdc8c416ccc1c01747cf210d47c1e7d6e6c378",
@@ -5375,7 +5376,7 @@
     ]
   },
   "packages/webtransport/src/shared/metrics-types.ts": {
-    "sha256": "0da1d2cf1d23ae24352145af610e6c94792439c15bb426ec717320bf997592a6"
+    "sha256": "82d53f6c55eaf2835dafb0954a461f5654c16a90b439fc1a61bd1a3b648b9927"
   },
   "packages/webtransport/src/shared/onsession-failure.ts": {
     "sha256": "96cf27ef7b4475a12e8f5a79c40b0db9398c989e7a604b998c34f7c77def758c",
