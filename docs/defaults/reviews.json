@@ -776,8 +776,8 @@
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "7d420fa8e224a14f5253ce7752dda6e01fd15e008434873af4d8bbdf76d4cce0",
-    "reason": "Give the simulated writer ownership of backing storage and bound cancellation and join checks. Validate every span before reading ring records and correct consecutive drop offsets."
+    "digest": "5918709697a5d53688beeb7bf9e3af0b524ea08598bfe64ebb970db9df9b213a",
+    "reason": "Require exactly three aligned records before drop mode preserves terminal space. Both premature and late refusal are tested."
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
@@ -883,5 +883,15 @@
     "decision": "no-default",
     "digest": "1c820051b56ac043bf77eaa2e15960ceabec05d3e59c550bcced1fe5e5f27e84",
     "reason": "Assert the complete short destination remains untouched on datagram refusal. No production behavior changed."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/streams/connect.rs": {
+    "decision": "no-default",
+    "digest": "1f117e09e794ba35dc063591844522f35bef2cd744db17861b1f4810c7c29826",
+    "reason": "Bound the paused three-second close by a tick each for the deadline and buffered peer capsule poll. Detect early or late closure."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/pacing.rs": {
+    "decision": "no-default",
+    "digest": "c633fed0f204ca05eb571236ee1d486e96fb1f22ee33569cffdd7b922c318553",
+    "reason": "Drain the entire token bucket to exercise reverse-clock accounting and check forward recovery without changing packet pacing."
   }
 }

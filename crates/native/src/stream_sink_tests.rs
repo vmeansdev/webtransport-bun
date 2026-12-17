@@ -333,7 +333,8 @@ fn drop_newest_counts_and_discloses_gap() {
             .unwrap()
         {
             PushOutcome::Written => {
-                assert!(written < u64::from(cap) / 200, "ring exceeded capacity");
+                // Three aligned 232-byte records fit before the 128-byte terminal reserve.
+                assert!(written < 3, "data consumed terminal reserve");
                 written += 1;
                 offset += payload.len() as u64;
             }
@@ -341,6 +342,7 @@ fn drop_newest_counts_and_discloses_gap() {
             PushOutcome::WouldBlock => unreachable!("drop mode never blocks"),
         }
     }
+    assert_eq!(written, 3, "premature drop before reserve");
     let gap_start = offset;
     offset += payload.len() as u64; // first dropped record
                                     // Two more drops accumulate into the same pending gap.

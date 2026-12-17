@@ -2013,7 +2013,7 @@
     "sha256": "f18b167f09a5198602a6f139c9a195d08f923786b1205ccca739993810ca1c6a"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "b94d932ca700bbeddeb97f6d67669536a699a8983a58a9d61b0a49d42c5a6f4a",
+    "sha256": "708c6e54f96be4a2337f3c5d8ff5df7fb6b827197df7f45cd7a46e7783069e55",
     "candidates": [
       "aux: 0,",
       "header_bytes: 8,",
@@ -9055,7 +9055,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/pacing.rs": {
-    "sha256": "0154f8f81187e11782bfe014be38165c41e74d0fbd4be2a54acc262102775c86",
+    "sha256": "be17d2b2c5e549dbdfa5b4c788703a98969f38ae020bf904ec6c27f6db5b506c",
     "candidates": [
       "let time_elapsed = now.checked_duration_since(self.prev).unwrap_or_else(|| {",
       "Default::default()",
@@ -10226,7 +10226,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/streams/connect.rs": {
-    "sha256": "934b1187ef493ad48939d5ea6f8fe7e00558a6a9bc2adeba95a52e601f5f1e44",
+    "sha256": "1e953e37ad2719bac0f343c66dfe79cf61cb66a0aeed67afd2fc04d1b92f1110",
     "candidates": [
       "let mut owner = ConnectStream::empty(Arc::new(watch::channel(false).0));",
       "frame_reader: wtransport_proto::frame::FrameReader::default(),",

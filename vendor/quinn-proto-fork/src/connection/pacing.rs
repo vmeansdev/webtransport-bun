@@ -178,6 +178,24 @@ mod tests {
     }
 
     #[test]
+    fn reversed_time_cannot_refill_an_empty_bucket() {
+        let now = Instant::now();
+        let rtt = Duration::from_millis(20);
+        let mut pacer = Pacer::new(rtt, 30_000, 1500, now + rtt);
+        // Ten MTUs at the minimum burst, 30,000 bytes per 20 ms at 1.25x.
+        for _ in 0..10 {
+            pacer.on_transmit(1500);
+        }
+        assert_eq!(pacer.tokens, 0);
+        let release = now + Duration::from_millis(8);
+        let delay = pacer.delay(rtt, 1500, 1500, 30_000, now);
+        assert_eq!(pacer.tokens, 0, "backwards time adds no tokens");
+        assert_eq!(delay, Some(release), "rebase on current time");
+        assert_eq!(pacer.delay(rtt, 1500, 1500, 30_000, release), None);
+        assert_eq!(pacer.tokens, 15_000, "forward time restores full burst");
+    }
+
+    #[test]
     fn derives_initial_capacity() {
         let window = 2_000_000;
         let mtu = 1500;

@@ -11759,6 +11759,54 @@
     "datagram::tests::write_out",
     "short datagram preserves destination"
   ],
+  "4050": [
+    "vendor/quinn-proto-fork/src/connection/pacing.rs",
+    "Default::default()",
+    "smoothed_rtt",
+    "quinn-proto",
+    "connection::pacing::tests::reversed_time_cannot_refill_an_empty_bucket",
+    "backwards time adds no tokens"
+  ],
+  "4051": [
+    "vendor/quinn-proto-fork/src/connection/pacing.rs",
+    "self.prev = now;",
+    "self.prev = now + Duration::from_millis(1);",
+    "quinn-proto",
+    "connection::pacing::tests::reversed_time_cannot_refill_an_empty_bucket",
+    "rebase on current time"
+  ],
+  "4052": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "Instant::now() + CLOSE_FLUSH_TIMEOUT",
+    "Instant::now() + Duration::from_millis(3020)",
+    "wtransport-lib",
+    "driver::streams::connect::tests::a_close_deadline_ends_the_session_and_connection_while_connect_is_pending",
+    "late close"
+  ],
+  "4053": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "Instant::now() + CLOSE_FLUSH_TIMEOUT",
+    "Instant::now() + Duration::from_millis(2980)",
+    "wtransport-lib",
+    "driver::streams::connect::tests::a_close_deadline_ends_the_session_and_connection_while_connect_is_pending",
+    "early close"
+  ],
+  "4054": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "let usable = self.data_capacity - RESERVED_TAIL_BYTES;",
+    "let usable = self.data_capacity;",
+    "native",
+    "stream_sink::tests::drop_newest_counts_and_discloses_gap",
+    "data consumed terminal reserve"
+  ],
+  "4055": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "let usable = self.data_capacity - RESERVED_TAIL_BYTES;",
+    "let usable = self.data_capacity - 400;",
+    "native",
+    "stream_sink::tests::drop_newest_counts_and_discloses_gap",
+    "premature drop before reserve"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

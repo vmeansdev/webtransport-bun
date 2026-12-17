@@ -111,9 +111,9 @@ def kind(number):
         suite = harness.CASES[number][3]
         if suite == "wtransport-proto" and 4040 <= number <= 4046:
             return "rust-bytes"
-        if suite == "quinn-proto" and 3840 <= number <= 3845:
+        if suite == "quinn-proto" and (3840 <= number <= 3845 or 4050 <= number <= 4051):
             return "rust-layout"
-        if suite == "wtransport-lib" and 3780 <= number <= 3785:
+        if suite == "wtransport-lib" and (3780 <= number <= 3785 or 4052 <= number <= 4053):
             return "rust-goaway"
         if suite == "wtransport-drain" and 3753 <= number <= 3758:
             return "rust-drain"
@@ -127,7 +127,7 @@ def kind(number):
             return "rust-quinn-data"
         if suite == "native" and 3670 <= number <= 3677:
             return "rust-ingress"
-        if suite == "native" and 3640 <= number <= 3646:
+        if suite == "native" and (3640 <= number <= 3646 or 4054 <= number <= 4055):
             return "rust-sink"
         if suite == "wasm" and 3630 <= number <= 3634:
             return "rust-tunnel"

@@ -75,10 +75,16 @@ mod tests {
         let start = tokio::time::Instant::now();
         driver.close_session(7, "done");
         // The worker has no registered CONNECT yet, so it cannot consume its command.
+        // A paused timer rounds up twice. The close budget expires first,
+        // then buffered_peer_close polls the pending CONNECT with a zero
+        // timeout. Neither step can consume more than one extra timer tick.
         bounded(driver.session_ended()).await;
         let elapsed = start.elapsed();
-        assert!(elapsed >= std::time::Duration::from_secs(3));
-        assert!(elapsed < std::time::Duration::from_secs(4));
+        assert!(elapsed >= std::time::Duration::from_secs(3), "early close");
+        assert!(
+            elapsed <= std::time::Duration::from_millis(3002),
+            "late close: {elapsed:?}"
+        );
         assert!(matches!(
             server.close_reason(),
             Some(quinn::ConnectionError::LocallyClosed)
