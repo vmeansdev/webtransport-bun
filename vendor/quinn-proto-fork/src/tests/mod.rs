@@ -3047,6 +3047,8 @@ fn datagram_send_buffer_space_preserves_queued_datagrams() {
     }
     let available = pair.client_datagrams(client_ch).send_buffer_space();
     assert!(available > 0);
+    // Three descriptors were budgeted separately. Only two payloads have been queued.
+    assert_eq!(available, 100 - 7 - 2, "remaining datagram payload space");
     let third = Bytes::from(vec![3; available]);
     pair.client_datagrams(client_ch)
         .send(third.clone(), true)
@@ -3144,7 +3146,17 @@ fn datagram_send_buffer_blocks_until_drained() {
         pair.client_datagrams(client_ch).send(data.clone(), false),
         Err(SendDatagramError::Blocked(data.clone()))
     );
+    assert_eq!(pair.client_datagrams(client_ch).send_buffer_space(), 0);
+    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     pair.drive();
+    assert!(
+        matches!(
+            pair.client_conn_mut(client_ch).poll(),
+            Some(Event::DatagramsUnblocked)
+        ),
+        "drained sender must wake before retry"
+    );
+    assert_matches!(pair.client_conn_mut(client_ch).poll(), None);
     for i in 0..2u8 {
         assert_eq!(
             pair.server_datagrams(server_ch).recv().unwrap(),
@@ -3665,9 +3677,9 @@ fn blackhole_after_mtu_change_repairs_itself() {
     // Back to the base MTU
     pair.mtu = 1200;
 
-    // The payload will be sent in a single packet, because the detected MTU was 1444, but it will
-    // be dropped because the link no longer supports that packet size!
-    let payload = vec![42; 1300];
+    // A single packet fits the original 1452 MTU but exceeds the reduced path.
+    // Use varying bytes to expose corruption across retransmitted chunk boundaries.
+    let payload: Vec<u8> = (0..1300).map(|i| (i % 251) as u8).collect();
     let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
     pair.client_send(client_ch, s).write(&payload).unwrap();
     let out_of_bounds = pair.drive_bounded();
@@ -3681,6 +3693,7 @@ fn blackhole_after_mtu_change_repairs_itself() {
 
     // The whole packet arrived in the end
     assert_eq!(buf.len(), 1300);
+    assert_eq!(buf, payload, "reassembled black-hole payload");
 
     // Sanity checks (black hole detected after 3 lost packets)
     let client_stats = pair.client_conn_mut(client_ch).stats();
@@ -4740,24 +4753,38 @@ fn pad_to_mtu() {
     );
 }
 
+// Decode at the receiving endpoint so frame co-location and contents are
+// independent of the sender's counters. Padding has no application semantics.
+fn captured_frames(packet: Vec<u8>) -> Vec<Frame> {
+    frame::Iter::new(packet.into())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|f| !matches!(f, Frame::Padding))
+        .collect()
+}
+
 /// Verify that a large application datagram is sent successfully when an ACK frame too large to fit
 /// alongside it is also queued, in exactly 2 UDP datagrams.
 #[test]
 fn large_datagram_with_acks() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
-    let (client_ch, server_ch) = pair.connect();
+    let mut pair = Pair::default_with_deterministic_pns();
+    let (client_ch, server_ch) = pair.connect_with(client_config_with_deterministic_pns());
 
     // Force the client to generate a large ACK frame by dropping several packets
     for _ in 0..10 {
         pair.server_conn_mut(server_ch).ping();
         pair.drive_server();
-        pair.client.inbound.pop_back();
+        pair.client
+            .inbound
+            .pop_back()
+            .expect("missing ping to drop");
         pair.server_conn_mut(server_ch).ping();
         pair.drive_server();
     }
 
     let max_size = pair.client_datagrams(client_ch).max_size().unwrap();
+    pair.server.capture_inbound_packets = true;
     let msg = Bytes::from(vec![0; max_size]);
     pair.client_datagrams(client_ch)
         .send(msg.clone(), true)
@@ -4767,6 +4794,23 @@ fn large_datagram_with_acks() {
     let final_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
     assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), msg);
     assert_eq!(final_datagrams - initial_datagrams, 2);
+    let packets: Vec<_> = pair
+        .server
+        .captured_packets
+        .into_iter()
+        .map(captured_frames)
+        .collect();
+    assert_eq!(packets.len(), 2);
+    assert!(
+        packets.iter().any(|frames| matches!(frames.as_slice(),
+        [Frame::Ack(ack)] if ack.iter().count() >= 10)),
+        "separate multi-range ACK"
+    );
+    assert!(
+        packets.iter().any(|frames| matches!(frames.as_slice(),
+        [Frame::Datagram(frame)] if frame.data == msg)),
+        "separate maximum DATAGRAM"
+    );
 }
 
 /// Verify that an ACK prompted by receipt of many non-ACK-eliciting packets is sent alongside
@@ -4774,20 +4818,30 @@ fn large_datagram_with_acks() {
 #[test]
 fn voluntary_ack_with_large_datagrams() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
-    let (client_ch, _) = pair.connect();
+    // Keep packet-number skips enabled but reproducible in this simulated pair.
+    let mut endpoint = EndpointConfig::default();
+    endpoint.rng_seed(Some([37; 32]));
+    let mut pair = Pair::new(Arc::new(endpoint), server_config());
+    let (client_ch, server_ch) = pair.connect();
+    pair.server.capture_inbound_packets = true;
+    pair.client.capture_inbound_packets = true;
 
     // Prompt many large ACKs from the server
     let initial_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
-    // Send enough packets that we're confident some packet numbers will be skipped, ensuring that
-    // larger ACKs occur
+    // Exercise repeated skipped packet numbers and the resulting larger ACKs.
     const COUNT: usize = 256;
-    for _ in 0..COUNT {
+    for i in 0..COUNT {
         let max_size = pair.client_datagrams(client_ch).max_size().unwrap();
+        let data = Bytes::from(vec![i as u8; max_size]);
         pair.client_datagrams(client_ch)
-            .send(vec![0; max_size].into(), true)
+            .send(data.clone(), true)
             .unwrap();
         pair.drive();
+        assert_eq!(
+            pair.server_datagrams(server_ch).recv(),
+            Some(data),
+            "maximum datagram {i}"
+        );
     }
     let final_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
     // Failure may indicate `max_size` is too small and ACKs are reliably being packed into the same
@@ -4797,6 +4851,26 @@ fn voluntary_ack_with_large_datagrams() {
         COUNT as u64,
         "client should have sent some ACK-only packets"
     );
+    assert_eq!(pair.server_datagrams(server_ch).recv(), None);
+    assert!(!pair.client.captured_packets.is_empty());
+    for packet in pair.client.captured_packets {
+        assert!(
+            matches!(captured_frames(packet).as_slice(), [Frame::Ack(_)]),
+            "voluntary ACK requires non-eliciting peer traffic"
+        );
+    }
+    let mut ack_only = 0;
+    for packet in pair.server.captured_packets {
+        match captured_frames(packet).as_slice() {
+            [Frame::Ack(_)] => ack_only += 1,
+            [Frame::Datagram(_)]
+            | [Frame::Ack(_), Frame::Datagram(_)]
+            | [Frame::Datagram(_), Frame::Ack(_)] => {}
+            frames => panic!("unexpected voluntary ACK fixture frames: {frames:?}"),
+        }
+    }
+    assert!(ack_only > 0, "peer must decode a voluntary ACK-only packet");
+    assert_eq!(final_datagrams - initial_datagrams, COUNT as u64 + ack_only);
 }
 
 #[test]
@@ -4965,6 +5039,7 @@ fn ack_bundled_with_datagrams() {
     let server_tx_packets_before_datagram =
         pair.server_conn_mut(server_ch).stats().udp_tx.datagrams;
 
+    pair.client.capture_inbound_packets = true;
     pair.server_datagrams(server_ch)
         .send(vec![0; 1].into(), false)
         .unwrap();
@@ -4984,6 +5059,19 @@ fn ack_bundled_with_datagrams() {
     );
 
     pair.drive();
+
+    assert_eq!(pair.client.captured_packets.len(), 1);
+    let frames = captured_frames(pair.client.captured_packets.pop().unwrap());
+    assert!(
+        matches!(frames.as_slice(), [Frame::Ack(_), Frame::Datagram(d)] | [Frame::Datagram(d), Frame::Ack(_)]
+        if d.data.as_ref() == [0]),
+        "peer must decode ACK with outgoing DATAGRAM"
+    );
+    assert_eq!(
+        pair.client_datagrams(client_ch).recv(),
+        Some(Bytes::from_static(&[0]))
+    );
+    assert_eq!(pair.client_datagrams(client_ch).recv(), None);
 
     // No more acks should be sent from server since ACK to the first packet has been sent with the datagram
     assert_eq!(

@@ -438,7 +438,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 1307 probes from the
+The manifest in `scripts/mutations/targets.py` selects 1315 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -590,6 +590,7 @@ failure fails the suite.
 | 3650–3652 | Require stats rejection, deferred draining notification and native shared-buffer retention until the producer reports exit. |
 | 3660–3663 | Fail active WASM reservation release consistently before FIN and attempt all pending and late cleanup without replacing a selected terminal. |
 | 3670–3677 | Check client slot and byte refusals, accepted counts, raced close refunds, cooperative progress and path size saturation. |
+| 3681–3688 | Decode peer ACK and DATAGRAM contents, verify payload reassembly and exact sender capacity and wake transitions. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -644,19 +645,19 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 1306 detected mutations and this one equivalent case.
+The combined expected result is 1314 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 1305 IDs, including 389,
-390, 535 and 3604 (glibc x64 or arm64). macOS covers 1301. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 1313 IDs, including 389,
+390, 535 and 3604 (glibc x64 or arm64). macOS covers 1309. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
 
-Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-engine-pairs evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls evidence/probes-Linux-rust-budget evidence/probes-Linux-rust-writes evidence/probes-Linux-rust-mtu-a evidence/probes-Linux-rust-mtu-b evidence/probes-Linux-rust-discard evidence/probes-Linux-rust-lifecycle evidence/probes-Linux-rust-route evidence/probes-Linux-rust-batch evidence/probes-Linux-rust-load evidence/probes-Linux-rust-early evidence/probes-Linux-rust-handles evidence/probes-Linux-rust-reexec evidence/probes-Linux-rust-tunnel evidence/probes-Linux-rust-sink evidence/probes-Linux-rust-ingress evidence/probes-Linux-rust-frames evidence/probes-Linux-rust-pacer evidence/probes-Linux-rust-session evidence/probes-Linux-rust-bridge evidence/probes-Linux-rust-child evidence/probes-Linux-rust-wire evidence/probes-Linux-rust-close evidence/probes-Linux-rust-order evidence/probes-Linux-rust-overlap evidence/probes-Linux-rust-wait evidence/probes-Linux-rust-fork evidence/probes-Linux-rust-quinn evidence/probes-Linux-evidence evidence/probes-Linux-rust-codec-1 evidence/probes-Linux-rust-codec-2 evidence/probes-Linux-rust-codec-3 evidence/probes-Linux-rust-codec-4 evidence/probes-Linux-rust-codec-5` on downloaded artifacts.
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-engine-pairs evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls evidence/probes-Linux-rust-budget evidence/probes-Linux-rust-writes evidence/probes-Linux-rust-mtu-a evidence/probes-Linux-rust-mtu-b evidence/probes-Linux-rust-discard evidence/probes-Linux-rust-lifecycle evidence/probes-Linux-rust-route evidence/probes-Linux-rust-batch evidence/probes-Linux-rust-load evidence/probes-Linux-rust-early evidence/probes-Linux-rust-handles evidence/probes-Linux-rust-reexec evidence/probes-Linux-rust-tunnel evidence/probes-Linux-rust-sink evidence/probes-Linux-rust-ingress evidence/probes-Linux-rust-quinn-data evidence/probes-Linux-rust-frames evidence/probes-Linux-rust-pacer evidence/probes-Linux-rust-session evidence/probes-Linux-rust-bridge evidence/probes-Linux-rust-child evidence/probes-Linux-rust-wire evidence/probes-Linux-rust-close evidence/probes-Linux-rust-order evidence/probes-Linux-rust-overlap evidence/probes-Linux-rust-wait evidence/probes-Linux-rust-fork evidence/probes-Linux-rust-quinn evidence/probes-Linux-evidence evidence/probes-Linux-rust-codec-1 evidence/probes-Linux-rust-codec-2 evidence/probes-Linux-rust-codec-3 evidence/probes-Linux-rust-codec-4 evidence/probes-Linux-rust-codec-5` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
 host, source, test, containment and structural flags, three phase outcomes and verdict.

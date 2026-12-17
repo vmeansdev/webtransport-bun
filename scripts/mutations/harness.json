@@ -9910,5 +9910,69 @@
     "native",
     "client::client_tests::effective_max_datagram_size_is_the_smaller_of_config_and_path",
     "left == right"
+  ],
+  "3681": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    ".saturating_sub(self.conn.datagrams.outgoing.memory_used())",
+    ".saturating_sub(self.conn.datagrams.outgoing.memory_used()).saturating_sub(1)",
+    "quinn-proto",
+    "tests::datagram_send_buffer_space_preserves_queued_datagrams",
+    "remaining datagram payload space"
+  ],
+  "3682": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.events.push_back(Event::DatagramsUnblocked);",
+    "/* missing sender wake */",
+    "quinn-proto",
+    "tests::datagram_send_buffer_blocks_until_drained",
+    "drained sender must wake before retry"
+  ],
+  "3683": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "let buf = stream_chunks(recv);\n\n    // The whole packet arrived in the end",
+    "let mut buf = stream_chunks(recv);\n    buf[1210] ^= 1;",
+    "quinn-proto",
+    "tests::blackhole_after_mtu_change_repairs_itself",
+    "reassembled black-hole payload"
+  ],
+  "3684": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "// Force the client to generate a large ACK frame by dropping several packets\n    for _ in 0..10 {",
+    "// Force the client to generate a large ACK frame by dropping several packets\n    for _ in 0..8 {",
+    "quinn-proto",
+    "tests::large_datagram_with_acks",
+    "separate multi-range ACK"
+  ],
+  "3685": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "for packet in pair.client.captured_packets {",
+    "for packet in pair.client.captured_packets.into_iter().chain([vec![1]]) {",
+    "quinn-proto",
+    "tests::voluntary_ack_with_large_datagrams",
+    "voluntary ACK requires non-eliciting peer traffic"
+  ],
+  "3686": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "for packet in pair.server.captured_packets {",
+    "for packet in pair.server.captured_packets {\n        let packet = if matches!(captured_frames(packet.clone()).as_slice(), [Frame::Ack(_)]) {vec![1]} else {packet};",
+    "quinn-proto",
+    "tests::voluntary_ack_with_large_datagrams",
+    "unexpected voluntary ACK fixture frames"
+  ],
+  "3687": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "pair.client.capture_inbound_packets = true;\n    pair.server_datagrams(server_ch)\n        .send(vec![0; 1].into(), false)",
+    "pair.client.capture_inbound_packets = true;\n    pair.server_datagrams(server_ch)\n        .send(vec![1; 1].into(), false)",
+    "quinn-proto",
+    "tests::ack_bundled_with_datagrams",
+    "peer must decode ACK with outgoing DATAGRAM"
+  ],
+  "3688": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "let frames = captured_frames(pair.client.captured_packets.pop().unwrap());",
+    "let mut frames = captured_frames(pair.client.captured_packets.pop().unwrap());\n    frames.retain(|f| !matches!(f, Frame::Datagram(_)));",
+    "quinn-proto",
+    "tests::ack_bundled_with_datagrams",
+    "peer must decode ACK with outgoing DATAGRAM"
   ]
 }
