@@ -5,11 +5,13 @@ import {
 	assertWarmupNotLoaded,
 	type buildArtifactDocument,
 	buildMainClientPlans,
+	evaluateWorkloadEvidence,
 	buildMemoryTelemetry,
 	chargedMb,
 	coldResidencyDeltaCapMb,
 	validateScaleCampaignConfig,
 } from "./distributed-scale.ts";
+import { checkPrimary } from "./client-transcript.ts";
 import { partition } from "./linux-residency.ts";
 
 type Artifact = ReturnType<typeof buildArtifactDocument>;
@@ -68,6 +70,28 @@ function checkCampaign(a: Artifact) {
 			].every((x) => x === 0),
 		"incomplete campaign cleanup or live set",
 	);
+	requireEvidence(
+		["probe", "drain-all", "single-reader"].includes(c.workloadMode) &&
+			Number.isFinite(c.minDeliveryRatio) &&
+			c.minDeliveryRatio >= 0.95 &&
+			c.minDeliveryRatio <= 1,
+		"unsupported warmup workload",
+	);
+	const endpoints = s.serverEndpoints;
+	requireEvidence(
+		Array.isArray(endpoints) &&
+			endpoints.length === c.serverCount &&
+			endpoints.every(
+				(e, i) =>
+					text(e.host) &&
+					Number.isSafeInteger(e.port) &&
+					e.port > 0 &&
+					e.port <= 65535 &&
+					(c.basePort === 0 || e.port === c.basePort + i),
+			) &&
+			new Set(endpoints.map((e) => e.port)).size === endpoints.length,
+		"invalid server endpoints",
+	);
 	const plans = buildMainClientPlans(c);
 	requireEvidence(
 		Array.isArray(s.clientSummaries) &&
@@ -78,6 +102,7 @@ function checkCampaign(a: Artifact) {
 		const client = s.clientSummaries.find(
 			(x) => x.clientIndex === plan.clientIndex,
 		);
+
 		requireEvidence(
 			client &&
 				!client.evidenceError &&
@@ -98,6 +123,53 @@ function checkCampaign(a: Artifact) {
 				Number.isSafeInteger(client.streamsOpened) &&
 				(client.streamsOpened ?? -1) >= (c.streamsPerSec > 0 ? 1 : 0),
 			"unsuccessful client observation",
+		);
+		const endpoint = endpoints[plan.serverIndex];
+		requireEvidence(
+			client && endpoint && client.serverPort === endpoint.port,
+			"client endpoint mismatch",
+		);
+		const targetHost = plan.launch.urlHost?.trim() || "127.0.0.1";
+		checkPrimary(client, {
+			url: `https://${targetHost}:${endpoint.port}`,
+			sessions: plan.requestedSessions,
+			duration: c.durationSec,
+			dg: c.datagramsPerSec,
+			st: c.streamsPerSec,
+			maxErr: 0,
+			skipProbes: c.workloadMode !== "probe",
+			reader: c.workloadMode === "single-reader",
+		});
+		const datagrams =
+			client.datagramsSent -
+			(c.workloadMode === "probe" ? client.okSessions : 0);
+		const streams = client.loadStreamsOpened;
+		for (const [actual, rate] of [
+			[datagrams, c.datagramsPerSec],
+			[streams, c.streamsPerSec],
+		] as const) {
+			const expected = plan.requestedSessions * c.durationSec * rate;
+			requireEvidence(
+				Number.isSafeInteger(expected) &&
+					expected >= 0 &&
+					typeof actual === "number" &&
+					Number.isSafeInteger(actual) &&
+					actual >= 0 &&
+					actual >= Math.ceil(expected * c.minDeliveryRatio),
+				"insufficient scheduled workload",
+			);
+		}
+	}
+	if (c.workloadMode === "single-reader") {
+		requireEvidence(
+			evaluateWorkloadEvidence({
+				...s,
+				workloadMode: c.workloadMode,
+				datagramsPerSec: c.datagramsPerSec,
+				streamsPerSec: c.streamsPerSec,
+				minDeliveryRatio: c.minDeliveryRatio,
+			}).length === 0,
+			"invalid reader workload evidence",
 		);
 	}
 	const w = s.memory.warmup;

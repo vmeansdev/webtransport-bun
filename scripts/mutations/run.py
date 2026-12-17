@@ -253,6 +253,10 @@ def kind(number):
             return "rust-admission"
         if suite == "native":
             return "rust-fixtures"
+        if 5290 <= number <= 5299:
+            return "upload"
+        if 5350 <= number <= 5352:
+            return "residency"
         if 4630 <= number <= 4676 or 4708 <= number <= 4731 or 4850 <= number <= 4869 or 4900 <= number <= 4909 or 5020 <= number <= 5029 or 5220 <= number <= 5279:
             return "residency"
         if "/wasm/" in suite or needs_both_engines(suite):

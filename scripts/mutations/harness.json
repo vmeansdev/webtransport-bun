@@ -17183,6 +17183,110 @@
     "does not flag recovered overload peaks",
     "recovered phases have no drift or resource failures"
   ],
+  "5290": [
+    "tools/load/verify-warmup.ts",
+    "text(e.host)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup requires bound endpoint host",
+    "Expected substring: \"invalid server endpoints\"\n\nReceived function did not throw"
+  ],
+  "5291": [
+    "tools/load/verify-warmup.ts",
+    "e.port > 0",
+    "e.port >= 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup requires valid bound ports",
+    "Expected substring: \"invalid server endpoints\"\nReceived message: \"client endpoint mismatch\""
+  ],
+  "5292": [
+    "tools/load/verify-warmup.ts",
+    "e.port <= 65535",
+    "e.port <= 65536",
+    "tools/load/verify-warmup.test.ts",
+    "warmup requires valid bound ports",
+    "Expected substring: \"invalid server endpoints\"\nReceived message: \"client endpoint mismatch\""
+  ],
+  "5293": [
+    "tools/load/verify-warmup.ts",
+    "client.serverPort === endpoint.port",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup rejects coherent swapped server assignments",
+    "Expected substring: \"client endpoint mismatch\"\n\nReceived function did not throw"
+  ],
+  "5294": [
+    "tools/load/verify-warmup.ts",
+    "url: `https://${targetHost}:${endpoint.port}`",
+    "url: `https://wrong.example:${endpoint.port}`",
+    "tools/load/verify-warmup.test.ts",
+    "warmup validates scheduled traffic and independent endpoint identities",
+    "Error message: \"wrong client shape\""
+  ],
+  "5295": [
+    "tools/load/verify-warmup.ts",
+    "c.minDeliveryRatio >= 0.95",
+    "c.minDeliveryRatio >= 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup requires delivery ratio floor",
+    "Expected substring: \"unsupported warmup workload\"\n\nReceived function did not throw"
+  ],
+  "5296": [
+    "tools/load/verify-warmup.ts",
+    "[\"probe\", \"drain-all\", \"single-reader\"].includes(c.workloadMode)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup rejects pressure mode",
+    "Expected substring: \"unsupported warmup workload\"\n\nReceived function did not throw"
+  ],
+  "5297": [
+    "tools/load/verify-warmup.ts",
+    "actual >= Math.ceil(expected * c.minDeliveryRatio)",
+    "actual > Math.ceil(expected * c.minDeliveryRatio)",
+    "tools/load/verify-warmup.test.ts",
+    "warmup validates coherent stream boundary",
+    "Error message: \"insufficient scheduled workload\""
+  ],
+  "5298": [
+    "tools/load/verify-warmup.ts",
+    "actual >= Math.ceil(expected * c.minDeliveryRatio)",
+    "actual >= Math.ceil(expected * c.minDeliveryRatio) - 1",
+    "tools/load/verify-warmup.test.ts",
+    "warmup validates coherent stream boundary",
+    "Expected substring: \"insufficient scheduled workload\"\n\nReceived function did not throw"
+  ],
+  "5299": [
+    "tools/load/verify-warmup.ts",
+    "(c.workloadMode === \"probe\" ? client.okSessions : 0)",
+    "0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup excludes probe setup from scheduled traffic",
+    "Expected substring: \"insufficient scheduled\"\n\nReceived function did not throw"
+  ],
+  "5350": [
+    "tools/load/distributed-scale.ts",
+    "samples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "if (samples[0].physFootprintMb == null) return samples[0] as MemorySample;\n\tsamples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "RSS fallback median in order"
+  ],
+  "5351": [
+    "tools/load/distributed-scale.ts",
+    "samples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "if (samples[0].physFootprintMb == null) return samples[2] as MemorySample;\n\tsamples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "RSS fallback median in order"
+  ],
+  "5352": [
+    "tools/load/distributed-scale.ts",
+    "samples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "if (samples[0].physFootprintMb != null) return samples[2] as MemorySample;\n\tsamples.sort((a, b) => chargedMb(a) - chargedMb(b));",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "median by charged memory in order"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

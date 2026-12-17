@@ -728,6 +728,7 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	serverEndpoints?: { host: string; port: number }[];
 	/** Server latency histograms include setup probes. They cannot establish
 	 * sustained inbound latency or delivery to an application. */
 	trafficAttribution?: {
@@ -3698,7 +3699,8 @@ async function runOneCampaign(
 
 		const preCloseSnapshots = servers.map((server) => server.metricsSnapshot());
 		nativeOwnerTelemetry = buildNativeOwnerTelemetry(preCloseSnapshots, []);
-		const ports = servers.map((server) => server.address.port);
+		const serverEndpoints = servers.map((server) => ({ ...server.address }));
+		const ports = serverEndpoints.map((endpoint) => endpoint.port);
 		const handshake = portLatency(
 			ports,
 			preCloseSnapshots.map((s) => s.handshakeLatency),
@@ -3932,6 +3934,7 @@ async function runOneCampaign(
 		}
 
 		return {
+			serverEndpoints,
 			label: config.label,
 			rampMs,
 			sessions: config.sessions,

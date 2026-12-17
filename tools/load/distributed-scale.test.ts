@@ -675,6 +675,19 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(await charged.result, "median by charged memory").toEqual(
 			read(80, 35),
 		);
+		for (const values of [
+			[read(90, 40), read(80, 35), read(100, 30)],
+			[read(100, 30), read(90, 40), read(80, 35)],
+			[read(100, 30), read(80, 35), read(90, 40)],
+			[read(80, 35), read(90, 40), read(100, 30)],
+			[read(80, 35), read(100, 30), read(90, 40)],
+		]) {
+			expect(
+				await run(values).result,
+				"median by charged memory in order " +
+					values.map((v) => (v as { rssMb: number }).rssMb).join(","),
+			).toEqual(read(80, 35));
+		}
 		expect(charged.calls, "unchanged comparator cadence").toEqual([
 			"purge",
 			"gc",
@@ -685,10 +698,19 @@ describe("Task 14 distributed scale evidence", () => {
 			100,
 			"read",
 		]);
-		expect(
-			await run([read(90), read(100), read(80)]).result,
-			"RSS fallback median",
-		).toEqual(read(90));
+		for (const values of [
+			[90, 100, 80],
+			[90, 80, 100],
+			[100, 90, 80],
+			[100, 80, 90],
+			[80, 90, 100],
+			[80, 100, 90],
+		]) {
+			expect(
+				await run(values.map((rss) => read(rss))).result,
+				"RSS fallback median in order " + values.join(","),
+			).toEqual(read(90));
+		}
 		for (let i = 0; i < 3; i++) {
 			const values = [read(90, 40), read(100, 30), read(80, 35)];
 			values[i] = read(110);

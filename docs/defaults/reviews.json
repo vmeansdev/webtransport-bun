@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "30c626ef4140b3384217b1cba467417fb62e29b4cfeff7e50997ec58c29d2d73",
-    "reason": "Exercise cleanup for cold and pre-close failures and signed fractional deltas, full median cohorts and safe-integer source thresholds."
+    "digest": "272f6aa8ed85ec4ec8f82e554e7042c0cf1100db51d1ca76e0c75937d86a79b1",
+    "reason": "Exercise all sample permutations to detect mixed charged metrics and incorrect median selection."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "5f7cfc99446a4ae6cac52fc132ef285871ab2dcf201c8e8a5d100a59930a0afe",
-    "reason": "Validate comparator charge consistency and representability before computing medians. Enforce four and two hundred session evidence while preserving the original tolerance and deadlines."
+    "digest": "204e3edde1e7aa134795ef59c1cb06fae4a226a78060b923a0769346c91b16c3",
+    "reason": "Reject mixed memory sample types before sorting and retain server endpoint identities in campaign evidence."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -956,12 +956,12 @@
   },
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
-    "digest": "87fc91f5907b0d97a02fd45c8fa487ee2a1b6c216086fd10012e2e3431c0715e",
-    "reason": "Recompute warmup evidence from clean matched four and two hundred session campaigns without granting release promotion."
+    "digest": "702dd4675e79d8f6ee36d6ada0077a24311b5319847b06c8f97764a78fa26c9b",
+    "reason": "Validate endpoint identities, complete client transcripts and scheduled workload before comparing warmup memory cohorts."
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "41896d8fe22f7f16553ef0ddcd40db8ab50f56b20dbd442ff1e394bf3f836112",
-    "reason": "Reject mixed hosts, malformed runs and unmatched warmup controls before checking the median delta."
+    "digest": "834aa8fda47cef6c964a39de915bbddd466363c9c696b7760dcee1d1e3601800",
+    "reason": "Exercise malformed endpoint metadata, coherent swapped assignments, exact workload boundaries and exclusion of setup probes."
   }
 }

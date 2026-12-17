@@ -6696,7 +6696,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "3b21dec3ed830901bb1f484e2e8d55287a6382ede980292dc49ed2045d192b70",
+    "sha256": "90d650b1f7405131c8e92ae45295113a9b71d70418ce95148809fc8d97a6b43e",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7162,7 +7162,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "10e880e462d9ede318ac6c1a0f34ffee8998e96848d917d234fe50e0e6eef59a",
+    "sha256": "d2f879e1b4b824e51b07a54680bec5174b8f12ea6342e7d9a338579578045abc",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -8821,7 +8821,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "1719cfefda1cbee8159b96beeb900d9ed052c311d0e96ba998728ebad54d27b2",
+    "sha256": "32eb0863d08b2c7c352bbbeb29088d3b241d14ef811f530f499e58f6c1ff70c0",
     "candidates": [
       "heapUsedMb: 1,",
       "externalMb: 1,",
@@ -8876,6 +8876,16 @@
       "queuedBytesGlobal: 0,",
       "peakRssMb: 60,",
       "finalRssMb: 51,",
+      "serverPort: 40000,",
+      "observedReconnects: 0,",
+      "datagramsReceived: 0,",
+      "datagramBytesSent: 0,",
+      "datagramBytesReceived: 0,",
+      "skippedTicks: 0,",
+      "expiredTicks: 0,",
+      "lateSends: 0,",
+      "maxScheduleLagNs: 0,",
+      "maxSubmissionNs: 0,",
       "clientIndex: 0,",
       "sessionErrors: 0,",
       "datagramErrors: 0,",
@@ -8889,14 +8899,24 @@
       "lazyFree: 5,",
       "anonymous: 6000,",
       "sharedClean: 12,",
-      "privateClean: 10,"
+      "privateClean: 10,",
+      "expected: 1000,",
+      "delivered: 1000,",
+      "max: 999,",
+      "serverDatagramSends: 1,",
+      "serverBidiStreamsOpened: 1,",
+      "serverUniStreamsOpened: 1,",
+      "p99HandshakeMs: 1,",
+      "p99DatagramEnqueueMs: 1,",
+      "p99StreamOpenMs: 1,"
     ]
   },
   "tools/load/verify-warmup.ts": {
-    "sha256": "5fbc431422ebef75bd44cebdbb08d28e688bb790815ea88c2c055a0924fd55ff",
+    "sha256": "bc13c5a3224f58e0d9a3c1292772299cbb6dd1e7f2e637bcc9385ad1206a0d41",
     "candidates": [
       "(client.datagramsSent ?? -1) >= (c.datagramsPerSec > 0 ? 1 : 0) &&",
       "(client.streamsOpened ?? -1) >= (c.streamsPerSec > 0 ? 1 : 0),",
+      "maxErr: 0,",
       "eligibleForPromotion: false,"
     ]
   },
