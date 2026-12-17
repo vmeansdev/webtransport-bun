@@ -13,17 +13,13 @@ import {
 	createServer,
 	type ServerSession,
 	WebTransport,
+	WebTransportError,
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { readWithTimeout } from "../../helpers/harness.js";
-
-const within = <T>(p: Promise<T>, ms: number, label: string): Promise<T> =>
-	Promise.race([
-		p,
-		Bun.sleep(ms).then(() => {
-			throw new Error(`timeout: ${label}`);
-		}),
-	]);
+import {
+	readWithTimeout,
+	withTimeout as within,
+} from "../../helpers/harness.js";
 
 type Harness = {
 	port: number;
@@ -68,7 +64,7 @@ async function expectPeerPayload(
 	expect(bytes).toEqual([7, 8, 9]);
 }
 
-type Settled = "pending" | { done: boolean } | { error: string };
+type Settled = "pending" | { done: boolean } | { error: unknown };
 
 function track(read: Promise<{ done: boolean }>): { value: Settled } {
 	const box: { value: Settled } = { value: "pending" };
@@ -76,17 +72,31 @@ function track(read: Promise<{ done: boolean }>): { value: Settled } {
 		(r) => {
 			box.value = { done: r.done };
 		},
-		(e: { code?: string }) => {
-			box.value = { error: e?.code ?? String(e) };
+		(e: unknown) => {
+			box.value = { error: e };
 		},
 	);
 	return box;
 }
 
-async function outcome(box: { value: Settled }): Promise<Settled> {
+function expectSessionClosed(error: unknown) {
+	expect(
+		error,
+		"unfinished stream must fail with WebTransportError",
+	).toBeInstanceOf(WebTransportError);
+	expect(error).toMatchObject({
+		code: "E_SESSION_CLOSED",
+		source: "session",
+		streamErrorCode: null,
+	});
+}
+
+async function expectClosedRead(box: { value: Settled }) {
 	const deadline = Date.now() + 5000;
 	while (box.value === "pending" && Date.now() < deadline) await Bun.sleep(20);
-	return box.value;
+	if (box.value === "pending" || !("error" in box.value))
+		throw new Error("unfinished read must reject");
+	expectSessionClosed(box.value.error);
 }
 
 describe("client bidi stream read when the server closes the session", () => {
@@ -110,7 +120,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			const session = await within(h.session, 5000, "server session");
 			expect(pending.value).toBe("pending");
 			session.close({ code: 77, reason: "abort mid-stream" });
-			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
+			await expectClosedRead(pending);
 		} finally {
 			await h.stop();
 		}
@@ -135,7 +145,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			const late = track(
 				readWithTimeout(bidi.readable.getReader(), 5000, "client read"),
 			);
-			expect(await outcome(late)).toEqual({ error: "E_SESSION_CLOSED" });
+			await expectClosedRead(late);
 		} finally {
 			await h.stop();
 		}
@@ -165,7 +175,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			await Bun.sleep(50);
 			expect(pending.value).toBe("pending");
 			session.close({ code: 77, reason: "abort mid-stream" });
-			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
+			await expectClosedRead(pending);
 		} finally {
 			await h.stop();
 		}
@@ -194,7 +204,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			await Bun.sleep(300);
 			expect(pending.value).toBe("pending");
 			session.close({ code: 77, reason: "done" });
-			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
+			await expectClosedRead(pending);
 		} finally {
 			await h.stop();
 		}
@@ -247,17 +257,13 @@ describe("Node-stream client bidi when the server closes the session", () => {
 			const closed = new Promise<void>((resolve) =>
 				duplex.once("close", () => resolve()),
 			);
-			const failed = once(duplex, "error").then(
-				([e]) => (e as { code?: string }).code,
-			);
+			const failed = once(duplex, "error").then(([e]) => e);
 			duplex.on("data", () => {});
 			duplex.write(new Uint8Array([1]));
 			await Bun.sleep(50);
 			const session = await within(h.session, 5000, "server session");
 			session.close({ code: 77, reason: "abort mid-stream" });
-			expect(await within(failed, 5000, "duplex error")).toBe(
-				"E_SESSION_CLOSED",
-			);
+			expectSessionClosed(await within(failed, 5000, "duplex error"));
 			await within(closed, 5000, "duplex close");
 			expect(ended).toBe(false);
 		} finally {

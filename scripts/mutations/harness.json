@@ -1591,6 +1591,70 @@
     "server TLS methods reject",
     "server TLS operation must reject, never fulfill"
   ],
+  "2111": [
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "(error: unknown) => error,",
+    "(error: unknown) => error.code,",
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "local open",
+    "local stream refusal must be a WebTransportError"
+  ],
+  "2112": [
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "const waiting = client.createBidirectionalStream({",
+    "const waiting = Promise.resolve({destroy(){}}); void ({",
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "local open",
+    "bidi waiter stays pending while first owner is held"
+  ],
+  "2113": [
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "(await delivered).done,",
+    "(await delivered).done && false,",
+    "packages/webtransport/test/native/client/client-stream-limits.test.ts",
+    "refuses a peer stream",
+    "refused peer stream must never reach the iterator"
+  ],
+  "2114": [
+    "packages/webtransport/test/native/client/client-unaccepted-stream-close.test.ts",
+    "box.value = { error: e };",
+    "box.value = { error: e.code };",
+    "packages/webtransport/test/native/client/client-unaccepted-stream-close.test.ts",
+    "the pending read rejects",
+    "unfinished stream must fail with WebTransportError"
+  ],
+  "2115": [
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "await client.sendDatagram(payload);",
+    "void payload;",
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "500 unread",
+    "client must submit every scheduled unread datagram"
+  ],
+  "2116": [
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "serverClosed = session.closed.then(",
+    "serverClosed = session.closed.then(() => Promise.reject(new Error(\"bad close\"))).then(",
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "500 unread",
+    "unread session must resolve with peer close details"
+  ],
+  "2117": [
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "final.queuedBytesGlobal,",
+    "final.queuedBytesGlobal + 1,",
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "500 unread",
+    "unread datagrams release receive budget"
+  ],
+  "2118": [
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "live.datagramsIn,\n\t\t\t\"unread test",
+    "0,\n\t\t\t\"unread test",
+    "packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts",
+    "500 unread",
+    "unread test must exercise native ingress"
+  ],
   "2151": [
     "crates/wasm/src/endpoint/connect_pending.rs",
     "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",

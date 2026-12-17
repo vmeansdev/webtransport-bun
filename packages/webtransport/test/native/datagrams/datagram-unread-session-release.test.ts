@@ -26,8 +26,8 @@ async function runUnreadSession(count: number) {
 		// Stream-only style app: incomingDatagrams() is never iterated.
 		onSession: (session) => {
 			serverClosed = session.closed.then(
-				() => "closed",
-				() => "closed",
+				(info) => ({ info }),
+				(failure) => ({ failure }),
 			);
 		},
 	});
@@ -44,7 +44,27 @@ async function runUnreadSession(count: number) {
 		}
 		// Let the tail of the burst reach the server before the peer closes.
 		await Bun.sleep(500);
-		await client.close();
+		expect(
+			client.metricsSnapshot().datagramsOut,
+			"client must submit every scheduled unread datagram",
+		).toBe(count);
+		const live = server.metricsSnapshot();
+		expect(live.sessionsActive, "one live unread session before close").toBe(1);
+		expect(
+			live.datagramsIn,
+			"unread test must exercise native ingress",
+		).toBeGreaterThan(0);
+		expect(live.datagramsIn).toBeLessThanOrEqual(count);
+		expect(
+			live.queuedBytesGlobal,
+			"unread datagrams must retain a receive budget before close",
+		).toBeGreaterThan(0);
+		if (count > 2048)
+			expect(
+				live.datagramsIn,
+				"overflow requires more than one full channel",
+			).toBeGreaterThan(2048);
+		await client.close({ code: 77, reason: "unread" });
 		await waitFor(
 			() => server.metricsSnapshot().sessionsActive,
 			(n) => n === 0,
@@ -53,12 +73,21 @@ async function runUnreadSession(count: number) {
 			"sessionsActive returns to 0",
 		);
 		expect(serverClosed).toBeDefined();
-		await withTimeout(
+		const closed = await withTimeout(
 			serverClosed as Promise<unknown>,
 			5000,
 			"server-side session.closed settles",
 		);
-		return server.metricsSnapshot();
+		expect(
+			closed,
+			"unread session must resolve with peer close details",
+		).toMatchObject({ info: { code: 77, reason: "unread" } });
+		const final = server.metricsSnapshot();
+		expect(
+			final.queuedBytesGlobal,
+			"unread datagrams release receive budget",
+		).toBe(0);
+		return final;
 	} finally {
 		await server.close();
 		cert.cleanup();
