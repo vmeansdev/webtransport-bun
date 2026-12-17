@@ -135,3 +135,14 @@ test("Linux workflow retains tooling suite", () => {
 	)
 		throw Error("Linux workflow tooling changed");
 });
+
+test("Darwin tooling rejects duplicate named results", () => {
+	let message = "";
+	try {
+		validateResult(0, good + "(pass) other [1.00ms]\n");
+	} catch (error) {
+		message = String(error);
+	}
+	if (!message.includes("Darwin tooling named result missing"))
+		throw Error("Darwin tooling duplicate named results accepted");
+});

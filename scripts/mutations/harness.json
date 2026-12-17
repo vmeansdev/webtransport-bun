@@ -17532,8 +17532,8 @@
     "results.length !== 1",
     "false",
     "scripts/darwin-tooling-gate.test.ts",
-    "Darwin tooling rejects missing selection",
-    "Darwin tooling named result missing"
+    "Darwin tooling rejects duplicate named results",
+    "Darwin tooling duplicate named results accepted"
   ],
   "5452": [
     "scripts/darwin-tooling-gate.ts",
