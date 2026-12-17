@@ -228,7 +228,6 @@ pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<R
             o.insecure_skip_verify,
             ca_pem,
             o.pinned_hashes.as_slice(),
-            server_name,
             o.congestion_control,
             o.idle_timeout_ms,
             o.keep_alive_interval_ms,

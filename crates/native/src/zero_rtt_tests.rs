@@ -37,10 +37,12 @@ fn kx_hints_are_stored_and_bounded() {
 }
 
 #[test]
-fn early_take_count_defaults_to_zero_and_take_returns_none_when_empty() {
-    let store = ZeroRttTicketStore::default();
-    assert_eq!(store.early_take_count(&name("s.example")), 0);
-    assert!(store.take_tls13_ticket(&name("s.example")).is_none());
+fn a_connect_that_finds_no_ticket_offers_no_early_data() {
+    let tls = crate::client::build_client_tls_parts(true, None, &[]).expect("tls");
+    let (_, tickets) = own_view(&tls, &Arc::default());
+    assert!(!tickets.offered_early_data());
+    assert!(tickets.take_tls13_ticket(&name("s.example")).is_none());
+    assert!(!tickets.offered_early_data());
 }
 
 #[test]
@@ -255,12 +257,10 @@ fn a_failed_import_keeps_the_vault() {
 }
 
 #[test]
-fn drain_trims_early_takes_with_the_tickets() {
+fn drain_takes_one_server_or_all() {
     let store = ZeroRttTicketStore::default();
     {
         let mut inner = store.lock();
-        inner.early_takes.insert(name("a.example"), 2);
-        inner.early_takes.insert(name("b.example"), 1);
         inner.tickets.insert(name("a.example"), TicketQueue::new());
         inner.tickets.insert(name("b.example"), TicketQueue::new());
     }
@@ -268,13 +268,10 @@ fn drain_trims_early_takes_with_the_tickets() {
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].0, name("a.example"));
     assert!(store.drain_tickets(Some(&name("a.example"))).is_empty());
-    assert_eq!(store.early_take_count(&name("a.example")), 0);
-    assert_eq!(store.early_take_count(&name("b.example")), 1);
     let rest = store.drain_tickets(None);
     assert_eq!(rest.len(), 1);
     assert_eq!(rest[0].0, name("b.example"));
     assert!(store.drain_tickets(None).is_empty());
-    assert_eq!(store.early_take_entries(), 0);
 }
 
 // -----------------------------------------------------------------------
@@ -319,6 +316,16 @@ fn client_config_with_tls(tls: rustls::ClientConfig) -> wtransport::ClientConfig
         .build()
 }
 
+/// A connect's own clone of `tls`, as the driver makes it.
+fn own_view(
+    tls: &rustls::ClientConfig,
+    store: &Arc<ZeroRttTicketStore>,
+) -> (rustls::ClientConfig, Arc<ConnectTickets>) {
+    let mut tls = tls.clone();
+    let tickets = ConnectTickets::attach(&mut tls, Arc::clone(store));
+    (tls, tickets)
+}
+
 async fn wait_for_ticket(store: &ZeroRttTicketStore, server: &ServerName<'static>) -> bool {
     for _ in 0..100 {
         if store.ticket_count(server) > 0 {
@@ -349,16 +356,16 @@ async fn shared_config_resumes_with_early_data() {
         wait_for_ticket(&store, &server).await,
         "server must mint a resumption ticket after the first handshake"
     );
-    let takes_before = store.early_take_count(&server);
     conn1.close(wtransport::VarInt::from_u32(0), b"done");
     drop(endpoint1);
 
     // Second connect with a CLONE of the same config: must consume an
     // early-data ticket and have that early data accepted.
+    let (tls, tickets) = own_view(&tls, &store);
     let endpoint2 = wtransport::Endpoint::client(client_config_with_tls(tls)).expect("ep2");
     let conn2 = endpoint2.connect_0rtt(&url).await.expect("second connect");
     assert!(
-        store.early_take_count(&server) > takes_before,
+        tickets.offered_early_data(),
         "shared config must offer a 0-RTT ticket on the second connect"
     );
     assert!(
@@ -374,14 +381,14 @@ async fn fresh_config_per_connect_never_resumes() {
     let url = format!("https://127.0.0.1:{}/", port);
     let server = name("127.0.0.1");
 
-    let fresh = |store: Arc<ZeroRttTicketStore>| {
-        let mut tls = crate::client::build_client_tls_parts(true, None, &[]).expect("fresh tls");
-        tls.resumption = rustls::client::Resumption::store(store as Arc<dyn ClientSessionStore>);
-        client_config_with_tls(tls)
+    let fresh = |store: &Arc<ZeroRttTicketStore>| {
+        let tls = crate::client::build_client_tls_parts(true, None, &[]).expect("fresh tls");
+        let (tls, tickets) = own_view(&tls, store);
+        (client_config_with_tls(tls), tickets)
     };
 
     let store1 = Arc::new(ZeroRttTicketStore::default());
-    let endpoint1 = wtransport::Endpoint::client(fresh(Arc::clone(&store1))).expect("fresh ep1");
+    let endpoint1 = wtransport::Endpoint::client(fresh(&store1).0).expect("fresh ep1");
     let conn1 = endpoint1.connect_0rtt(&url).await.expect("first connect");
     assert!(conn1.handshake_confirmed().await);
     assert!(
@@ -396,12 +403,12 @@ async fn fresh_config_per_connect_never_resumes() {
     // the silent-forever-full-handshake failure mode the shared cache
     // exists to prevent.
     let store2 = Arc::new(ZeroRttTicketStore::default());
-    let endpoint2 = wtransport::Endpoint::client(fresh(Arc::clone(&store2))).expect("fresh ep2");
+    let (config, tickets) = fresh(&store2);
+    let endpoint2 = wtransport::Endpoint::client(config).expect("fresh ep2");
     let conn2 = endpoint2.connect_0rtt(&url).await.expect("second connect");
     assert!(conn2.handshake_confirmed().await);
-    assert_eq!(
-        store2.early_take_count(&server),
-        0,
+    assert!(
+        !tickets.offered_early_data(),
         "a per-connect config must never offer early data"
     );
     conn2.close(wtransport::VarInt::from_u32(0), b"done");
@@ -441,12 +448,9 @@ async fn a_replaced_server_resumes_on_the_second_connect() {
         !first,
         "the new server cannot accept an old server's ticket"
     );
-    let takes_before = store.early_take_count(&server);
+    let (tls, tickets) = own_view(&tls, &store);
     let second = connect_and_hold(&tls, &url).await;
-    assert!(
-        store.early_take_count(&server) > takes_before,
-        "0-RTT offered"
-    );
+    assert!(tickets.offered_early_data(), "0-RTT offered");
     assert!(
         second,
         "the second connect must resume with the new server's ticket"

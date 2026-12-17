@@ -28,7 +28,6 @@ pub(super) async fn run_connect_0rtt(
     insecure_skip_verify: bool,
     ca_pem: Option<&str>,
     pinned_hashes: &[[u8; 32]],
-    server_name: Option<&str>,
     congestion_control: CongestionControlMode,
     idle_timeout_ms: u64,
     keep_alive_interval_ms: u64,
@@ -37,8 +36,10 @@ pub(super) async fn run_connect_0rtt(
     limits: &crate::limits::Limits,
 ) -> std::result::Result<RunConnectResult, Box<dyn std::error::Error + Send + Sync>> {
     let key = crate::zero_rtt::TlsIdentityKey::new(insecure_skip_verify, ca_pem, pinned_hashes);
-    let (tls_config, store) = crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
-        .map_err(std::io::Error::other)?;
+    let (mut tls_config, store) =
+        crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
+            .map_err(std::io::Error::other)?;
+    let tickets = crate::zero_rtt::ConnectTickets::attach(&mut tls_config, store);
 
     let transport_config = build_quic_transport_config(
         congestion_control,
@@ -57,22 +58,7 @@ pub(super) async fn run_connect_0rtt(
         config.set_dns_resolver(resolver);
     }
 
-    // The name rustls sees is the SNI host: an explicit serverName override,
-    // else the URL host of the (possibly rewritten) connect URL.
-    let sni_host = match server_name {
-        Some(sni) if !sni.is_empty() => sni.to_string(),
-        _ => url::Url::parse(connect_url)
-            .ok()
-            .and_then(|u| u.host_str().map(String::from))
-            .unwrap_or_default(),
-    };
-    let sni_name = rustls::pki_types::ServerName::try_from(sni_host.clone()).ok();
-
     let endpoint = wtransport::Endpoint::client(config)?;
-    let early_takes_before = sni_name
-        .as_ref()
-        .map(|n| store.early_take_count(n))
-        .unwrap_or(0);
     let conn = tokio::time::timeout(
         tokio::time::Duration::from_millis(handshake_timeout_ms),
         endpoint.connect_0rtt(connect_url),
@@ -80,10 +66,7 @@ pub(super) async fn run_connect_0rtt(
     .await
     .map_err(|_| "E_HANDSHAKE_TIMEOUT")?
     .map_err(map_connecting_error)?;
-    let has_0rtt = sni_name
-        .as_ref()
-        .map(|n| store.early_take_count(n) > early_takes_before)
-        .unwrap_or(false);
+    let has_0rtt = tickets.offered_early_data();
 
     let accepted: Arc<std::sync::OnceLock<bool>> = Arc::new(std::sync::OnceLock::new());
     // A connection that sent no early data (no ticket, or 0-RTT refused

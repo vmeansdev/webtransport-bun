@@ -13,10 +13,10 @@ Each client TLS identity remembers key exchange hints for up to 256 server
 names. At capacity, existing hints can change and new names are ignored.
 The ticket map separately retains up to 256 server names with at most eight
 tickets each. Importing a vault skips new names when the map is full.
-A newly issued ticket for a new name can evict an existing server and its
-early-take counter. Both paths discard the oldest ticket on overflow.
-Taking a ticket removes the newest one. Exporting a server queue clears its
-early-take counter, and exporting all queues clears all counters.
+A newly issued ticket for a new name can evict an existing server. Both
+paths discard the oldest ticket on overflow. Taking a ticket removes the
+newest one. Each connect reads the shared store through its own view, which
+records whether that connect took a ticket allowing early data.
 
 The WASM client also retains at most eight TLS 1.3 tickets per server name
 and takes the newest first. The WASM store has its own server-name capacity.

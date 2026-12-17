@@ -134,8 +134,8 @@ pub fn shared_tls_for_identity(
 /// Evicting an entry only drops the map's reference. A live connection holds
 /// a clone of the `ClientConfig`, whose `resumption` owns an `Arc` of the
 /// store, so it keeps working; the store is freed with its last holder. The
-/// store is deliberately not cleared on eviction: a connect in flight reads
-/// `early_take_count` before and after, and zeroing it would hide an offer.
+/// store is deliberately not cleared on eviction: a connect in flight may be
+/// about to take a ticket from it or add one.
 pub(super) fn shared_tls_in(
     cache: &SharedTlsCache,
     key: &TlsIdentityKey,
