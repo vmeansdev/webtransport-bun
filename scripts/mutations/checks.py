@@ -7,11 +7,34 @@ from unittest.mock import Mock, patch
 import tempfile
 import unittest
 
-from build import run
+from build import compile_command, compile_target, run
 from run import disposition, evaluate
 
 
 class RunnerChecks(unittest.TestCase):
+    def test_build_commands_and_environment_are_scoped(self):
+        for platform in ("darwin", "linux", "win32"):
+            for kind in ("addon", "native", "wasm"):
+                with self.subTest(platform=platform, kind=kind):
+                    crate = "wasm" if kind == "wasm" else "native"
+                    operation = ("rustc" if platform == "darwin" else "build") if kind == "addon" else "test"
+                    expected = ["cargo", operation, "--lib", "--locked", "--manifest-path",
+                                f"crates/{crate}/Cargo.toml", "--message-format=json"]
+                    if kind != "addon":
+                        expected.append("--no-run")
+                    elif platform == "darwin":
+                        expected.extend(["--", "-C", "strip=none"])
+                    self.assertEqual(compile_command(kind, platform), expected)
+                    env = {"CARGO_PROFILE_DEV_DEBUG": "0", "RUSTFLAGS": "unchanged"}
+                    original = env.copy()
+                    with tempfile.TemporaryDirectory() as tmp, patch("build.sys.platform", platform), \
+                            patch("build.run", return_value=1) as execute:
+                        work = Path(tmp)
+                        with self.assertRaisesRegex(RuntimeError, "build failed"):
+                            compile_target(work, kind, work, env)
+                        execute.assert_called_once_with(expected, work, env, work / f"{kind}-build.log", 1200)
+                    self.assertEqual(env, original)
+
     def test_native_stream_probes_that_require_the_wasm_fixture(self):
         from harness import CASES
         from run import kind, needs_both_engines

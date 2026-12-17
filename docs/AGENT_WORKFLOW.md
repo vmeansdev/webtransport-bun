@@ -8,6 +8,10 @@ Durable engineering conventions for automated and human contributors working in 
 - Use Node only for an explicitly requested Node-compatibility check, and use the bundled Node installation—never a mise-managed Node installation.
 - Rust uses the version pinned in `rust-toolchain.toml` and `.github/release-toolchain.json`. If an exported `RUSTUP_TOOLCHAIN` overrides it, pass `cargo +<version>`.
 
+## Mutation addon builds
+
+On macOS, the mutation runner passes `-C strip=none` to the final disposable addon crate. Rust's automatic debuginfo stripping can leave the Mach-O LINKEDIT string pool misaligned on macOS 27. The runner retains normal signing and loader validation. Other platforms, Rust test binaries, dependencies and production builds keep their usual build policies.
+
 ## Worktrees and tracked hygiene
 
 - For isolated parallel work, create worktrees with `git wt-add` when installed on the machine (same arguments as `git worktree add`; copy-on-write clones `target`, `node_modules`, and machine-local `.cargo` so the worktree starts warm).

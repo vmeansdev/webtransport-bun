@@ -143,14 +143,26 @@ def instrument(work, ids):
             out.write(HELPER.replace("// CONTAINED_CASES", guards))
 
 
-def compile_target(work, kind, output, env):
+def compile_command(kind, platform):
     wasm = kind == "wasm"
     crate = "wasm" if wasm else "native"
-    cmd = ["cargo", "build" if kind == "addon" else "test", "--lib",
+    # Rust 1.95's automatic debuginfo stripping can misalign Mach-O LINKEDIT
+    # on macOS 27. Keep the final disposable addon unstripped. Dependencies,
+    # release builds, signing, and loader validation retain their normal policy.
+    darwin_addon = kind == "addon" and platform == "darwin"
+    cmd = ["cargo", "rustc" if darwin_addon else "build" if kind == "addon" else "test", "--lib",
            "--locked", "--manifest-path", f"crates/{crate}/Cargo.toml",
            "--message-format=json"]
     if kind != "addon":
         cmd.append("--no-run")
+    if darwin_addon:
+        cmd.extend(["--", "-C", "strip=none"])
+    return cmd
+
+
+def compile_target(work, kind, output, env):
+    crate = "wasm" if kind == "wasm" else "native"
+    cmd = compile_command(kind, sys.platform)
     log = output / f"{kind}-build.log"
     if run(cmd, work, env, log, 1200) != 0:
         raise RuntimeError(f"build failed or timed out, see {log}")
