@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -274,6 +274,7 @@ describe("parity evidence", () => {
 
 	it("passes when every backend ran every suite green, and the record satisfies its content schema", () => {
 		const native = run("native", allPass());
+		native.report = native.report.replace("case 0", "écho 0");
 		const ev = evidence([native, run("wasm", allPass())]);
 		expect(ev.passed).toBe(true);
 		expect(ev.backends.map((b) => [b.backend, b.passed, b.problems])).toEqual([
@@ -286,7 +287,7 @@ describe("parity evidence", () => {
 			failed: 0,
 			skipped: 0,
 		});
-		expect(ev.backends[0]?.reporter).toEqual({
+		expect(ev.backends[0]?.reporter, "UTF-8 reporter identity").toEqual({
 			format: "junit",
 			bytes: Buffer.byteLength(native.report),
 			sha256: new Bun.CryptoHasher("sha256")
@@ -339,6 +340,33 @@ describe("parity evidence", () => {
 		expect(ev.backends[0]?.problems).toContain("bun test exited 1");
 	});
 
+	it("distinguishes backend identity, counts and exit values", () => {
+		const native = run("native", allPass());
+		expect(
+			evidence([native, native], ["native", "wasm"]).passed,
+			"duplicate native cannot stand in for wasm",
+		).toBe(false);
+		const files = allPass();
+		files[SUITES[1] as string] = ["fail", "pass", "fail"];
+		const measured = backendEvidence(run("native", files, 17), SUITES);
+		expect(measured.problems, "aggregate failure count").toContain(
+			"2 test(s) failed",
+		);
+		expect(measured.problems, "actual process code").toContain(
+			"bun test exited 17",
+		);
+		const eight = SUITES.slice(0, 8);
+		expect(
+			backendEvidence(
+				run(
+					"native",
+					Object.fromEntries(eight.map((s) => [s, ["pass"] as CaseKind[]])),
+				),
+				eight,
+			).problems,
+			"one below discovery floor",
+		).toContain("only 8 parity suites in the checkout (expected at least 9)");
+	});
 	it("fails when a requested backend has no run", () => {
 		const ev = evidence([run("native", allPass())], ["native", "wasm"]);
 		expect(ev.backends[0]?.passed).toBe(true);
@@ -360,6 +388,12 @@ describe("parity evidence", () => {
 	it("finds at least the minimum number of parity suites in the checkout", () => {
 		const files = parityTestFiles(ROOT);
 		expect(MIN_PARITY_SUITES).toBe(9);
+		const dir = "packages/webtransport/test/parity";
+		const inventory = readdirSync(join(ROOT, dir))
+			.filter((name) => name.startsWith("parity-") && name.endsWith(".test.ts"))
+			.map((name) => `${dir}/${name}`)
+			.sort();
+		expect([...files].sort(), "complete checkout inventory").toEqual(inventory);
 		expect(files.length).toBeGreaterThanOrEqual(MIN_PARITY_SUITES);
 		for (const file of files)
 			expect(file).toMatch(
@@ -368,13 +402,43 @@ describe("parity evidence", () => {
 	});
 
 	it("rejects bad CLI arguments without running anything", () => {
-		const result = spawnSync(
-			process.execPath,
-			[join(ROOT, "scripts/parity-evidence.ts"), "--backend", "browser"],
-			{ encoding: "utf8", timeout: 30_000 },
-		);
-		expect(result.status).toBe(2);
-		expect(result.stderr).toContain("usage:");
+		const cwd = mkdtempSync(join(tmpdir(), "parity-cli-"));
+		try {
+			for (const [label, args] of [
+				[
+					"unsupported backend",
+					["--backend", "browser", "--out", "result.json"],
+				],
+				["missing output", ["--backend", "native"]],
+				[
+					"duplicate backend",
+					[
+						"--backend",
+						"native",
+						"--backend",
+						"native",
+						"--out",
+						"result.json",
+					],
+				],
+				["missing backend", ["--out", "result.json"]],
+			] as const) {
+				const result = spawnSync(
+					process.execPath,
+					[join(ROOT, "scripts/parity-evidence.ts"), ...args],
+					{ cwd, encoding: "utf8", timeout: 30000 },
+				);
+				expect(result.status, `${label} usage exit`).toBe(2);
+				expect(result.stderr, `${label} help`).toContain("usage:");
+				expect(
+					existsSync(join(cwd, ".release-evidence")),
+					`${label} before runner setup`,
+				).toBe(false);
+				expect(readdirSync(cwd), `${label} creates no output`).toEqual([]);
+			}
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
 	});
 });
 

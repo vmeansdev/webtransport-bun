@@ -138,6 +138,18 @@ describe("fault-matrix proof", () => {
 	};
 
 	it("registers exactly the profiles the matrix runs", () => {
+		expect(
+			RELEASE_FAULT_PROFILES.map((p) => p.name),
+			"independent fault inventory",
+		).toEqual([
+			"seeded-loss",
+			"seeded-duplication",
+			"seeded-reordering",
+			"fixed-delay",
+			"seeded-jitter",
+			"burst-loss",
+			"black-hole-recovery",
+		]);
 		expect(claim.proof.kind).toBe("fault-matrix");
 		expect((claim.proof as { profiles: string[] }).profiles).toEqual(
 			RELEASE_FAULT_PROFILES.map((p) => p.name),
@@ -152,9 +164,10 @@ describe("fault-matrix proof", () => {
 	});
 
 	it("is tool output: refused from --local", () => {
-		expect(check(faultMatrixEvidence(commit), "local")).toContain(
-			"GitHub Actions run",
-		);
+		expect(
+			check(faultMatrixEvidence(commit), "local"),
+			"outer matrix provenance",
+		).toContain("fault-matrix is tool output");
 	});
 
 	it("refuses a failed, unbound or incomplete matrix", () => {
@@ -252,7 +265,13 @@ describe("fault-matrix proof", () => {
 			expect(direct(matrix).join("\n")).toContain(
 				"fault profile does not match",
 			);
-			expect(check(matrix)).not.toBe("");
+			expect(check(matrix), "profile rejection stage").toContain(
+				replacement === undefined
+					? "missing field profile"
+					: typeof replacement === "object" && replacement !== null
+						? "fault profile does not match"
+						: "/profile: must be an object",
+			);
 		});
 	}
 
@@ -266,17 +285,23 @@ describe("fault-matrix proof", () => {
 		expect(check(matrix)).toContain("seeded-loss: no loss injected");
 	});
 
-	for (const count of [0, -1, 0.5, "1"]) {
+	for (const count of [0, -1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1]) {
 		it(`rejects invalid injected and forwarded counts ${JSON.stringify(count)}`, () => {
 			for (const field of ["dropped", "forwarded"]) {
 				const matrix = faultMatrixEvidence(commit);
 				Object.assign(scenarioAt(matrix, 0).stats, { [field]: count });
-				expect(direct(matrix)).toContain(
+				expect(direct(matrix), "safe positive packet count").toContain(
 					field === "dropped"
 						? "seeded-loss: no loss injected"
 						: "seeded-loss: nothing was forwarded",
 				);
-				expect(check(matrix)).not.toBe("");
+				expect(check(matrix), "counter rejection stage").toContain(
+					!Number.isSafeInteger(count)
+						? `/stats/${field}: must be an integer`
+						: field === "dropped"
+							? "seeded-loss: no loss injected"
+							: "seeded-loss: nothing was forwarded",
+				);
 			}
 		});
 	}
@@ -379,9 +404,20 @@ describe("fault-matrix proof", () => {
 				unexpected: 1,
 			},
 		};
-		expect(
-			check(faultMatrixEvidence(commit), "github-actions", report),
-		).toContain("report:");
+		const problems = check(
+			faultMatrixEvidence(commit),
+			"github-actions",
+			report,
+		);
+		expect(problems, "expected report floor").toContain(
+			"report: fault-matrix-report.json: stats.expected must be at least 1",
+		);
+		expect(problems, "unexpected result rejection").toContain(
+			"report: fault-matrix-report.json: stats.unexpected is not 0",
+		);
+		expect(problems, "report execution reconciliation").toContain(
+			"Playwright totals disagree with executions",
+		);
 		const extra = { ...faultMatrixEvidence(commit), env: { HOME: "/x" } };
 		expect(check(extra)).toContain("unknown field");
 	});
@@ -818,7 +854,16 @@ describe("evidence content allowlist", () => {
 			);
 			// (a line break in a one-line field is refused outright)
 			expect(problems.join("\n")).toMatch(/opaque run|encoded|non-printable/);
-			expect(problems.join("\n")).not.toContain(secret.slice(0, 8));
+			const diagnostic = problems.join("\n");
+			expect(diagnostic, "no split argument disclosure").not.toContain(
+				chunked(separator),
+			);
+			expect(diagnostic, "no encoded chunk disclosure").not.toContain(
+				secret.slice(0, 4),
+			);
+			expect(diagnostic, "no decoded disclosure").not.toMatch(
+				/LOKALISE|supersecretvalue/,
+			);
 		});
 		it(`the scanner also rejoins base64 split by ${JSON.stringify(separator)}`, () => {
 			const result = scrubFile(
@@ -868,7 +913,7 @@ describe("evidence content allowlist", () => {
 		for (const separator of ["\n", "\n\n", "\r\n!!\r\n"])
 			expect(
 				opaqueRunReason((secret.match(/.{1,4}/g) ?? []).join(separator)),
-			).toBeDefined();
+			).toBeTruthy();
 		// Natural notes stay accepted.
 		expect(
 			review(
@@ -930,8 +975,9 @@ describe("evidence content allowlist", () => {
 				})),
 			},
 		};
+		const expected = structuredClone(report);
 		const clean = sanitizeReport(raw);
-		expect(clean).toEqual(report);
+		expect(clean).toEqual(expected);
 		for (const [claim, name] of [
 			["chromium-native-interop", "interop-evidence.json"],
 			["chromium-wasm-interop", "interop-evidence-wasm.json"],

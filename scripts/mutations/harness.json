@@ -10615,6 +10615,166 @@
     "packet::routed_header_tests::initial",
     "Initial token offset"
   ],
+  "3870": [
+    "scripts/parity-evidence.ts",
+    "value === \"wasm\"",
+    "value === \"wasm\" || value === \"browser\"",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "rejects bad CLI arguments",
+    "unsupported backend usage exit"
+  ],
+  "3871": [
+    "scripts/parity-evidence.ts",
+    "backends.length === 0 || !out",
+    "backends.length === 0",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "rejects bad CLI arguments",
+    "missing output usage exit"
+  ],
+  "3872": [
+    "scripts/parity-evidence.ts",
+    "if (backends.includes(value)) usage();",
+    "if (false) usage();",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "rejects bad CLI arguments",
+    "duplicate backend usage exit"
+  ],
+  "3873": [
+    "scripts/parity-evidence.ts",
+    "backends.length === 0 || !out",
+    "!out",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "rejects bad CLI arguments",
+    "missing backend usage exit"
+  ],
+  "3874": [
+    "scripts/parity-evidence.ts",
+    "process.exit(2);",
+    "mkdirSync(REPORT_DIR, {recursive:true}); process.exit(2);",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "rejects bad CLI arguments",
+    "unsupported backend before runner setup"
+  ],
+  "3875": [
+    "scripts/packaging/parity-evidence/evidence.ts",
+    "input.backends.every((b) => ran.has(b))",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "distinguishes backend identity",
+    "duplicate native cannot stand in for wasm"
+  ],
+  "3876": [
+    "scripts/packaging/parity-evidence/evidence.ts",
+    "${totals.failed} test(s)",
+    "1 test(s)",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "distinguishes backend identity",
+    "aggregate failure count"
+  ],
+  "3877": [
+    "scripts/packaging/parity-evidence/evidence.ts",
+    "exited ${run.exitCode}",
+    "exited 1",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "distinguishes backend identity",
+    "actual process code"
+  ],
+  "3878": [
+    "scripts/packaging/parity-evidence/evidence.ts",
+    "expectedSuites.length < MIN_PARITY_SUITES",
+    "expectedSuites.length < MIN_PARITY_SUITES - 1",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "distinguishes backend identity",
+    "one below discovery floor"
+  ],
+  "3879": [
+    "scripts/packaging/parity-evidence/evidence.ts",
+    "bytes: report.byteLength",
+    "bytes: run.report.length",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "passes when every backend ran",
+    "UTF-8 reporter identity"
+  ],
+  "3880": [
+    "scripts/packaging/parity-evidence/suites.ts",
+    ".sort()",
+    ".sort().slice(1)",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "finds at least the minimum",
+    "complete checkout inventory"
+  ],
+  "3881": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "!positiveInt(stats.expected) ||\n\t\t\t(stats.expected as number) < minExpected",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses a failing report",
+    "expected report floor"
+  ],
+  "3882": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "if (stats.unexpected !== 0)",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses a failing report",
+    "unexpected result rejection"
+  ],
+  "3883": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "if (stats.expected !== passed || stats.skipped !== skipped)",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses a failing report",
+    "report execution reconciliation"
+  ],
+  "3884": [
+    "scripts/release-evidence/claims/proof-helpers.ts",
+    "Number.isSafeInteger(value)",
+    "Number.isInteger(value)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "rejects invalid injected and forwarded counts 9007199254740992",
+    "safe positive packet count"
+  ],
+  "3885": [
+    "scripts/release-evidence/claims/validate.ts",
+    "if (!LOCAL_PROOF_KINDS.has(spec.kind))",
+    "if (spec.kind !== \"fault-matrix\" && !LOCAL_PROOF_KINDS.has(spec.kind))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refused from --local",
+    "outer matrix provenance"
+  ],
+  "3886": [
+    "scripts/release-evidence/claims/validate.ts",
+    "return faultMatrix(ctx, spec);",
+    "return faultMatrix(ctx, spec).filter(issue=>!issue.includes(\"no loss injected\"));",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "rejects invalid injected and forwarded counts -1",
+    "counter rejection stage"
+  ],
+  "3887": [
+    "scripts/release-evidence/claims/validate.ts",
+    "return faultMatrix(ctx, spec);",
+    "return faultMatrix(ctx, spec).filter(issue=>!issue.includes(\"fault profile does not match\"));",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "rejects missing injection parameters profile",
+    "profile rejection stage"
+  ],
+  "3888": [
+    "scripts/release-evidence/content/validate.ts",
+    "${at}: ${problem}",
+    "${at}: ${problem} ${value}",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses base64 split",
+    "no split argument disclosure"
+  ],
+  "3889": [
+    "scripts/release-evidence/content/validate.ts",
+    "${at}: ${problem}",
+    "${at}: ${problem} ${value.slice(0,4)}",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses base64 split",
+    "no encoded chunk disclosure"
+  ],
   "3890": [
     "tools/interop/prepare-certs.ts",
     "console.log(\"prepared interop certs\");",
