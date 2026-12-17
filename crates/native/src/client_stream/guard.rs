@@ -168,6 +168,7 @@ impl Drop for SlotRelease {
                     metrics.record_stream_abandoned();
                     session.streams_abandoned.fetch_add(1, Ordering::Relaxed);
                 }
+                metrics.stream_capacity_notify.notify_waiters();
                 if let Some(notify) = capacity_notify {
                     notify.notify_waiters();
                 }

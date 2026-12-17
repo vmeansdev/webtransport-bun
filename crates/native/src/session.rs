@@ -20,6 +20,7 @@ pub(crate) struct StreamCapacityView {
     pub max_bidi: u64,
     pub max_uni: u64,
     pub notify: Arc<Notify>,
+    pub global_notify: Arc<Notify>,
 }
 
 /// Outcome of asking the JS-facing datagram channel for room.
@@ -94,22 +95,20 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
     load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
+    let timed_out = || napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT");
+    // The session and its owning server keep these notifiers for their
+    // lifetime. This first snapshot can already be stale when load returns.
+    let signals = load().ok_or_else(closed)?;
     loop {
-        let Some(view) = load() else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
-        // Register the wakeup BEFORE re-checking capacity so a
-        // `notify_waiters()` fired by a StreamGuard drop between the check
-        // and the await is not lost (tokio Notify stores no permit). Without
-        // this, a stream freed in that window leaves the waiter sleeping the
-        // full timeout and yielding a spurious E_BACKPRESSURE_TIMEOUT.
-        // `enable()` enrolls the future in the waiter list NOW — a pinned
-        // Notified does not register until its first poll, so without this
-        // the window the ordering is meant to close stays open.
-        let notified = view.notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-
+        // Register both before reading the counters. A guard may be dropped
+        // or a provisional reservation rolled back during that read.
+        let local = signals.notify.notified();
+        let global = signals.global_notify.notified();
+        tokio::pin!(local, global);
+        local.as_mut().enable();
+        global.as_mut().enable();
+        let view = load().ok_or_else(closed)?;
         if stream_kind_view_has_capacity(
             kind,
             view.global_active,
@@ -121,14 +120,22 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
         ) {
             return Ok(());
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"));
+        if Instant::now() >= deadline {
+            return Err(timed_out());
         }
-        let remain = deadline.saturating_duration_since(now);
-        tokio::time::timeout(remain, notified)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"))?;
+        // While locally blocked, only this session can free the necessary
+        // slot or end the wait by closing. Recheck both limits on every wake.
+        let local_blocked = match kind {
+            "bidi" => view.bidi_active >= view.max_bidi,
+            "uni" => view.uni_active >= view.max_uni,
+            _ => true,
+        };
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(timed_out()),
+            _ = local => {},
+            _ = global, if !local_blocked => {},
+        }
     }
 }
 

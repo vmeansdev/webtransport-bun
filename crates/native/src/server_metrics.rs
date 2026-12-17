@@ -130,6 +130,8 @@ pub struct ServerMetrics {
     pub datagram_reflect_hold: LatencyHistogram,
     /// Wakes datagram senders competing for this server instance's global byte budget.
     pub(crate) datagram_capacity_notify: Arc<Notify>,
+    /// Global stream slots can be released by a different session.
+    pub(crate) stream_capacity_notify: Arc<Notify>,
     /// Sessions whose stream writes wait for the global send half, in the
     /// order they first waited.
     pub(crate) stream_send_line: crate::client_stream::ServerSendLine,

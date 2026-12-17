@@ -5918,5 +5918,29 @@
     "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
     "read ahead is discarded",
     "reader and writer close cases must use distinct causes"
+  ],
+  "2811": [
+    "crates/native/src/client_stream/guard.rs",
+    "metrics.stream_capacity_notify.notify_waiters();",
+    "",
+    "native",
+    "session::tests::another_session_releases_the_global_stream_slot",
+    "other session freed the global slot"
+  ],
+  "2812": [
+    "crates/native/src/server_metrics/counters.rs",
+    "self.stream_capacity_notify.notify_waiters();",
+    "",
+    "native",
+    "session::tests::rolled_back_global_stream_slot_wakes_other_sessions",
+    "global stream reservation rollback must wake waiters"
+  ],
+  "2813": [
+    "crates/native/src/session.rs",
+    "let view = load().ok_or_else(closed)?;",
+    "let view = &signals;",
+    "native",
+    "session::tests::capacity_rechecks_after_registering_for_wake",
+    "release between snapshot and registration was lost"
   ]
 }

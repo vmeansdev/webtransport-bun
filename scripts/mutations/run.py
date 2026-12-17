@@ -109,7 +109,7 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
-        if suite == "native" and 2637 <= number <= 2640:
+        if suite == "native" and (2637 <= number <= 2640 or 2811 <= number <= 2813):
             return "rust-wait"
         if suite == "quinn-proto" and 2713 <= number <= 2723:
             return "rust-fork"

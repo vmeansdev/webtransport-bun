@@ -133,6 +133,8 @@ impl ServerMetrics {
         }
         if !take(session_counter, session_cap) {
             self.streams_active.fetch_sub(1, Ordering::AcqRel);
+            // Another session may have observed this provisional reservation.
+            self.stream_capacity_notify.notify_waiters();
             return false;
         }
         true

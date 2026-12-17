@@ -472,7 +472,7 @@
     ]
   },
   "crates/native/src/client_stream/guard.rs": {
-    "sha256": "5d010a1e19739dd41713bbffe15d7164a04f2f3355e080c109e6e3c03f1474dd",
+    "sha256": "f14b49fef353177164ede96eae7644e34143a9bcb31a29e9e9f523088dd561f4",
     "candidates": [
       "abandoned: false,",
       "abandoned: false,"
@@ -1319,13 +1319,13 @@
     "sha256": "fe9f9f9c2ad7c2270fbef1b9a5831f5b403cf1d822def0dc1c81e5a486032584"
   },
   "crates/native/src/server_metrics.rs": {
-    "sha256": "3912405cbacf304f45a48dbbb7d933bd31b55df51054bcd5b59d294467d171b0",
+    "sha256": "915958be659b1b5090eca241ef8f7ed4fcc49a2afc5e1bbe3edb189ef2d360ad",
     "candidates": [
       "pub(crate) const ABANDONED_STREAM_WARNING: &str = \"a stream was released by garbage collection: \\"
     ]
   },
   "crates/native/src/server_metrics/counters.rs": {
-    "sha256": "e86b2a979d34fbef730a929571c345a5f67e11670212b9dc7438484b92558407"
+    "sha256": "499727951bf0dfeaa72e9c03bccd562886f54e85ff7a1f59e694ed4352c69cf9"
   },
   "crates/native/src/server_metrics/snapshot.rs": {
     "sha256": "b9a2c6ce4b29cb792e89b591f0a867614f386db0be2150fd87e28819ee7d379d",
@@ -1525,7 +1525,7 @@
     ]
   },
   "crates/native/src/session.rs": {
-    "sha256": "21a13ae2a85697c2844e7d20ba4bb908c4d123b717d416fe3b19a086a180fd25",
+    "sha256": "99e4a917ae1cb6298d535879b3e31cae71a7e314cbe2ee9e9bbf9b12aa70bfa3",
     "candidates": [
       "datagrams_in: 0.0,",
       "datagrams_out: 0.0,",
@@ -1571,7 +1571,7 @@
     ]
   },
   "crates/native/src/session/streams.rs": {
-    "sha256": "557233094a8888e1a5400df2ce20cd65208ea6ea37078d00f103b5eeb67efc46",
+    "sha256": "198c3056468a5e78f28733fc5daec1ca71787882b5bd3ffca4eac2f43bf2524f",
     "candidates": [
       "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();",
       "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();"
@@ -1727,7 +1727,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "c1fc42519a56709ae6f32f9ecde75f536a28f9d06f45a65687c05f07d8289aad",
+    "sha256": "24dd794bcb0f77faa7a334bd04b69dc9530f2a66d76e25764a35412d87250436",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1776,10 +1776,10 @@
       "uni_active: 2,",
       "max_bidi: 2,",
       "max_uni: 2,",
-      "global_active: 0,",
+      "global_active: 1,",
       "max_global: 10,",
       "uni_active: 0,",
-      "max_bidi: 2,",
+      "max_bidi: 1,",
       "max_uni: 2,",
       "start_loopback_session_with(server_id, &crate::limits::Limits::default()).await",
       "let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(8);",
@@ -1837,7 +1837,18 @@
       "let sink = FakeDiscardSink::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
-      "let mut outcome = StreamDiscardOutcome::default();"
+      "let mut outcome = StreamDiscardOutcome::default();",
+      "global_active: 1,",
+      "max_global: 2,",
+      "uni_active: 0,",
+      "max_bidi: 1,",
+      "max_uni: 0,",
+      "let (tx, mut rx) = tokio::sync::mpsc::channel(8);",
+      "max_streams_global: 1,",
+      "max_streams_per_session_uni: 1,",
+      "max_streams_per_session_bidi: 1,",
+      "..Default::default()",
+      "let metrics = crate::server_metrics::ServerMetrics::default();"
     ]
   },
   "crates/native/src/spawn_tracked.rs": {

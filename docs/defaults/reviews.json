@@ -36,8 +36,8 @@
   },
   "file/crates/native/src/server_metrics.rs": {
     "decision": "no-default",
-    "digest": "d2c97b93da9d0cc8f05f3b0628269fe8db407aa97fa0d02a1ad02731974559cb",
-    "reason": "Provide atomic storage for the admission audit without changing any limits or initialization policy."
+    "digest": "2c4a589dc16d6b799f66615c82ba385f82569ce29dbe1ea8169fe6700f3bd540",
+    "reason": "Store a server-wide stream release signal alongside the existing counters."
   },
   "file/crates/native/src/server_metrics/snapshot.rs": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "6fcbcae73947e5a504fedf7a8a2249fe283b154b8df62a58ec1a2fdb9fb15201",
-    "reason": "Use deterministic time to verify queue lock expiry, poll shortening and simultaneous direct closure."
+    "digest": "a6688ce736a11ddf8885787ed93c37b7b2c8d9253681765450cf89d73e575ff4",
+    "reason": "Exercise two real sessions sharing a global slot and deterministic release before registration."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -538,5 +538,25 @@
     "decision": "no-default",
     "digest": "8c59ace51bd6ace2900c47d17fde0e4b81a700bca687a50fe8593c8640bfee90",
     "reason": "Check both filter budgets and turnover, aligning documentation to the unchanged default."
+  },
+  "file/crates/native/src/session.rs": {
+    "decision": "no-default",
+    "digest": "9bbe5c15ed074e7a36a349c0ec36db510097f67dc7443328ab94ee5e463912b0",
+    "reason": "Register local and owner notifications before observing stream limits without extending the wait."
+  },
+  "file/crates/native/src/session/streams.rs": {
+    "decision": "no-default",
+    "digest": "24eff966dc0ff482445677118707dbd58da8e01f6b76c3bf5f7be44370d241aa",
+    "reason": "Carry the owning server capacity notifier across the wait boundary."
+  },
+  "file/crates/native/src/server_metrics/counters.rs": {
+    "decision": "no-default",
+    "digest": "49bf04cf6d3c4290c2028a256b08f486cbc6192762db8e63ff6a7618f2e53388",
+    "reason": "Notify pending global stream waiters when a provisional acquisition rolls back."
+  },
+  "file/crates/native/src/client_stream/guard.rs": {
+    "decision": "no-default",
+    "digest": "8fd0ec39c0d783f65958752037049fddeded5d8d90ea8cfe7b6d636dbb919307",
+    "reason": "Notify cross-session capacity waiters when the final server stream guard releases its slot."
   }
 }

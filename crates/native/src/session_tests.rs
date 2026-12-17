@@ -576,6 +576,7 @@ async fn wait_capacity_succeeds_when_already_under_cap() {
             uni_active: 0,
             max_bidi: 2,
             max_uni: 2,
+            global_notify: Arc::new(Notify::new()),
             notify: Arc::clone(&notify),
         })
     })
@@ -594,6 +595,7 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
             uni_active: 2,
             max_bidi: 2,
             max_uni: 2,
+            global_notify: Arc::new(Notify::new()),
             notify: Arc::clone(&notify),
         })
     })
@@ -605,37 +607,35 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
 #[tokio::test(flavor = "current_thread")]
 async fn wait_capacity_wakes_when_notify_fires() {
     let notify = Arc::new(Notify::new());
-    let polls = Arc::new(AtomicUsize::new(0));
-    let polls_c = Arc::clone(&polls);
-    let notify_c = Arc::clone(&notify);
-    let waiter = tokio::spawn(async move {
-        wait_stream_kind_capacity_with_timeout(500, "bidi", &mut || {
-            let n = polls_c.fetch_add(1, Ordering::Relaxed);
-            Some(StreamCapacityView {
-                global_active: 0,
-                max_global: 10,
-                // first poll blocked, later polls free
-                bidi_active: if n == 0 { 2 } else { 0 },
-                uni_active: 0,
-                max_bidi: 2,
-                max_uni: 2,
-                notify: Arc::clone(&notify_c),
-            })
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    let full = AtomicBool::new(true);
+    let mut load = || {
+        Some(StreamCapacityView {
+            global_active: 1,
+            max_global: 10,
+            bidi_active: u64::from(full.load(Ordering::Acquire)),
+            uni_active: 0,
+            max_bidi: 1,
+            max_uni: 2,
+            global_notify: Arc::new(Notify::new()),
+            notify: Arc::clone(&notify),
         })
-        .await
-    });
-    // Let waiter enroll on Notify before waking.
-    tokio::task::yield_now().await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
-    assert_eq!(polls.load(Ordering::Relaxed), 1);
-    assert!(!waiter.is_finished());
+    };
+    let mut waiter = std::pin::pin!(wait_stream_kind_capacity_with_timeout(
+        500, "bidi", &mut load
+    ));
+    poll_fn(|cx| {
+        assert!(waiter.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    full.store(false, Ordering::Release);
     notify.notify_waiters();
     tokio::time::timeout(Duration::from_millis(250), waiter)
         .await
         .expect("capacity should wake before the deadline")
-        .expect("join")
         .expect("notify must unblock capacity wait");
-    assert!(polls.load(Ordering::Relaxed) >= 2);
 }
 
 struct LoopbackSession {
@@ -1343,6 +1343,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             uni_active: 0,
             max_bidi: 2,
             max_uni: 2,
+            global_notify: Arc::new(Notify::new()),
             notify: Arc::clone(&notify),
         })
     })
@@ -2334,5 +2335,131 @@ async fn direct_first_error_precedes_queued_closure() {
         outcome.diagnostic.as_deref(),
         Some("E_STREAM_RESET"),
         "direct diagnostic preceded queued"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn capacity_rechecks_after_registering_for_wake() {
+    let notify = Arc::new(Notify::new());
+    let mut full = true;
+    let start = Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_stream_kind_capacity_with_timeout(40, "bidi", &mut || {
+            let captured = full;
+            if full {
+                // The final slot holder exits after the counters are read but
+                // before the snapshot can be used to register the waiter.
+                full = false;
+                notify.notify_waiters();
+            }
+            Some(StreamCapacityView {
+                global_active: 1,
+                max_global: 2,
+                bidi_active: u64::from(captured),
+                uni_active: 0,
+                max_bidi: 1,
+                max_uni: 0,
+                global_notify: Arc::new(Notify::new()),
+                notify: Arc::clone(&notify),
+            })
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        result.is_ok(),
+        "release between snapshot and registration was lost: {result:?}"
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_session_releases_the_global_stream_slot() {
+    use crate::client::insecure_loopback_client_config;
+    use crate::SessionEvent;
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let limits = crate::limits::Limits {
+            max_streams_global: 1,
+            max_streams_per_session_uni: 1,
+            max_streams_per_session_bidi: 1,
+            ..Default::default()
+        };
+        let (metrics, _shutdown, port) =
+            start_loopback_server(unique_registry_owner(), &limits, tx);
+        let endpoint =
+            wtransport::Endpoint::client(insecure_loopback_client_config().unwrap()).unwrap();
+        let url = format!("https://127.0.0.1:{port}/");
+        let _conn_a = endpoint.connect(url.as_str()).await.unwrap();
+        let SessionEvent::Accepted(a) = rx.recv().await.unwrap() else {
+            panic!("first accept")
+        };
+        let _conn_b = endpoint.connect(url.as_str()).await.unwrap();
+        let SessionEvent::Accepted(b) = rx.recv().await.unwrap() else {
+            panic!("second accept")
+        };
+        assert_ne!(a.id, b.id);
+        let first = create_uni_stream_for_session(&a.id).await.unwrap();
+        assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
+        let refused = create_bidi_stream_for_session(&b.id)
+            .await
+            .err()
+            .expect("global cap must refuse second stream");
+        assert_eq!(refused.reason, "E_LIMIT_EXCEEDED");
+        let mut wait = std::pin::pin!(wait_session_stream_capacity(
+            Arc::from(b.id.as_str()),
+            500,
+            "bidi"
+        ));
+        poll_fn(|cx| {
+            assert!(
+                wait.as_mut().poll(cx).is_pending(),
+                "global cap must park second session"
+            );
+            Poll::Ready(())
+        })
+        .await;
+        first.dispose().unwrap();
+        drop(first);
+        let result = wait.await;
+        assert_eq!(metrics.streams_active.load(Ordering::Acquire), 0);
+        assert!(
+            result.is_ok(),
+            "other session freed the global slot: {result:?}"
+        );
+        let second = create_bidi_stream_for_session(&b.id).await.unwrap();
+        assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
+        second.dispose().unwrap();
+        drop(second);
+        session_registry::close_session(&a.id, 0, "done");
+        session_registry::close_session(&b.id, 0, "done");
+    })
+    .await
+    .expect("bounded two-session capacity test");
+}
+
+#[test]
+fn rolled_back_global_stream_slot_wakes_other_sessions() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+    let metrics = crate::server_metrics::ServerMetrics::default();
+    let session = AtomicU64::new(1);
+    let mut waiter = std::pin::pin!(metrics.stream_capacity_notify.notified());
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(waiter.as_mut().poll(&mut cx).is_pending());
+    assert!(!metrics.try_admit_stream_with_session(&session, 0, 1));
+    assert!(
+        waiter.as_mut().poll(&mut cx).is_pending(),
+        "no reservation to return"
+    );
+    assert!(!metrics.try_admit_stream_with_session(&session, 2, 1));
+    assert_eq!(session.load(Ordering::Acquire), 1);
+    assert_eq!(metrics.streams_active.load(Ordering::Acquire), 0);
+    assert!(
+        waiter.as_mut().poll(&mut cx).is_ready(),
+        "global stream reservation rollback must wake waiters"
     );
 }

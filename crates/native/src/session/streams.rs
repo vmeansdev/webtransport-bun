@@ -146,6 +146,7 @@ pub(crate) async fn wait_session_stream_capacity(
             uni_active: sm.streams_uni_active.load(Ordering::Relaxed),
             max_bidi: limits.max_streams_per_session_bidi,
             max_uni: limits.max_streams_per_session_uni,
+            global_notify: Arc::clone(&metrics.stream_capacity_notify),
             notify,
         })
     })
