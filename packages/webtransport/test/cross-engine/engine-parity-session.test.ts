@@ -302,7 +302,10 @@ async function stalledHandshake(engine: Engine) {
 		while (read("handshakesInFlight") !== 0 && Date.now() < deadline) {
 			await sleep(20);
 		}
-		await dialed;
+		expect(
+			await dialed,
+			"stalled client must hit its own handshake deadline",
+		).toMatchObject({ error: { code: "E_HANDSHAKE_TIMEOUT" } });
 		return {
 			inFlightWhileWaiting,
 			inFlightAfter: read("handshakesInFlight"),
@@ -334,10 +337,23 @@ async function slotAfterSessionClose(open: () => Promise<ClientTransport>) {
 	await open();
 	first.close({ closeCode: 0 });
 	await withTimeout(first.closed, WAIT_MS, "first closed");
-	const deadline = Date.now() + 2000;
-	while (Date.now() < deadline) {
-		const next = await outcome(() => open());
-		if ("ok" in next) return { readmittedWithin2s: true };
+	const deadline = performance.now() + 2000;
+	while (true) {
+		const remaining = deadline - performance.now();
+		if (remaining <= 0) break;
+		const next = await outcome(() =>
+			withTimeout(open(), remaining, "slot readmission deadline"),
+		);
+		if ("ok" in next) {
+			expect(
+				performance.now(),
+				"admission must finish within two seconds",
+			).toBeLessThanOrEqual(deadline);
+			return { readmittedWithin2s: true };
+		}
+		expect(next.error.code, "only capacity refusals are retryable").toBe(
+			"E_LIMIT_EXCEEDED",
+		);
 		await sleep(100);
 	}
 	return { readmittedWithin2s: false };
@@ -514,11 +530,16 @@ async function refusedAtMaxSessions(engine: Engine) {
 			events,
 		};
 	} finally {
+		const failures: unknown[] = [];
 		for (const fn of cleanup) {
-			await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup").catch(
-				() => {},
-			);
+			try {
+				await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
+			} catch (error) {
+				failures.push(error);
+			}
 		}
+		if (failures.length)
+			throw new AggregateError(failures, "refusal fixture cleanup failed");
 	}
 }
 
@@ -548,6 +569,11 @@ async function clientLogSequence(
 				const session = await rig.openRoot({ log });
 				await session.createBidirectionalStream();
 				session.close();
+				await withTimeout(
+					session.closed,
+					WAIT_MS,
+					"local close before log snapshot",
+				);
 				break;
 			}
 			case "a local stream-cap refusal": {
@@ -607,7 +633,10 @@ async function clientLogSequence(
 							: IDLE_LIMITS,
 				});
 				cut();
-				await outcome(() => withTimeout(session.closed, WAIT_MS, "idle close"));
+				expect(
+					await withTimeout(session.closed, WAIT_MS, "idle close"),
+					"idle log requires actual timeout closure",
+				).toMatchObject({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
 				break;
 			}
 			case "a server shutdown": {
@@ -861,7 +890,11 @@ describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 			const native = await c.run("native");
 			const wasm = await c.run("wasm");
 			expect(wasm).toStrictEqual(native);
-			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+			expect(
+				c,
+				"every lifecycle case requires an independent oracle",
+			).toHaveProperty("expected");
+			expect(native).toStrictEqual(c.expected);
 		}, 30_000);
 	}
 });

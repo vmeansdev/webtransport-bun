@@ -2032,4 +2032,52 @@ describe("per-port latency evidence", () => {
 			expect(latencyEvidence({ ...valid, ...patch }).status).toBe("invalid");
 		}
 	});
+
+	test("reject structural histogram errors independently of sum bounds", () => {
+		// 1, 1, 0 and 2 observations in the four bins. A 9 ms total is
+		// feasible (0.5 + 1.5 + 3.5 + 3.5), including with the empty bin.
+		const sparse = {
+			le: [0.001, 0.002, 0.003, 0.004],
+			cumulativeCount: [1, 2, 2, 4],
+			count: 4,
+			sumSecs: 0.009,
+		};
+		expect(latencyEvidence(sparse).status).toBe("observed");
+		const invalid: [string, Partial<typeof sparse>][] = [
+			["unknown count", { count: NaN }],
+			["negative count", { count: -1 }],
+			["infinite sum", { sumSecs: Infinity }],
+			["unknown sum", { sumSecs: NaN }],
+			["missing count", { cumulativeCount: [1, 2, 2] }],
+			["extra count", { cumulativeCount: [1, 2, 2, 4, 4] }],
+			["decreasing count", { cumulativeCount: [1, 2, 1, 4] }],
+			["fractional count", { cumulativeCount: [1, 1.5, 2, 4] }],
+			["duplicate edge", { le: [0.001, 0.002, 0.002, 0.004] }],
+			["decreasing edge", { le: [0.001, 0.002, 0.0015, 0.004] }],
+			["fractional ns edge", { le: [0.001, 0.002, 0.0030000001, 0.004] }],
+			["infinite edge", { le: [0.001, 0.002, 0.003, Infinity] }],
+		];
+		for (const [label, patch] of invalid) {
+			expect(latencyEvidence({ ...sparse, ...patch }).status, label).toBe(
+				"invalid",
+			);
+		}
+	});
+
+	test("reject a cumulative count above total independently of sum bounds", () => {
+		// With a small fixture, the implied negative overflow also makes the
+		// upper sum bound negative. A 20-billion-second finite bucket budget
+		// exceeds one u64-nanosecond duration and isolates the count guard.
+		const many = {
+			le: [10],
+			cumulativeCount: [2_000_000_000],
+			count: 2_000_000_000,
+			sumSecs: 1,
+		};
+		expect(latencyEvidence(many).status).toBe("observed");
+		expect(
+			latencyEvidence({ ...many, cumulativeCount: [2_000_000_001] }).status,
+			"cumulative count exceeds total",
+		).toBe("invalid");
+	});
 });
