@@ -28,16 +28,35 @@ export type Reclamation = {
 	streamTasksActive: number;
 };
 
-export function reclaimed(snapshot: Reclamation, reasons: string[]): boolean {
+export function cycleReclaimed(snapshot: Reclamation, reason: string): boolean {
+	const matching = snapshot.closeEvents.filter((e) => e.reason === reason);
 	return (
 		snapshot.sessionsActive === 0 &&
 		snapshot.sessionTasksActive === 0 &&
 		snapshot.streamTasksActive === 0 &&
+		matching.length === 1 &&
+		matching[0]?.code === 0
+	);
+}
+
+export function reclaimed(snapshot: Reclamation, reasons: string[]): boolean {
+	return (
 		reasons.length === 8 &&
 		new Set(reasons).size === 8 &&
-		reasons.every((reason) => {
-			const matching = snapshot.closeEvents.filter((e) => e.reason === reason);
-			return matching.length === 1 && matching[0]?.code === 0;
-		})
+		reasons.every((reason) => cycleReclaimed(snapshot, reason))
 	);
+}
+
+export async function reconnectCycles(
+	reasons: string[],
+	connectAndClose: (reason: string) => Promise<void>,
+	waitForRelease: (reason: string) => Promise<void>,
+): Promise<number> {
+	let completed = 0;
+	for (const reason of reasons) {
+		await connectAndClose(reason);
+		await waitForRelease(reason);
+		completed++;
+	}
+	return completed;
 }

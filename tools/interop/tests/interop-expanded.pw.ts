@@ -13,7 +13,13 @@ import {
 } from "../browser-helpers.js";
 import { getCertHashBase64 } from "../cert-hash.js";
 import { isDatagramStats } from "../datagram-stats.js";
-import { closeReconnect, type Reclamation, reclaimed } from "../reconnect.js";
+import {
+	closeReconnect,
+	cycleReclaimed,
+	type Reclamation,
+	reclaimed,
+	reconnectCycles,
+} from "../reconnect.js";
 
 test.describe("P3.3 interop expansion", () => {
 	test.beforeEach(async ({ page }) => {
@@ -64,66 +70,69 @@ test.describe("P3.3 interop expansion", () => {
 		const h = getCertHashBase64();
 		const interopOrigin = resolveInteropOrigin();
 
-		const result = await page.evaluate(
-			async ({ hash, url, reasons }) => {
-				const withTimeout = (
-					globalThis as typeof globalThis & {
-						__wtWithTimeout?: <T>(
-							promise: PromiseLike<T>,
-							timeoutMs: number,
-							label: string,
-						) => Promise<T>;
-					}
-				).__wtWithTimeout;
-				if (!withTimeout)
-					throw new Error("missing __wtWithTimeout init script");
-				const opts = hash
-					? {
-							serverCertificateHashes: [
-								{
-									algorithm: "sha-256" as const,
-									value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)),
-								},
-							],
+		const connectAndClose = (reason: string) =>
+			page.evaluate(
+				async ({ hash, url, reason }) => {
+					const withTimeout = (
+						globalThis as typeof globalThis & {
+							__wtWithTimeout?: <T>(
+								promise: PromiseLike<T>,
+								timeoutMs: number,
+								label: string,
+							) => Promise<T>;
 						}
-					: {};
-				let ok = 0;
-				for (const reason of reasons) {
+					).__wtWithTimeout;
+					if (!withTimeout)
+						throw new Error("missing __wtWithTimeout init script");
+					const opts = hash
+						? {
+								serverCertificateHashes: [
+									{
+										algorithm: "sha-256" as const,
+										value: Uint8Array.from(atob(hash), (c) => c.charCodeAt(0)),
+									},
+								],
+							}
+						: {};
 					const wt = new WebTransport(url, opts);
 					await withTimeout(wt.ready, 5_000, "reconnect ready");
 					await globalThis.__wtCloseReconnect(wt, reason, 5_000, withTimeout);
-					ok++;
-				}
-				return ok;
-			},
-			{ hash: h, url: interopOrigin, reasons },
+				},
+				{ hash: h, url: interopOrigin, reason },
+			);
+		// The close acknowledgement can precede server-side cleanup. On this
+		// shared server, require both the matching event and drained gauges.
+		async function waitForRelease(check: (snapshot: Reclamation) => boolean) {
+			const deadline = createMonotonicDeadline(15_000);
+			await expect
+				.poll(
+					async () => {
+						const response = await fetchWithTimeout(
+							resolveInteropHealthUrl("/close-events"),
+							{ cache: "no-store" },
+							2_000,
+							"reconnect server events",
+							deadline,
+						);
+						if (!response.ok) throw new Error("reconnect events unavailable");
+						const snapshot = (await promiseWithTimeout(
+							response.json(),
+							2_000,
+							"reconnect server evidence",
+							deadline,
+						)) as Reclamation;
+						return check(snapshot);
+					},
+					{ timeout: 15_000 },
+				)
+				.toBe(true);
+		}
+
+		const result = await reconnectCycles(reasons, connectAndClose, (reason) =>
+			waitForRelease((snapshot) => cycleReclaimed(snapshot, reason)),
 		);
 		expect(result).toBe(8);
-		// Other browser tests share this server. Match each tagged close and
-		// allow their outstanding work to finish before checking global gauges.
-		const deadline = createMonotonicDeadline(15_000);
-		await expect
-			.poll(
-				async () => {
-					const response = await fetchWithTimeout(
-						resolveInteropHealthUrl("/close-events"),
-						{ cache: "no-store" },
-						2_000,
-						"reconnect server events",
-						deadline,
-					);
-					if (!response.ok) throw new Error("reconnect events unavailable");
-					const snapshot = (await promiseWithTimeout(
-						response.json(),
-						2_000,
-						"reconnect server evidence",
-						deadline,
-					)) as Reclamation;
-					return reclaimed(snapshot, reasons);
-				},
-				{ timeout: 15_000 },
-			)
-			.toBe(true);
+		await waitForRelease((snapshot) => reclaimed(snapshot, reasons));
 	});
 
 	test("mixed stream/datagram concurrency: bidi + uni + datagrams in parallel", async ({

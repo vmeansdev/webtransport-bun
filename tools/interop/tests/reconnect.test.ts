@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { promiseWithTimeout } from "../browser-helpers.js";
-import { closeReconnect, reclaimed } from "../reconnect.js";
+import {
+	closeReconnect,
+	cycleReclaimed,
+	reclaimed,
+	reconnectCycles,
+} from "../reconnect.js";
 
 test("reconnect issues the tagged close and requires its fulfilled outcome", async () => {
 	const outcome = { closeCode: 0, reason: "cycle" };
@@ -94,4 +99,75 @@ test("reconnect reclamation requires exactly one matching event per cycle and no
 		false,
 	);
 	expect(reclaimed({ ...complete, streamTasksActive: 1 }, reasons)).toBe(false);
+});
+
+test("reconnect waits for each tagged release before starting the next attempt", async () => {
+	const trace: string[] = [];
+	const release = Promise.withResolvers<void>();
+	const waiting = Promise.withResolvers<void>();
+	const cycles = reconnectCycles(
+		["first", "second"],
+		async (reason) => {
+			trace.push(`closed ${reason}`);
+		},
+		async (reason) => {
+			trace.push(`waiting ${reason}`);
+			if (reason === "first") {
+				waiting.resolve();
+				await promiseWithTimeout(release.promise, 1000, "test release");
+			}
+			trace.push(`released ${reason}`);
+		},
+	);
+	try {
+		await promiseWithTimeout(waiting.promise, 1000, "first release requested");
+		expect(trace).toEqual(["closed first", "waiting first"]);
+	} finally {
+		release.resolve();
+	}
+	expect(await promiseWithTimeout(cycles, 1000, "both attempts")).toBe(2);
+	expect(trace).toEqual([
+		"closed first",
+		"waiting first",
+		"released first",
+		"closed second",
+		"waiting second",
+		"released second",
+	]);
+});
+
+test("reconnect stops immediately when server reclamation fails", async () => {
+	const attempts: string[] = [];
+	await expect(
+		reconnectCycles(
+			["held", "unexpected"],
+			async (reason) => {
+				attempts.push(reason);
+			},
+			async () => {
+				throw new Error("session retained");
+			},
+		),
+	).rejects.toThrow("session retained");
+	expect(attempts).toEqual(["held"]);
+});
+
+test("reconnect cannot reuse an earlier release or a live server snapshot", () => {
+	const snapshot = {
+		closeEvents: [{ reason: "first", code: 0 }],
+		sessionsActive: 0,
+		sessionTasksActive: 0,
+		streamTasksActive: 0,
+	};
+	expect(cycleReclaimed(snapshot, "first")).toBe(true);
+	expect(cycleReclaimed(snapshot, "second")).toBe(false);
+	expect(cycleReclaimed({ ...snapshot, sessionsActive: 1 }, "first")).toBe(
+		false,
+	);
+	expect(cycleReclaimed({ ...snapshot, sessionTasksActive: 1 }, "first")).toBe(
+		false,
+	);
+	expect(cycleReclaimed({ ...snapshot, streamTasksActive: 1 }, "first")).toBe(
+		false,
+	);
 });
