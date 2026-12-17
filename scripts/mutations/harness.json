@@ -6886,5 +6886,165 @@
     "packages/webtransport/test/native/hardening/robustness.test.ts",
     "abandon datagram",
     "closed iterator must not yield data"
+  ],
+  "2911": [
+    "scripts/check-sink-gate.ts",
+    "rows.length !== 2",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "expected two rows"
+  ],
+  "2912": [
+    "scripts/check-sink-gate.ts",
+    "pair.has(row.mode)",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "one facade and one sink"
+  ],
+  "2913": [
+    "scripts/check-sink-gate.ts",
+    "row.saturatePct !== expected",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "wrong saturation"
+  ],
+  "2914": [
+    "scripts/check-sink-gate.ts",
+    "row.streams !== 8",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "streams"
+  ],
+  "2915": [
+    "scripts/check-sink-gate.ts",
+    "row.rateHz !== 100",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "rateHz"
+  ],
+  "2916": [
+    "scripts/check-sink-gate.ts",
+    "row.payloadBytes !== 1024",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "payloadBytes"
+  ],
+  "2917": [
+    "scripts/check-sink-gate.ts",
+    "row.durationS !== 30",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "durationS"
+  ],
+  "2918": [
+    "scripts/check-sink-gate.ts",
+    "row.wakeTimeoutMs !== 0.5",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "wakeTimeoutMs"
+  ],
+  "2919": [
+    "scripts/check-sink-gate.ts",
+    "integer(row.samples, 1000",
+    "integer(row.samples, 999",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "invalid sample count"
+  ],
+  "2920": [
+    "scripts/check-sink-gate.ts",
+    "!Number.isSafeInteger(value)",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "invalid sample count"
+  ],
+  "2921": [
+    "scripts/check-sink-gate.ts",
+    "Number.isFinite(value) && value >= 0",
+    "Number.isFinite(value)",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "invalid sink benchmark latency"
+  ],
+  "2922": [
+    "scripts/check-sink-gate.ts",
+    "p50 > p90",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "unordered latency quantiles"
+  ],
+  "2923": [
+    "scripts/check-sink-gate.ts",
+    "p90 > p99",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "unordered latency quantiles"
+  ],
+  "2924": [
+    "scripts/check-sink-gate.ts",
+    "p99 > max",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "unordered latency quantiles"
+  ],
+  "2925": [
+    "scripts/check-sink-gate.ts",
+    "loaded.sink > 5",
+    "loaded.sink > 5.1",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 requires paired",
+    "exceeds the 5ms envelope"
+  ],
+  "2926": [
+    "scripts/check-sink-gate.ts",
+    "integer(saturatePct, 1, 100",
+    "integer(saturatePct, 0, 100",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 validates typed",
+    "invalid saturatePct"
+  ],
+  "2927": [
+    "scripts/check-sink-gate.ts",
+    "soakSeconds,\n\t\t\t0,",
+    "Number(soakSeconds),\n\t\t\t0,",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 validates typed",
+    "invalid soakSeconds"
+  ],
+  "2928": [
+    "scripts/check-sink-gate.ts",
+    "process.exitCode = 1",
+    "process.exitCode = 0",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 workflow passes",
+    "malformed cell failed"
+  ],
+  "2929": [
+    ".github/workflows/bench-bandwidth.yml",
+    "[ \"$CANDIDATE\" != \"$(git rev-parse HEAD)\" ]",
+    "false",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 runs candidate",
+    "candidate mismatch"
+  ],
+  "2930": [
+    ".github/workflows/bench-bandwidth.yml",
+    "true|false) ;;",
+    "true|false|maybe) ;;",
+    "scripts/check-sink-gate.test.ts",
+    "R5E31 runs candidate",
+    "bad probe flag"
   ]
 }
