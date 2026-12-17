@@ -6,16 +6,18 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
+	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { envInteger } from "../../../../scripts/packaging/package-artifact/process-env.ts";
 import {
 	createTarGz,
 	readTarGz,
 } from "../../../../scripts/release-evidence/lib/bundle.ts";
-import { envInteger } from "../../../../scripts/packaging/package-artifact/process-env.ts";
 import * as packageArtifact from "../../../../scripts/test-package-artifact.ts";
 
 const { runBoundedWindowsTreeKill } = packageArtifact;
@@ -79,6 +81,241 @@ function resolveWindowsNpmCli(node: string | null | undefined): string {
 	if (!existsSync(cli)) throw new Error("Windows npm CLI not found");
 	return cli;
 }
+
+async function captureWithinBudget<T>(promise: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(
+					() => reject(Error("capture watchdog expired")),
+					3000,
+				);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+test("package capture preserves failed command outcome", async () => {
+	const failure = await capturedError(
+		captureWithinBudget(
+			packageArtifact.runPackageCommand(
+				process.execPath,
+				["-e", "process.exit(7)"],
+				{
+					timeoutMs: 2000,
+					killGraceMs: 100,
+					treeKillTimeoutMs: 400,
+					label: "fixture child",
+					captureIO: {
+						read() {
+							throw Error("injected capture");
+						},
+						remove(path) {
+							rmSync(path, { recursive: true, force: true });
+							throw Error("injected removal");
+						},
+					},
+				},
+			),
+		),
+	);
+	expect(failure?.message, "primary exit survives capture failure").toContain(
+		"fixture child exited with code 7",
+	);
+	expect(failure?.message).toContain("injected capture");
+	expect(failure?.message).toContain("injected removal");
+});
+
+test("package capture bounds stalled reads and removal", async () => {
+	for (const mode of ["read", "remove"]) {
+		const failure = await capturedError(
+			captureWithinBudget(
+				packageArtifact.runPackageCommand(
+					process.execPath,
+					["-e", "process.exit(0)"],
+					{
+						timeoutMs: 2000,
+						killGraceMs: 100,
+						treeKillTimeoutMs: 400,
+						captureIO: {
+							read() {
+								return mode === "read"
+									? new Promise<string>(() => {})
+									: Promise.resolve("");
+							},
+							async remove(path) {
+								await rm(path, { recursive: true, force: true });
+								if (mode === "remove") await new Promise<void>(() => {});
+							},
+						},
+					},
+				),
+			),
+		);
+		expect(
+			failure?.message,
+			"stalled capture settles with its own deadline",
+		).toContain(
+			mode === "read"
+				? "stdout capture timed out"
+				: "capture removal timed out",
+		);
+	}
+});
+
+test("package lifecycle observers cannot change command outcomes", async () => {
+	for (const [command, args, expected] of [
+		["/no/such/executable", [], "failed to start"],
+		[process.execPath, ["-e", "process.exit(7)"], "exited with code 7"],
+		[process.execPath, ["-e", "setInterval(()=>{},1000)"], "timed out"],
+	] as const) {
+		const failure = await capturedError(
+			captureWithinBudget(
+				packageArtifact.runPackageCommand(command, [...args], {
+					timeoutMs: 200,
+					killGraceMs: 100,
+					treeKillTimeoutMs: 400,
+					onLifecycle() {
+						throw Error("observer failure");
+					},
+				}),
+			),
+		);
+		expect(failure?.message, "observer preserves command outcome").toContain(
+			expected,
+		);
+	}
+});
+
+function resolveLinuxNpmCli(npm: string | null | undefined): string {
+	if (!npm) throw new Error("Linux npm executable not found");
+	const cli = realpathSync(npm);
+	if (basename(cli) !== "npm-cli.js" || basename(dirname(cli)) !== "bin")
+		throw new Error("Unsupported Linux npm layout");
+	const manifest = JSON.parse(
+		readFileSync(join(dirname(dirname(cli)), "package.json"), "utf8"),
+	) as { name?: unknown; bin?: { npm?: unknown } };
+	if (manifest.name !== "npm" || manifest.bin?.npm !== "bin/npm-cli.js")
+		throw new Error("Linux npm CLI manifest does not match");
+	return cli;
+}
+
+const fixtureDiagnosticsEnabled = (): boolean =>
+	process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE === "1";
+
+function fixtureLifecycleObserver(
+	phase: string,
+	events: string[],
+): ((event: string, elapsed: number) => void) | undefined {
+	if (!fixtureDiagnosticsEnabled()) return undefined;
+	return (event, elapsed) => {
+		events.push(phase + " " + event + "=" + Math.round(elapsed) + "ms");
+	};
+}
+
+function fixturePackageVersion(root: string): string {
+	try {
+		const manifest = JSON.parse(
+			readFileSync(
+				join(root, "node_modules/webtransport-package-fixture/package.json"),
+				"utf8",
+			),
+		) as { version?: unknown };
+		return typeof manifest.version === "string" ? manifest.version : "unknown";
+	} catch {
+		return "unavailable";
+	}
+}
+
+function reportFixtureLifecycle(
+	events: string[],
+	resolved: {
+		node?: string | null;
+		npmCli?: string | null;
+		packageVersion?: string | null;
+	},
+	reportSink?: (detail: string, recorded: string) => void,
+): void {
+	if (!fixtureDiagnosticsEnabled()) return;
+	const detail =
+		"fixture lifecycle node=" +
+		(resolved.node ?? "default") +
+		" npm-cli=" +
+		(resolved.npmCli ?? "default") +
+		" package=" +
+		(resolved.packageVersion ?? "unavailable");
+	(
+		reportSink ??
+		((line: string, recorded: string) => {
+			console.error(line, recorded);
+		})
+	)(detail, events.join(", "));
+}
+
+async function withFixtureLifecycle<T>(
+	resolved: { node?: string | null; npmCli?: string | null },
+	run: (lifecycle: {
+		observe: (
+			phase: string,
+		) => ((event: string, elapsed: number) => void) | undefined;
+		setPackageVersion: (version: string) => void;
+	}) => Promise<T>,
+	reportSink?: (detail: string, recorded: string) => void,
+): Promise<T> {
+	const events: string[] = [];
+	let packageVersion: string | undefined;
+	try {
+		return await run({
+			observe: (phase) => fixtureLifecycleObserver(phase, events),
+			setPackageVersion: (version) => {
+				packageVersion = version;
+			},
+		});
+	} finally {
+		try {
+			reportFixtureLifecycle(
+				events,
+				{ ...resolved, packageVersion },
+				reportSink,
+			);
+		} catch {
+			// the report is diagnostic-only; it must never mask the original outcome
+		}
+	}
+}
+
+test("Linux fixture resolves npm CLI and rejects substitutions", () => {
+	const root = mkdtempSync(join(tmpdir(), "wt-fixture-linux-npm-"));
+	tempRoots.push(root);
+	const npmDir = join(root, "npm");
+	mkdirSync(join(npmDir, "bin"), { recursive: true });
+	const cli = join(npmDir, "bin", "npm-cli.js");
+	const manifest = join(npmDir, "package.json");
+	writeFileSync(cli, "");
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "npm", bin: { npm: "bin/npm-cli.js" } }),
+	);
+	expect(resolveLinuxNpmCli(cli)).toBe(realpathSync(cli));
+	expect(() => resolveLinuxNpmCli(undefined)).toThrow("not found");
+	const other = join(npmDir, "bin", "other.js");
+	writeFileSync(other, "");
+	expect(() => resolveLinuxNpmCli(other)).toThrow("layout");
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "other", bin: { npm: "bin/npm-cli.js" } }),
+	);
+	expect(() => resolveLinuxNpmCli(cli)).toThrow("manifest");
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "npm", bin: { npm: "../other.js" } }),
+	);
+	expect(() => resolveLinuxNpmCli(cli)).toThrow("manifest");
+});
 
 test("Windows fixture resolves the adjacent npm CLI and rejects substitutions", () => {
 	const root = mkdtempSync(join(tmpdir(), "wt-fixture-npm-layout-"));
@@ -519,50 +756,74 @@ for (const [entry, valid] of [
 		);
 		const limits = { cwd: root, killGraceMs: 250, treeKillTimeoutMs: 1_500 };
 		const node =
-			process.platform === "win32" ? Bun.which("node.exe") : undefined;
+			process.platform === "win32"
+				? Bun.which("node.exe")
+				: process.platform === "linux"
+					? Bun.which("node")
+					: undefined;
+		if (
+			process.platform === "linux" &&
+			(!node || !existsSync(realpathSync(node)))
+		)
+			throw new Error("Linux node executable not found");
 		const npmCli =
-			process.platform === "win32" ? resolveWindowsNpmCli(node) : undefined;
-		await timedFixturePhase("install", () =>
-			packageArtifact.runPackageCommand(
-				node ?? "npm",
-				[
-					...(npmCli ? [npmCli] : []),
-					"install",
-					"--offline",
-					"--ignore-scripts",
-					"--no-audit",
-					"--no-fund",
-					...(npmCli
-						? ["--no-package-lock", "--no-update-notifier", "--no-progress"]
-						: []),
-					tarball,
-				],
-				{ ...limits, timeoutMs: 5_000, label: "fixture install" },
-			),
-		);
-		const consumer = join(root, "consumer.mjs");
-		writeFileSync(
-			consumer,
-			'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
-		);
-		const result = await capturedError(
-			timedFixturePhase(
-				"import",
-				() =>
-					packageArtifact.runPackageCommand(node ?? "node", [consumer], {
+			process.platform === "win32"
+				? resolveWindowsNpmCli(node)
+				: process.platform === "linux"
+					? resolveLinuxNpmCli(Bun.which("npm"))
+					: undefined;
+		let result: Error | undefined;
+		await withFixtureLifecycle({ node, npmCli }, async (lifecycle) => {
+			await timedFixturePhase("install", () =>
+				packageArtifact.runPackageCommand(
+					node ?? "npm",
+					[
+						...(npmCli ? [npmCli] : []),
+						"install",
+						"--offline",
+						"--ignore-scripts",
+						"--no-audit",
+						"--no-fund",
+						...(npmCli
+							? ["--no-package-lock", "--no-update-notifier", "--no-progress"]
+							: []),
+						tarball,
+					],
+					{
 						...limits,
-						timeoutMs: 2_000,
-						label: "fixture import",
-					}),
-				!valid,
-			),
-		);
+						timeoutMs: 5_000,
+						label: "fixture install",
+						onLifecycle: lifecycle.observe("install"),
+					},
+				),
+			);
+			lifecycle.setPackageVersion(fixturePackageVersion(root));
+			const consumer = join(root, "consumer.mjs");
+			writeFileSync(
+				consumer,
+				'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
+			);
+			result = await capturedError(
+				timedFixturePhase(
+					"import",
+					() =>
+						packageArtifact.runPackageCommand(node ?? "node", [consumer], {
+							...limits,
+							timeoutMs: 2_000,
+							label: "fixture import",
+							onLifecycle: lifecycle.observe("import"),
+						}),
+					!valid,
+				),
+			);
+		});
 		if (valid)
 			expect(result, "valid export must import successfully").toBeUndefined();
 		else {
-			expect(result?.message ?? "", "missing export must fail import").toContain(
-				"fixture import exited with code 1",
-			);
+			expect(
+				result?.message ?? "",
+				"missing export must fail import",
+			).toContain("fixture import exited with code 1");
 			expect(result?.message).toContain("ERR_MODULE_NOT_FOUND");
 			expect(result?.message.replaceAll("\\", "/")).toContain(
 				"/node_modules/webtransport-package-fixture/missing.js",
@@ -570,6 +831,76 @@ for (const [entry, valid] of [
 		}
 	});
 }
+
+test("fixture lifecycle reports exactly once through the helper and never masks outcomes", async () => {
+	const previous = process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE;
+	process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE = "1";
+	const reports: string[] = [];
+	try {
+		const original = new Error("fixture install exited with code 1");
+		const failure = await capturedError(
+			withFixtureLifecycle(
+				{ node: "/injected/node", npmCli: "/injected/npm-cli.js" },
+				async (lifecycle) => {
+					lifecycle.observe("install")?.("spawn", 2);
+					lifecycle.observe("install")?.("exit", 5);
+					throw original;
+				},
+				(detail: string, recorded: string) => {
+					reports.push(detail + " | " + recorded);
+					throw new Error("report sink must not mask the original outcome");
+				},
+			),
+		);
+		expect(
+			failure,
+			"the exact original error must survive a throwing report sink",
+		).toBe(original);
+		expect(
+			reports.length,
+			"the helper must report exactly once on failure",
+		).toBe(1);
+		expect(reports[0], "the report must carry phase-labeled events").toContain(
+			"install spawn=2ms, install exit=5ms",
+		);
+		expect(
+			reports[0],
+			"the report must record resolved binaries and an unavailable package version",
+		).toContain(
+			"node=/injected/node npm-cli=/injected/npm-cli.js package=unavailable",
+		);
+		const success = await withFixtureLifecycle(
+			{ node: "/injected/node", npmCli: null },
+			async (lifecycle) => {
+				lifecycle.setPackageVersion("1.0.0");
+				lifecycle.observe("import")?.("close", 3);
+				return "primary-result" as const;
+			},
+			(detail: string, recorded: string) => {
+				reports.push(detail + " | " + recorded);
+			},
+		);
+		expect(success, "the helper must return the original result").toBe(
+			"primary-result",
+		);
+		expect(
+			reports.length,
+			"the helper must report exactly once on success too",
+		).toBe(2);
+		expect(
+			reports[1],
+			"the success report must record the package version and defaults",
+		).toContain("npm-cli=default package=1.0.0");
+		expect(
+			reports[1],
+			"the success report must label the import phase",
+		).toContain("import close=3ms");
+	} finally {
+		if (previous === undefined)
+			delete process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE;
+		else process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE = previous;
+	}
+});
 
 test.serial.skipIf(process.platform === "win32")(
 	"exact-package smoke kills its hanging runtime descendant and preserves diagnostics",

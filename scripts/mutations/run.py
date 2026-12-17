@@ -119,7 +119,7 @@ def kind(number):
         return "rust-lifecycle"
     if 5597 <= number <= 5607:
         return "rust-load-open"
-    if 5557 <= number <= 5563:
+    if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"
     for shard, ids in SPLITS.items():
         if number in ids:

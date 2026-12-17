@@ -18406,5 +18406,37 @@
     "load-client",
     "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
     "timer report must reconcile"
+  ],
+  "5608": [
+    "scripts/packaging/package-artifact/command.ts",
+    "[primary, ...failures].filter(Boolean).join(\"\\n\")",
+    "failures.join(\"\\n\")",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "package capture preserves failed command outcome",
+    "primary exit survives capture failure"
+  ],
+  "5609": [
+    "scripts/packaging/package-artifact/command.ts",
+    "() => rejectTimeout(new Error(name + \" timed out\"))",
+    "() => {}",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "package capture bounds stalled reads and removal",
+    "stalled capture settles with its own deadline"
+  ],
+  "5610": [
+    "scripts/packaging/package-artifact/command.ts",
+    "detail(e),",
+    "\"\" as string,",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "package capture preserves failed command outcome",
+    "injected removal"
+  ],
+  "5611": [
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "if (manifest.name !== \"npm\" || manifest.bin?.npm !== \"bin/npm-cli.js\")\n\t\tthrow new Error(\"Linux npm CLI manifest does not match\");",
+    "if (false)\n\t\tthrow new Error(\"Linux npm CLI manifest does not match\");",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "Linux fixture resolves npm CLI and rejects substitutions",
+    "Expected substring: \"manifest\""
   ]
 }
