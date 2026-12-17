@@ -13,6 +13,7 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "../../../src/wasm/api.js";
+import { createDatagramReadable } from "../../../src/wasm/facade/wt-datagrams.js";
 import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
 import { toWasmServerSession } from "../../../src/wasm/server/wasm-server-session.js";
 import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
@@ -30,9 +31,8 @@ const wasm = wasmAvailable
 	? await loadWasmModule()
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
-// Mirrors DATAGRAM_QUEUE_MAX_ITEMS in wasm-webtransport.ts.
+// PARITY_MATRIX.md, incomingDatagrams: 256 datagrams and 256 KiB.
 const QUEUE_BOUND = 256;
-// Mirrors DATAGRAM_QUEUE_MAX_BYTES in wasm/wt-datagrams.ts.
 const QUEUE_BYTES_BOUND = 256 * 1024;
 const WAIT_MS = 10_000;
 
@@ -50,7 +50,7 @@ type Pair = {
 	clientSession: WasmSession;
 	serverManager: WasmTransportManager;
 	clientManager: WasmTransportManager;
-	cleanup: () => void;
+	cleanup: () => Promise<void>;
 };
 
 async function connectedPair(): Promise<Pair> {
@@ -88,9 +88,8 @@ async function connectedPair(): Promise<Pair> {
 		clientSession: session,
 		serverManager,
 		clientManager: manager,
-		cleanup: () => {
-			manager.close();
-			serverManager.close();
+		cleanup: async () => {
+			await Promise.all([manager.close(), serverManager.close()]);
 		},
 	};
 }
@@ -211,7 +210,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				QUEUE_BYTES_BOUND,
 			);
 		} finally {
-			pair.cleanup();
+			await pair.cleanup();
 		}
 	}, 30_000);
 
@@ -225,7 +224,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			await sendPaced(pair.clientSession, 1, 1000);
 			const first = await firstRead;
 			expect(first.done).toBe(false);
-			expect(indexOf(first.value as Uint8Array)).toBe(0);
+			expect(first.value, "exact first datagram").toEqual(indexed(0));
 
 			await sendPaced(pair.clientSession, total - 1, 1000, 1);
 			await waitFor(
@@ -236,6 +235,9 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				"server received the burst",
 			);
 
+			const backlog = pair.serverManager.resourceSnapshot();
+			expect(backlog.hostReservationsActive).toBe(QUEUE_BOUND);
+			expect(backlog.hostQueuedBytesGlobal).toBe(QUEUE_BOUND * 1000);
 			const seen: number[] = [];
 			while (seen.length < QUEUE_BOUND + 8) {
 				const { done, value } = await readWithTimeout(
@@ -244,11 +246,12 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 					"queued datagram read",
 				);
 				if (done) break;
+				expect(value).toEqual(indexed(indexOf(value)));
 				seen.push(indexOf(value));
 				if (indexOf(value) >= total - 5) break;
 			}
 			expect(seen.length).toBeLessThanOrEqual(QUEUE_BOUND + 1);
-			expect(seen.length).toBeLessThan(total / 2);
+			expect(seen.length).toBeGreaterThanOrEqual(QUEUE_BOUND - 5);
 			for (let i = 1; i < seen.length; i += 1) {
 				expect(seen[i] as number).toBeGreaterThan(seen[i - 1] as number);
 			}
@@ -278,7 +281,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			);
 			expect(got).toBe(10 * 1024);
 		} finally {
-			pair.cleanup();
+			await pair.cleanup();
 		}
 	}, 30_000);
 
@@ -297,7 +300,14 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				10,
 				"server received the first batch",
 			);
+			expect(pair.serverManager.resourceSnapshot().hostReservationsActive).toBe(
+				4,
+			);
 			await withTimeout(reader.cancel(), WAIT_MS, "cancel datagram readable");
+			expect(pair.serverManager.resourceSnapshot().hostReservationsActive).toBe(
+				0,
+			);
+			const dropped = pair.serverManager.metricsSnapshot().datagramsDropped;
 
 			await sendPaced(pair.clientSession, 500, 1000, 5);
 			await waitFor(
@@ -307,11 +317,15 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				10,
 				"server received the post-cancel burst",
 			);
+			const received = pair.serverSession.metricsSnapshot().datagramsIn;
+			expect(
+				pair.serverManager.metricsSnapshot().datagramsDropped - dropped,
+			).toBe(received - 5);
 			const resources = pair.serverManager.resourceSnapshot();
 			expect(resources.hostReservationsActive).toBe(0);
 			expect(resources.hostQueuedBytesGlobal).toBe(0);
 		} finally {
-			pair.cleanup();
+			await pair.cleanup();
 		}
 	}, 30_000);
 
@@ -337,11 +351,12 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 					"late datagram read",
 				);
 				expect(done).toBe(false);
+				expect(value, "exact early datagram").toEqual(indexed(i, 100));
 				seen.push(indexOf(value as Uint8Array));
 			}
 			expect(seen).toEqual([0, 1, 2, 3, 4]);
 		} finally {
-			pair.cleanup();
+			await pair.cleanup();
 		}
 	}, 30_000);
 
@@ -362,7 +377,7 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				);
 				expect(result.done).toBe(true);
 			} finally {
-				pair.cleanup();
+				await pair.cleanup();
 			}
 		}, 30_000);
 
@@ -385,12 +400,22 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 								WAIT_MS,
 								"pending read at close",
 							);
+				let settled = false;
+				void pending.then(
+					() => {
+						settled = true;
+					},
+					() => {
+						settled = true;
+					},
+				);
 				await Bun.sleep(20);
+				expect(settled).toBe(false);
 				pair.clientSession.close({ code: 0, reason: "bye" });
 				const result = await pending;
 				expect(result.done).toBe(true);
 			} finally {
-				pair.cleanup();
+				await pair.cleanup();
 			}
 		}, 30_000);
 	});
@@ -400,36 +425,94 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 		try {
 			const facade = new WasmWebTransport(pair.serverSession);
 			const reader = facade.datagrams.readable.getReader();
-			const echoed = new Set<number>();
-			pair.clientSession.onDatagram((data) => {
-				echoed.add(indexOf(data));
-			});
-			void (async () => {
-				for (;;) {
+			const count = 60;
+			const echoed: Uint8Array[] = [];
+			pair.clientSession.onDatagram((data) => echoed.push(data.slice()));
+			const echo = async () => {
+				for (let i = 0; i < count; i++) {
 					const { done, value } = await readWithTimeout(
 						reader,
 						WAIT_MS,
 						"echo loop read",
 					);
-					if (done) return;
-					await pair.serverSession.sendDatagram(value);
+					if (done) throw new Error("echo reader ended early");
+					await withTimeout(
+						pair.serverSession.sendDatagram(value),
+						WAIT_MS,
+						"send echo",
+					);
 				}
-			})().catch(() => {});
-
-			const count = 60;
-			await sendPaced(pair.clientSession, count, 200);
+			};
+			await Promise.all([echo(), sendPaced(pair.clientSession, count, 200)]);
 			await waitFor(
-				() => echoed.size,
-				(n) => n === count,
+				() => echoed.length,
+				(n) => n >= count,
 				WAIT_MS,
 				10,
 				"all datagrams echoed",
 			);
-			expect([...echoed].sort((a, b) => a - b)).toEqual(
-				Array.from({ length: count }, (_, i) => i),
-			);
+			expect(
+				echoed.sort((a, b) => indexOf(a) - indexOf(b)),
+				"echoed payloads are complete",
+			).toEqual(Array.from({ length: count }, (_, i) => indexed(i, 200)));
 		} finally {
-			pair.cleanup();
+			await pair.cleanup();
 		}
 	}, 30_000);
+});
+
+// Isolate the byte ceiling from item pressure and from UDP delivery loss.
+test("facade enforces byte limit independently of the 256-item ceiling", async () => {
+	for (const extra of [0, 1]) {
+		let receive!: Parameters<WasmSession["onDatagram"]>[0];
+		let drops = 0;
+		const source = {
+			onDatagram(callback: typeof receive) {
+				receive = callback;
+			},
+			recordDatagramDropped() {
+				drops++;
+			},
+			maxQueuedBytesPerSession: 2 * 1024 * 1024,
+		} as unknown as WasmSession;
+		const queue = createDatagramReadable(source, "default");
+		const releases: number[] = [];
+		const reader = queue.readable.getReader();
+		try {
+			for (let i = 0; i < 256; i++) {
+				const size = i === 255 ? 769 + extra : 1025;
+				receive(indexed(i, size), {
+					bytes: size,
+					released: false,
+					release() {
+						releases.push(i);
+						return true;
+					},
+				});
+			}
+			// 255 * 1025 + 769 = 262144. One extra byte must evict only ID 0.
+			expect(
+				drops,
+				extra ? "evict on one extra byte" : "retain exact byte limit",
+			).toBe(extra);
+			expect(releases).toEqual(extra ? [0] : []);
+			const head = await readWithTimeout(
+				reader,
+				WAIT_MS,
+				"first retained datagram",
+			);
+			expect(head.value).toEqual(indexed(extra, 1025));
+			await withTimeout(
+				reader.cancel(),
+				WAIT_MS,
+				"release remaining reservations",
+			);
+			expect(releases.sort((a, b) => a - b)).toEqual(
+				Array.from({ length: 256 }, (_, i) => i),
+			);
+		} finally {
+			queue.close();
+			reader.releaseLock();
+		}
+	}
 });

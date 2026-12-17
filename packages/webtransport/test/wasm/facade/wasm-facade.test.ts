@@ -69,8 +69,8 @@ describe("wasm backend facade (P3)", () => {
 			let dl = Date.now() + 3000;
 			while (dgram === null && Date.now() < dl) await Bun.sleep(5);
 			expect(dgram).not.toBeNull();
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"dg",
+			expect<Uint8Array | null>(dgram, "exact raw echo").toEqual(
+				new TextEncoder().encode("dg"),
 			);
 
 			// Bidi stream round-trip via the facade.
@@ -147,8 +147,12 @@ describe("wasm backend facade (P3)", () => {
 			) {
 				await Bun.sleep(5);
 			}
-			expect(new TextDecoder().decode(primaryEcho!)).toBe("facade-primary");
-			expect(new TextDecoder().decode(secondaryEcho!)).toBe("facade-secondary");
+			expect<Uint8Array | null>(primaryEcho, "exact primary echo").toEqual(
+				new TextEncoder().encode("facade-primary"),
+			);
+			expect<Uint8Array | null>(secondaryEcho, "exact secondary echo").toEqual(
+				new TextEncoder().encode("facade-secondary"),
+			);
 
 			const primary = new WasmWebTransport(primarySession);
 			const secondary = new WasmWebTransport(secondarySession);

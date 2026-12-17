@@ -8166,5 +8166,69 @@
     "native",
     "session::tests::stream_open_rechecks_session_after_receiving_a_created_handle",
     "stale handle escaped after close"
+  ],
+  "3320": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(this.mgr.isServer?Uint8Array.of(239,187,191,...data):data);",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "session . datagram",
+    "exact raw echo"
+  ],
+  "3321": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(this.mgr.isServer && data.length===14?Uint8Array.of(239,187,191,...data):data);",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "exact primary echo"
+  ],
+  "3322": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(this.mgr.isServer && data.length===16?Uint8Array.of(239,187,191,...data):data);",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "exact secondary echo"
+  ],
+  "3323": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "if(data.length===100)data[99]^=7;return this.datagrams.send(data);",
+    "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
+    "before the first read",
+    "exact early datagram"
+  ],
+  "3324": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "if(this.mgr.isServer && data.length===200)data[199]^=7;return this.datagrams.send(data);",
+    "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
+    "after the first read call",
+    "echoed payloads are complete"
+  ],
+  "3325": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "if(data.length===1000)data[999]^=7;return this.datagrams.send(data);",
+    "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
+    "a slow reader",
+    "exact first datagram"
+  ],
+  "3326": [
+    "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "queuedBytes > maxQueuedBytes",
+    "queuedBytes >= maxQueuedBytes",
+    "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
+    "byte limit independently",
+    "retain exact byte limit"
+  ],
+  "3327": [
+    "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "queuedBytes > maxQueuedBytes",
+    "queuedBytes > maxQueuedBytes + 1",
+    "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
+    "byte limit independently",
+    "evict on one extra byte"
   ]
 }
