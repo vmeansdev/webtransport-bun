@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "45dcbb56c5f47dc83ee72f458e86e00e8731f3f2c45d27c108327bd903b7f108",
-    "reason": "Use the standard Poll predicate for the late datagram assertion. Preserve the same controlled deadline and terminal checks."
+    "digest": "f6dfb1a7105f67bd7e3309d58414d5f33ead2c1810ebd2cffebe7d6416e04257",
+    "reason": "Await each response diagnostic within the original three seconds and assert one completed print per kind per cap. Retain the independent stderr and admission oracles."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -1093,5 +1093,10 @@
     "decision": "no-default",
     "digest": "cc6a436419d1a5037c0ddaea305e0a89db52c6e662459234bafdc49f086719f1",
     "reason": "Refuse snapshots presented as workload diagnostics and retain acceptance of genuine stream errors."
+  },
+  "file/crates/native/src/runtime_events.rs": {
+    "decision": "no-default",
+    "digest": "cc91c3f0a0f671299e0b039e645e038d7a23bcc5a0d2f5b57b132b43e663dbf6",
+    "reason": "Test-only release counters signal completion of the exact response diagnostics after printing. Production counters and logging remain unchanged."
   }
 }

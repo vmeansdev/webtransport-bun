@@ -25,6 +25,15 @@ pub(crate) static TSFN_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
 #[cfg(test)]
 pub(crate) static CHANNEL_DELIVERY_FAILURE_COUNT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+// Per-kind completion counters for the create_* response paths. A Release
+// increment happens only after the failure line's eprintln has returned, so
+// an Acquire reader can treat a delta as proof the bytes are on stderr.
+#[cfg(test)]
+pub(crate) static CREATE_BIDI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static CREATE_UNI_RESPONSE_COMPLETIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) fn parse_server_udp_send_buffer_bytes(
     raw: Option<&str>,
@@ -196,6 +205,16 @@ pub(crate) fn report_channel_failure(context: &str) {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     eprintln!("webtransport-native: {} channel delivery failed", context);
+    #[cfg(test)]
+    match context {
+        "create_bidi response" => {
+            CREATE_BIDI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        "create_uni response" => {
+            CREATE_UNI_RESPONSE_COMPLETIONS.fetch_add(1, std::sync::atomic::Ordering::Release)
+        }
+        _ => 0,
+    };
 }
 
 pub(crate) fn report_channel_closed(context: &str) {

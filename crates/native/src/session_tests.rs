@@ -2397,6 +2397,10 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
         let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
         let (_, _, _, _, _, bidi, uni) = session_registry::get(&session.id).unwrap();
         let before = crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed);
+        let bidi_before =
+            crate::runtime_events::CREATE_BIDI_RESPONSE_COMPLETIONS.load(Ordering::Acquire);
+        let uni_before =
+            crate::runtime_events::CREATE_UNI_RESPONSE_COMPLETIONS.load(Ordering::Acquire);
         let (tx, rx) = tokio::sync::oneshot::channel();
         drop(rx);
         bidi.try_send(session_registry::CreateRequest {
@@ -2412,12 +2416,31 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
         })
         .expect("uni request");
         tokio::time::timeout(Duration::from_secs(3), async {
-            while crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed) < before + 2 {
+            // The per-kind counters publish with Release only after each
+            // eprintln returns; only the parent checks the stderr bytes.
+            while crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed) < before + 2
+                || crate::runtime_events::CREATE_BIDI_RESPONSE_COMPLETIONS.load(Ordering::Acquire)
+                    == bidi_before
+                || crate::runtime_events::CREATE_UNI_RESPONSE_COMPLETIONS.load(Ordering::Acquire)
+                    == uni_before
+            {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
         .expect("both response channels report abandonment");
+        assert_eq!(
+            crate::runtime_events::CREATE_BIDI_RESPONSE_COMPLETIONS.load(Ordering::Acquire)
+                - bidi_before,
+            1,
+            "create_bidi completion overshoot at cap {cap}"
+        );
+        assert_eq!(
+            crate::runtime_events::CREATE_UNI_RESPONSE_COMPLETIONS.load(Ordering::Acquire)
+                - uni_before,
+            1,
+            "create_uni completion overshoot at cap {cap}"
+        );
         assert_eq!(
             session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
             if cap == 0 { 2 } else { 0 }

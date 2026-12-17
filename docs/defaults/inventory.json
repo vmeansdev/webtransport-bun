@@ -1242,7 +1242,7 @@
     ]
   },
   "crates/native/src/runtime_events.rs": {
-    "sha256": "acf0d464dac4fbfbb25eec23382fe15e70657d0989449fe2e3e287fea486d696",
+    "sha256": "00dd8f241e97eb78cd07926f9a51ebe51ffeeb9f719393c5d039d9df02a1c5c4",
     "candidates": [
       ".unwrap_or_default()",
       "const NAME: &str = \"WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES\";",
@@ -1766,7 +1766,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "d6066a8dd733f16b21795fefd38689d2c43524b153e5743f6523b00e1f10efe3",
+    "sha256": "304e9a3862e075547ad0c0e53e9b72ef7b3a1310b93d54812ed915b95e05bcd6",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
