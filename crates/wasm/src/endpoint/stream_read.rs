@@ -136,11 +136,15 @@ impl WtEndpoint {
     }
 }
 
+/// Read up to `max_bytes` into `out`. Room for `max_bytes.min(buf_cap)` is
+/// reserved when the first payload chunk arrives, so a stream with nothing
+/// readable costs no allocation.
 pub(super) fn read_stream(
     conn: Option<&mut Connection>,
     id: StreamId,
     out: &mut Vec<u8>,
     max_bytes: usize,
+    buf_cap: usize,
 ) -> ReadOutcome {
     let Some(conn) = conn else {
         return ReadOutcome::Open;
@@ -173,6 +177,9 @@ pub(super) fn read_stream(
                 if !chunk_carries_payload(chunk.bytes.len()) {
                     break;
                 }
+                if out.capacity() == 0 {
+                    out.reserve(max_bytes.min(buf_cap));
+                }
                 out.extend_from_slice(&chunk.bytes);
             }
             Ok(None) => {
@@ -203,8 +210,14 @@ impl WtEndpoint {
                 return;
             }
             let read_limit = self.stream_bytes_available(conn, handle);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let mut data = Vec::new();
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                read_limit,
+                DATA_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if should_backpressure_zero_progress_read(
                 read_limit,

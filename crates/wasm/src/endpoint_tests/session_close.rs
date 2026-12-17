@@ -220,6 +220,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
             None,
             StreamId::new(quinn_proto::Side::Client, Dir::Bi, 0),
             &mut out,
+            8,
             8
         ),
         ReadOutcome::Open
@@ -470,7 +471,7 @@ fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
     let good = h3::wrap_datagram(u64::from(primary), b"hi");
     assert_eq!(
         WtEndpoint::datagram_payload_for_session(&session, &good).map(|(_, p)| p),
-        Some(b"hi".to_vec())
+        Some(&b"hi"[..])
     );
     assert!(WtEndpoint::datagram_payload_for_session(&session, b"bad").is_none());
     let other = h3::wrap_datagram(999_999, b"x");
@@ -852,4 +853,21 @@ fn closing_a_primary_session_before_its_connect_is_answered_aborts_the_connect()
         !server_established,
         "an aborted CONNECT must not establish a session on the server"
     );
+}
+
+#[test]
+fn read_stream_allocates_nothing_for_a_stream_with_nothing_to_read() {
+    let (mut server, _client, _cid) = establish_pair(1);
+    let h = *server.sessions.keys().next().expect("server connection");
+    let connect = server.sessions[&h]
+        .primary
+        .stream()
+        .expect("CONNECT stream");
+    let mut out = Vec::new();
+    assert_eq!(
+        read_stream(server.conns.get_mut(&h), connect, &mut out, 1024, 1024),
+        ReadOutcome::Open
+    );
+    assert!(out.is_empty());
+    assert_eq!(out.capacity(), 0, "no buffer before any byte is readable");
 }

@@ -83,7 +83,7 @@ impl WtEndpoint {
             } else {
                 PROTOCOL_READ_CHUNK
             };
-            let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));
+            let mut data = Vec::new();
             #[cfg(test)]
             PROTOCOL_READS.with_borrow_mut(|reads| {
                 // Both idle CONNECTs plus one unexpected read suffice.
@@ -91,7 +91,13 @@ impl WtEndpoint {
                     reads.push(id);
                 }
             });
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, limit);
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                limit,
+                PROTOCOL_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if made_progress {
                 match kind {
@@ -210,12 +216,18 @@ impl WtEndpoint {
                 return;
             }
             if self.qpack_read_blocked(h, id) {
-                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0);
+                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0, 0);
                 break;
             }
             let read_limit = self.in_stream_read_limit(h, id);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let mut data = Vec::new();
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                read_limit,
+                DATA_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if should_backpressure_zero_progress_read(
                 read_limit,

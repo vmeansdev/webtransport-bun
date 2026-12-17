@@ -3,13 +3,15 @@
 use super::*;
 
 impl WtEndpoint {
-    pub(super) fn datagram_payload_for_session(
+    /// The session a datagram is for and its payload, still inside `dg`: it
+    /// is copied out only once the checks below keep it.
+    pub(super) fn datagram_payload_for_session<'a>(
         session: &Session,
-        dg: &[u8],
-    ) -> Option<(u64, Vec<u8>)> {
+        dg: &'a [u8],
+    ) -> Option<(u64, &'a [u8])> {
         let (qsid, payload) = h3::unwrap_datagram(dg)?;
         let sid = session.session_for_qsid(qsid)?;
-        Some((u64::from(sid), payload.to_vec()))
+        Some((u64::from(sid), payload))
     }
 
     pub(super) fn drain_datagrams(&mut self, h: ConnectionHandle, now: Instant) {
@@ -86,7 +88,7 @@ impl WtEndpoint {
             if let Err(err) = self.try_push_event(WtEvent::Datagram {
                 conn: id,
                 session_id,
-                data: payload,
+                data: payload.to_vec(),
             }) {
                 // Does not fit the queued-byte budget (the event-slot cap is
                 // checked at the top of the loop, so it cannot be the cause):
