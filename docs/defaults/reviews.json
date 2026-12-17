@@ -643,5 +643,10 @@
     "decision": "no-default",
     "digest": "b46a34b1aaaed457e8187ee6cf5164da0203a2ba8d024329dcfb0b4ff53c3f99",
     "reason": "Avoid selecting confirmed sizes when the last failed probe narrows the search to one candidate."
+  },
+  "file/packages/webtransport/src/native/recv/read-group-diag.ts": {
+    "decision": "no-default",
+    "digest": "3c476ad9b5c5a60117a1fd94a981529edff710541a226f1b92eb95c3bda09222",
+    "reason": "Match the documented exact zero opt-out for read groups. Padded zero now keeps the shipped enabled behavior."
   }
 }

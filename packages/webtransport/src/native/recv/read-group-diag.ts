@@ -63,11 +63,11 @@ export function readGroupKeyAvailable(
 }
 
 /**
- * The read group is on unless the knob is exactly `0` (surrounding
- * whitespace ignored): unset, empty, `1` or anything else keeps it on.
+ * The read group is on unless the knob is exactly `0`.
+ * Unset, empty, whitespace-padded and all other values keep it on.
  */
 export function parseReadGroupEnabled(raw: string | undefined): boolean {
-	return raw?.trim() !== "0";
+	return raw !== "0";
 }
 
 // Read once, like the batch knob: delivery shape never changes mid-process.

@@ -8070,5 +8070,77 @@
     "packages/webtransport/test/repo-gates/internal-release-evidence-iwa.test.ts",
     "IWA v[12] accepts only missing",
     "accept missing and null overrides"
+  ],
+  "3301": [
+    "packages/webtransport/src/native/recv/read-group-diag.ts",
+    "return raw !== \"0\";",
+    "return raw?.trim() !== \"0\";",
+    "packages/webtransport/test/native/recv/native-read-group.test.ts",
+    "parses: off only",
+    "only literal zero disables"
+  ],
+  "3302": [
+    "packages/webtransport/src/native/recv/read-group-diag.ts",
+    "process.env[READ_GROUP_ENV],",
+    "process.env[READ_GROUP_ENV]?.trim(),",
+    "packages/webtransport/test/native/recv/native-read-group.test.ts",
+    "keeps the group active",
+    "padded zero is not opt-out"
+  ],
+  "3303": [
+    "packages/webtransport/src/native/recv/read-group-run.ts",
+    "hooks.group.next(readGroupMaxEntries)",
+    "hooks.group.next(4096)",
+    "packages/webtransport/test/native/recv/native-read-group.test.ts",
+    "drains a backlog",
+    "five bounded group crossings"
+  ],
+  "3304": [
+    "packages/webtransport/src/native/recv/read-group-run.ts",
+    "key, streamBatchConfig().batchBytes",
+    "key, streamBatchConfig().batchBytes + 1",
+    "packages/webtransport/test/native/recv/native-read-group.test.ts",
+    "starts no feeder",
+    "forward effective stream batch budget"
+  ],
+  "3305": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: undefined,",
+    "WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: \"1\",",
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "lands OFF",
+    "unconfigured diagnostics default"
+  ],
+  "3306": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: undefined,",
+    "WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS: \"1\",",
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "counts nothing while",
+    "inactive diagnostics in control"
+  ],
+  "3307": [
+    "packages/webtransport/src/native/recv/stream-chunk-batch.ts",
+    "return value;\n}",
+    "return value instanceof Uint8Array && value.length === 1 ? new Uint8Array([0]) : value;\n}",
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "uses the legacy read",
+    "legacy-only direct payload"
+  ],
+  "3308": [
+    "packages/webtransport/src/native/recv/stream-chunk-batch.ts",
+    "return value;\n}",
+    "return value instanceof Uint8Array && value.length === 1 ? new Uint8Array([0]) : value;\n}",
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "uses readBatch with",
+    "legacy-only batched arm payload"
+  ],
+  "3309": [
+    "packages/webtransport/src/native/recv/stream-chunk-batch.ts",
+    "(crossings * 1000) / ms",
+    "(counters.dataCrossings * 1000) / ms",
+    "packages/webtransport/test/native/recv/stream-chunk-batch.test.ts",
+    "measures crossings, bytes",
+    "four timed crossings"
   ]
 }

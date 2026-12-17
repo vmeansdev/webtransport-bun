@@ -4929,7 +4929,7 @@
     ]
   },
   "packages/webtransport/src/native/recv/read-group-diag.ts": {
-    "sha256": "690db8d4d3b374fca33cc0a9d6519c568ada6b81d5d703a49fae924804ea6894",
+    "sha256": "f8653a0d398cbda958fce1880623c2003847e79314f6ec89c38f9149aa408911",
     "candidates": [
       "const READ_GROUP_ENV = \"WEBTRANSPORT_STREAM_READ_GROUP\";",
       "export const DEMAND_CREDIT = 1;",
