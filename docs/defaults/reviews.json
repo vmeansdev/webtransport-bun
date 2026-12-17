@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "b3c9fdba28506d7818a17ed591ddb9caf55927b96a9cd46d8a8f2f31be32766c",
-    "reason": "Poll both pending and contending accepts directly to observe all four wakes before registry removal."
+    "digest": "b9c493d054e14a716f037761e4f860108640a0238402d3581405623d877232f8",
+    "reason": "Separate send and receive accounting, assert asymmetric stream caps and exact timeout diagnostics."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",

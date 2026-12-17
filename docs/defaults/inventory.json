@@ -1731,7 +1731,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "8f85a92e56abb4ddf7365eb907473c4550d394c0d48cdef187b602a142d5b8d9",
+    "sha256": "a4d87464468764248cd6a353db14a04e4a8ee8d21862a64e2d223b90b0d5c9d1",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1774,7 +1774,7 @@
       "uni_active: 0,",
       "max_bidi: 2,",
       "max_uni: 2,",
-      "global_active: 0,",
+      "global_active: 2,",
       "max_global: 10,",
       "bidi_active: 0,",
       "uni_active: 2,",
@@ -1795,6 +1795,7 @@
       "Limits::default(),",
       "Limits::default(),",
       "Limits::default(),",
+      "let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());",
       "max_queued_bytes_per_session: 512,",
       "backpressure_timeout_ms: 2_000,",
       "..Default::default()",
@@ -1820,6 +1821,7 @@
       "uni_active: 0,",
       "max_bidi: 2,",
       "max_uni: 2,",
+      "Limits::default(),",
       "let loose = Limits::default();",
       "Limits::default(),",
       "Limits::default(),",

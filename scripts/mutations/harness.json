@@ -7598,5 +7598,45 @@
     "tools/load/bench-bandwidth-proof.test.ts",
     "bandwidth ladder preserves",
     "preserve repeated rates in order"
+  ],
+  "3167": [
+    "crates/native/src/session.rs",
+    "\"uni\" => uni_active < max_uni",
+    "\"uni\" => uni_active < max_bidi",
+    "native",
+    "session::tests::stream_kind_has_capacity_respects_global_and_per_kind_caps",
+    "third uni slot still available"
+  ],
+  "3168": [
+    "crates/native/src/session.rs",
+    "\"bidi\" => bidi_active < max_bidi",
+    "\"bidi\" => bidi_active < max_uni",
+    "native",
+    "session::tests::stream_kind_has_capacity_respects_global_and_per_kind_caps",
+    "bidi cap uses its own limit"
+  ],
+  "3169": [
+    "crates/native/src/session.rs",
+    "let timed_out = || napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT\");",
+    "let timed_out = || napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT_BAD\");",
+    "native",
+    "session::tests::wait_capacity_times_out_when_cap_never_frees",
+    "exact stream timeout code"
+  ],
+  "3170": [
+    "crates/native/src/session.rs",
+    "let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);",
+    "let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64 + 1);",
+    "native",
+    "session::tests::wait_capacity_times_out_when_cap_never_frees",
+    "stream wait deadline shifted"
+  ],
+  "3171": [
+    "crates/native/src/session/datagrams_send.rs",
+    "pub(crate) const WOULD_BLOCK: &str = \"E_WOULD_BLOCK\";",
+    "pub(crate) const WOULD_BLOCK: &str = \"E_WOULD_BLOCK_BAD\";",
+    "native",
+    "session::tests::loopback_covers_datagram_stream_and_stats_paths",
+    "a send with no budget must decline"
   ]
 }
