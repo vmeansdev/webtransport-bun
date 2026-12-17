@@ -3,9 +3,7 @@
  * budget-sized pieces. It used to park on a reservation that could never
  * succeed and fail with E_BACKPRESSURE_TIMEOUT after `backpressureTimeoutMs`.
  *
- * The server only reads: a bidi stream's byte budget is shared by its two
- * directions, so an echo of a write larger than the budget is a different
- * question from the one tested here.
+ * The server only reads, isolating send admission from echo traffic.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -82,6 +80,10 @@ function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 describe("oversized stream writes", () => {
 	for (const kind of ["bidi", "uni"] as const) {
 		it(`${kind}: one write four times the per-stream budget arrives whole and in order`, async () => {
+			expect(PAYLOAD.byteLength, "write four times 64 KiB").toBe(262144);
+			expect(PAYLOAD.byteLength, "write must span four reservations").toBe(
+				4 * LIMITS.maxQueuedBytesPerStream,
+			);
 			const { server, received } = sinkServer(kind);
 			const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 				tls: { insecureSkipVerify: true, serverName: "oversized.test" },
@@ -102,7 +104,10 @@ describe("oversized stream writes", () => {
 				stream.end();
 				const got = await within(received, 6000, "server received the payload");
 				expect(got.length).toBe(PAYLOAD.length);
-				expect(Buffer.from(got).equals(Buffer.from(PAYLOAD))).toBe(true);
+				expect(
+					got.every((byte, i) => byte === i % 251),
+					"compare against independent payload",
+				).toBe(true);
 			} finally {
 				client.close();
 				await server.close();

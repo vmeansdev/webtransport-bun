@@ -48,3 +48,21 @@ test("component decreases never offset growth", () => {
 		residencyGrowth(cold, { ...cold, atMs: 11, privateClean: 60 }),
 	).toEqual({ clean: 10, residual: 0, total: 10, anonymous: 0 });
 });
+
+test("one complete KiB line is required for every raw rollup field", () => {
+	expect(parseRollup(text.replace("    ", "\t") + "Pss: 5 kB\n", 10)).toEqual(
+		cold,
+	);
+	expect(
+		parseRollup(text.replace("Rss:    ", "Rss:\n "), 10),
+		"RSS value cannot cross a line",
+	).toBeUndefined();
+	expect(
+		parseRollup(text + "Anonymous: corrupt kB\n", 10),
+		"malformed duplicate cannot hide",
+	).toBeUndefined();
+	expect(
+		parseRollup(text.replace("LazyFree: 10 kB", "LazyFree: 10 kB extra"), 10),
+		"reject a valid prefix with trailing text",
+	).toBeUndefined();
+});

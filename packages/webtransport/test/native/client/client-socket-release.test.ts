@@ -64,18 +64,20 @@ const url = "https://127.0.0.1:${server.address.port}/";
 const before = sockets();
 let live;
 const held = [];
+const clients = new WeakSet();
+const streams = new WeakSet();
+const write = stream => new Promise((resolve,reject) => stream.write(new Uint8Array([1]), error => error ? reject(new Error("each retained stream must accept a write", {cause:error})) : resolve()));
 for (let i = 0; i < 20; i++) {
 	const s = await connect(url, { tls: { insecureSkipVerify: true } });
-	held.push(s);
+	clients.add(s);held.push(s);
 	if (i === 0) live = sockets();
 	if (${withStreams}) {
 		const bidi = await s.createBidirectionalStream();
 		const uni = await s.createUnidirectionalStream();
-		await new Promise((r) => bidi.write(new Uint8Array([1]), r));
-		await new Promise((r) => uni.write(new Uint8Array([1]), r));
+		streams.add(bidi); streams.add(uni);
 		bidi.on("error", () => {});
 		uni.on("error", () => {});
-		held.push(bidi, uni);
+		await write(bidi);await write(uni);held.push(bidi, uni);
 	}
 	s.close();
 	await s.closed;
@@ -86,16 +88,22 @@ while (after > before && Date.now() < deadline) {
 	await Bun.sleep(50);
 	after = sockets();
 }
-report({ before, live, after, held: held.length });
+report({ before, live, after, held: held.length, clients: held.filter(x=>clients.has(x)).length, streams: held.filter(x=>streams.has(x)).length, unique: new Set(held).size });
 `,
 						{ WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1" },
 						30_000,
 					);
-					const { before, live, after, held } = childResult(run);
+					const { before, live, after, held, clients, streams, unique } =
+						childResult(run);
 					// A broken census must not pass just because it always returns zero.
 					expect(live).toBeGreaterThan(before);
 					// Every session is still referenced, so nothing here waits on a GC.
 					expect(held).toBe(withStreams ? 60 : 20);
+					expect(clients, "every closed client identity retained").toBe(20);
+					expect(streams, "retain each original stream").toBe(
+						withStreams ? 40 : 0,
+					);
+					expect(unique).toBe(held);
 					expect(after, "no retained socket after close").toBe(before);
 				} finally {
 					await server.close();

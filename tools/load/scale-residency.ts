@@ -418,8 +418,10 @@ function checkClientTraffic(s: Campaign["summary"], failures: string[]) {
 					!row ||
 					!unseen.delete(row.port) ||
 					row.status !== "observed" ||
-					!Number.isSafeInteger(row.count) ||
-					row.count <= 0 ||
+					// Five generators x 1000 successful sessions on this port.
+					// Each contributes a handshake, a datagram echo and a
+					// server-created uni reply. Refusals add none.
+					row.count !== 5000 ||
 					!Number.isSafeInteger(row.overflow) ||
 					row.overflow < 0 ||
 					row.overflow > Math.floor(row.count / 100) ||

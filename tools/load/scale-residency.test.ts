@@ -717,3 +717,41 @@ test("residency rejects inconsistent charged-memory evidence", () => {
 		"legacy",
 	);
 });
+
+test("residency reconciles all observed latency counts with accepted probe sessions", () => {
+	const a = fixture();
+	expect(workloadFailures(a)).toEqual([]);
+	const hist = a.summary.latencyByPort;
+	if (!hist) throw Error("missing latency rows");
+	const handshake = hist.handshake[0],
+		enqueue = hist.datagramEnqueue[1],
+		opening = hist.streamOpen[0];
+	if (
+		!handshake ||
+		handshake.status !== "observed" ||
+		!enqueue ||
+		enqueue.status !== "observed" ||
+		!opening ||
+		opening.status !== "observed"
+	)
+		throw Error("missing observation");
+	handshake.count = 4999;
+	expect(
+		workloadFailures(a),
+		"every admitted handshake must be timed",
+	).toContain("latency ports");
+	handshake.count = 5000;
+	enqueue.count = 5001;
+	expect(
+		workloadFailures(a),
+		"extra enqueue samples cannot replace probe evidence",
+	).toContain("latency ports");
+	enqueue.count = 5000;
+	opening.count = 1;
+	expect(
+		workloadFailures(a),
+		"a single uni latency cannot stand for the full port",
+	).toContain("latency ports");
+	opening.count = 5000;
+	expect(workloadFailures(a)).toEqual([]);
+});

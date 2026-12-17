@@ -4014,5 +4014,501 @@
     "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
     "wasm server.*reads the reply",
     "server must see the write before replying"
+  ],
+  "2551": [
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "const error = await refusal(() => call(server()));",
+    "const error = await refusal(() => call(server())).then(e=>({code:e.code,message:e.message}));",
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "native server TLS updates.*null arguments",
+    "TLS null rejection must be typed"
+  ],
+  "2552": [
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "expect(error).toBeInstanceOf(WebTransportError);\n\t\t\t\t\tconst { code, message } = error as WebTransportError;",
+    "expect(error).toBeInstanceOf(WebTransportError);const {code}=error;const message=\"E_INVALID_ARGUMENT: badhost must not be null\";",
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "native createServer.*refuses host: null",
+    "null option must name exactly the offending key"
+  ],
+  "2553": [
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "() => sweep.call(opts),",
+    "async () => sweep.call(opts),",
+    "packages/webtransport/test/cross-engine/null-options.test.ts",
+    "native createServer.*refuses host: null",
+    "native construction must throw synchronously"
+  ],
+  "2554": [
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "of BAD_SHAPES)",
+    "of [])",
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "native createServer.*refuses every non-object tls",
+    "all invalid option shapes must execute"
+  ],
+  "2555": [
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "(opts) => createServer(opts as never)",
+    "(opts) => { throw {name:\"E_INVALID_ARGUMENT\",message:\"E_INVALID_ARGUMENT: \"+(opts?\"tls\":\"options\")+\" must be an object\"}; }",
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "root createServer with no options",
+    "required options must throw WebTransportError"
+  ],
+  "2556": [
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "result = call();",
+    "result={close:call};",
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "native createServer.*refuses every non-object tls",
+    "acceptance must not be classified as rejection by cleanup"
+  ],
+  "2557": [
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "() => entry.call(container, value),",
+    "async () => entry.call(container, value),",
+    "packages/webtransport/test/cross-engine/option-container-shapes.test.ts",
+    "native createServer.*refuses every non-object tls",
+    "root container failures must be synchronous"
+  ],
+  "2558": [
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "held.push(s);",
+    "held.push(null);",
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "with its stream objects still referenced",
+    "every closed client identity retained"
+  ],
+  "2559": [
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "held.push(bidi, uni);",
+    "held.push(null,null);",
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "with its stream objects still referenced",
+    "retain each original stream"
+  ],
+  "2560": [
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "stream.write(new Uint8Array([1]), error =>",
+    "((callback) => callback(new Error(\"lost write\")))(error =>",
+    "packages/webtransport/test/native/client/client-socket-release.test.ts",
+    "with its stream objects still referenced",
+    "each retained stream must accept a write"
+  ],
+  "2561": [
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "Array.from({ length: streams }",
+    "Array.from({ length: 1 }",
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "16 concurrent",
+    "open the requested concurrent streams"
+  ],
+  "2562": [
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "const TOTAL = 1024 * 1024;",
+    "const TOTAL = 16384;",
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "16 concurrent",
+    "one MiB in sixteen KiB writes"
+  ],
+  "2563": [
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "const CHUNK = 16 * 1024;",
+    "const CHUNK = 32 * 1024;",
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "16 concurrent",
+    "write exactly sixty four chunks"
+  ],
+  "2564": [
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "const task = readable.pipeTo(writable);",
+    "const task = readable.pipeTo(writable).then(()=>{throw new Error(\"echo failed\")});",
+    "packages/webtransport/test/native/streams/bidi-both-directions.test.ts",
+    "16 concurrent",
+    "every echo must complete"
+  ],
+  "2565": [
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "maxQueuedBytesPerStream: 64 * 1024",
+    "maxQueuedBytesPerStream: 512 * 1024",
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "one write four times",
+    "write must span four reservations"
+  ],
+  "2566": [
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "new Uint8Array(256 * 1024)",
+    "new Uint8Array(64 * 1024)",
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "one write four times",
+    "write four times 64 KiB"
+  ],
+  "2567": [
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "stream.write(PAYLOAD,",
+    "stream.write(PAYLOAD.fill(1),",
+    "packages/webtransport/test/native/streams/stream-oversized-write.test.ts",
+    "one write four times",
+    "compare against independent payload"
+  ],
+  "2568": [
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "const ROUNDS = 20;",
+    "const ROUNDS = 0;",
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "never reads",
+    "exercise twenty destruction races"
+  ],
+  "2569": [
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "const failure = err;",
+    "const failure = {code:err.code,streamErrorCode:err.streamErrorCode,source:err.source};",
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "distinguishes clean FIN",
+    "typed stream reset required"
+  ],
+  "2570": [
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "control.destroy();",
+    "void control;",
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "never reads",
+    "destruction of visible control must occur"
+  ],
+  "2571": [
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "const SIZE = 64 * 1024;",
+    "const SIZE = 1;",
+    "packages/webtransport/test/native/streams/uni-destroy-after-end.test.ts",
+    "never reads",
+    "64 KiB must be offered"
+  ],
+  "2572": [
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "withBlockedConnectWorker(\n\t\t\tfalse,",
+    "withBlockedConnectWorker(\n\t\t\ttrue,",
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "closes when the worker never took it",
+    "untaken control requires a blocked connect"
+  ],
+  "2573": [
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "withBlockedConnectWorker(\n\t\t\ttrue,",
+    "withBlockedConnectWorker(\n\t\t\tfalse,",
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "closes when the worker took it",
+    "held control requires an established client"
+  ],
+  "2574": [
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "await sleep(100);",
+    "session.close(); await sleep(100);",
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "closes when the worker never took it",
+    "server session must still be active before teardown"
+  ],
+  "2575": [
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "expect(held, \"held control requires an established client\")",
+    "session.close(); await session.closed;expect(held, \"held control requires an established client\")",
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "closes when the worker took it",
+    "held client must still be live before teardown"
+  ],
+  "2576": [
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "const lines = stderr.split",
+    "const lines = stderr.replace(\"worker setup complete\",\"worker setup complete\\nworker failure\").split",
+    "packages/webtransport/test/native/client/connect-env-teardown.test.ts",
+    "prints nothing to stderr",
+    "no unexpected child diagnostics before TLS warning"
+  ],
+  "2577": [
+    "packages/webtransport/test/native/client/client-stream-error-codes.test.ts",
+    "stream.on(\"error\", resolve);",
+    "stream.on(\"error\", (e)=>resolve({code:e.code,source:e.source,streamErrorCode:e.streamErrorCode}));",
+    "packages/webtransport/test/native/client/client-stream-error-codes.test.ts",
+    "peer reset reaches",
+    "WebTransportError"
+  ],
+  "2578": [
+    "packages/webtransport/test/native/client/client-stream-error-codes.test.ts",
+    "await next.value.writable.abort(7);",
+    "await next.value.writable.abort(8);",
+    "packages/webtransport/test/native/client/client-stream-error-codes.test.ts",
+    "peer reset reaches",
+    "streamErrorCode"
+  ],
+  "2579": [
+    "packages/webtransport/test/native/streams/native-stream-idle.test.ts",
+    "flowing.on(\"data\", () => {});",
+    "flowing.destroy();",
+    "packages/webtransport/test/native/streams/native-stream-idle.test.ts",
+    "pending _read",
+    "first flowing duplex stays open"
+  ],
+  "2580": [
+    "packages/webtransport/test/native/streams/native-stream-idle.test.ts",
+    "unread.on(\"data\", () => {});",
+    "unread.destroy();",
+    "packages/webtransport/test/native/streams/native-stream-idle.test.ts",
+    "pending _read",
+    "both pending streams remain active"
+  ],
+  "2581": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "stream.write(chunk, (err) => resolve(err));",
+    "stream.write(chunk, (err) => resolve(err?{code:err.code}:err));",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "write failure must be WebTransportError"
+  ],
+  "2582": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "sibling.end();",
+    "sibling.end(new Uint8Array([99]));",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "sibling must complete at FIN without trailing data"
+  ],
+  "2583": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "within(second.value.writable.close(), \"sibling close\")",
+    "within(second.value.writable.close().then(()=>{throw new Error(\"close failed\")}), \"sibling close\")",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "sibling close must succeed"
+  ],
+  "2584": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "const chunk = new Uint8Array(512);",
+    "const chunk = new Uint8Array(32768);",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "exercise command queue with 512-byte writes"
+  ],
+  "2585": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "const elapsedMs = performance.now() - started;",
+    "const elapsedMs = 460;",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "deadline must not permit early timeout"
+  ],
+  "2586": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "timeouts: session.metricsSnapshot().streamWriteTimeoutCount,",
+    "timeouts:0,",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "exactly one session stream write timeout"
+  ],
+  "2587": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "const serverMetrics = server.metricsSnapshot();",
+    "const serverMetrics = {...server.metricsSnapshot(),streamWriteTimeoutCount:2};",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "same timeout reaches the server counter"
+  ],
+  "2588": [
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "})().catch((error) => error),",
+    "})().catch(() => null),",
+    "packages/webtransport/test/native/streams/stream-reset-under-backpressure.test.ts",
+    "small-write stall",
+    "peer must observe a reset"
+  ],
+  "2601": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==108?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "SNI upsert/remove edit",
+    "exact load datagrams"
+  ],
+  "2602": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==112?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "SNI upsert/remove edit",
+    "exact post-rotation bytes"
+  ],
+  "2603": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertSniUpsertArgument(entry);",
+    "assertSniUpsertArgument(entry); if (this.tlsSnapshot().sniServerNames.includes(entry.serverName.toLowerCase())) return;",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "SNI upsert/remove edit",
+    "new connection pins replacement"
+  ],
+  "2604": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "E_UNSUPPORTED_ARGUMENT,",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "invalid SNI edits",
+    "upsert material refusal code"
+  ],
+  "2605": [
+    "packages/webtransport/src/wasm/create-server-loader.ts",
+    "hook.call(manager, err);",
+    "hook.call(manager, new Error((err as Error).message));",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "a rejected async onSession",
+    "original callback error"
+  ],
+  "2606": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "\n\t\t\tresult.error,",
+    "\n\t\t\tresult.error.replaceAll(\".example\", \"-example\"),",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "a name and its twin",
+    "duplicate name detail"
+  ],
+  "2607": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "tls.sniRemove && result.error.includes(\"unknown serverName entry:\") && !result.error.includes(\"xn--bcher-kva.example\") ? E_TLS : wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "names are stored normalized",
+    "missing normalized name code"
+  ],
+  "2608": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "tls.sniUpsert && tls.sniRemove ? E_UNSUPPORTED_ARGUMENT : wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "invalid SNI edits",
+    "batch material refusal code"
+  ],
+  "2609": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "tls.sniRemove && result.error.includes(\"unknown serverName entry:\") && result.error.includes(\"xn--bcher-kva.missing\") ? E_UNSUPPORTED_ARGUMENT : wasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "names are stored normalized",
+    "missing IDNA batch name code"
+  ],
+  "2610": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (tls.certPem && tls.keyPem) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "bad PEM rejects"
+  ],
+  "2611": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (tls.certPem && !tls.keyPem) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "half pair rejects"
+  ],
+  "2612": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (tls.unknownSniPolicy) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "invalid policy rejects"
+  ],
+  "2613": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (tls.sniRemove) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "scalar removal rejects"
+  ],
+  "2614": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (tls.sniUpsert) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "empty upsert name rejects"
+  ],
+  "2615": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});",
+    "try {assertWasmTlsUpdate(tls);\n\t\tawait this.#manager.updateTls({\n\t\t\tcertPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,\n\t\t\tkeyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,\n\t\t\tsni: tls.sni?.map(decodeSniEntry),\n\t\t\tsniUpsert: tls.sniUpsert?.map(decodeSniEntry),\n\t\t\tsniRemove: tls.sniRemove,\n\t\t\tunknownSniPolicy: tls.unknownSniPolicy,\n\t\t});} catch (error) {if (!Object.keys(tls).length) return error as never; throw error;}",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "closed endpoint rejects"
+  ],
+  "2616": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);",
+    "if (typeof tls.sniRemove === \"string\") tls = {...tls,sniRemove:[tls.sniRemove]};assertWasmTlsUpdate(tls);",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "TLS configuration refusals",
+    "scalar removal rejects"
+  ],
+  "2617": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);",
+    "if (tls.sni && tls.sni.length>1024) await this.#manager.updateTls({sni:[]});assertWasmTlsUpdate(tls);",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "an SNI map over",
+    "over-cap refusal keeps full map"
+  ],
+  "2618": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertWasmTlsUpdate(tls);",
+    "if (tls.sni && tls.sni.length===1024) throw new Error(\"1024 forbidden\"); assertWasmTlsUpdate(tls);",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "an SNI map over",
+    "inclusive SNI ceiling"
+  ],
+  "2621": [
+    "tools/load/linux-residency.ts",
+    "const lines = text.split(\"\\n\");",
+    "const lines = text.replace(/:\\n /g,\": \").split(\"\\n\");",
+    "tools/load/linux-residency.test.ts",
+    "one complete KiB line",
+    "RSS value cannot cross a line"
+  ],
+  "2622": [
+    "tools/load/linux-residency.ts",
+    "entries.length !== 1",
+    "entries.length < 1",
+    "tools/load/linux-residency.test.ts",
+    "one complete KiB line",
+    "malformed duplicate cannot hide"
+  ],
+  "2623": [
+    "tools/load/linux-residency.ts",
+    " kB$/.exec(",
+    " kB/.exec(",
+    "tools/load/linux-residency.test.ts",
+    "one complete KiB line",
+    "reject a valid prefix with trailing text"
+  ],
+  "2624": [
+    "tools/load/scale-residency.ts",
+    "row.count !== 5000 ||",
+    "row.count > 5000 ||",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles all observed latency counts",
+    "every admitted handshake must be timed"
+  ],
+  "2625": [
+    "tools/load/scale-residency.ts",
+    "row.count !== 5000 ||",
+    "row.count < 5000 ||",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles all observed latency counts",
+    "extra enqueue samples cannot replace probe evidence"
+  ],
+  "2626": [
+    "tools/load/scale-residency.ts",
+    "row.count !== 5000 ||",
+    "(entries !== s.latencyByPort?.streamOpen && row.count !== 5000) ||",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles all observed latency counts",
+    "a single uni latency cannot stand for the full port"
   ]
 }

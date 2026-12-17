@@ -7358,7 +7358,7 @@
     ]
   },
   "tools/load/linux-residency.test.ts": {
-    "sha256": "02bc497f6af3be513e9871f4909cb4cf7ffec5a953d6f2bedc2efbb310d8e24b",
+    "sha256": "2a740b8588856e8099c46dc1e2c3d4000a5697a1ab3d21284063027b4d6da93c",
     "candidates": [
       "atMs: 10,",
       "rss: 200,",
@@ -7373,7 +7373,10 @@
     ]
   },
   "tools/load/linux-residency.ts": {
-    "sha256": "5236006561b23c260f7ebc5a019934c18858bd2eb8ae3f0e052e3f33e5b4ea4c"
+    "sha256": "a18bdb0aa10bbcfdc1804ad3e31257304e07bb2b20c5d7bf15f70a4ca4f4c99f",
+    "candidates": [
+      "entries[0]?.slice(name.length + 1) ?? \"\","
+    ]
   },
   "tools/load/load-addon.ts": {
     "sha256": "08e76105ef1a3aa4065ef8c2e455e3998cc31ad7dc165ce4fe7ede62f4dad11f",
@@ -7661,7 +7664,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "1eb1cbac0cc3fc1825a7198668a4e0c0f03ef10e319ca5a1e9fce83e3d9f7470",
+    "sha256": "5a172772725ce001ff69dccab851170213a6604dabd62fc677f8eaaed5c453b0",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -7800,7 +7803,7 @@
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "264f063cc42b4a2ac660398b319890e34ecf222dd94dbc6703a1e18a733cb3f9",
+    "sha256": "bd690c5e0f8ed62ed65d47c91906535d3c7742f3da645e3ecd583e1563447a2d",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",

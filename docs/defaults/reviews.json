@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "a1a7d6a717a865a07f70b64d66a4728df5d9dd2a09215da0e1118e0835ae3108",
-    "reason": "Exercise inconsistent source identities, port assignment, histogram evidence and memory samples in shadow calibration."
+    "digest": "2de355c33c5ea660616e826cd0eba27da8eac622bc984b64ecff9ac39b7a2955",
+    "reason": "Reject surplus and absent timing counts in the per-port calibration evidence."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "68ea132e8981516dae80d9b263b4239fccd222f5e77c0fd2f276c1efaed9bc96",
-    "reason": "Cross-check per-port lag and operation totals, overload routing and memory arithmetic against the same stress thresholds."
+    "digest": "df37daf289c5ad7d8b00ac8b5d011afb5404cc68c7d6f5d3081274981763db1c",
+    "reason": "Require one timing sample for each admitted session per metric in the 10k calibration verifier."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
@@ -443,5 +443,15 @@
     "decision": "no-default",
     "digest": "eb7f35ff7d6ef398ffb2303bce6703eeed2e186dcb5ccbe243787a961b6da522",
     "reason": "Record diagnostic-only change preserving header padding requirements."
+  },
+  "file/tools/load/linux-residency.ts": {
+    "decision": "no-default",
+    "digest": "3d629d24e9d74c8abbe782f6a46eadccc75ce79033df68ce4b09c9c9a7eb45ec",
+    "reason": "Require unique complete kernel values to prevent invalid recovery evidence."
+  },
+  "file/tools/load/linux-residency.test.ts": {
+    "decision": "no-default",
+    "digest": "8ce981313c70306af80d477c61d53a95a39cf99cf1bfa8aeefa6d9cf5b67bba2",
+    "reason": "Reject duplicate and multi-line RSS inputs in recovery evidence."
   }
 }

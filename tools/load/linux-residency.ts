@@ -13,11 +13,14 @@ export function parseRollup(
 	text: string,
 	atMs: number,
 ): LinuxRollup | undefined {
+	const lines = text.split("\n");
 	const field = (name: string) => {
-		const hits = [
-			...text.matchAll(new RegExp(`^${name}:\\s+(\\d+) kB$`, "gm")),
-		];
-		return hits.length === 1 ? Number(hits[0]?.[1]) : NaN;
+		const entries = lines.filter((line) => line.startsWith(name + ":"));
+		if (entries.length !== 1) return NaN;
+		const hit = /^[ \t]+(\d+) kB$/.exec(
+			entries[0]?.slice(name.length + 1) ?? "",
+		);
+		return hit ? Number(hit[1]) : NaN;
 	};
 	const raw = {
 		atMs,
