@@ -2582,7 +2582,7 @@
     ]
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "5550cfce5f9d45a919cd19252625a83f96b8681d56a656ca4a64dfc0e103ddc4",
+    "sha256": "481f4f6986436109528fdc73970e462e7584a65604213ad5069dba5bb51e1e74",
     "candidates": [
       "let counters = Arc::new(Counters::default());",
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
@@ -3290,22 +3290,22 @@
     "sha256": "6680afe37ff7de0a9310672e1596c01006c181bb76c993bd86e9442b009d070b"
   },
   "crates/wasm/src/endpoint/stream_read.rs": {
-    "sha256": "2620ccc43605a5b9082d96d48cccbd00d180091b722b7e92ca32a204988035aa",
+    "sha256": "b47a438d19edff2c5a860dc362ebbbd92a78199e941fcdb12570fbd17b95b52d",
     "candidates": [
       "sid_read: false,",
       "connect_admitted: false,",
       "request_headers_seen: false,",
       ".unwrap_or_default();",
-      ".unwrap_or(false);"
+      ".unwrap_or(false);",
+      "let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));"
     ]
   },
   "crates/wasm/src/endpoint/stream_read_one.rs": {
-    "sha256": "2d0b74516fd84f39a104e3809d62287ea40b01bd2f1e46bef5a0f760cfedf3f8",
+    "sha256": "08c8cbce5e853b93314c2577290f0218b910f95a13d432a8b20420bd6eb8a7ae",
     "candidates": [
       ".unwrap_or(false);",
       ".unwrap_or(false);",
       "let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));",
-      "let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));",
       "let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));"
     ]
   },
