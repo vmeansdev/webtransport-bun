@@ -17,6 +17,63 @@ mod tests;
 
 // Suffix rendering lives in a child module; vocabulary, caps and record
 // types stay in this module and reach it through `use super::*`.
+/// Distinct tag introducing the bounded submission snapshot in a
+/// failed-join failure string. It appears on exactly one stderr line,
+/// carries no newlines, and never appears on stdout, so a stderr-only
+/// reader can locate and bound it whole.
+pub(super) const SUBMIT_DIAG_TAG: &str = "submitDiag";
+
+/// Bounded snapshot of local submission accounting as observed after the
+/// deadline driver finished and cleanup ran on a failed join. It performs
+/// no I/O and writes nothing, so blocked or closed stdout/stderr cannot
+/// affect, delay, or split it; every field is a single counter load, so
+/// there is no summation that could overflow and the line stays short.
+///
+/// The fields are explicit about what is and is not known at this point:
+/// `sent` is local datagram submissions and includes probe submissions,
+/// while `datagramOk` is successful datagram echo calls; the number of
+/// probe submissions themselves is untracked, so `probesSubmitted` is
+/// reported as unknown rather than inferred from the OK count;
+/// `datagramsErr` and `streamsErr` are reported separately;
+/// `streamsOpened` covers every opened stream and `loadStreams` only
+/// stream workload opens; `skipped` includes the expired tail flushed at
+/// stop, which `expired` reports separately so the two are never
+/// conflated; per-lane `outstanding` is lane-local and already flushed by
+/// stop, so it is reported as unknown; and because the atomics are read
+/// nontransactionally while join-pending tasks may still move them,
+/// `pending` is reported as unstable rather than a firm count.
+pub(super) fn submit_snapshot(counters: &super::Counters) -> String {
+    use std::sync::atomic::Ordering::Relaxed;
+    format!(
+        "{SUBMIT_DIAG_TAG} sent={} datagramOk={} probesSubmitted=unknown datagramsErr={} streamsErr={} streamsOpened={} loadStreams={} skipped={} expired={} outstanding=unknown nontransactional=1 pending=unstable maxLagNs={} maxSubmitNs={}",
+        counters.datagrams_sent.load(Relaxed),
+        counters.datagram_echo_ok.load(Relaxed),
+        counters.datagrams_err.load(Relaxed),
+        counters.streams_err.load(Relaxed),
+        counters.streams_opened.load(Relaxed),
+        counters.load_streams_opened.load(Relaxed),
+        counters.skipped.load(Relaxed),
+        counters.expired.load(Relaxed),
+        counters.max_lag_ns.load(Relaxed),
+        counters.max_submit_ns.load(Relaxed),
+    )
+}
+
+/// On a failed join the bounded submission snapshot is appended to the
+/// returned failure string (stderr only, opt-in); the primary error and
+/// any cleanup suffix stay verbatim and leading. Snapshot rendering is
+/// infallible, so both survive in every case.
+pub(super) fn join_failure_message(
+    message: String,
+    counters: &super::Counters,
+    join: Option<&Arc<JoinTasks>>,
+) -> String {
+    match join {
+        Some(_) => format!("{message} | {}", submit_snapshot(counters)),
+        None => message,
+    }
+}
+
 #[path = "join_suffix.rs"]
 mod join_suffix;
 pub(super) use join_suffix::suffix;

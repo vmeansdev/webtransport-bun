@@ -443,6 +443,14 @@ jobs:
             echo "source=$(find crates packages/webtransport/src tools/load -type f \( -name '*.rs' -o -name '*.ts' \) -print0 | sort -z | xargs -0 sha256sum | sha256sum)"
             sha256sum tools/load/distributed-scale.ts crates/native/webtransport-native.linux-x64-gnu.node
           } > activation-diagnostics/identity.txt
+      # Temporary diagnostic: bounded host aggregates bracket the campaign.
+      # Host-wide kernel samples only; the files stay in the diagnostic dir
+      # and are never promoted into release evidence.
+      - name: Capture host counter baseline
+        continue-on-error: true
+        run: |
+          mkdir -p activation-diagnostics
+          timeout 30 python3 tools/load/host-counters.py activation-diagnostics/host-counters-before.json
       - name: Distributed scale campaign (activation diagnostics)
         env:
           LOAD_JOIN_DIAGNOSTICS: "1"
@@ -457,6 +465,12 @@ jobs:
           mkdir -p activation-diagnostics
           sha256sum target/release/load-client > activation-diagnostics/campaign-binary.txt
           cp .release-evidence/load/distributed-scale-artifact.json activation-diagnostics/distributed-scale-artifact.json
+      - name: Capture host counter totals
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p activation-diagnostics
+          timeout 30 python3 tools/load/host-counters.py --baseline activation-diagnostics/host-counters-before.json activation-diagnostics/host-counters-totals.json
       - name: Upload scale activation diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
@@ -465,6 +479,8 @@ jobs:
           path: |
             activation-diagnostics/identity.txt
             activation-diagnostics/campaign-binary.txt
+            activation-diagnostics/host-counters-before.json
+            activation-diagnostics/host-counters-totals.json
             activation-diagnostics/distributed-scale-artifact.json
           if-no-files-found: error
           retention-days: 90

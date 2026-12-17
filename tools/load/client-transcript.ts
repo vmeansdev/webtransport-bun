@@ -206,6 +206,17 @@ export function clientComplete(
 	);
 }
 
+// One accepted per-session diagnostic stderr line: a stream probe or
+// workload failure only. A join-failure line never qualifies even when a
+// diagnostics snapshot is appended to it, so the snapshot can never be
+// mistaken for accepted evidence.
+export function acceptedClientDiagnostic(s: string) {
+	return (
+		/^load-client: stream (probe|workload) failed: .+$/.test(s) &&
+		!/panic|incomplete tasks/i.test(s)
+	);
+}
+
 export function checkPrimary(c: ClientSummary, shape: LoadShape) {
 	requireEvidence(
 		clientComplete(c) && c.exitCode === 0,
@@ -215,11 +226,7 @@ export function checkPrimary(c: ClientSummary, shape: LoadShape) {
 	const diagnostics = records(c.stderr);
 	requireEvidence(
 		diagnostics.length === t.errors &&
-			diagnostics.every(
-				(s) =>
-					/^load-client: stream (probe|workload) failed: .+$/.test(s) &&
-					!/panic|incomplete tasks/i.test(s),
-			) &&
+			diagnostics.every(acceptedClientDiagnostic) &&
 			diagnostics.filter((s) =>
 				s.startsWith("load-client: stream probe failed: "),
 			).length === t.missing,

@@ -2651,8 +2651,9 @@
     ]
   },
   "crates/reference/src/load_client/join_diagnostics.rs": {
-    "sha256": "bfede050cc99aea59d859aaf344809224dbca98ca1d1d0eadd45fc3a97c76879",
+    "sha256": "e0fe062313e32e5fccb415f00b084f8008a30f7616b5e3569499f01f51d31686",
     "candidates": [
+      "pub(super) const SUBMIT_DIAG_TAG: &str = \"submitDiag\";",
       "pub(super) const JOIN_DIAGNOSTICS_ENV: &str = \"LOAD_JOIN_DIAGNOSTICS\";",
       "const MAX_JOIN_RECORDS: usize = 4_096;",
       "const MAX_SUFFIX_BYTES: usize = 1_600;",
@@ -2718,10 +2719,18 @@
     "sha256": "cc8aff61475f8572b146a7ad96a25d5b397784bfe85fec60b0b78242dda41680"
   },
   "crates/reference/src/load_client/join_tests.rs": {
-    "sha256": "efb2264c76cece06986969e477d8023d68a5b19389ca37b5fa66eda296f61d65",
+    "sha256": "860b9153b31f027b5c0fcba7535c25db3054f78b7ddd018313ce822dadc57e6a",
     "candidates": [
       "let (start, ready) = tokio::sync::oneshot::channel();",
-      "let (release, stalled) = std::sync::mpsc::channel();"
+      "let (release, stalled) = std::sync::mpsc::channel();",
+      "let counters = Counters::default();",
+      "let counters = Counters::default();",
+      "let counters = Counters::default();",
+      "let counters = Counters::default();",
+      "let plain = Counters::default();",
+      "soak: Some(stats::SoakStats::default()),",
+      "..Counters::default()",
+      "let counters = Counters::default();"
     ]
   },
   "crates/reference/src/load_client/pacing.rs": {
@@ -2747,7 +2756,7 @@
     "sha256": "f635091ac09ba1ce0ceb482e83ae8e10cb48c8ee1bcf0b486dd7315062480837"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "a3a04bc6d688e503381733770758ed0347dee648b78c6c5c3f05855721b0778c",
+    "sha256": "96c058c88c43cbbc1b943282305db3b18877f6ae3b178b01b66e059bfa3e5b33",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -6801,7 +6810,7 @@
     ]
   },
   "tools/load/client-transcript.ts": {
-    "sha256": "a44df6d5bf5e35688adf6ab277edbe9b9b29bff3ef87d325c1a174eb378ab62f",
+    "sha256": "a2dfdb19fb8471f8749be1e41bb1e48490f6f6d85d34fcbe0d543d8c80835fe1",
     "candidates": [
       "`load-client: mode=load url=${url} sessions=${sessions} duration=${duration}s datagrams/s=${dg} streams/s=${st} payload_bytes=${bandwidth?.payload ?? 0} hold_ms=1000 skip_probes=${skipProbes} budgets(session=${maxErr}, datagram=${bandwidth?.maxDatagramErrors ?? 0}, stream=${maxStreamErrors})`,",
       "const match = pattern.exec(lines[index] ?? \"\");",
@@ -7624,6 +7633,9 @@
       "export const FORWARD_OFFERED_FRACTION = 0.9;"
     ]
   },
+  "tools/load/host-counters.py": {
+    "sha256": "9e33fcfe3882aa015e74b29f034abd2a51cf739150682429ef32f91dec11a5af"
+  },
   "tools/load/isolated-rss-wrapper.ts": {
     "sha256": "6d502279279213f824d38404d536b457f119757803328f45c1e71a5b27edace2",
     "candidates": [
@@ -7640,6 +7652,9 @@
       "signalChildTree(child.pid ?? 0, \"SIGTERM\");",
       "signalChildTree(child.pid ?? 0, \"SIGKILL\");"
     ]
+  },
+  "tools/load/join-failure-acceptance.test.ts": {
+    "sha256": "6d5978ce6b8978bbd543330b30a72d42dbf41ffb20cc125f28c2fb5a19e7dcdb"
   },
   "tools/load/latency-clock.ts": {
     "sha256": "47da56cf25d434dbe241f81cf1cf3369f088fad3abc5a85aa1e8dd94992ada22",

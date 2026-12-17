@@ -81,8 +81,8 @@
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
-    "digest": "ea40b315f239a95e5de7ec0049f9e86b8e2e1eedd1ccb47d943982a8f8548856",
-    "reason": "Callsite arity sync for the new Option parameters; existing timing constants (Duration::ZERO, 5 ms, one start_paused test) unchanged."
+    "digest": "b7c2822b2b2c4ba591ecc4b4a2ade0d98f16e4e0a37eab13f0774fcfdd31b7b7",
+    "reason": "Exercise zero and nonzero counter snapshots, preservation of cleanup failures and the disabled path. No production changes."
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
@@ -91,8 +91,8 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "ab0a1aeab76010efefb9c200f86be27eb5d46d9d425fafc7137c32a3c41d804e",
-    "reason": "Consumes existing registry defaults unchanged (JOIN_TIMEOUT 10s, JOIN_ABORT_WAIT 1s, JOIN_POLL_INTERVAL 50ms); diagnostics add no extra wait (scan_ns measured inside the existing abort loop), and the primary incomplete-tasks error keeps precedence over driver-finish and report-write cleanup errors."
+    "digest": "ffc9be3dcaff1a91a319d6837205156ec53d1772652c2d76a40bf8163ea3b742",
+    "reason": "Append the opt-in failed-join snapshot only after driver cleanup. Keep the error status and deadline intact."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -386,8 +386,8 @@
   },
   "file/tools/load/client-transcript.ts": {
     "decision": "no-default",
-    "digest": "79d69bb931c88f4498b77b53010fa5a3edbd616fc726105b126b5378585ff623",
-    "reason": "Reconcile bandwidth client records with requested operation shape before grading results."
+    "digest": "9fa13ef52b1951d722436ccd141db8dbf92236272528d7f1c2f236bd2da45875",
+    "reason": "Expose the identical diagnostic predicate for a direct rejection test. Incomplete results still fail acceptance."
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
@@ -1061,8 +1061,8 @@
   },
   "file/crates/reference/src/load_client/join_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "5e6821b0a990b06e9756d6f249b296994b94326ada4628d5cb2d2446a105f4d7",
-    "reason": "Correct doc claims: disabled read is not allocation-free (var_os OsString when set non-1); remove unverified env-inheritance claim; for_test widened to pub(super) (cfg(test) only) so sibling-module wiring tests can build the task table without new production API."
+    "digest": "d05db0be53a48ebbc1f219d1624fecc7822668189cb02e63d48e74dc1de9e813",
+    "reason": "Label local counters on incomplete joins as unstable and keep probe submissions unknown. No allocation or sampling added to successful traffic."
   },
   "file/crates/reference/src/load_client/join_diagnostics_tests.rs": {
     "decision": "no-default",
@@ -1083,5 +1083,15 @@
     "decision": "no-default",
     "digest": "2eafc8b01f8e61eff101a9ac3f606c947704876211886af121b40534cb9ff4f5",
     "reason": "Carry session inputs and mark direct registration and drain, close and wait boundaries. Verify the same grace and close limits under contention."
+  },
+  "file/tools/load/host-counters.py": {
+    "decision": "no-default",
+    "digest": "5a6feabf8850e291649ca7e1325dcaf3bbf0f6978bc5b1d21ff860903a2b3567",
+    "reason": "Read bounded aggregate host samples in the temporary diagnostic job only. No kernel changes or adjustments to delivery."
+  },
+  "file/tools/load/join-failure-acceptance.test.ts": {
+    "decision": "no-default",
+    "digest": "cc6a436419d1a5037c0ddaea305e0a89db52c6e662459234bafdc49f086719f1",
+    "reason": "Refuse snapshots presented as workload diagnostics and retain acceptance of genuine stream errors."
   }
 }

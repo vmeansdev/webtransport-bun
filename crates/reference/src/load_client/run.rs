@@ -179,8 +179,19 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 }
             }
             match (joined, cleanup) {
-                (Err(e), Some(c)) => return Err(format!("{e} | cleanup: {c}").into()),
-                (Err(e), None) => return Err(e.into()),
+                (Err(e), Some(c)) => {
+                    return Err(join_diagnostics::join_failure_message(
+                        format!("{e} | cleanup: {c}"),
+                        &counters,
+                        join.as_ref(),
+                    )
+                    .into())
+                }
+                (Err(e), None) => {
+                    return Err(
+                        join_diagnostics::join_failure_message(e, &counters, join.as_ref()).into(),
+                    )
+                }
                 (Ok(()), Some(c)) => return Err(c.into()),
                 (Ok(()), None) => {}
             }

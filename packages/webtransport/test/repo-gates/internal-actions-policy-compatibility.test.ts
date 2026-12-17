@@ -499,6 +499,11 @@ const DIAGNOSTIC_CAMPAIGN_STEP =
 	"Distributed scale campaign (activation diagnostics)";
 const DIAGNOSTIC_IDENTITY_STEP = "Record source, binary and compiler identity";
 const DIAGNOSTIC_RECORD_STEP = "Record campaign binary and evidence copies";
+const HOST_COUNTERS_SCRIPT = "tools/load/host-counters.py";
+const HOST_COUNTERS_BEFORE_STEP = "Capture host counter baseline";
+const HOST_COUNTERS_AFTER_STEP = "Capture host counter totals";
+const HOST_COUNTERS_BEFORE_FILE = `${DIAGNOSTIC_DIR}/host-counters-before.json`;
+const HOST_COUNTERS_AFTER_FILE = `${DIAGNOSTIC_DIR}/host-counters-totals.json`;
 
 function toolchainSetup(job: Record<string, unknown> | undefined) {
 	const step = (job?.steps as ParsedSteps | undefined)?.find((entry) =>
@@ -613,6 +618,56 @@ function scaleActivationFailures(
 				`${scope} campaign report must be copied to the visible diagnostic dir`,
 			);
 	}
+	const campaignIndex = steps.findIndex(
+		(step) => step.name === DIAGNOSTIC_CAMPAIGN_STEP,
+	);
+	const countersBefore = steps.find(
+		(step) => step.name === HOST_COUNTERS_BEFORE_STEP,
+	);
+	if (countersBefore === undefined)
+		failures.push(`${scope} host counter baseline step missing`);
+	else {
+		const run = String(countersBefore.run);
+		if (!run.includes(`timeout 30 python3 ${HOST_COUNTERS_SCRIPT}`))
+			failures.push(
+				`${scope} host counter baseline must stay bounded via the host counters script`,
+			);
+		if (!run.includes(HOST_COUNTERS_BEFORE_FILE))
+			failures.push(`${scope} host counter baseline file missing`);
+		if (countersBefore["continue-on-error"] !== true)
+			failures.push(
+				`${scope} host counter baseline must stay continue-on-error to preserve the campaign exit`,
+			);
+		if (run.includes(".release-evidence"))
+			failures.push(`${scope} host counters must stay out of release evidence`);
+		if (campaignIndex >= 0 && steps.indexOf(countersBefore) >= campaignIndex)
+			failures.push(`${scope} host counter baseline must precede the campaign`);
+	}
+	const countersAfter = steps.find(
+		(step) => step.name === HOST_COUNTERS_AFTER_STEP,
+	);
+	if (countersAfter === undefined)
+		failures.push(`${scope} host counter totals step missing`);
+	else {
+		if (countersAfter.if !== "always()")
+			failures.push(`${scope} host counter totals must run always()`);
+		if (countersAfter["continue-on-error"] !== true)
+			failures.push(
+				`${scope} host counter totals must stay continue-on-error to preserve the campaign exit`,
+			);
+		const run = String(countersAfter.run);
+		if (!run.includes(`timeout 30 python3 ${HOST_COUNTERS_SCRIPT}`))
+			failures.push(
+				`${scope} host counter totals must stay bounded via the host counters script`,
+			);
+		if (
+			!run.includes(HOST_COUNTERS_AFTER_FILE) ||
+			!run.includes(HOST_COUNTERS_BEFORE_FILE)
+		)
+			failures.push(`${scope} host counter totals must diff the baseline file`);
+		if (campaignIndex >= 0 && steps.indexOf(countersAfter) <= campaignIndex)
+			failures.push(`${scope} host counter totals must follow the campaign`);
+	}
 	const upload = steps.find((step) =>
 		String(step.uses).startsWith("actions/upload-artifact@"),
 	);
@@ -624,12 +679,21 @@ function scaleActivationFailures(
 			.split("\n")
 			.map((entry) => entry.trim())
 			.filter((entry) => entry.length > 0);
+		const requiredPaths = [
+			`${DIAGNOSTIC_DIR}/identity.txt`,
+			`${DIAGNOSTIC_DIR}/campaign-binary.txt`,
+			HOST_COUNTERS_BEFORE_FILE,
+			HOST_COUNTERS_AFTER_FILE,
+			`${DIAGNOSTIC_DIR}/distributed-scale-artifact.json`,
+		];
 		if (
-			paths.length !== 3 ||
+			paths.length !== requiredPaths.length ||
 			!paths.every(
 				(entry) =>
 					entry.startsWith(`${DIAGNOSTIC_DIR}/`) && !entry.includes("*"),
-			)
+			) ||
+			new Set(paths).size !== requiredPaths.length ||
+			!requiredPaths.every((entry) => paths.includes(entry))
 		)
 			failures.push(
 				`${scope} upload must list explicit visible diagnostic file names`,
@@ -840,6 +904,70 @@ describe("temporary scale activation diagnostic job", () => {
 		).toEqual([
 			`${scope} campaign command must stay unchanged`,
 			`${scope} no release claim attachment allowed`,
+		]);
+		const baselineStepYaml = `      - name: ${HOST_COUNTERS_BEFORE_STEP}\n        continue-on-error: true\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} ${HOST_COUNTERS_BEFORE_FILE}\n`;
+		const totalsStepYaml = `      - name: ${HOST_COUNTERS_AFTER_STEP}\n        if: always()\n        continue-on-error: true\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} --baseline ${HOST_COUNTERS_BEFORE_FILE} ${HOST_COUNTERS_AFTER_FILE}\n`;
+		expect(
+			scaleActivationFailures(mutate(baselineStepYaml, ""), releaseScale),
+		).toEqual([`${scope} host counter baseline step missing`]);
+		expect(
+			scaleActivationFailures(mutate(totalsStepYaml, ""), releaseScale),
+		).toEqual([`${scope} host counter totals step missing`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`      - name: ${HOST_COUNTERS_AFTER_STEP}\n        if: always()\n`,
+					`      - name: ${HOST_COUNTERS_AFTER_STEP}\n`,
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} host counter totals must run always()`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`timeout 30 python3 ${HOST_COUNTERS_SCRIPT} ${HOST_COUNTERS_BEFORE_FILE}`,
+					`python3 ${HOST_COUNTERS_SCRIPT} ${HOST_COUNTERS_BEFORE_FILE}`,
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} host counter baseline must stay bounded via the host counters script`,
+		]);
+		if (coverageText.split(baselineStepYaml).length - 1 !== 1)
+			throw new Error("missing unique baseline anchor");
+		const campaignRun = "        run: bun tools/load/distributed-scale.ts\n";
+		const reordered = coverageText
+			.replace(baselineStepYaml, "")
+			.replace(campaignRun, campaignRun + baselineStepYaml);
+		if (
+			parseWorkflow(reordered).jobs?.[DIAGNOSTIC_JOB] === undefined ||
+			reordered.split(campaignRun).length - 1 !== 1
+		)
+			throw new Error("missing unique campaign run anchor");
+		expect(
+			scaleActivationFailures(
+				parseWorkflow(reordered).jobs?.[DIAGNOSTIC_JOB],
+				releaseScale,
+			),
+		).toEqual([`${scope} host counter baseline must precede the campaign`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`        if: always()\n        continue-on-error: true\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} --baseline`,
+					`        if: always()\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} --baseline`,
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} host counter totals must stay continue-on-error to preserve the campaign exit`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(`            ${HOST_COUNTERS_AFTER_FILE}\n`, ""),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} upload must list explicit visible diagnostic file names`,
 		]);
 	});
 });
