@@ -399,9 +399,10 @@ def main():
                     settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"
                     if run(["bun", "run", "build:wasm"], work, settings, output / "fixtures.log", 480) != 0:
                         raise RuntimeError("wasm fixture build failed")
-                elif not group.startswith("rust-"):
+                else:
                     instrument(work, selected)
-                    binary = compile_target(work, group, output, settings)
+                    target = ("wasm" if group == "rust-wasm" else "native") if group.startswith("rust-") else group
+                    binary = compile_target(work, target, output, settings)
                 for number in selected:
                     if number in harness.CASES:
                         result = harness.probe(number, work, output, revision, settings, run)
