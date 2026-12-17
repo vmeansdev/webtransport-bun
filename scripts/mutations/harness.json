@@ -14735,6 +14735,150 @@
     "use the server_id label",
     "active group labels for WebTransportHandshakeFailureRatioHigh"
   ],
+  "4800": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);",
+    "counters.datagrams_sent.fetch_add(0, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "first global success"
+  ],
+  "4801": [
+    "crates/reference/src/load_client/stats.rs",
+    "*sent += 1;",
+    "*sent += 1; counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "success emits no error"
+  ],
+  "4802": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "*sent += 1; counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "failed datagram preserves local successes"
+  ],
+  "4803": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "counters.datagrams_sent.fetch_add(1, Ordering::Relaxed); counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "failure preserves global successes"
+  ],
+  "4804": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "counters.datagrams_err.fetch_add(0, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "global failure counted"
+  ],
+  "4805": [
+    "crates/reference/src/load_client/stats.rs",
+    "*sent += 1;",
+    "*sent = 1;",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "accumulate local successes"
+  ],
+  "4806": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);",
+    "counters.datagrams_sent.store(1, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "accumulate global successes"
+  ],
+  "4807": [
+    "crates/reference/src/load_client/stats.rs",
+    "counters.datagrams_err.fetch_add(1, Ordering::Relaxed);",
+    "counters.datagrams_err.store(1, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "accumulate failures"
+  ],
+  "4808": [
+    "crates/reference/src/load_client/stats.rs",
+    ".fetch_add(payload_bytes as u64, Ordering::Relaxed);",
+    ".store(payload_bytes as u64, Ordering::Relaxed);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "accumulate accepted bytes"
+  ],
+  "4809": [
+    "tools/interop/installed-browser-wasm.ts",
+    "writer.write(encode(\"__WT_NOECHO__\")),",
+    "writer.write(encode(\"__WT_NOECHX__\")),",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed credit preserves each transaction",
+    "ordered marker and FIN on each granted stream"
+  ],
+  "4810": [
+    "tools/interop/installed-browser-wasm.ts",
+    "writer.write(encode(\"__WT_NOECHO__\")),",
+    "(void writer.write(encode(\"__WT_NOECHO__\")), Promise.resolve()),",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed credit preserves each transaction",
+    "pending write cannot earn stream credit"
+  ],
+  "4811": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(writer.close(), `uni close ${opened + 1}`);",
+    "void writer.close();",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed credit preserves each transaction",
+    "pending FIN cannot earn stream credit"
+  ],
+  "4812": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(wt.closed, `closed ${attempt}`);",
+    "await bounded(wt.closed, `closed ${attempt}`).catch((err) => { if (attempt === 8) throw err; });",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed reconnect stops before replacing",
+    "fourth reconnect stalled"
+  ],
+  "4813": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(wt.closed, `closed ${attempt}`);",
+    "await bounded(wt.closed, `closed ${attempt === 4 ? 5 : attempt}`);",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed reconnect stops before replacing",
+    "intermediate close deadline"
+  ],
+  "4814": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(wt.closed, `closed ${attempt}`);",
+    "await bounded(wt.closed, `closed ${attempt}`).catch((err) => { wt.close({ closeCode: 4401 + attempt, reason: \"wasm-reconnect\" }); throw err; });",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed reconnect stops before replacing",
+    "no fifth close after stalled fourth"
+  ],
+  "4815": [
+    "tools/interop/installed-browser-wasm.ts",
+    "`uni write ${opened + 1}`,\n\t\t\t\t\t);",
+    "`uni write ${opened + 1}`,\n\t\t\t\t\t).catch(async (err) => { await writer.close(); throw err; });",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed credit preserves each transaction",
+    "no FIN after failed write"
+  ],
+  "4816": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(writer.close(), `uni close ${opened + 1}`);",
+    "await bounded(writer.close(), `uni close ${opened + 1}`).catch(async (err) => { await wt.createUnidirectionalStream(); throw err; });",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed credit preserves each transaction",
+    "no retry after FIN timeout"
+  ],
+  "4817": [
+    "tools/interop/installed-browser-wasm.ts",
+    "`uni open ${opened + 1}`",
+    "`uni open ${opened + 2}`",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries",
+    "first Chrome open deadline"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

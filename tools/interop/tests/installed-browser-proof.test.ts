@@ -490,7 +490,15 @@ test("installed profile survives shutdown request until exit evidence", async ()
 // Execute the actual browser function without launching the CLI. Isolate its
 // globals so the test cannot change timers or WebTransport for other cases.
 async function pageProof(
-	mode: "ok" | "stalled" | "reject" | "retry" | "exhaust",
+	mode:
+		| "ok"
+		| "stalled"
+		| "reject"
+		| "retry"
+		| "exhaust"
+		| "write-stall"
+		| "fin-stall"
+		| "mid-close",
 	firefox: boolean,
 ) {
 	const source = await Bun.file(
@@ -506,6 +514,7 @@ async function pageProof(
 		closes = 0,
 		count = 0;
 	const events: string[] = [];
+	const transactions: string[] = [];
 	const blocked = () => new Promise<never>(() => {});
 	class Transport {
 		readonly ready = Promise.resolve();
@@ -516,6 +525,7 @@ async function pageProof(
 		get closed() {
 			const id = this.index - 3;
 			if (mode === "stalled" && id === 8) return blocked();
+			if (mode === "mid-close" && id === 4) return blocked();
 			return Promise.resolve().then(() => {
 				events.push("settled " + id);
 				return {};
@@ -528,13 +538,25 @@ async function pageProof(
 			if (mode === "reject" && opens === 1) throw Error("unrelated failure");
 			if (mode === "exhaust" || (mode === "retry" && opens <= 2))
 				return blocked();
+			const id = opens;
 			return {
 				getWriter: () => ({
-					write: async () => {
+					write: async (bytes: Uint8Array) => {
 						writes++;
+						transactions.push(
+							id +
+								" write " +
+								new TextDecoder("utf-8", {
+									fatal: true,
+									ignoreBOM: true,
+								}).decode(bytes),
+						);
+						if (mode === "write-stall" && id === 450) return blocked();
 					},
 					close: async () => {
 						closes++;
+						transactions.push(id + " FIN");
+						if (mode === "fin-stall" && id === 450) return blocked();
 					},
 				}),
 			};
@@ -561,7 +583,7 @@ async function pageProof(
 			clientStreamsPastWindow: { ok: boolean; got: unknown };
 		};
 	};
-	return { events, opens, writes, closes, ...result.checks };
+	return { events, transactions, opens, writes, closes, ...result.checks };
 }
 
 test("installed page waits for each closed promise before counting reconnects", async () => {
@@ -607,7 +629,10 @@ test("installed page limits retries to stalled Firefox credit", async () => {
 		chrome.clientStreamsPastWindow.ok,
 		"Chrome deadline fails credit",
 	).toBe(false);
-	expect(chrome.clientStreamsPastWindow.got).toEqual({
+	expect(
+		chrome.clientStreamsPastWindow.got,
+		"first Chrome open deadline",
+	).toEqual({
 		opened: 0,
 		want: 450,
 		reopened: 0,
@@ -620,4 +645,68 @@ test("installed page limits retries to stalled Firefox credit", async () => {
 		exhausted.clientStreamsPastWindow.ok,
 		"exhaustion cannot qualify",
 	).toBe(false);
+});
+
+test("installed credit preserves each transaction and waits for final settlement", async () => {
+	const success = await pageProof("retry", true);
+	expect(
+		success.transactions,
+		"ordered marker and FIN on each granted stream",
+	).toEqual(
+		Array.from({ length: 450 }, (_, i) => [
+			i + 3 + " write __WT_NOECHO__",
+			i + 3 + " FIN",
+		]).flat(),
+	);
+	const writing = await pageProof("write-stall", true);
+	expect(
+		writing.clientStreamsPastWindow,
+		"pending write cannot earn stream credit",
+	).toEqual({
+		ok: false,
+		got: {
+			opened: 449,
+			want: 450,
+			reopened: 0,
+			note: "Error: uni write 450 timeout",
+		},
+	});
+	expect(
+		[writing.opens, writing.writes, writing.closes],
+		"no FIN after failed write",
+	).toEqual([450, 450, 449]);
+	const finishing = await pageProof("fin-stall", true);
+	expect(
+		finishing.clientStreamsPastWindow,
+		"pending FIN cannot earn stream credit",
+	).toEqual({
+		ok: false,
+		got: {
+			opened: 449,
+			want: 450,
+			reopened: 0,
+			note: "Error: uni close 450 timeout",
+		},
+	});
+	expect(
+		[finishing.opens, finishing.writes, finishing.closes],
+		"no retry after FIN timeout",
+	).toEqual([450, 450, 450]);
+});
+
+test("installed reconnect stops before replacing an unsettled owner", async () => {
+	const mid = await pageProof("mid-close", false);
+	expect(mid.reconnects.ok, "fourth reconnect stalled").toBe(false);
+	expect(String(mid.reconnects.got), "intermediate close deadline").toContain(
+		"closed 4 timeout",
+	);
+	expect(mid.events, "no fifth close after stalled fourth").toEqual([
+		"close 4401 wasm-reconnect",
+		"settled 1",
+		"close 4402 wasm-reconnect",
+		"settled 2",
+		"close 4403 wasm-reconnect",
+		"settled 3",
+		"close 4404 wasm-reconnect",
+	]);
 });

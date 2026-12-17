@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "558e7f1acac835125341daf2524895245b99925c2ea0039746a620d4fa02edf1",
-    "reason": "Distinguish successful and failed datagram sizes in terminal accounting tests without changing scheduling or traffic."
+    "digest": "6072d2c3bfd1e58b7cc23649201809e4fb2a7ba1c0b30d56100e02234fb74c3e",
+    "reason": "Exercise two distinct accepted payloads around an error to reject counter overwrite, leaving live client budgets unchanged."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",

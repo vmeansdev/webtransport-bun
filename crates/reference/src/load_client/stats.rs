@@ -175,8 +175,16 @@ mod tests {
         let mut sent = 0;
         record_datagram(&counters, &mut sent, 17, true);
         assert_eq!(sent, 1, "success advances local count");
-        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
-        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            counters.datagrams_sent.load(Ordering::Relaxed),
+            1,
+            "first global success"
+        );
+        assert_eq!(
+            counters.datagrams_err.load(Ordering::Relaxed),
+            0,
+            "success emits no error"
+        );
         assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=1/1/0 streams=0/0/0", "success terminal accounting");
         record_datagram(&counters, &mut sent, 31, false);
         assert_eq!(
@@ -188,9 +196,36 @@ mod tests {
             stats.streams.begin();
             stats.streams.finish(finished);
         }
-        assert_eq!(sent, 1);
-        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
-        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+        assert_eq!(sent, 1, "failed datagram preserves local successes");
+        assert_eq!(
+            counters.datagrams_sent.load(Ordering::Relaxed),
+            1,
+            "failure preserves global successes"
+        );
+        assert_eq!(
+            counters.datagrams_err.load(Ordering::Relaxed),
+            1,
+            "global failure counted"
+        );
         assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=2/1/1 streams=3/1/2", "disjoint terminal outcomes");
+
+        record_datagram(&counters, &mut sent, 5, true);
+        record_datagram(&counters, &mut sent, 7, false);
+        assert_eq!(sent, 2, "accumulate local successes");
+        assert_eq!(
+            counters.datagrams_sent.load(Ordering::Relaxed),
+            2,
+            "accumulate global successes"
+        );
+        assert_eq!(
+            counters.datagrams_err.load(Ordering::Relaxed),
+            2,
+            "accumulate failures"
+        );
+        assert_eq!(
+            counters.datagram_bytes_sent.load(Ordering::Relaxed),
+            22,
+            "accumulate accepted bytes"
+        );
     }
 }
