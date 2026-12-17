@@ -1663,6 +1663,86 @@
     "R5P5",
     "unsafe timer refused"
   ],
+  "2071": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "const selected =",
+    "if (id===\"native-local-gates\") return []; const selected =",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E9",
+    "native producer must be Linux"
+  ],
+  "2072": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "doc.name === lane.name &&",
+    "true &&",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E9",
+    "native record cannot change lanes"
+  ],
+  "2073": [
+    "scripts/release-evidence/claims/command-matrix.ts",
+    "records.length !== lanes.length",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E9",
+    "native pair cannot include unrelated records"
+  ],
+  "2074": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "!ctx.tag || doc.tag !== ctx.tag",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "binds the published identity to the stamped version",
+    "identity cannot select its own tag"
+  ],
+  "2075": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.repository !== producer.repository",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "binds the published identity to the stamped version",
+    "release source repository must match"
+  ],
+  "2076": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.releaseRunId !== producer.runId",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "binds the published identity to the stamped version",
+    "release run must match"
+  ],
+  "2077": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.releaseRunAttempt !== producer.runAttempt",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "binds the published identity to the stamped version",
+    "release attempt must match"
+  ],
+  "2078": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "producer.artifact.name !== `npm-publish-input-${producer.runAttempt}`",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "binds the published identity to the stamped version",
+    "artifact suffix must match release attempt"
+  ],
+  "2079": [
+    "scripts/release-evidence/cli/publish-input.ts",
+    "digest.digest(\"hex\") !== identity.tarballSha256",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "R5E10",
+    "selecting identity cannot hide tarball damage"
+  ],
+  "2080": [
+    "scripts/release-evidence/cli/fetch.ts",
+    "checkPublishInput(into);",
+    "void 0;",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "R5E10",
+    "selecting identity cannot hide tarball damage"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",

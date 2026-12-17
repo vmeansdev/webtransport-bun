@@ -106,7 +106,7 @@ export function packageEvidence(
 					: target.fragment.tag,
 			status,
 			claimIds,
-			producerKind: producer.kind,
+			producer,
 		},
 		registry,
 		root,

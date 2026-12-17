@@ -15,11 +15,13 @@ import {
 	CLI,
 	cleanupTemp,
 	cli,
+	commandRecord,
 	FAKE_TOKEN,
 	FIXTURE_RUNS,
 	FIXTURE_WORKFLOWS,
 	fetchIwa,
 	fuzzSmoke,
+	git,
 	inputDir,
 	iwaEvidencePair,
 	makeFixture,
@@ -119,7 +121,7 @@ describe("release evidence lifecycle", () => {
 		expect(refusedEmpty.status).toBe(1);
 		expect(refusedEmpty.stderr).toContain("native-local-gates content");
 		const gates = nativeGates(fixture.commit);
-		gates["commands/bun-test.json"].exitCode = 3;
+		gates["commands/bun-test-Linux.json"].exitCode = 3;
 		const failed = writeTree(inputDir(fixture, "failed"), gates);
 		const refusedFailed = packageLocal(
 			fixture,
@@ -599,4 +601,150 @@ describe("release evidence lifecycle", () => {
 			artifact: { name: `iwa-proof-${fixture.commit}` },
 		});
 	});
+});
+
+it("R5E10 fetch checks original publish bytes and accepts a separate candidate audit run", () => {
+	const fixture = makeFixture();
+	const source = (path: string) =>
+		readFileSync(join(PROJECT_ROOT, path), "utf8").replaceAll("\r\n", "\n");
+	const { claims } = JSON.parse(source("docs/release-claims.json")) as {
+		claims: RegisteredClaim[];
+	};
+	const selected = claims.filter((claim) =>
+		["package-artifact", "supply-chain-provenance"].includes(claim.id),
+	);
+	writeTree(fixture.root, {
+		"docs/release-claims.json": { schemaVersion: 1, claims: selected },
+		"docs/release-status.json": {
+			schemaVersion: 2,
+			candidate: { commit: null, readiness: "pending" },
+			claims: selected.map(({ id, surface, gaRequired }) => ({
+				id,
+				surface,
+				gaRequired,
+				status: "pending",
+				evidenceIds: [],
+			})),
+		},
+		".github/workflows/release.yml": source(".github/workflows/release.yml"),
+		".github/workflows/supply-chain.yml": source(
+			".github/workflows/supply-chain.yml",
+		),
+	});
+	git(fixture.root, "add", ".");
+	git(fixture.root, "commit", "-qm", "Pin release and audit producer fixtures");
+	fixture.commit = git(fixture.root, "rev-parse", "HEAD");
+	const commit = fixture.commit;
+	const version = TAG.slice(1);
+	const name = `webtransport-bun-webtransport-${version}.tgz`;
+	const bytes = "opaque fixture tarball bytes";
+	const release = writeTree(inputDir(fixture, "release"), {
+		[name]: `${bytes}changed`,
+		"candidate-identity.json": {
+			schemaVersion: 1,
+			repository: REPO,
+			workflowPath: ".github/workflows/release.yml",
+			releaseRunId: 58,
+			releaseRunAttempt: 2,
+			candidateCommit: commit,
+			tag: TAG,
+			packageVersion: version,
+			tarball: name,
+			tarballSha256: createHash("sha256").update(bytes).digest("hex"),
+		},
+	});
+	const install = (value: string) =>
+		commandRecord(commit, "npm-install-published", [
+			"npm",
+			"install",
+			"--ignore-scripts",
+			"--save-exact",
+			`@webtransport-bun/webtransport@${value}`,
+		]);
+	const audit = writeTree(inputDir(fixture, "audit"), {
+		"commands/npm-install-published.json": install("1.0.0-rc.3"),
+		"commands/npm-audit-signatures.json": commandRecord(
+			commit,
+			"npm-audit-signatures",
+			["npm", "audit", "signatures"],
+		),
+	});
+	const job = (name: string) => [
+		{ name, status: "completed", conclusion: "success" },
+	];
+	writeState(fixture, (state) => {
+		state.tags[TAG] = commit;
+		state.runs["58"] = runView(
+			fixture,
+			58,
+			{ workflowName: "release", attempt: 2, jobs: job("release") },
+			release,
+			"npm-publish-input-2",
+		);
+		state.runs["59"] = {
+			...runView(
+				fixture,
+				59,
+				{
+					event: "workflow_dispatch",
+					path: ".github/workflows/supply-chain.yml",
+					jobs: job("Record npm audit signatures for the published version"),
+				},
+				audit,
+				"release-evidence-supply-chain",
+			),
+			workflowName: "supply-chain",
+		};
+	});
+	const bound = cli(fixture, "bind", "--commit", commit, "--tag", TAG);
+	expect(bound.status, bound.stderr).toBe(0);
+	const fetchRelease = () =>
+		cli(
+			fixture,
+			"fetch",
+			"--run",
+			"58",
+			"--artifact",
+			"npm-publish-input-2",
+			"--claim",
+			"package-artifact",
+			"--select",
+			"candidate-identity.json",
+		);
+	const fetchAudit = () =>
+		cli(
+			fixture,
+			"fetch",
+			"--run",
+			"59",
+			"--artifact",
+			"release-evidence-supply-chain",
+			"--claim",
+			"supply-chain-provenance",
+		);
+	const damaged = fetchRelease();
+	expect(
+		damaged.stderr,
+		"selecting identity cannot hide tarball damage",
+	).toContain("tarball digest mismatch");
+	expect(damaged.status).toBe(1);
+	const stale = fetchAudit();
+	expect(stale.stderr).toContain(
+		"missing exact command lane npm-install-published",
+	);
+	expect(stale.status).toBe(1);
+	expect(manifest(fixture).entries).toEqual([]);
+	writeTree(release, { [name]: bytes });
+	writeTree(audit, { "commands/npm-install-published.json": install(version) });
+	const published = fetchRelease();
+	expect(published.status, published.stderr).toBe(0);
+	const audited = fetchAudit();
+	expect(audited.status, audited.stderr).toBe(0);
+	expect(
+		manifest(fixture).entries.map((entry) => entry.producer.runId),
+	).toEqual([58, 59]);
+	const uploaded = cli(fixture, "upload", "--create-prerelease", "--execute");
+	expect(uploaded.status, uploaded.stderr).toBe(0);
+	const verified = cli(fixture, "verify", "--integrity-only");
+	expect(verified.status, verified.stderr).toBe(0);
 });

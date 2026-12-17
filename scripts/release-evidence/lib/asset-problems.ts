@@ -106,7 +106,7 @@ export function entryAssetProblems(
 			tag,
 			status: entry.status,
 			claimIds: entry.claimIds,
-			producerKind: entry.producer.kind,
+			producer: entry.producer,
 		},
 		registry,
 		root,

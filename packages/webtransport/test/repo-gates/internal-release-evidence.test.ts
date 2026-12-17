@@ -518,8 +518,25 @@ describe("manifest and claim registry contract", () => {
 				],
 			},
 		};
+		const producer = {
+			kind: "github-actions" as const,
+			repository: REPO,
+			workflow: "release",
+			workflowPath: ".github/workflows/release.yml",
+			runId: 5,
+			runAttempt: 1,
+			url: `https://github.com/${REPO}/actions/runs/5`,
+			headSha: commit,
+			artifact: {
+				id: 123,
+				name: "npm-publish-input-1",
+				digest: `sha256:${"d".repeat(64)}`,
+			},
+		};
 		const ctx = (member: { name: string; data: Uint8Array }) => ({
 			commit,
+			producer,
+			tag: TAG,
 			producerKind: "github-actions" as const,
 			members: [member],
 			root: PROJECT_ROOT,
@@ -532,6 +549,39 @@ describe("manifest and claim registry contract", () => {
 				"\n",
 			),
 		).toContain("stamped from its tag");
+		const matching = ctx(identity(TAG, TAG.slice(1)));
+		const check = (patch: Partial<typeof producer>) =>
+			validateClaimProof(claim, {
+				...matching,
+				producer: { ...producer, ...patch },
+			}).join("\n");
+		expect(
+			validateClaimProof(
+				claim,
+				ctx(identity("v1.0.0-rc.3", "1.0.0-rc.3")),
+			).join("\n"),
+			"identity cannot select its own tag",
+		).toContain("tag does not match the candidate");
+		expect(
+			check({ repository: "another/repo" }),
+			"release source repository must match",
+		).toContain("repository mismatch");
+		expect(check({ runId: 6 }), "release run must match").toContain(
+			"release run mismatch",
+		);
+		expect(
+			check({
+				runAttempt: 2,
+				artifact: { ...producer.artifact, name: "npm-publish-input-2" },
+			}),
+			"release attempt must match",
+		).toContain("release attempt mismatch");
+		expect(
+			check({
+				artifact: { ...producer.artifact, name: "npm-publish-input-2" },
+			}),
+			"artifact suffix must match release attempt",
+		).toContain("artifact attempt mismatch");
 	});
 
 	it("pins every release-status claim in the committed registry", () => {
@@ -637,8 +687,8 @@ describe("manifest and claim registry contract", () => {
 		// Command records must actually run the gate's commands.
 		const partial = [
 			json(
-				"commands/cargo-test.json",
-				nativeGates(commit)["commands/cargo-test.json"],
+				"commands/cargo-test-Linux.json",
+				nativeGates(commit)["commands/cargo-test-Linux.json"],
 			),
 		];
 		expect(

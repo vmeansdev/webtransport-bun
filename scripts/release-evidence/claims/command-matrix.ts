@@ -94,8 +94,12 @@ export function checkMatrix(
 						"deno",
 					],
 				});
-	} else if (id === "cross-platform-matrix") {
-		for (const [label, os] of Object.entries(platforms)) {
+	} else if (id === "cross-platform-matrix" || id === "native-local-gates") {
+		// The native claim selects the single ubuntu-24.04 artifact. Both claims
+		// also retain registry-declared argv and platform checks in commandRecords.
+		const selected =
+			id === "native-local-gates" ? { Linux: "linux" } : platforms;
+		for (const [label, os] of Object.entries(selected)) {
 			lanes.push({
 				name: `cargo-test-${label}`,
 				os,
@@ -127,8 +131,7 @@ export function checkMatrix(
 			),
 			linux("npm-audit-signatures", "npm", "audit", "signatures"),
 		);
-	} else if (id === "native-local-gates") return [];
-	else return [`unknown command proof ${id}`];
+	} else return [`unknown command proof ${id}`];
 	const problems: string[] = [];
 	if (records.length !== lanes.length)
 		problems.push(`expected exactly ${lanes.length} command lanes`);

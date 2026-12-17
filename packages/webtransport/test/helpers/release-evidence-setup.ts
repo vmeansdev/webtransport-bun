@@ -448,7 +448,7 @@ export function commandRecord(commit: string, name: string, command: string[]) {
 		kind: "command",
 		name,
 		commit,
-		platform: { os: "darwin", arch: "arm64", runtime: "bun" },
+		platform: { os: "linux", arch: "x64", runtime: "bun" },
 		toolchain: { name: "bun", version: "1.3.14" },
 		command,
 		exitCode: 0,
@@ -460,12 +460,12 @@ export function commandRecord(commit: string, name: string, command: string[]) {
 
 export function nativeGates(commit: string) {
 	return {
-		"commands/cargo-test.json": commandRecord(commit, "cargo-test", [
-			"cargo",
-			"test",
-			"--workspace",
-		]),
-		"commands/bun-test.json": commandRecord(commit, "bun-test", [
+		"commands/cargo-test-Linux.json": commandRecord(
+			commit,
+			"cargo-test-Linux",
+			["cargo", "test", "--workspace"],
+		),
+		"commands/bun-test-Linux.json": commandRecord(commit, "bun-test-Linux", [
 			"bun",
 			"scripts/test-parallel.ts",
 			"packages",
@@ -478,7 +478,7 @@ export function nativeGates(commit: string) {
 			commit,
 			generatedAt: "2026-10-29T10:06:00.000Z",
 			recordCount: 2,
-			records: ["cargo-test", "bun-test"].map((name) => ({
+			records: ["cargo-test-Linux", "bun-test-Linux"].map((name) => ({
 				name,
 				path: `commands/${name}.json`,
 				artifactSha256: createHash("sha256").update(name).digest("hex"),

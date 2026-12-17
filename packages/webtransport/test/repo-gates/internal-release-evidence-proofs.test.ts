@@ -319,11 +319,14 @@ describe("native command proof", () => {
 	const commit = "0123456789abcdef0123456789abcdef01234567";
 	const gates = nativeGates(commit);
 	const claim = committedClaim("native-local-gates");
-	const expected = gates["commands/bun-test.json"].command;
+	const expected = gates["commands/bun-test-Linux.json"].command;
 	const check = (command: string[]) => {
 		const members = Object.entries({
 			...gates,
-			"commands/bun-test.json": { ...gates["commands/bun-test.json"], command },
+			"commands/bun-test-Linux.json": {
+				...gates["commands/bun-test-Linux.json"],
+				command,
+			},
 		}).map(([name, value]) => ({
 			name,
 			data: new TextEncoder().encode(JSON.stringify(value)),
@@ -336,6 +339,46 @@ describe("native command proof", () => {
 		});
 	};
 
+	it("R5E9 native gates require both Linux commands from the selected producer", () => {
+		const checkLane = (
+			record: ReturnType<typeof commandRecord>,
+			extra = false,
+		) => {
+			const docs: Record<string, unknown> = {
+				"commands/bun-test-Linux.json": record,
+				"commands/cargo-test-Linux.json":
+					gates["commands/cargo-test-Linux.json"],
+			};
+			if (extra)
+				docs["commands/extra.json"] = commandRecord(commit, "extra", [
+					"echo",
+					"unused",
+				]);
+			return validateClaimProof(claim, {
+				commit,
+				producerKind: "github-actions",
+				root: PROJECT_ROOT,
+				members: Object.entries(docs).map(([name, value]) => ({
+					name,
+					data: new TextEncoder().encode(JSON.stringify(value)),
+				})),
+			}).join("\n");
+		};
+		const bun = gates["commands/bun-test-Linux.json"];
+		expect(checkLane(bun)).toBe("");
+		expect(
+			checkLane({ ...bun, platform: { ...bun.platform, os: "darwin" } }),
+			"native producer must be Linux",
+		).toContain("missing exact command lane bun-test-Linux");
+		expect(
+			checkLane({ ...bun, name: "bun-test-macOS" }),
+			"native record cannot change lanes",
+		).toContain("missing exact command lane bun-test-Linux");
+		expect(
+			checkLane(bun, true),
+			"native pair cannot include unrelated records",
+		).toContain("expected exactly 2 command lanes");
+	});
 	it("requires the actual argv and refuses narrower suites and other executables", () => {
 		expect(check(expected)).toEqual([]);
 		for (const command of [
@@ -352,9 +395,9 @@ describe("native command proof", () => {
 	it("publishes the precise exclusion glob and still rejects host paths inside arguments", () => {
 		const scrubArgv = (command: string[]) =>
 			scrubFile(
-				"commands/bun-test.json",
+				"commands/bun-test-Linux.json",
 				new TextEncoder().encode(
-					JSON.stringify({ ...gates["commands/bun-test.json"], command }),
+					JSON.stringify({ ...gates["commands/bun-test-Linux.json"], command }),
 				),
 				{ repoRoots: [], redactHostPaths: false, forbiddenLiterals: [] },
 			);
@@ -509,11 +552,11 @@ describe("evidence content allowlist", () => {
 		it(`refuses base64 split by ${JSON.stringify(separator)} in a free-text field`, () => {
 			const gates = nativeGates(commit);
 			const record = {
-				...gates["commands/cargo-test.json"],
+				...gates["commands/cargo-test-Linux.json"],
 				command: ["cargo", "test", chunked(separator)],
 			};
 			const problems = contentProblems(
-				[member("ci/commands/cargo-test.json", record)],
+				[member("ci/commands/cargo-test-Linux.json", record)],
 				filesFor("native-local-gates"),
 			);
 			// (a line break in a one-line field is refused outright)

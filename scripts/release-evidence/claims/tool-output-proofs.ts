@@ -116,6 +116,26 @@ export function npmPublishIdentity(ctx: ProofContext): string[] {
 		problems.push("candidate-identity.json schemaVersion must be 1");
 	if (doc.candidateCommit !== ctx.commit)
 		problems.push("candidate-identity.json is bound to another commit");
+	const producer = ctx.producer;
+	if (!ctx.tag || doc.tag !== ctx.tag)
+		problems.push("candidate-identity.json tag does not match the candidate");
+	if (producer?.kind !== "github-actions")
+		problems.push("candidate-identity.json requires a release producer");
+	else {
+		if (doc.repository !== producer.repository)
+			problems.push("candidate-identity.json repository mismatch");
+		if (doc.releaseRunId !== producer.runId)
+			problems.push("candidate-identity.json release run mismatch");
+		if (doc.releaseRunAttempt !== producer.runAttempt)
+			problems.push("candidate-identity.json release attempt mismatch");
+		if (producer.artifact.name !== `npm-publish-input-${producer.runAttempt}`)
+			problems.push("candidate-identity.json artifact attempt mismatch");
+		if (
+			doc.workflowPath !== producer.workflowPath ||
+			producer.headSha !== ctx.commit
+		)
+			problems.push("candidate-identity.json release source mismatch");
+	}
 	if (doc.workflowPath !== ".github/workflows/release.yml")
 		problems.push(
 			"candidate-identity.json was not produced by the release workflow",
