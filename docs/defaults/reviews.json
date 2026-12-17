@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "ff71033f73ce0cffe7a682cb7a06715b76fd7238f6562f7f9d14df2c391d8710",
-    "reason": "Record additional test coverage for stream reassembly and overlap semantics."
+    "digest": "fe62ad665c14b5643e75919b128d5d6d99adda5835eafe3acef0472c12aab998",
+    "reason": "Record additional datagram eviction and packet close wire tests."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -568,5 +568,15 @@
     "decision": "no-default",
     "digest": "f6b3f46427dd18703968203c3947777021e475922a778aa5430ae1dce7d1bd1a",
     "reason": "Require exact read payloads, ordering and complete recovery in fork tests."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/datagrams.rs": {
+    "decision": "no-default",
+    "digest": "15d23ed93f309f53fecce9279d8a3963a5bb8c994065742cd7b13a4b9543a1f7",
+    "reason": "Check exact eviction count and independent metadata and payload charges in the vendored suite."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
+    "decision": "no-default",
+    "digest": "e59f9bfb06a4ae61f7bd6ba99ace70c1dac5990d93f0d42d71d32db479e1e250",
+    "reason": "Decode actual close packet padding, ACK and reason bytes in the vendored tests."
   }
 }

@@ -283,10 +283,35 @@ mod tests {
         state.outgoing.push_back(Datagram {
             data: Bytes::from_static(&[0; 2]),
         });
-        state.make_space_for(4, 10 + 2 * size_of::<Datagram>());
+        assert_eq!(
+            state.make_space_for(4, 10 + 2 * size_of::<Datagram>()),
+            1,
+            "one outgoing eviction"
+        );
 
         assert_eq!(state.outgoing.queue.len(), 1);
         assert_eq!(state.outgoing.queue[0].data.len(), 2);
+        assert_eq!(state.outgoing.payload_bytes, 2);
+    }
+
+    #[test]
+    fn make_space_for_accounts_for_payload_even_if_metadata_fits() {
+        let mut state = DatagramState::default();
+        for bytes in [b"1234567".as_slice(), b"ab"] {
+            state.outgoing.push_back(Datagram {
+                data: Bytes::from_static(bytes),
+            });
+        }
+        let window = 3 * size_of::<Datagram>() + 11;
+        assert_eq!(state.make_space_for(2, window), 0);
+        assert_eq!(state.outgoing.queue.len(), 2);
+        assert_eq!(
+            state.make_space_for(3, window),
+            1,
+            "one byte over the payload budget"
+        );
+        assert_eq!(state.outgoing.queue.len(), 1);
+        assert_eq!(&state.outgoing.queue[0].data[..], b"ab");
         assert_eq!(state.outgoing.payload_bytes, 2);
     }
 
@@ -298,7 +323,7 @@ mod tests {
         });
         state.outgoing.payload_bytes = usize::MAX - 1;
 
-        state.make_space_for(2, usize::MAX);
+        assert_eq!(state.make_space_for(2, usize::MAX), 1);
 
         assert!(state.outgoing.is_empty());
         assert_eq!(state.outgoing.payload_bytes, usize::MAX - 2);
@@ -313,7 +338,7 @@ mod tests {
         let window = 2 * size_of::<Datagram>();
 
         assert!(!state.has_send_buffer_space(0, window));
-        state.make_space_for(0, window);
+        assert_eq!(state.make_space_for(0, window), 1);
         assert_eq!(state.outgoing.queue.len(), 1);
         assert!(state.has_send_buffer_space(0, window));
         state.outgoing.push_back(Datagram { data: Bytes::new() });
@@ -329,7 +354,7 @@ mod tests {
     fn drop_oversized_keeps_datagrams_at_limit() {
         let mut state = DatagramState::default();
         state.outgoing.push_back(Datagram {
-            data: Bytes::from_static(&[0; 10]),
+            data: Bytes::from_static(b"0123456789"),
         });
         state.outgoing.push_back(Datagram {
             data: Bytes::from_static(&[0; 11]),
@@ -338,7 +363,13 @@ mod tests {
         assert!(state.drop_oversized(10));
 
         assert_eq!(state.outgoing.queue.len(), 1);
-        assert_eq!(state.outgoing.queue[0].data.len(), 10);
+        assert_eq!(&state.outgoing.queue[0].data[..], b"0123456789");
+        assert!(
+            !state.drop_oversized(10),
+            "unchanged path must not report another drop"
+        );
+        assert_eq!(state.outgoing.queue.len(), 1);
+        assert_eq!(&state.outgoing.queue[0].data[..], b"0123456789");
         assert_eq!(state.outgoing.payload_bytes, 10);
     }
 }

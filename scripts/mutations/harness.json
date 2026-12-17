@@ -6055,6 +6055,62 @@
     "connection::assembler::test::compact",
     "two distinct contiguous runs before switching modes"
   ],
+  "2743": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    ".checked_add(datagram_len)",
+    ".checked_add(0)",
+    "quinn-proto",
+    "connection::datagrams::tests::make_space_for_accounts_for_payload_even_if_metadata_fits",
+    "one byte over the payload budget"
+  ],
+  "2744": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "dropped += 1;\n        }\n        dropped",
+    "dropped += 2;\n        }\n        dropped",
+    "quinn-proto",
+    "connection::datagrams::tests::make_space_for_accounts_for_new_datagram",
+    "one outgoing eviction"
+  ],
+  "2745": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "let mut dropped_any = false;",
+    "let mut dropped_any = true;",
+    "quinn-proto",
+    "connection::datagrams::tests::drop_oversized_keeps_datagrams_at_limit",
+    "unchanged path must not report another drop"
+  ],
+  "2746": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "space_id == SpaceId::Initial && (self.side.is_client() || ack_eliciting);",
+    "space_id == SpaceId::Initial && !close && (self.side.is_client() || ack_eliciting);",
+    "quinn-proto",
+    "connection::tests::large_initial_token_leaves_room_for_close",
+    "client Initial must fill 1200 bytes"
+  ],
+  "2747": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "error_code: TransportErrorCode::APPLICATION_ERROR,\n                                    frame_type: None,\n                                    reason: Bytes::new(),",
+    "error_code: TransportErrorCode::APPLICATION_ERROR,\n                                    frame_type: None,\n                                    reason: match reason { Close::Application(a) => a.reason.clone(), _ => Bytes::new() },",
+    "quinn-proto",
+    "connection::tests::large_initial_token_leaves_room_for_close",
+    "Initial close cannot reveal application reason"
+  ],
+  "2748": [
+    "vendor/quinn-proto-fork/src/frame.rs",
+    "let largest = first.end - 1;",
+    "let largest = first.end;",
+    "quinn-proto",
+    "connection::tests::large_initial_token_leaves_room_for_close",
+    "ACK must preserve sparse received ranges"
+  ],
+  "2749": [
+    "vendor/quinn-proto-fork/src/connection/packet_builder.rs",
+    "ConnectionSide::Client { token, .. } => token.clone(),",
+    "ConnectionSide::Client { token, .. } => bytes::Bytes::from(vec![0; token.len()]),",
+    "quinn-proto",
+    "connection::tests::large_initial_token_leaves_room_for_close",
+    "Initial must carry the stored token"
+  ],
   "2751": [
     "tools/load/rss-cycle-repeat.ts",
     "payload?.byteLength !== 1 || payload[0] !== cycle",

@@ -124,3 +124,6 @@ reflects the existing budget. These changes leave those algorithms intact.
 The assembler tests check byte contents and offsets through partial reads
 and overlapping frames. Fixtures distinguish out-of-order arrival from
 unordered delivery and require consistent retransmitted bytes.
+
+Datagram tests separate payload costs from metadata and count evictions.
+Close packet tests inspect the encoded padding, token, ACK ranges and reason.

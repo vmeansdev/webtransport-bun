@@ -8593,7 +8593,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "29740ac31a5938e900afa7af97e72d886d46b2340d39deb9f3584ba123703b22"
+    "sha256": "7c4453e4154691db575615b52b9dae9c1ef344cf04f4f6d35adad1c8d13f486d"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "286a51b5ccdf98bab3adde60f4b100fc205a18d5aadeec7e1825580da1b3ed78",
@@ -8807,8 +8807,9 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/datagrams.rs": {
-    "sha256": "8bf8f7a17a4c5f1490aefd9098a905b3a4ba9cec8a6d171a3bc5ae48ded5093b",
+    "sha256": "ec5db4bee3c018f991bd86a8d949688f5c189969acf52125a0780f1128b2c48c",
     "candidates": [
+      "let mut state = DatagramState::default();",
       "let mut state = DatagramState::default();",
       "let mut state = DatagramState::default();",
       "let mut state = DatagramState::default();",
@@ -8817,7 +8818,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "cb97e35a0066933eb115a5ad5189316df981cedbc946d6114c235b5d797042d3",
+    "sha256": "3ca8850d03c4dcfd336abba8d6e4fe52c7c8652ffe51c91e6b0d6523179df85c",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
