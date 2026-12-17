@@ -1351,6 +1351,60 @@ export async function echoProbeAndDrain(
 	await drainSessionDatagramsBeforeDeadline(session, deadlineMs, count);
 }
 
+// EOF comes from native code. A watchdog firing is missing evidence, not EOF.
+// The native timeout starts inside the operation and the count has no sampling
+// timestamp, so an untimely reply cannot establish which side of the cutoff
+// received the data. Keep its value diagnostic and never extend the window.
+export async function bulkDiscardCount(
+	kind: "datagram" | "bidi" | "uni",
+	deadlineMs: number,
+	discard: (timeoutMs: number) => Promise<number | null | undefined>,
+) {
+	const remainingMs = deadlineMs - Date.now();
+	if (remainingMs <= 0)
+		throw new Error(`${kind} discard deadline expired before start`);
+	const pending = discard(remainingMs);
+	const count = await awaitWithTimeout(
+		`${kind} discard report`,
+		pending,
+		Math.max(0, deadlineMs - Date.now()),
+	);
+	if (Date.now() >= deadlineMs)
+		throw new Error(
+			`${kind} discard report reached deadline (uncredited=${count})`,
+		);
+	if (count === null) return 0;
+	if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+		throw new Error(`invalid ${kind} discard count`);
+	return count;
+}
+
+function warmupIdle(gauges: FinalGauges) {
+	return (
+		gauges.sessionsActive === 0 &&
+		gauges.sessionTasksActive === 0 &&
+		gauges.streamTasksActive === 0 &&
+		gauges.handshakesInFlight === 0 &&
+		gauges.streamsActive === 0 &&
+		gauges.queuedBytesGlobal === 0
+	);
+}
+
+export async function verifyWarmupDrains(
+	gauges: FinalGauges,
+	tasks: readonly Promise<void>[],
+	deadlineMs: number,
+) {
+	const results = await awaitWithTimeout(
+		"RSS warmup discard reports",
+		Promise.allSettled(tasks),
+		Math.max(0, deadlineMs - Date.now()),
+	);
+	for (const result of results)
+		if (result.status === "rejected") throw result.reason;
+	if (!warmupIdle(gauges)) throw Error("RSS warmup did not reach zero gauges");
+}
+
 async function drainSessionDatagramsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
@@ -1365,14 +1419,9 @@ async function drainSessionDatagramsBeforeDeadline(
 		}
 	).discardIncomingDatagrams;
 	if (discardDatagrams) {
-		const remainingMs = Math.max(1, deadlineMs - Date.now());
-		const result = await nextBeforeDeadline(
-			discardDatagrams.call(session, remainingMs),
-			deadlineMs,
+		const result = await bulkDiscardCount("datagram", deadlineMs, (ms) =>
+			discardDatagrams.call(session, ms),
 		);
-		if (result === null || result === undefined) return;
-		if (!Number.isSafeInteger(result) || result < 0)
-			throw new Error("invalid discard count");
 		if (result > 0) onDatagram(result);
 		return;
 	}
@@ -1415,7 +1464,7 @@ async function drainSessionDatagramsBeforeDeadline(
 	}
 }
 
-async function drainSessionStreamsBeforeDeadline(
+export async function drainSessionStreamsBeforeDeadline(
 	session: ServerSession,
 	deadlineMs: number,
 	onStream: () => void,
@@ -1435,22 +1484,20 @@ async function drainSessionStreamsBeforeDeadline(
 		}
 	).discardIncomingUniStreams;
 	if (discardBidiStreams && discardUniStreams) {
-		const drainNativeDirection = async (
-			discard: (timeoutMs?: number) => Promise<number | null | undefined>,
-		): Promise<number | null | undefined> => {
-			const remainingMs = Math.max(1, deadlineMs - Date.now());
-			return nextBeforeDeadline(discard.call(session, remainingMs), deadlineMs);
-		};
-		const [bidiCount, uniCount] = await Promise.all([
-			drainNativeDirection(discardBidiStreams),
-			drainNativeDirection(discardUniStreams),
+		const results = await Promise.allSettled([
+			bulkDiscardCount("bidi", deadlineMs, (ms) =>
+				discardBidiStreams.call(session, ms),
+			),
+			bulkDiscardCount("uni", deadlineMs, (ms) =>
+				discardUniStreams.call(session, ms),
+			),
 		]);
-		for (const count of [bidiCount, uniCount]) {
-			if (count == null) continue;
-			if (!Number.isSafeInteger(count) || count < 0)
-				throw new Error("invalid stream discard count");
-			for (let i = 0; i < count; i += 1) onStream();
+		const errors: string[] = [];
+		for (const result of results) {
+			if (result.status === "rejected") errors.push(String(result.reason));
+			else for (let i = 0; i < result.value; i += 1) onStream();
 		}
+		if (errors.length) throw Error(errors.join(", "));
 		return;
 	}
 
@@ -2990,18 +3037,13 @@ async function warmNativeServerForRssBaseline(
 				}
 			}
 		}
-		await waitForGauges(
+		const warmupDeadline = Date.now() + SERVER_CLOSE_TIMEOUT_MS;
+		const warmupGauges = await waitForGauges(
 			warmupServers,
 			SERVER_CLOSE_TIMEOUT_MS,
-			(gauges) =>
-				gauges.sessionsActive === 0 &&
-				gauges.sessionTasksActive === 0 &&
-				gauges.streamTasksActive === 0 &&
-				gauges.handshakesInFlight === 0 &&
-				gauges.streamsActive === 0 &&
-				gauges.queuedBytesGlobal === 0,
+			warmupIdle,
 		);
-		await Promise.allSettled(warmupStreamTasks);
+		await verifyWarmupDrains(warmupGauges, warmupStreamTasks, warmupDeadline);
 		const warmupCloseResults = await Promise.all(
 			warmupServers.map((server) =>
 				awaitWithTimeout(

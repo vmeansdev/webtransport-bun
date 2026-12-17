@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "42714296e3c6c91ffff8609a67a04385908bfc0eae3011c8bad30bd16f17f737",
-    "reason": "Verify failed and mixed-validity primaries cannot report fabricated zero traffic or earn a passing grade, even with independent server observations."
+    "digest": "8dbcd2eca335cd8918090db39a7c328fc804f2a47a99aebe587e294524df9b1d",
+    "reason": "Exercise in-window, missing and late bulk counts and warmup reports independently with unchanged release thresholds."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "14da13d60a87ee2d4ebdf49f57271a37f8c7732df9a98a2475a8efe4a3e2ab24",
-    "reason": "Keep failed primary admission and submission counters unknown in both JSON and returned reports. Preserve raw transcripts, server observations and every existing rejection condition."
+    "digest": "da410608c6b7843bdec630f7d49bda5093e79baa0b61f4205844a1b9c0b72b35",
+    "reason": "Require native bulk counts to settle before the original measurement deadline and retain warmup errors without extending waits."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

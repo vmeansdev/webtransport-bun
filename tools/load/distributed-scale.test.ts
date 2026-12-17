@@ -20,10 +20,12 @@ import {
 	buildMemoryTelemetry,
 	buildNativeOwnerTelemetry,
 	buildSourceIdentityProof,
+	bulkDiscardCount,
 	captureReadable,
 	closeCampaignServer,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
+	drainSessionStreamsBeforeDeadline,
 	echoProbeAndDrain,
 	evaluateOverloadEvidence,
 	evaluateSourceIdentityProof,
@@ -48,6 +50,7 @@ import {
 	settleWorkloadDrains,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
+	verifyWarmupDrains,
 	warmupReceipt,
 	warmupSessionsPerServer,
 	warmupWorkloadPerServer,
@@ -2252,4 +2255,251 @@ test("aborted primary statistics remain unknown even with real server traffic", 
 	).toEqual([
 		"load-client 1 offered traffic unknown after ramp: incomplete evidence",
 	]);
+});
+
+describe("bounded native discard evidence", () => {
+	test("native bulk deadlines bind receipt, not just timer dispatch", async () => {
+		const now = spyOn(Date, "now").mockReturnValue(1000);
+		const timer = spyOn(globalThis, "setTimeout");
+		try {
+			const seen: number[] = [];
+			const count = await bulkDiscardCount("datagram", 2000, async (ms) => {
+				seen.push(ms);
+				now.mockReturnValue(1100);
+				return 17;
+			});
+			expect(seen, "native window cannot extend past deadline").toEqual([1000]);
+			expect(
+				timer.mock.calls[0]?.[1],
+				"remaining watchdog excludes launch delay",
+			).toBe(900);
+			expect(count, "timely discard credit").toBe(17);
+			expect(
+				await bulkDiscardCount("datagram", 2000, async () => null),
+				"native EOF is valid",
+			).toBe(0);
+			expect(
+				await bulkDiscardCount("datagram", 2000, async () => 0),
+				"native zero is valid",
+			).toBe(0);
+			await expect(
+				bulkDiscardCount("datagram", 2000, async () => {
+					now.mockReturnValue(2000);
+					return 11;
+				}),
+				"deadline count cannot be credited",
+			).rejects.toThrow(
+				"datagram discard report reached deadline (uncredited=11)",
+			);
+			now.mockReturnValue(1500);
+			await expect(
+				bulkDiscardCount("uni", 2000, async () => {
+					now.mockReturnValue(2001);
+					return null;
+				}),
+				"late EOF cannot mask an overdue report",
+			).rejects.toThrow(
+				"uni discard report reached deadline (uncredited=null)",
+			);
+			now.mockReturnValue(2000);
+			await expect(
+				bulkDiscardCount("bidi", 2000, async (ms) => {
+					seen.push(ms);
+					return 3;
+				}),
+				"expired work never starts",
+			).rejects.toThrow("bidi discard deadline expired before start");
+			expect(seen).toEqual([1000]);
+		} finally {
+			timer.mockRestore();
+			now.mockRestore();
+		}
+	});
+	test("bulk discard rejects malformed counts and preserves operation failures", async () => {
+		await expect(
+			bulkDiscardCount("datagram", Date.now() + 1000, async () => undefined),
+			"undefined is not bulk EOF",
+		).rejects.toThrow("invalid datagram discard count");
+		await expect(
+			bulkDiscardCount("bidi", Date.now() + 1000, async () => -1),
+			"negative stream discard count",
+		).rejects.toThrow("invalid bidi discard count");
+		await expect(
+			bulkDiscardCount("uni", Date.now() + 1000, async () => 1.5),
+			"fractional stream discard count",
+		).rejects.toThrow("invalid uni discard count");
+		await expect(
+			bulkDiscardCount(
+				"datagram",
+				Date.now() + 1000,
+				async () => Number.MAX_SAFE_INTEGER + 1,
+			),
+			"unsafe datagram discard count",
+		).rejects.toThrow("invalid datagram discard count");
+		await expect(
+			bulkDiscardCount("datagram", Date.now() + 1000, async () => {
+				throw Error("native failed");
+			}),
+			"native discard errors stay failures",
+		).rejects.toThrow("native failed");
+	});
+	test("a stuck native discard fails before a deferred count can change the report", async () => {
+		const pending = Promise.withResolvers<number>();
+		const seen: number[] = [];
+		const now = spyOn(Date, "now").mockReturnValue(1000);
+		try {
+			const drain = bulkDiscardCount(
+				"datagram",
+				1010,
+				() => pending.promise,
+			).then((n) => seen.push(n));
+			await expect(
+				awaitWithTimeout("guard", drain, 1000),
+				"discard timeout must fail the gate",
+			).rejects.toThrow("datagram discard report timed out after 10ms");
+			pending.resolve(7);
+			await Promise.resolve();
+			expect(seen).toEqual([]);
+		} finally {
+			pending.resolve(7);
+			now.mockRestore();
+		}
+	});
+	test("datagram late report cannot hide behind an echoed setup batch", async () => {
+		const now = spyOn(Date, "now").mockReturnValue(1000);
+		const credit: number[] = [];
+		try {
+			const session = __TESTING__.createNativeServerSessionForTests({
+				readDatagramBatch: async () => [new Uint8Array([1])],
+				readDatagram: async () => new Uint8Array([1]),
+				sendDatagram: async () => {},
+				discardDatagrams: async () => {
+					now.mockReturnValue(2001);
+					return 7;
+				},
+			});
+			await expect(
+				echoProbeAndDrain(
+					session,
+					2000,
+					(n) => credit.push(n),
+					() => {},
+				),
+				"late native count must fail after echo",
+			).rejects.toThrow(
+				"datagram discard report reached deadline (uncredited=7)",
+			);
+			expect(credit, "only setup was measured").toEqual([1]);
+		} finally {
+			now.mockRestore();
+		}
+	});
+	test("stream drains wait for both directions even when one fails", async () => {
+		const pending = Promise.withResolvers<number>();
+		const seen: string[] = [];
+		const session = __TESTING__.createNativeServerSessionForTests({
+			discardBidiStreams: async () => {
+				seen.push("bidi");
+				return -1;
+			},
+			discardUniStreams: async () => {
+				seen.push("uni");
+				return pending.promise;
+			},
+		});
+		let credit = 0;
+		const drain = drainSessionStreamsBeforeDeadline(
+			session,
+			Date.now() + 2000,
+			() => credit++,
+		);
+		const result = drain.then(
+			() => "success",
+			(e) => String(e),
+		);
+		try {
+			expect(
+				await Promise.race([result, Bun.sleep(10).then(() => "pending")]),
+				"wait for sibling report",
+			).toBe("pending");
+			expect(seen).toEqual(["bidi", "uni"]);
+			pending.resolve(3);
+			expect(
+				await awaitWithTimeout("stream guard", result, 1000),
+				"bidi discard error preserved",
+			).toContain("invalid bidi discard count");
+			expect(credit, "keep valid sibling completions").toBe(3);
+		} finally {
+			pending.resolve(3);
+		}
+	});
+	test("uni late report fails without discarding timely bidi evidence", async () => {
+		const now = spyOn(Date, "now").mockReturnValue(1000);
+		const pending = Promise.withResolvers<number>();
+		const session = __TESTING__.createNativeServerSessionForTests({
+			discardBidiStreams: async () => 2,
+			discardUniStreams: async () => pending.promise,
+		});
+		let credit = 0;
+		try {
+			const drain = drainSessionStreamsBeforeDeadline(
+				session,
+				2000,
+				() => credit++,
+			);
+			await Bun.sleep(1);
+			now.mockReturnValue(2001);
+			pending.resolve(7);
+			await expect(drain, "uni late report rejected").rejects.toThrow(
+				"uni discard report reached deadline (uncredited=7)",
+			);
+			expect(credit, "late uni count excluded").toBe(2);
+		} finally {
+			pending.resolve(7);
+			now.mockRestore();
+		}
+	});
+});
+
+test("failed native discard cannot certify an idle RSS warmup", async () => {
+	await expect(
+		verifyWarmupDrains(ZERO_GAUGES, [Promise.resolve()], Date.now() + 1000),
+	).resolves.toBeUndefined();
+	await expect(
+		verifyWarmupDrains(
+			ZERO_GAUGES,
+			[Promise.resolve(), Promise.reject(Error("discard task failed"))],
+			Date.now() + 1000,
+		),
+		"warmup must propagate discard failure",
+	).rejects.toThrow("discard task failed");
+	await expect(
+		verifyWarmupDrains(
+			{ ...ZERO_GAUGES, streamTasksActive: 1 },
+			[Promise.resolve()],
+			Date.now() + 1000,
+		),
+		"warmup cannot retain tasks",
+	).rejects.toThrow("RSS warmup did not reach zero gauges");
+	await expect(
+		verifyWarmupDrains(
+			{ ...ZERO_GAUGES, queuedBytesGlobal: 1 },
+			[Promise.resolve()],
+			Date.now() + 1000,
+		),
+		"warmup cannot retain bytes",
+	).rejects.toThrow("RSS warmup did not reach zero gauges");
+	const pending = Promise.withResolvers<void>();
+	try {
+		await expect(
+			awaitWithTimeout(
+				"guard",
+				verifyWarmupDrains(ZERO_GAUGES, [pending.promise], Date.now() + 10),
+				1000,
+			),
+			"warmup must bound missing reports",
+		).rejects.toThrow("RSS warmup discard reports timed out");
+	} finally {
+		pending.resolve();
+	}
 });

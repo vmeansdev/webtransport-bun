@@ -6550,7 +6550,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "6f9dd485f925aefd37ccac35776eae42ef50f17deaee088f394b287ad1234a4e",
+    "sha256": "4dbdde6a4c1bc29c6ff1f177472277d416f8d5faf48e651c66cfd59faabc1761",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6963,7 +6963,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "3e33f91ce493794c22f0e4b1f871c10e49c8439a1274b46d28b5ece7297ae817",
+    "sha256": "9161e5d55720a2d59fc3add0b73403ceb832467ca3f8fe9e2025a905e3e0eacf",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",

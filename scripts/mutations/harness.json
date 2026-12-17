@@ -3775,6 +3775,166 @@
     "endpoint::tests::tls_zero_rtt::client_ticket_vault_fails_closed_without_store_host_or_valid_blob",
     "hostless import must not select localhost"
   ],
+  "2411": [
+    "tools/load/distributed-scale.ts",
+    "const pending = discard(remainingMs);",
+    "const pending = discard(remainingMs+1);",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "native window cannot extend past deadline"
+  ],
+  "2412": [
+    "tools/load/distributed-scale.ts",
+    "pending,\n\t\tMath.max(0, deadlineMs - Date.now()),",
+    "pending, remainingMs,",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "remaining watchdog excludes launch delay"
+  ],
+  "2413": [
+    "tools/load/distributed-scale.ts",
+    "return count;\n}\n\nfunction warmupIdle",
+    "return count+1;\n}\n\nfunction warmupIdle",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "timely discard credit"
+  ],
+  "2414": [
+    "tools/load/distributed-scale.ts",
+    "if (count === null) return 0;",
+    "if (count === null) return 1;",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "native EOF is valid"
+  ],
+  "2415": [
+    "tools/load/distributed-scale.ts",
+    "if (Date.now() >= deadlineMs)\n\t\tthrow new Error(\n\t\t\t`${kind} discard report",
+    "if (Date.now() > deadlineMs)\n\t\tthrow new Error(\n\t\t\t`${kind} discard report",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "deadline count cannot be credited"
+  ],
+  "2416": [
+    "tools/load/distributed-scale.ts",
+    "if (Date.now() >= deadlineMs)\n\t\tthrow new Error(\n\t\t\t`${kind} discard report",
+    "if (count !== null && Date.now() >= deadlineMs)\n\t\tthrow new Error(\n\t\t\t`${kind} discard report",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "late EOF cannot mask an overdue report"
+  ],
+  "2417": [
+    "tools/load/distributed-scale.ts",
+    "if (remainingMs <= 0)\n\t\tthrow new Error(`${kind} discard deadline expired",
+    "if (remainingMs < 0)\n\t\tthrow new Error(`${kind} discard deadline expired",
+    "tools/load/distributed-scale.test.ts",
+    "native bulk deadlines bind receipt",
+    "expired work never starts"
+  ],
+  "2418": [
+    "tools/load/distributed-scale.ts",
+    "if (count === null) return 0;",
+    "if (count == null) return 0;",
+    "tools/load/distributed-scale.test.ts",
+    "bulk discard rejects malformed",
+    "undefined is not bulk EOF"
+  ],
+  "2419": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isSafeInteger(count) || count < 0)",
+    "!Number.isSafeInteger(count))",
+    "tools/load/distributed-scale.test.ts",
+    "bulk discard rejects malformed",
+    "negative stream discard count"
+  ],
+  "2420": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isSafeInteger(count) || count < 0)",
+    "!Number.isFinite(count) || count < 0)",
+    "tools/load/distributed-scale.test.ts",
+    "bulk discard rejects malformed",
+    "fractional stream discard count"
+  ],
+  "2421": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isSafeInteger(count) || count < 0)",
+    "!Number.isInteger(count) || count < 0)",
+    "tools/load/distributed-scale.test.ts",
+    "bulk discard rejects malformed",
+    "unsafe datagram discard count"
+  ],
+  "2422": [
+    "tools/load/distributed-scale.ts",
+    "const pending = discard(remainingMs);",
+    "const pending = discard(remainingMs).catch(()=>null);",
+    "tools/load/distributed-scale.test.ts",
+    "bulk discard rejects malformed",
+    "native discard errors stay failures"
+  ],
+  "2423": [
+    "tools/load/distributed-scale.ts",
+    "pending,\n\t\tMath.max(0, deadlineMs - Date.now()),\n\t);",
+    "pending,\n\t\tMath.max(0, deadlineMs - Date.now()),\n\t).catch(()=>null);",
+    "tools/load/distributed-scale.test.ts",
+    "a stuck native discard",
+    "discard timeout must fail the gate"
+  ],
+  "2424": [
+    "tools/load/distributed-scale.ts",
+    "await bulkDiscardCount(\"datagram\", deadlineMs, (ms) =>\n\t\t\tdiscardDatagrams.call(session, ms),\n\t\t);",
+    "(await discardDatagrams.call(session,deadlineMs-Date.now())) ?? 0;",
+    "tools/load/distributed-scale.test.ts",
+    "datagram late report",
+    "late native count must fail after echo"
+  ],
+  "2425": [
+    "tools/load/distributed-scale.ts",
+    "bulkDiscardCount(\"uni\", deadlineMs, (ms) =>\n\t\t\t\tdiscardUniStreams.call(session, ms),\n\t\t\t),",
+    "Promise.resolve(0),",
+    "tools/load/distributed-scale.test.ts",
+    "stream drains wait for both directions",
+    "wait for sibling report"
+  ],
+  "2426": [
+    "tools/load/distributed-scale.ts",
+    "if (errors.length) throw Error(errors.join(\", \"));",
+    "void errors;",
+    "tools/load/distributed-scale.test.ts",
+    "stream drains wait for both directions",
+    "bidi discard error preserved"
+  ],
+  "2427": [
+    "tools/load/distributed-scale.ts",
+    "else for (let i = 0; i < result.value; i += 1) onStream();",
+    "else if (!errors.length) for (let i = 0; i < result.value; i += 1) onStream();",
+    "tools/load/distributed-scale.test.ts",
+    "stream drains wait for both directions",
+    "keep valid sibling completions"
+  ],
+  "2428": [
+    "tools/load/distributed-scale.ts",
+    "if (result.status === \"rejected\") throw result.reason;",
+    "if (result.status === \"rejected\") continue;",
+    "tools/load/distributed-scale.test.ts",
+    "failed native discard cannot certify",
+    "warmup must propagate discard failure"
+  ],
+  "2429": [
+    "tools/load/distributed-scale.ts",
+    "gauges.queuedBytesGlobal === 0\n\t);\n}\n\nexport async function verifyWarmupDrains",
+    "true\n\t);\n}\n\nexport async function verifyWarmupDrains",
+    "tools/load/distributed-scale.test.ts",
+    "failed native discard cannot certify",
+    "warmup cannot retain bytes"
+  ],
+  "2430": [
+    "tools/load/distributed-scale.ts",
+    "gauges.streamTasksActive === 0 &&\n\t\tgauges.handshakesInFlight === 0 &&\n\t\tgauges.streamsActive === 0 &&",
+    "gauges.handshakesInFlight === 0 &&\n\t\tgauges.streamsActive === 0 &&",
+    "tools/load/distributed-scale.test.ts",
+    "failed native discard cannot certify",
+    "warmup cannot retain tasks"
+  ],
   "2431": [
     "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
     "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
