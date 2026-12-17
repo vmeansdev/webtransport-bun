@@ -252,19 +252,7 @@ async fn handle_incoming_session(
             );
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
-                connection,
-                counters,
-                ctx.owner_server_id,
-                peer_addr,
-                peer_ip,
-                peer_port,
-                is_0rtt,
-                ctx.allow_early_session,
-                ctx.metrics,
-                ctx.limits,
-                ctx.rate_limits,
-                ctx.session_tx,
-                ctx.shutdown,
+                connection, counters, peer_addr, peer_ip, peer_port, is_0rtt, ctx,
             )
             .await;
         }

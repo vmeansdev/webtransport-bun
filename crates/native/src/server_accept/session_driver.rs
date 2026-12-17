@@ -147,22 +147,25 @@ impl Drop for SessionEnd {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn drive_accepted_session(
     connection: wtransport::Connection,
     session_counters: SessionCounters,
-    owner_server_id: u64,
     peer_addr: std::net::SocketAddr,
     peer_ip: String,
     peer_port: u32,
     is_0rtt: bool,
-    allow_early_session: bool,
-    metrics: Arc<server_metrics::ServerMetrics>,
-    limits: limits::Limits,
-    rate_limits: rate_limit::RateLimits,
-    stx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    shutdown: tokio::sync::watch::Receiver<()>,
+    ctx: super::handshake::AcceptCtx,
 ) {
+    let super::handshake::AcceptCtx {
+        owner_server_id,
+        metrics,
+        limits,
+        rate_limits,
+        session_tx: stx,
+        allow_early_session,
+        shutdown,
+        ..
+    } = ctx;
     let id = Arc::clone(&session_counters.id);
 
     // Register session BEFORE emitting to JS so acceptBidiStream etc. find it.
