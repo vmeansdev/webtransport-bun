@@ -536,8 +536,8 @@
   },
   "file/vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "decision": "no-default",
-    "digest": "8c59ace51bd6ace2900c47d17fde0e4b81a700bca687a50fe8593c8640bfee90",
-    "reason": "Check both filter budgets and turnover, aligning documentation to the unchanged default."
+    "digest": "b61b8f77966d1251582e60df653006ccb167a7901a317ef0b5f74342518decb0",
+    "reason": "Use a generated fingerprint and verify uniqueness before checking the same token twice on period rollover."
   },
   "file/crates/native/src/session.rs": {
     "decision": "no-default",

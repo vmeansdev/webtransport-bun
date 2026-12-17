@@ -356,12 +356,14 @@ mod test {
         assert!(accepted > 0);
         // Advance beyond both existing periods with an unseen fingerprint.
         let fresh = UNIX_EPOCH + lifetime * 35;
+        let fresh_token = rng.random::<u128>();
+        assert!(old.iter().all(|(prior, _)| *prior != fresh_token));
         assert!(
-            log.check_and_insert(123, fresh, lifetime).is_ok(),
+            log.check_and_insert(fresh_token, fresh, lifetime).is_ok(),
             "new period must accept fresh token"
         );
         assert!(
-            log.check_and_insert(123, fresh, lifetime).is_err(),
+            log.check_and_insert(fresh_token, fresh, lifetime).is_err(),
             "new period must detect immediate reuse"
         );
     }
