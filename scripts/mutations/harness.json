@@ -7942,5 +7942,85 @@
     "packages/webtransport/test/wasm/client/wasm-parity-helpers.test.ts",
     "wraps session shape",
     "wrapper includes idle stream gauge"
+  ],
+  "3186": [
+    "packages/webtransport/src/native/server/server-config.ts",
+    "tls.sni?.map((entry) => ({",
+    "tls.sni?.flatMap(e=>e.serverName.startsWith(\"*.\")?[e,{...e,serverName:e.serverName.replace(\"*.\",\"*.dev.\")}]:[e]).map((entry) => ({",
+    "packages/webtransport/test/native/tls/tls-rotation.test.ts",
+    "wildcard SNI matches a single",
+    "server must reject deep names"
+  ],
+  "3187": [
+    "packages/webtransport/src/native/server/server-config.ts",
+    "unknownSniPolicy: tls.unknownSniPolicy,\n\t\tsni:\n",
+    "unknownSniPolicy: undefined,\n\t\tsni:\n",
+    "packages/webtransport/test/native/tls/tls-rotation.test.ts",
+    "unknown SNI can fall back",
+    "nonempty SNI fallback"
+  ],
+  "3188": [
+    "packages/webtransport/src/native/server/server.ts",
+    "return await op();\n\t\t} catch (err) {",
+    "return await op();\n\t\t} catch (err) { if(err instanceof Error&&err.message.includes(\"duplicate serverName\"))err.message=err.message.replaceAll(\".\",\"_\");",
+    "packages/webtransport/test/native/tls/tls-rotation.test.ts",
+    "SNI names are stored normalized",
+    "duplicate keeps literal spellings"
+  ],
+  "3189": [
+    "packages/webtransport/src/native/server/server.ts",
+    "await handle.updateTls(tlsUpdateToJson(tls));",
+    "if(tls.sniRemove && tls.certPem)await handle.updateCert(decodePem(tls.certPem),decodePem(tls.keyPem)); await handle.updateTls(tlsUpdateToJson(tls));",
+    "packages/webtransport/test/native/tls/tls-rotation.test.ts",
+    "server.updateTls atomically replaces",
+    "preserve default on rejection"
+  ],
+  "3190": [
+    "packages/webtransport/src/native/server/server.ts",
+    "await handle.updateTls(tlsUpdateToJson(tls));",
+    "if(tls.sniRemove && tls.unknownSniPolicy)await handle.setUnknownSniPolicy(tls.unknownSniPolicy); await handle.updateTls(tlsUpdateToJson(tls));",
+    "packages/webtransport/test/native/tls/tls-rotation.test.ts",
+    "server.updateTls atomically replaces",
+    "preserve snapshot on rejection"
+  ],
+  "3191": [
+    "packages/webtransport/src/native/client/client-tickets.ts",
+    "return native.importZeroRttVault(clientIdentityOptsJson(opts), token);",
+    "return native.importZeroRttVault(clientIdentityOptsJson({tls:{insecureSkipVerify:true}}),token);",
+    "packages/webtransport/test/native/client/native-0rtt.test.ts",
+    "vault export/import is an opaque",
+    "tickets moved to distinct trust store"
+  ],
+  "3192": [
+    "packages/webtransport/src/native/client/client-connect.ts",
+    "userLog ? nativeLogForwarder(userLog) : undefined,",
+    "userLog ? nativeLogForwarder(e=>userLog({...e,msg:e.msg+\" \"+new URL(url).searchParams.get(\"token\")})) : undefined,",
+    "packages/webtransport/test/native/client/client-log.test.ts",
+    "with debug, the handshake",
+    "query value redacted"
+  ],
+  "3193": [
+    "packages/webtransport/src/native/client/client-connect.ts",
+    "userLog ? nativeLogForwarder(userLog) : undefined,",
+    "userLog ? nativeLogForwarder(e=>userLog({...e,msg:e.msg+\" \"+new URL(url).pathname.slice(1)})) : undefined,",
+    "packages/webtransport/test/native/client/client-log.test.ts",
+    "with debug, the handshake",
+    "path value redacted"
+  ],
+  "3194": [
+    "packages/webtransport/src/native/client/client-connect.ts",
+    "userLog ? nativeLogForwarder(userLog) : undefined,",
+    "userLog ? nativeLogForwarder(e=>userLog(Object.defineProperty(e,\"detail\",{value:url}))) : undefined,",
+    "packages/webtransport/test/native/client/client-log.test.ts",
+    "with debug, the handshake",
+    "failure event field allowlist"
+  ],
+  "3195": [
+    "packages/webtransport/src/native/client/client-connect.ts",
+    "userLog ? nativeLogForwarder(userLog) : undefined,",
+    "userLog ? nativeLogForwarder(e=>{userLog(e);userLog({level:\"warn\",msg:url})}) : undefined,",
+    "packages/webtransport/test/native/client/client-log.test.ts",
+    "with debug, the handshake",
+    "one TLS failure event"
   ]
 }

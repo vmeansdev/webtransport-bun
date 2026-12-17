@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createServer } from "../../../src/index.js";
+import { connect, createServer } from "../../../src/index.js";
 import {
 	generateCertForNames,
 	generateLocalhostCert,
@@ -401,6 +401,21 @@ describe("TLS contract (P0.3)", () => {
 					REFUSED_CONNECT_RETRY_MS,
 				),
 			).rejects.toMatchObject({ code: "E_TLS" });
+			// A client that verifies *.example.test also refuses a wrongly routed
+			// deep name locally. Isolate the server's own refusal on one attempt.
+			const misses = server.metricsSnapshot().unknownSniRejectedCount;
+			await expect(
+				connect(`https://127.0.0.1:${server.address.port}`, {
+					tls: { insecureSkipVerify: true, serverName: "api.dev.example.test" },
+				}).then((client) => {
+					client.close();
+				}),
+				"server must reject deep names",
+			).rejects.toMatchObject({ code: "E_TLS" });
+			expect(
+				server.metricsSnapshot().unknownSniRejectedCount - misses,
+				"deep name counted once",
+			).toBe(1);
 		} finally {
 			await server.close();
 		}
@@ -509,20 +524,41 @@ describe("TLS contract (P0.3)", () => {
 			tls: {
 				certPem: defaultCert.certPem,
 				keyPem: defaultCert.keyPem,
+				sni: [
+					{
+						serverName: "api.example.test",
+						certPem: generatedWildcardExactCert.certPem,
+						keyPem: generatedWildcardExactCert.keyPem,
+					},
+				],
 				unknownSniPolicy: "default",
 			},
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(
-				`https://127.0.0.1:${server.address.port}`,
-				{
+			const check = () =>
+				connect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { caPem: defaultCert.certPem, serverName: "unmatched.test" },
-				},
-			);
-			client.close();
+				}).then((client) => {
+					client.close();
+				});
+			await expect(check(), "nonempty SNI fallback").resolves.toBeUndefined();
 			const metrics = server.metricsSnapshot();
-			expect(metrics.defaultCertSelections).toBeGreaterThanOrEqual(1);
+			expect(metrics.defaultCertSelections).toBe(1);
+			expect(metrics.sniCertSelections).toBe(0);
+			expect(metrics.unknownSniRejectedCount).toBe(0);
+			await server.setUnknownSniPolicy("reject");
+			await expect(
+				check(),
+				"same trusted fallback refused under reject",
+			).rejects.toMatchObject({ code: "E_TLS" });
+			expect(server.metricsSnapshot().unknownSniRejectedCount).toBe(1);
+			await server.replaceSniCerts([]);
+			await expect(
+				check(),
+				"empty SNI map always uses default",
+			).resolves.toBeUndefined();
+			expect(server.metricsSnapshot().defaultCertSelections).toBe(2);
 		} finally {
 			await server.close();
 			defaultCert.cleanup();
@@ -748,15 +784,14 @@ describe("TLS contract (P0.3)", () => {
 			onSession: () => {},
 		});
 		const dup = (twin: string, name: string, normalized: string) =>
-			new RegExp(
-				`E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`,
-			);
+			`E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`;
 		try {
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
 			await expect(
 				server.updateTls({
 					sni: [entry("bücher.example"), entry("xn--bcher-kva.example")],
 				}),
+				"duplicate keeps literal spellings",
 			).rejects.toThrow(
 				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
 			);
@@ -764,6 +799,7 @@ describe("TLS contract (P0.3)", () => {
 				server.updateTls({
 					sniUpsert: [entry("bücher.example"), entry("xn--bcher-kva.example")],
 				}),
+				"duplicate keeps literal spellings",
 			).rejects.toThrow(
 				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
 			);
@@ -772,9 +808,11 @@ describe("TLS contract (P0.3)", () => {
 					sniRemove: ["seed.example"],
 					sniUpsert: [entry("Foo.example"), entry(" foo.EXAMPLE. ")],
 				}),
+				"duplicate keeps literal spellings",
 			).rejects.toThrow(dup(" foo.EXAMPLE. ", "Foo.example", "foo.example"));
 			await expect(
 				server.replaceSniCerts([entry("A.example"), entry("a.EXAMPLE")]),
+				"duplicate keeps literal spellings",
 			).rejects.toThrow(dup("a.EXAMPLE", "A.example", "a.example"));
 			// Nothing from the refused batches was applied.
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
@@ -867,6 +905,43 @@ describe("TLS contract (P0.3)", () => {
 				},
 			);
 			before.close();
+
+			// Late removal validation fails after parsing all replacement inputs.
+			// Confirm every part of the old configuration, including both live leaves.
+			await expect(
+				server.updateTls({
+					certPem: nextDefault.certPem,
+					keyPem: nextDefault.keyPem,
+					unknownSniPolicy: "default",
+					sni: [
+						{
+							serverName: "api.next.test",
+							certPem: nextApi.certPem,
+							keyPem: nextApi.keyPem,
+						},
+					],
+					sniRemove: ["absent.test"],
+				}),
+				"missing removal rejects entire patch",
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+			expect(server.tlsSnapshot(), "preserve snapshot on rejection").toEqual({
+				sniServerNames: ["api.initial.test"],
+				unknownSniPolicy: "reject",
+			});
+			const dial = (tls: { caPem: string; serverName?: string }) =>
+				connect(`https://127.0.0.1:${server.address.port}`, { tls }).then(
+					(client) => {
+						client.close();
+					},
+				);
+			await expect(
+				dial({ caPem: initialDefault.certPem }),
+				"preserve default on rejection",
+			).resolves.toBeUndefined();
+			await expect(
+				dial({ caPem: initialApi.certPem, serverName: "api.initial.test" }),
+				"preserve named leaf on rejection",
+			).resolves.toBeUndefined();
 			await server.updateTls({
 				certPem: nextDefault.certPem,
 				keyPem: nextDefault.keyPem,
