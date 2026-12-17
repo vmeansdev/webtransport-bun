@@ -1486,5 +1486,37 @@
     "tools/load/overload-evidence.test.ts",
     "overload requires exactly the expected target-specific refusals",
     "missing refusal cannot certify overload"
+  ],
+  "1999": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "open ? E_STREAM_RESET : E_SESSION_CLOSED,",
+    "open ? E_QUEUE_FULL : E_SESSION_CLOSED,",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-missing-half.test.ts",
+    "stop.*outgoing uni",
+    "receive-only writeAll has no peer code"
+  ],
+  "2000": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-ops.ts",
+    "if (n < 0) this.streamWriteError = error;",
+    "if (n < 0) this.streamWriteError = error.replace(\"stream has no send half\",\"unknown stream\");",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-missing-half.test.ts",
+    "stop.*outgoing uni",
+    "missing send half diagnostic"
+  ],
+  "2001": [
+    "packages/webtransport/src/wasm/session/stream-send-half.ts",
+    "} else if (this.receiveOnly) {",
+    "} else if (this.receiveOnly) { this.settle?.resolve();",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-missing-half.test.ts",
+    "stop.*outgoing uni",
+    "receive-only finish rejects"
+  ],
+  "2002": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-ops.ts",
+    "const error = this.streamWriteError;\n\t\tthis.streamWriteError = \"\";",
+    "const error = this.streamWriteError;",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-missing-half.test.ts",
+    "stop.*outgoing uni",
+    "write diagnostic consumed once"
   ]
 }
