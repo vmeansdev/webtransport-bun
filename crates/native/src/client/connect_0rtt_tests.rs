@@ -43,7 +43,7 @@ async fn connect(port: u16) -> RunConnectResult {
 }
 
 fn offered_early_data(result: &RunConnectResult) -> bool {
-    result.6.as_ref().expect("0-RTT state").has_0rtt
+    result.zero_rtt.as_ref().expect("0-RTT state").has_0rtt
 }
 
 /// Two connects race for one ticket: only the one that got it sent early data,

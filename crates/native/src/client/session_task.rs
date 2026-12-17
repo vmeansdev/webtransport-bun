@@ -1,13 +1,12 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
-use super::session_streams::spawn_client_stream_tasks;
+use super::session_streams::{spawn_client_stream_tasks, StreamRequests};
 use super::terminal::ClientTerminal;
 use super::{
     client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender, AcceptBiReq,
-    AcceptUniReq, ClientEndpoint, ClientMetrics, ClientSessionClosed, ClientSessionHandle,
-    ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
+    AcceptUniReq, ClientMetrics, ClientSessionClosed, ClientSessionHandle, ForwarderDoneGuard,
+    OpenBiReq, OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
 };
-use crate::client_pool::PoolReleaseGuard;
 use crate::client_stream::StreamBudget;
 use crate::panic_guard::catch_task_panic;
 use crate::server_metrics::ServerMetrics;
@@ -17,20 +16,22 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, watch, Mutex as TokioMutex};
 
 impl ClientSessionHandle {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn spawn_session_task(
-        id: String,
-        peer_ip: String,
-        peer_port: u32,
-        conn: wtransport::Connection,
-        endpoint: Option<Arc<ClientEndpoint>>,
-        _release_guard: Option<PoolReleaseGuard>,
+        connected: super::ConnectedSession,
         on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
         backpressure_timeout_ms: u64,
         limits: crate::limits::Limits,
-        zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
         log_channel: Option<crate::client_log::ClientLogChannel>,
     ) -> Self {
+        let super::ConnectedSession {
+            id,
+            peer_ip,
+            peer_port,
+            conn,
+            endpoint,
+            release_guard: _release_guard,
+            zero_rtt,
+        } = connected;
         let (dgram_send_tx, dgram_send_rx) = mpsc::channel::<Vec<u8>>(256);
         let (dgram_recv_tx, dgram_recv_rx) =
             mpsc::channel::<bytes::Bytes>(CLIENT_DATAGRAM_RECV_CAPACITY);
@@ -168,10 +169,12 @@ impl ClientSessionHandle {
                     make_budget,
                     max_streams_bidi,
                     max_streams_uni,
-                    open_bi_rx,
-                    open_uni_rx,
-                    accept_bi_rx,
-                    accept_uni_rx,
+                    StreamRequests {
+                        open_bi: open_bi_rx,
+                        open_uni: open_uni_rx,
+                        accept_bi: accept_bi_rx,
+                        accept_uni: accept_uni_rx,
+                    },
                     &ended_rx,
                 );
 

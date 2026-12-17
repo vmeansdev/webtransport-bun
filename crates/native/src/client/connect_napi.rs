@@ -110,30 +110,23 @@ fn connect_inner(
                     }
                     error
                 })
-                .map(
-                    |(id, peer_ip, peer_port, conn, endpoint, release_guard, zero_rtt)| {
-                        let handle = ClientSessionHandle::spawn_session_task(
-                            id.clone(),
-                            peer_ip,
-                            peer_port,
-                            conn,
-                            endpoint,
-                            release_guard,
-                            move |closed| deliver_session_closed(&on_closed_tsfn, closed),
-                            bp_timeout_ms,
-                            client_limits,
-                            zero_rtt,
-                            log_channel,
-                        );
-                        let _ = registered.set(id.clone());
-                        let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-                        if insertion.poison_recovered {
-                            report_client_registry_recovery("connect registry insert", &id);
-                        }
-                        super::env_teardown::note_untaken(&id, env_key);
-                        id
-                    },
-                ) {
+                .map(|connected| {
+                    let id = connected.id.clone();
+                    let handle = ClientSessionHandle::spawn_session_task(
+                        connected,
+                        move |closed| deliver_session_closed(&on_closed_tsfn, closed),
+                        bp_timeout_ms,
+                        client_limits,
+                        log_channel,
+                    );
+                    let _ = registered.set(id.clone());
+                    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
+                    if insertion.poison_recovered {
+                        report_client_registry_recovery("connect registry insert", &id);
+                    }
+                    super::env_teardown::note_untaken(&id, env_key);
+                    id
+                }) {
                 std::result::Result::Ok(id) => ConnectResult::Ok(id),
                 std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
             }

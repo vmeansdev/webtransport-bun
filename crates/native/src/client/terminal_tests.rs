@@ -28,19 +28,22 @@ async fn session(id: &str) -> Session {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let (_server_endpoint, server) = accepted.await.expect("accept task");
     let (report, closes) = mpsc::unbounded_channel();
-    let handle = ClientSessionHandle::spawn_session_task(
-        id.into(),
-        "127.0.0.1".into(),
-        0,
+    let connected = crate::client::ConnectedSession {
+        id: id.into(),
+        peer_ip: "127.0.0.1".into(),
+        peer_port: 0,
         conn,
-        Some(Arc::new(endpoint)),
-        None,
+        endpoint: Some(Arc::new(endpoint)),
+        release_guard: None,
+        zero_rtt: None,
+    };
+    let handle = ClientSessionHandle::spawn_session_task(
+        connected,
         move |closed| {
             let _ = report.send(closed);
         },
         2_000,
         crate::limits::Limits::default(),
-        None,
         None,
     );
     Session {

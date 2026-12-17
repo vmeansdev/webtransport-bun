@@ -11,21 +11,31 @@ use crate::error::{stream_opening_error_message, AcceptRefusal};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
-#[allow(clippy::too_many_arguments)]
+/// The session handle's stream requests, one queue per kind.
+pub(super) struct StreamRequests {
+    pub(super) open_bi: mpsc::Receiver<OpenBiReq>,
+    pub(super) open_uni: mpsc::Receiver<OpenUniReq>,
+    pub(super) accept_bi: mpsc::Receiver<AcceptBiReq>,
+    pub(super) accept_uni: mpsc::Receiver<AcceptUniReq>,
+}
+
 pub(super) fn spawn_client_stream_tasks<F>(
     conn: &wtransport::Connection,
     cm: &Arc<ClientMetrics>,
     make_budget: F,
     max_streams_bidi: u64,
     max_streams_uni: u64,
-    open_bi_rx: mpsc::Receiver<OpenBiReq>,
-    open_uni_rx: mpsc::Receiver<OpenUniReq>,
-    accept_bi_rx: mpsc::Receiver<AcceptBiReq>,
-    accept_uni_rx: mpsc::Receiver<AcceptUniReq>,
+    requests: StreamRequests,
     ended: &watch::Receiver<bool>,
 ) where
     F: Fn() -> StreamBudget + Clone + Send + 'static,
 {
+    let StreamRequests {
+        open_bi: open_bi_rx,
+        open_uni: open_uni_rx,
+        accept_bi: accept_bi_rx,
+        accept_uni: accept_uni_rx,
+    } = requests;
     let budget = make_budget.clone();
     spawn_open_bi_task(
         conn,

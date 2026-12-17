@@ -10,15 +10,19 @@ use super::{
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use std::sync::atomic::Ordering;
 
-pub type RunConnectResult = (
-    String,
-    String,
-    u32,
-    wtransport::Connection,
-    Option<std::sync::Arc<super::ClientEndpoint>>,
-    Option<PoolReleaseGuard>,
-    Option<crate::zero_rtt::ZeroRttHandleState>,
-);
+/// An established client connection, ready for its session task.
+pub struct ConnectedSession {
+    pub id: String,
+    pub peer_ip: String,
+    pub peer_port: u32,
+    pub conn: wtransport::Connection,
+    /// The endpoint this connection owns; `None` when a pool owns it.
+    pub endpoint: Option<std::sync::Arc<super::ClientEndpoint>>,
+    pub release_guard: Option<PoolReleaseGuard>,
+    pub zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
+}
+
+pub type RunConnectResult = ConnectedSession;
 
 type ConnectResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -206,15 +210,15 @@ async fn connect_pooled(
     let addr = conn.remote_address();
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
-    Ok((
+    Ok(ConnectedSession {
         id,
         peer_ip,
         peer_port,
         conn,
-        None,
-        Some(release_guard),
-        None,
-    ))
+        endpoint: None,
+        release_guard: Some(release_guard),
+        zero_rtt: None,
+    })
 }
 
 pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<RunConnectResult> {
@@ -265,13 +269,13 @@ pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<R
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
 
-    Ok((
+    Ok(ConnectedSession {
         id,
         peer_ip,
         peer_port,
         conn,
-        Some(std::sync::Arc::new(endpoint)),
-        None,
-        None,
-    ))
+        endpoint: Some(std::sync::Arc::new(endpoint)),
+        release_guard: None,
+        zero_rtt: None,
+    })
 }

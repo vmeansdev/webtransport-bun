@@ -2237,10 +2237,10 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await
                 .expect("loopback handshake");
-        let (_, _, _, _conn, endpoint, guard, ticket) = result.unwrap();
-        assert_eq!(guard.is_some(), pooled);
-        assert_eq!(endpoint.is_some(), !pooled);
-        assert_eq!(ticket.is_some(), early);
+        let connected = result.unwrap();
+        assert_eq!(connected.release_guard.is_some(), pooled);
+        assert_eq!(connected.endpoint.is_some(), !pooled);
+        assert_eq!(connected.zero_rtt.is_some(), early);
     }
 }
 

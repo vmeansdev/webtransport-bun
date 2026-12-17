@@ -100,13 +100,13 @@ pub(super) async fn run_connect_0rtt(
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
 
-    Ok((
+    Ok(RunConnectResult {
         id,
         peer_ip,
         peer_port,
         conn,
-        Some(Arc::new(endpoint)),
-        None,
-        Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
-    ))
+        endpoint: Some(Arc::new(endpoint)),
+        release_guard: None,
+        zero_rtt: Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
+    })
 }
