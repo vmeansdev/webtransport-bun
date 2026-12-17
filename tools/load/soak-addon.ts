@@ -115,13 +115,21 @@ export const RSS_CEIL_MB = resolveRssCeilMb(
 	process.env.SOAK_RSS_CEIL_MB,
 	SESSIONS,
 );
-const MAX_AGGREGATE_GAP_MS = parseInt(
-	process.env.SOAK_MAX_SEGMENT_GAP_MS ?? `${5 * 60 * 1000}`,
-	10,
+const GAP_LIMIT_MS = 300_000;
+function continuityLimit(key: string, maximum: number): number {
+	const raw = process.env[key];
+	if (raw === undefined) return maximum;
+	if (!/^\d+$/.test(raw) || Number(raw) > maximum)
+		throw new Error("invalid continuity limit: " + key);
+	return Number(raw);
+}
+const MAX_AGGREGATE_GAP_MS = continuityLimit(
+	"SOAK_MAX_SEGMENT_GAP_MS",
+	GAP_LIMIT_MS,
 );
-const OVERLAP_SKEW_MS = parseInt(
-	process.env.SOAK_MAX_SEGMENT_OVERLAP_SKEW_MS ?? "5000",
-	10,
+const OVERLAP_SKEW_MS = continuityLimit(
+	"SOAK_MAX_SEGMENT_OVERLAP_SKEW_MS",
+	5000,
 );
 const SEGMENT_MAX_SECONDS = 6 * 60 * 60;
 const DEFAULT_SAMPLE_INTERVAL_MS = 30_000;
@@ -1553,6 +1561,153 @@ function checkSoakMemoryPolicy(
 		throw new Error("invalid soak load-proportional ceiling");
 }
 
+// The reference binary prints the effective settings after CLI parsing.
+// Rebuild each expected invocation from the persisted campaign, independently
+// of the child output. A matching command alone does not establish throughput.
+function verifySoakWorkload(segment: SegmentMetadata) {
+	const {
+		rates,
+		thresholds,
+		mainLoad,
+		phasePlan: plan,
+		phaseRecords: records,
+	} = segment;
+	const { sessions, datagramsPerSec: dg, streamsPerSec: st } = rates;
+	if (
+		![sessions, dg, st].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+		sessions === 0
+	)
+		throw Error("invalid soak workload rates");
+	if (
+		thresholds.maxSessionErrors !== Math.ceil(sessions * 0.5) ||
+		thresholds.maxDatagramErrors !== MAX_DATAGRAM_ERRORS ||
+		thresholds.maxStreamErrors !== MAX_STREAM_ERRORS
+	)
+		throw Error("soak workload count budgets disagree");
+	const port = / url=https:\/\/127\.0\.0\.1:([1-9]\d{0,4}) /.exec(
+		mainLoad.stdout.split(/\r?\n/)[1] ?? "",
+	)?.[1];
+	if (!port || Number(port) > 65535) throw Error("invalid main soak endpoint");
+	const check = (
+		load: LoadClientSummary | undefined,
+		name: string,
+		seconds: number,
+		clients: number,
+		datagrams: number,
+		streams: number,
+		sessBudget: number,
+		dgBudget: number,
+		stBudget: number,
+	) => {
+		if (!load || load.name !== name)
+			throw Error("wrong soak child role: " + name);
+		// validateSegmentElapsed checks the main load for every segment.
+		if (load !== mainLoad && load.durationMs < seconds * 1000)
+			throw Error("truncated soak workload: " + name);
+		const mode = name === "soak-reconnect" ? "reconnect" : "load";
+		const expected = `load-client: mode=${mode} url=https://127.0.0.1:${port} sessions=${clients} duration=${seconds}s datagrams/s=${datagrams} streams/s=${streams} payload_bytes=0 hold_ms=1000 skip_probes=false budgets(session=${sessBudget}, datagram=${dgBudget}, stream=${stBudget})`;
+		if (load.stdout.split(/\r?\n/)[1] !== expected)
+			throw Error("wrong soak invocation: " + name);
+	};
+	check(
+		mainLoad,
+		"soak-main",
+		segment.durationSeconds,
+		sessions,
+		dg,
+		st,
+		thresholds.maxSessionErrors,
+		thresholds.maxDatagramErrors,
+		thresholds.maxStreamErrors,
+	);
+	// SOAK_PHASE_SLOT_MS may increase the minimum, even beyond short main runs.
+	// A replay machine's local environment cannot rewrite a recorded plan.
+	const slot = plan[0]?.durationMs ?? 0;
+	if (
+		!Number.isSafeInteger(slot) ||
+		slot < Math.max(5000, Math.floor((segment.durationSeconds * 1000) / 12))
+	)
+		throw Error("invalid soak phase slot");
+	const seconds = Math.floor(slot / 1000);
+	for (const [index, phase] of records.entries()) {
+		const row = plan[index];
+		const offset = (index * 2 + 1) * slot;
+		if (!row || row.durationMs !== slot || row.startOffsetMs !== offset)
+			throw Error("invalid soak plan timing: " + phase.name);
+		if (phase.startedAtMs - segment.startedAtMs < offset)
+			throw Error("premature soak phase: " + phase.name);
+		switch (phase.name) {
+			case "steady-state":
+				if (
+					phase.load !== undefined ||
+					phase.endedAtMs - phase.startedAtMs < Math.min(slot, 90000)
+				)
+					throw Error("invalid steady-state window");
+				break;
+			case "overload": {
+				const count = Math.max(50, Math.floor(sessions * 0.6));
+				const rate = Math.max(st * 2, 10);
+				check(
+					phase.load,
+					"soak-overload",
+					seconds,
+					count,
+					Math.max(dg * 2, 1000),
+					rate,
+					Math.ceil(count * 0.6),
+					MAX_DATAGRAM_ERRORS * 2,
+					Math.ceil(count * rate * seconds * 0.6),
+				);
+				break;
+			}
+			case "idle-peers":
+				check(
+					phase.load,
+					"soak-idle",
+					seconds,
+					Math.max(20, Math.floor(sessions * 0.2)),
+					0,
+					0,
+					Math.max(5, Math.ceil(sessions * 0.1)),
+					0,
+					0,
+				);
+				break;
+			case "reconnect-churn": {
+				const count = Math.max(40, Math.floor(sessions * 0.35));
+				// Reconnect mode prints the load client's default rates but runs probe suites only.
+				check(
+					phase.load,
+					"soak-reconnect",
+					seconds,
+					count,
+					1000,
+					10,
+					Math.ceil(count * 0.4),
+					MAX_DATAGRAM_ERRORS,
+					MAX_STREAM_ERRORS,
+				);
+				break;
+			}
+			case "cert-rotation": {
+				const count = Math.max(30, Math.floor(sessions * 0.25));
+				check(
+					phase.load,
+					"soak-post-rotation",
+					seconds,
+					count,
+					Math.max(50, Math.floor(dg * 0.4)),
+					Math.max(1, Math.floor(st * 0.5)),
+					Math.ceil(count * 0.4),
+					MAX_DATAGRAM_ERRORS,
+					MAX_STREAM_ERRORS,
+				);
+				break;
+			}
+		}
+	}
+}
+
 function verifyPhaseEvidence(segment: SegmentMetadata) {
 	const {
 		phasePlan: plan,
@@ -1609,6 +1764,7 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 	if (!verifyObservedLoad(mainLoad, segment.startedAtMs, segment.endedAtMs))
 		throw new Error("main load failed its SLO");
 	checkSoakMemoryPolicy(thresholds, segment.rates?.sessions);
+	verifySoakWorkload(segment);
 	let last = segment.startedAtMs;
 	for (const { ts_ms: time } of samples) {
 		if (!Number.isSafeInteger(time) || time < last || time > segment.endedAtMs)
@@ -1627,7 +1783,28 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 		throw new Error("recorded soak trend differs from replay");
 }
 
+// Keep failed diagnostics and hash the final verdict. A fresh run cannot
+// claim success with child or timing evidence that replay would reject.
+export function finalizeSoakSegment(
+	segment: SegmentMetadata,
+): string | undefined {
+	let failure: string | undefined;
+	if (segment.status === "pass") {
+		try {
+			validateSegmentElapsed(segment);
+			verifyPhaseEvidence(segment);
+		} catch (error) {
+			segment.status = "fail";
+			failure = String(error);
+		}
+	}
+	segment.segmentHash = sha256Hex({ ...segment, segmentHash: undefined });
+	return failure;
+}
 function validateSegment(segment: SegmentMetadata): void {
+	const gap = segment.thresholds?.maxGapMs;
+	if (!Number.isSafeInteger(gap) || gap < 0 || gap > GAP_LIMIT_MS)
+		throw new Error("invalid recorded soak gap limit");
 	if (segment.mode !== "segment") {
 		throw new Error(`artifact ${segment.actualCommit} is not a segment record`);
 	}
@@ -1903,14 +2080,17 @@ export function aggregateSegments(
 				`segment ${current.segmentIndex} previousFinalHash does not chain from segment ${previous.segmentIndex}`,
 			);
 		}
-		if (current.startedAtMs < previous.endedAtMs - OVERLAP_SKEW_MS) {
+		const elapsed = current.startedAtMs - previous.endedAtMs;
+		if (elapsed < -OVERLAP_SKEW_MS) {
 			throw new Error(
 				`segment ${current.segmentIndex} overlaps segment ${previous.segmentIndex}`,
 			);
 		}
-		if (current.startedAtMs > previous.endedAtMs + MAX_AGGREGATE_GAP_MS) {
+		// Ambient settings can tighten but never relax the recorded campaign.
+		const allowed = Math.min(current.thresholds.maxGapMs, MAX_AGGREGATE_GAP_MS);
+		if (elapsed > allowed) {
 			throw new Error(
-				`segment ${current.segmentIndex} gap ${current.startedAtMs - previous.endedAtMs}ms exceeded ${MAX_AGGREGATE_GAP_MS}ms`,
+				`segment ${current.segmentIndex} gap ${elapsed}ms exceeded ${allowed}ms`,
 			);
 		}
 	}
@@ -3395,11 +3575,9 @@ async function runSegment(): Promise<void> {
 		finalStateHash,
 		segmentHash: "",
 	};
-	segment.segmentHash = sha256Hex({
-		...segment,
-		segmentHash: undefined,
-	});
-
+	const invalidEvidence = finalizeSoakSegment(segment);
+	if (invalidEvidence)
+		console.error("soak-addon: invalid evidence", invalidEvidence);
 	writeFileSync(artifactsOut, JSON.stringify(segment, null, 2));
 	const csvPath = artifactsOut.replace(/\.json$/, ".csv");
 	writeFileSync(

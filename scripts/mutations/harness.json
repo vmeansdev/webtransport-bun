@@ -10398,5 +10398,213 @@
     "wtransport-lib",
     "driver::streams::settings::tests::goaway_validates_payload_role_and_nonincreasing_ids_before_publication",
     "GOAWAY validation result [7, 1, 4, 7, 1, 8]"
+  ],
+  "90801": [
+    "tools/load/soak-addon.ts",
+    "load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "name !== \"soak-main\" && load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "raw primary duration"
+  ],
+  "90802": [
+    "tools/load/soak-addon.ts",
+    "load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "name !== \"soak-overload\" && load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "overload target"
+  ],
+  "90803": [
+    "tools/load/soak-addon.ts",
+    "load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "name !== \"soak-idle\" && load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "active idle peers"
+  ],
+  "90804": [
+    "tools/load/soak-addon.ts",
+    "load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "name !== \"soak-reconnect\" && load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "reconnect worker count"
+  ],
+  "90805": [
+    "tools/load/soak-addon.ts",
+    "load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "name !== \"soak-post-rotation\" && load.stdout.split(/\\r?\\n/)[1] !== expected",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "rotation rate"
+  ],
+  "90806": [
+    "tools/load/soak-addon.ts",
+    "load.name !== name",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "wrong child label"
+  ],
+  "90807": [
+    "tools/load/soak-addon.ts",
+    "thresholds.maxStreamErrors !== MAX_STREAM_ERRORS",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "raised campaign budget"
+  ],
+  "90808": [
+    "tools/load/soak-addon.ts",
+    "Number(port) > 65535",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds each raw invocation",
+    "invalid peer port"
+  ],
+  "90809": [
+    "tools/load/soak-addon.ts",
+    "slot < Math.max(5000, Math.floor((segment.durationSeconds * 1000) / 12))",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "slot below duration floor"
+  ],
+  "90810": [
+    "tools/load/soak-addon.ts",
+    "row.startOffsetMs !== offset",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "forged schedule offset"
+  ],
+  "90811": [
+    "tools/load/soak-addon.ts",
+    "row.durationMs !== slot",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "different slot"
+  ],
+  "90812": [
+    "tools/load/soak-addon.ts",
+    "phase.startedAtMs - segment.startedAtMs < offset",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "early phase"
+  ],
+  "90813": [
+    "tools/load/soak-addon.ts",
+    "phase.endedAtMs - phase.startedAtMs < Math.min(slot, 90000)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "short warm window"
+  ],
+  "90814": [
+    "tools/load/soak-addon.ts",
+    "load.durationMs < seconds * 1000",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak binds scheduled offsets",
+    "one millisecond overload"
+  ],
+  "90815": [
+    "tools/load/soak-addon.ts",
+    "validateSegmentElapsed(segment);\n\t\t\tverifyPhaseEvidence(segment);",
+    "validateSegmentElapsed(segment);",
+    "tools/load/soak-addon.test.ts",
+    "soak live verdict",
+    "live command verdict"
+  ],
+  "90816": [
+    "tools/load/soak-addon.ts",
+    "segment.status = \"fail\";",
+    "",
+    "tools/load/soak-addon.test.ts",
+    "soak live verdict",
+    "live rejection status"
+  ],
+  "90821": [
+    "tools/load/soak-addon.ts",
+    "Math.min(current.thresholds.maxGapMs, MAX_AGGREGATE_GAP_MS)",
+    "MAX_AGGREGATE_GAP_MS",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "over recorded gap"
+  ],
+  "90822": [
+    "tools/load/soak-addon.ts",
+    "Math.min(current.thresholds.maxGapMs, MAX_AGGREGATE_GAP_MS)",
+    "current.thresholds.maxGapMs",
+    "tools/load/soak-addon.test.ts",
+    "soak CLI rejects continuity",
+    "stricter ambient gap"
+  ],
+  "90823": [
+    "tools/load/soak-addon.ts",
+    "elapsed < -OVERLAP_SKEW_MS",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "over skew"
+  ],
+  "90824": [
+    "tools/load/soak-addon.ts",
+    "elapsed > allowed",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "over hard gap"
+  ],
+  "90825": [
+    "tools/load/soak-addon.ts",
+    "gap > GAP_LIMIT_MS",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "forged gap ceiling"
+  ],
+  "90826": [
+    "tools/load/soak-addon.ts",
+    "gap < 0",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "negative limit"
+  ],
+  "90827": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(gap)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak respects the recorded continuity",
+    "fractional limit"
+  ],
+  "90828": [
+    "tools/load/soak-addon.ts",
+    "!/^\\d+$/.test(raw) || Number(raw) > maximum",
+    "Number.parseInt(raw,10) > maximum",
+    "tools/load/soak-addon.test.ts",
+    "soak CLI rejects continuity",
+    "invalid override 300000x/5000"
+  ],
+  "90829": [
+    "tools/load/soak-addon.ts",
+    "Number(raw) > maximum",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak CLI rejects continuity",
+    "invalid override 300001/5000"
+  ],
+  "90830": [
+    "tools/load/soak-addon.ts",
+    "Number(raw) > maximum",
+    "maximum===300000 && Number(raw)>maximum",
+    "tools/load/soak-addon.test.ts",
+    "soak CLI rejects continuity",
+    "invalid override 300000/5001"
   ]
 }

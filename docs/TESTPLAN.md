@@ -397,6 +397,10 @@ diagnostics, and a shorter soak do not substitute for it.
 
 ### Soak error and memory limits
 
+Live finalization and replay require the load client's exact effective-settings header for the main run and each scheduled load phase. Match endpoint, duration, session and traffic rates, mode, probe settings and error budgets. Check actual elapsed phase time separately. A changed header format requires a coordinated verifier update. Older or altered transcripts that fail these checks cannot qualify a release. Matching settings alone do not prove achieved traffic.
+
+During aggregation, apply the stricter of the recorded and replay gap limits, capped at 300,000 ms. Reject overlaps beyond 5,000 ms or a stricter configured allowance. Invalid numeric overrides fail closed. Cross-segment threshold equality remains required.
+
 Require the child to exit successfully, emit its PASS result, satisfy the count budgets and exercise every required operation class. Session errors may reach 10% and datagram errors 5%. The stream error limit is 5% except during deliberate overload. Only that phase permits up to 60%. This allowance covers intentional shedding when the offer exceeds the per-peer rate. The 150-session CI configuration offers 90 × 10 = 900 streams/s against 1,000/s with burst 2,000. It targets 90,000 datagrams/s against 10,000/s with burst 20,000. The aggregate datagram error fraction includes setup probes. Report probe failures separately because the high workload volume can mask a poor setup success rate. All limits are inclusive. Apply the same rules during evidence replay. The original budgets date to `87ee9783` and the deliberate shedding contract to `c5b1b66b`. An opened stream can still fail during writing or FIN. Alongside the historical ratios, require disjoint terminal counts for attempted, successful and failed operations. A stream that opens but fails during FIN counts once as a failure. A submitted echo probe that never returns counts once as a failed datagram operation. Bind these counters to the raw child transcript and reject missing, repeated or contradictory totals. Earlier transcripts lacking terminal counts support diagnosis only. A passing ratio alone cannot establish that the generator offered its scheduled load.
 
 Soak runs and replay both limit the charged peak to the larger of 1,024 MiB and 3.5 MiB times configured sessions. Allow stricter settings. The relative drift allowance cannot exceed 30% and the absolute charged-memory allowance cannot exceed 32 MiB. Both must be exceeded for the charged drift check to fail. The separate distributed 10k workload retains its fixed 1,024 MiB raw peak gate.
@@ -438,7 +442,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 1368 probes from the
+The manifest in `scripts/mutations/targets.py` selects 1394 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -599,6 +603,8 @@ failure fails the suite.
 | 3740–3758 | Isolate datagram handoff and session mailbox branches, decode exact GOAWAY bytes through FIN and require bounded drain exchanges. IDs 3756–3758 corrupt fixtures. |
 | 3760–3763 | Require close to join the active drain, wake blocked producers and publish exit only after cleanup. |
 | 3780–3785 | Reject malformed GOAWAY payloads and invalid server or increasing IDs before publishing drain state. |
+| 90801–90816 | Bind each live and replayed soak workload to its effective invocation, phase schedule and elapsed time. |
+| 90821–90830 | Reject invalid continuity limits and gaps above the recorded or stricter replay maximum. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -653,14 +659,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 1367 detected mutations and this one equivalent case.
+The combined expected result is 1393 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 1366 IDs, including 389,
-390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 1357. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 1392 IDs, including 389,
+390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 1383. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

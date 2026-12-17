@@ -22,6 +22,7 @@ import {
 	countLsof,
 	countProcSockets,
 	evaluateTrendAndRecovery,
+	finalizeSoakSegment,
 	type H7HostedExpectations,
 	loadProportionalRssCeilMb,
 	resolveRssCeilMb,
@@ -121,7 +122,7 @@ function recordChild(
 	load.stdout =
 		[
 			"load-client: arrival=uniform tick_hz=64 latency_stamp=false",
-			`load-client: mode=${mode} url=https://127.0.0.1:4333 sessions=${sessions} duration=1s datagrams/s=4 streams/s=2 payload_bytes=0 hold_ms=1000 skip_probes=false budgets(session=250, datagram=5000, stream=2000)`,
+			load.stdout.split(/\r?\n/)[1] ?? "",
 			"load-client: summary " + JSON.stringify(summary),
 			`load-client: sessions ok=${load.sessionsOk} err=${load.sessionsErr}`,
 			"load-client: skipped ticks=0",
@@ -206,9 +207,9 @@ function segment(
 			"cert-rotation": 1,
 		},
 		thresholds: {
-			maxSessionErrors: 10,
-			maxDatagramErrors: 100,
-			maxStreamErrors: 100,
+			maxSessionErrors: 50,
+			maxDatagramErrors: 5000,
+			maxStreamErrors: 2000,
 			rssTrendMaxRel: 0.2,
 			rssTrendMinAbsMb: 32,
 			rssCeilMb: 1024,
@@ -227,7 +228,7 @@ function segment(
 			queuedBytesGlobal: 0,
 		},
 		mainLoad: {
-			name: "main",
+			name: "soak-main",
 			startedAtMs,
 			endedAtMs: plannedEnd,
 			durationMs: durationSeconds * 1000,
@@ -286,8 +287,10 @@ function segment(
 	} as SegmentArtifact);
 }
 
-function withPhaseEvidence(doc: SegmentArtifact) {
-	const slot = Math.floor((doc.durationSeconds * 1000) / 12);
+function withPhaseEvidence(
+	doc: SegmentArtifact,
+	slot = Math.floor((doc.durationSeconds * 1000) / 12),
+) {
 	doc.phasePlan = [
 		"steady-state",
 		"overload",
@@ -325,29 +328,92 @@ function withPhaseEvidence(doc: SegmentArtifact) {
 			};
 		},
 	);
-	const setup = (load: ChildLoad, count: number) => {
-		load.sessionsOk = count;
-		load.streamsOpened = 4 * count;
+	// Independent vectors for the 100-session campaign and 500-session H7 fixtures.
+	const h7 = doc.rates.sessions >= 500;
+	const rates = doc.rates;
+	const setup = (
+		load: ChildLoad,
+		name: string,
+		clients: number,
+		seconds: number,
+		dg: number,
+		st: number,
+		limit: number,
+		dgLimit: number,
+		stLimit: number,
+	) => {
+		const n = clients + load.observedReconnects;
+		load.name = name;
+		load.sessionsOk = n;
+		load.streamsOpened = 4 * n;
 		for (const key of load.requiredOperationClasses)
-			load.observedOperationCounts[key] = count;
+			load.observedOperationCounts[key] = n;
+		if (load !== doc.mainLoad) {
+			load.datagramsSent = n;
+			load.datagramsReceived = 0;
+		}
+		const mode = load.observedReconnects ? "reconnect" : "load";
+		load.stdout = `\nload-client: mode=${mode} url=https://127.0.0.1:4333 sessions=${clients} duration=${seconds}s datagrams/s=${dg} streams/s=${st} payload_bytes=0 hold_ms=1000 skip_probes=false budgets(session=${limit}, datagram=${dgLimit}, stream=${stLimit})`;
 		recordChild(load);
 	};
-	setup(doc.mainLoad, doc.mainLoad.sessionsOk);
-	for (const phase of doc.phaseRecords)
-		if (phase.load) {
-			phase.load.datagramsReceived = 0;
-			const sessions = doc.rates.sessions;
-			const count =
-				phase.name === "overload"
-					? Math.max(50, Math.floor(sessions * 0.6))
-					: phase.name === "idle-peers"
-						? Math.max(20, Math.floor(sessions * 0.2))
-						: phase.name === "reconnect-churn"
-							? Math.max(40, Math.floor(sessions * 0.35)) + 1
-							: Math.max(30, Math.floor(sessions * 0.25));
-			phase.load.datagramsSent = count;
-			setup(phase.load, count);
-		}
+	const seconds = Math.floor(slot / 1000);
+	const maxSessionErrors = Math.ceil(rates.sessions / 2);
+	doc.thresholds.maxSessionErrors = maxSessionErrors;
+	setup(
+		doc.mainLoad,
+		"soak-main",
+		rates.sessions,
+		doc.durationSeconds,
+		rates.datagramsPerSec,
+		rates.streamsPerSec,
+		maxSessionErrors,
+		5000,
+		2000,
+	);
+	setup(
+		doc.phaseRecords[1]!.load!,
+		"soak-overload",
+		h7 ? 300 : 60,
+		seconds,
+		1000,
+		10,
+		h7 ? 180 : 36,
+		10000,
+		(h7 ? 1800 : 360) * seconds,
+	);
+	setup(
+		doc.phaseRecords[2]!.load!,
+		"soak-idle",
+		h7 ? 100 : 20,
+		seconds,
+		0,
+		0,
+		h7 ? Math.ceil(rates.sessions / 10) : 10,
+		0,
+		0,
+	);
+	setup(
+		doc.phaseRecords[3]!.load!,
+		"soak-reconnect",
+		h7 ? 175 : 40,
+		seconds,
+		1000,
+		10,
+		h7 ? 70 : 16,
+		5000,
+		2000,
+	);
+	setup(
+		doc.phaseRecords[4]!.load!,
+		"soak-post-rotation",
+		h7 ? 125 : 30,
+		seconds,
+		h7 ? Math.floor(rates.datagramsPerSec * 0.4) : 50,
+		2,
+		h7 ? 50 : 12,
+		5000,
+		2000,
+	);
 	return refreshTrend(doc);
 }
 function refreshTrend(doc: SegmentArtifact) {
@@ -432,15 +498,17 @@ function h7Segment(overrides: Record<string, unknown> = {}): SegmentArtifact {
 		durationSeconds: H7_DURATION_SECONDS,
 	});
 	const mainLoad = base.mainLoad;
+	const requestedSessions =
+		(overrides.rates as SegmentArtifact["rates"] | undefined)?.sessions ?? 500;
 	return withPhaseEvidence({
 		...base,
 		observedOperationCounts: {
 			...base.observedOperationCounts,
-			"datagram-echo": 500,
-			"uni-echo": 500,
-			"bidi-echo": 500,
-			"stream-reset": 500,
-			"stop-sending": 500,
+			"datagram-echo": requestedSessions,
+			"uni-echo": requestedSessions,
+			"bidi-echo": requestedSessions,
+			"stream-reset": requestedSessions,
+			"stop-sending": requestedSessions,
 		},
 		segmentCount: 1,
 		previousFinalHash: null,
@@ -570,11 +638,17 @@ function runH7Validator(overrides: Record<string, string | undefined> = {}) {
 	});
 }
 
-function runAggregate(input: string, output: string) {
+function runAggregate(
+	input: string,
+	output: string,
+	overrides: Record<string, string> = {},
+) {
 	return spawnSync(process.execPath, [HARNESS, "aggregate", input], {
 		cwd: ROOT,
 		encoding: "utf8",
-		env: { ...process.env, SOAK_AGGREGATE_OUT: output },
+		env: { ...process.env, ...overrides, SOAK_AGGREGATE_OUT: output },
+		timeout: 5000,
+		killSignal: "SIGKILL",
 	});
 }
 
@@ -707,6 +781,206 @@ describe("soak campaign integrity", () => {
 			"reconnect-churn": 3,
 			"cert-rotation": 1,
 		});
+	});
+
+	test("soak binds each raw invocation to its campaign after resealing", () => {
+		const check = (edit: (doc: SegmentArtifact) => void) => {
+			const doc = h7Segment();
+			edit(doc);
+			return aggregateSegments([seal(doc)]).status;
+		};
+		expect(
+			check(() => {}),
+			"matching workload",
+		).toBe("pass");
+		const rewrite =
+			(index: number, from: string, to: string) => (doc: SegmentArtifact) => {
+				const child = index < 0 ? doc.mainLoad : doc.phaseRecords[index]!.load!;
+				if (!child.stdout.includes(from))
+					throw Error("broken workload fixture");
+				child.stdout = child.stdout.replace(from, to);
+			};
+		expect(
+			() => check(rewrite(-1, "duration=7200s", "duration=1s")),
+			"raw primary duration",
+		).toThrow("wrong soak invocation: soak-main");
+		expect(
+			() => check(rewrite(-1, "datagrams/s=500", "datagrams/s=0")),
+			"header datagram rate",
+		).toThrow("wrong soak invocation: soak-main");
+		expect(
+			() => check(rewrite(-1, "streams/s=5", "streams/s=0")),
+			"header stream rate",
+		).toThrow("wrong soak invocation: soak-main");
+		expect(
+			() => check(rewrite(-1, "session=250", "session=999")),
+			"header admission budget",
+		).toThrow("wrong soak invocation: soak-main");
+		expect(
+			() => check(rewrite(1, ":4333 ", ":4334 ")),
+			"overload target",
+		).toThrow("wrong soak invocation: soak-overload");
+		expect(
+			() => check(rewrite(1, "stream=1080000", "stream=1080001")),
+			"overload budget",
+		).toThrow("wrong soak invocation: soak-overload");
+		expect(
+			() => check(rewrite(2, "streams/s=0", "streams/s=1")),
+			"active idle peers",
+		).toThrow("wrong soak invocation: soak-idle");
+		expect(
+			() => check(rewrite(3, "sessions=175 duration", "sessions=176 duration")),
+			"reconnect worker count",
+		).toThrow("wrong soak invocation: soak-reconnect");
+		expect(
+			() => check(rewrite(4, "datagrams/s=200", "datagrams/s=199")),
+			"rotation rate",
+		).toThrow("wrong soak invocation: soak-post-rotation");
+		expect(
+			() =>
+				check((d) => {
+					d.phaseRecords[3]!.load!.name = "soak-idle";
+				}),
+			"wrong child label",
+		).toThrow("wrong soak child role: soak-reconnect");
+		expect(
+			() =>
+				check((d) => {
+					d.rates.streamsPerSec = 5.1;
+				}),
+			"fractional request",
+		).toThrow("invalid soak workload rates");
+		expect(
+			() =>
+				check((d) => {
+					d.thresholds.maxStreamErrors++;
+					d.mainLoad.stdout = d.mainLoad.stdout.replace(
+						"stream=2000)",
+						"stream=2001)",
+					);
+				}),
+			"raised campaign budget",
+		).toThrow("soak workload count budgets disagree");
+		expect(
+			() =>
+				check((d) => {
+					for (const child of [
+						d.mainLoad,
+						...d.phaseRecords.map((p) => p.load),
+					])
+						if (child) child.stdout = child.stdout.replace(":4333 ", ":65536 ");
+				}),
+			"invalid peer port",
+		).toThrow("invalid main soak endpoint");
+	});
+	test("soak binds scheduled offsets and elapsed phase time", () => {
+		const check = (edit: (doc: SegmentArtifact) => void) => {
+			const doc = h7Segment();
+			edit(doc);
+			return aggregateSegments([refreshTrend(doc)]).status;
+		};
+		expect(
+			() =>
+				check((d) => {
+					d.phasePlan[0]!.durationMs--;
+				}),
+			"slot below duration floor",
+		).toThrow("invalid soak phase slot");
+		expect(
+			() =>
+				check((d) => {
+					d.phasePlan[1]!.startOffsetMs = -1;
+				}),
+			"forged schedule offset",
+		).toThrow("invalid soak plan timing: overload");
+		expect(
+			() =>
+				check((d) => {
+					d.phasePlan[2]!.durationMs++;
+				}),
+			"different slot",
+		).toThrow("invalid soak plan timing: idle-peers");
+		expect(
+			() =>
+				check((d) => {
+					d.phaseRecords[1]!.startedAtMs--;
+				}),
+			"early phase",
+		).toThrow("premature soak phase: overload");
+		expect(
+			() =>
+				check((d) => {
+					const p = d.phaseRecords[0]!;
+					p.endedAtMs = p.startedAtMs + 89999;
+				}),
+			"short warm window",
+		).toThrow("invalid steady-state window");
+		expect(
+			check((d) => {
+				const p = d.phaseRecords[0]!;
+				p.endedAtMs = p.startedAtMs + 90000;
+			}),
+			"capped steady duration",
+		).toBe("pass");
+		expect(
+			() =>
+				check((d) => {
+					const a = d.phaseRecords[1]!.load!;
+					a.durationMs = 1;
+					a.endedAtMs = a.startedAtMs + 1;
+				}),
+			"one millisecond overload",
+		).toThrow("truncated soak workload: soak-overload");
+		expect(
+			() =>
+				check((d) => {
+					const a = d.phaseRecords[4]!.load!;
+					a.durationMs--;
+					a.endedAtMs--;
+				}),
+			"rotation just short",
+		).toThrow("truncated soak workload: soak-post-rotation");
+	});
+	test("soak accepts an explicit phase slot extending past a short main run", () => {
+		const doc = segment(1, {
+			segmentCount: 1,
+			durationSeconds: 45,
+			endedAtMs: 221000,
+		});
+		doc.samples = h7Samples(220, 100, 219000).map((row) => ({
+			...row,
+			ts_ms: row.ts_ms - H7_STARTED_AT_MS + doc.startedAtMs,
+		}));
+		const short = withPhaseEvidence(doc, 20000);
+		expect(short.phaseRecords[4]!.startedAtMs).toBeGreaterThan(
+			short.mainLoad.endedAtMs,
+		);
+		expect(aggregateSegments([short]).status, "extended phase plan").toBe(
+			"pass",
+		);
+	});
+	test("soak live verdict preserves failed evidence and rejects a substituted command", () => {
+		const valid = h7Segment();
+		expect(finalizeSoakSegment(valid)).toBeUndefined();
+		expect(valid.status).toBe("pass");
+		const bad = h7Segment();
+		bad.mainLoad.stdout = bad.mainLoad.stdout.replace(
+			"streams/s=5",
+			"streams/s=0",
+		);
+		const wire = bad.mainLoad.stdout;
+		expect(finalizeSoakSegment(bad), "live command verdict").toBe(
+			"Error: wrong soak invocation: soak-main",
+		);
+		expect(bad.status, "live rejection status").toBe("fail");
+		expect(bad.mainLoad.stdout, "retain failed command").toBe(wire);
+		expect(bad.segmentHash, "hash failed verdict").toBe(
+			sha256Hex({ ...bad, segmentHash: undefined }),
+		);
+		const failed = h7Segment();
+		failed.status = "fail";
+		expect(finalizeSoakSegment(failed)).toBeUndefined();
+		expect(failed.status, "keep earlier failure").toBe("fail");
 	});
 
 	test("soak replay enforces independent memory policy after resealing", () => {
@@ -918,8 +1192,11 @@ describe("soak campaign integrity", () => {
 		expect(
 			() =>
 				check((load) => {
-					load.sessionsOk = 301;
-					recordChild(load, { suites: 300, probeSends: 300, loadStreams: 0 });
+					load.streamsOpened = 1196;
+					load.datagramsSent = 299;
+					for (const key of load.requiredOperationClasses)
+						load.observedOperationCounts[key] = 299;
+					recordChild(load, { suites: 299, probeSends: 299, loadStreams: 0 });
 				}),
 			"suite count below admissions",
 		).toThrow("failed soak child: overload");
@@ -1178,6 +1455,62 @@ describe("soak campaign integrity", () => {
 			"segment 2 durationSeconds drifted from segment 1",
 		);
 	});
+	test("soak respects the recorded continuity limit and skew after resealing", () => {
+		const check = (limit: number, delta: number) => {
+			const a = segment(1);
+			const b = segment(2, { startedAtMs: a.endedAtMs + delta });
+			a.thresholds.maxGapMs = b.thresholds.maxGapMs = limit;
+			return aggregateSegments([seal(a), seal(b)]).status;
+		};
+		expect(check(300000, 300000), "maximum gap").toBe("pass");
+		expect(() => check(300000, 300001), "over hard gap").toThrow(
+			"gap 300001ms exceeded 300000ms",
+		);
+		expect(check(10, 10), "exact recorded gap").toBe("pass");
+		expect(() => check(10, 11), "over recorded gap").toThrow(
+			"gap 11ms exceeded 10ms",
+		);
+		expect(check(0, 0), "contiguous only").toBe("pass");
+		expect(() => check(0, 1), "one millisecond gap").toThrow(
+			"gap 1ms exceeded 0ms",
+		);
+		expect(check(0, -5000), "allowed skew").toBe("pass");
+		expect(() => check(0, -5001), "over skew").toThrow("overlaps segment 1");
+		expect(() => check(300001, 0), "forged gap ceiling").toThrow(
+			"invalid recorded soak gap limit",
+		);
+		expect(() => check(-1, 0), "negative limit").toThrow(
+			"invalid recorded soak gap limit",
+		);
+		expect(() => check(1.5, 0), "fractional limit").toThrow(
+			"invalid recorded soak gap limit",
+		);
+	});
+	test("soak CLI rejects continuity overrides that could bypass replay", () => {
+		const root = mkdtempSync(join(tmpdir(), "soak-gap-"));
+		tempRoots.push(root);
+		const input = writeCampaign(join(root, "input"));
+		const attempt = (gap: string, skew: string) =>
+			runAggregate(input, join(root, "output.json"), {
+				SOAK_MAX_SEGMENT_GAP_MS: gap,
+				SOAK_MAX_SEGMENT_OVERLAP_SKEW_MS: skew,
+			});
+		expect(attempt("500", "0").status, "valid narrower gap").toBe(0);
+		const strict = attempt("499", "0");
+		expect(strict.status, "stricter ambient gap").toBe(1);
+		expect(strict.stderr).toContain("gap 500ms exceeded 499ms");
+		for (const [gap, skew, key] of [
+			["300000x", "5000", "SOAK_MAX_SEGMENT_GAP_MS"],
+			["300001", "5000", "SOAK_MAX_SEGMENT_GAP_MS"],
+			["300000", "nonsense", "SOAK_MAX_SEGMENT_OVERLAP_SKEW_MS"],
+			["300000", "5001", "SOAK_MAX_SEGMENT_OVERLAP_SKEW_MS"],
+		] as const) {
+			const result = attempt(gap, skew);
+			expect(result.status, "invalid override " + gap + "/" + skew).toBe(1);
+			expect(result.stderr).toContain("invalid continuity limit: " + key);
+		}
+	}, 15000);
+
 	test("aggregateSegments accepts a contiguous hash chain", () => {
 		const aggregate = aggregateSegments([segment(2), segment(1)]);
 		expect(aggregate.status).toBe("pass");

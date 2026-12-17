@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "0595404fe2c73b9e1ab30fedb552cb384b714051d326e94436aa06d4375d1a18",
-    "reason": "Verify complete transcript boundaries and independent disjoint operation rates in sealed and live controls."
+    "digest": "8bd5f4abec9caec85409b9e6d18ff3a7b802cb53fb5c7119458e78380ae802ac",
+    "reason": "Construct phase-specific invocation fixtures and exercise malformed workload and continuity evidence on live and replay paths."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "c588252ed42d1eb9771899816b78610913dbf69dc194aecde590407e405b13e4",
-    "reason": "Explain the profile-dependent stream offer and existing phase-specific error limits without changing them."
+    "digest": "60207d0c5bd9cf303e5cec2e73fa89a38bea9b080917992578396c8d7292c91a",
+    "reason": "Require live and replayed workload headers and timing to match each phase and enforce recorded continuity ceilings without relaxing any limit."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
