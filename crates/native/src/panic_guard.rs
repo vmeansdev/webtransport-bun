@@ -12,18 +12,19 @@ pub fn set_panic_log_verbose(enabled: bool) {
     PANIC_LOG_VERBOSE.store(enabled, Ordering::Relaxed);
 }
 
-/// Stages of one server connection where a test can make the next one panic.
+/// Places where a test can make one server, or one stream bridge, panic.
 #[cfg(test)]
 pub(crate) static PANIC_POINTS: std::sync::Mutex<Vec<(u64, &'static str)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Panics once if a test armed `(server_id, stage)`; nothing outside tests.
+/// Panics once if a test armed `(owner, stage)`; nothing outside tests. The
+/// owner is a server id, or the address of a bridge's shared state.
 #[inline]
-pub(crate) fn panic_point(_server_id: u64, _stage: &'static str) {
+pub(crate) fn panic_point(_owner: u64, _stage: &'static str) {
     #[cfg(test)]
     {
         let mut points = PANIC_POINTS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = points.iter().position(|p| *p == (_server_id, _stage)) {
+        if let Some(at) = points.iter().position(|p| *p == (_owner, _stage)) {
             points.remove(at);
             drop(points);
             panic!("panic point {_stage}");

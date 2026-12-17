@@ -1,6 +1,8 @@
 //! Background read-bridge tasks for bidi and uni receive streams.
 
+use super::bridges_write::panic_owner;
 use super::*;
+use crate::panic_guard::panic_point;
 use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
@@ -15,9 +17,49 @@ pub(super) async fn read_wire(
     stream.quic_stream_mut().read(buf).await.map_err(Into::into)
 }
 
+/// What one read bridge owns. A bridge that ends by panicking would otherwise
+/// look like a clean end: its reader would take the closed channel for EOF.
+struct ReadBridge {
+    recv_stream: wtransport::RecvStream,
+    read_tx: mpsc::Sender<StreamChunk>,
+    fault: ReadErrorSlot,
+    ended: bool,
+}
+
+impl ReadBridge {
+    fn stop(&mut self, code: u32) {
+        let mapped = wtransport::proto::application_error::remap(code).into_inner();
+        if let Ok(mapped) = wtransport::quinn::VarInt::from_u64(mapped) {
+            let _ = self.recv_stream.quic_stream_mut().stop(mapped);
+        }
+    }
+
+    /// The first failure sticks.
+    fn record(&self, fault: StreamFault) {
+        if let Ok(mut slot) = self.fault.lock() {
+            slot.get_or_insert(fault);
+        }
+    }
+}
+
+impl Drop for ReadBridge {
+    /// Runs before the fields drop, so the reader finds the fault when the
+    /// channel closes.
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        self.record(StreamFault::Code("E_INTERNAL"));
+        self.stop(0);
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: stream read task panicked (contained)"
+        );
+    }
+}
+
 pub(super) fn spawn_recv_bridge_on_with_permit(
     rt: &tokio::runtime::Runtime,
-    mut recv_stream: wtransport::RecvStream,
+    recv_stream: wtransport::RecvStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
     bridge_permit: Option<OwnedSemaphorePermit>,
@@ -26,27 +68,31 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
     let (stop_tx, stop_rx) = oneshot::channel::<u32>();
     let read_error_slot: ReadErrorSlot = Arc::new(Mutex::new(None));
     let read_budget = budget;
-    let read_error_slot_clone = Arc::clone(&read_error_slot);
+    let bridge = ReadBridge {
+        recv_stream,
+        read_tx,
+        fault: Arc::clone(&read_error_slot),
+        ended: false,
+    };
     rt.spawn(async move {
         let _bridge_permit = bridge_permit;
         let _guard = guard;
+        // Dropped before the slot guard above: the fault goes first.
+        let mut bridge = bridge;
         let mut buf = vec![0u8; STREAM_READ_BUFFER_BYTES];
         let mut stop_rx = stop_rx;
         loop {
             let _probe_select = await_probe::enter(&await_probe::BRIDGE_SELECT);
             tokio::select! {
-                res = read_wire(&mut recv_stream, &mut buf) => {
+                res = read_wire(&mut bridge.recv_stream, &mut buf) => {
                     match res {
                         Ok(Some(n)) => {
+                            panic_point(panic_owner(&*bridge.fault), "read");
                             let sz = n as u64;
                             if let Some(ref b) = read_budget {
                                 if should_reset_on_oversized_chunk(sz, &read_budget) {
-                                    recv_stream.stop(0);
-                                    if let Ok(mut g) = read_error_slot_clone.lock() {
-                                        if g.is_none() {
-                                            *g = Some(StreamFault::Code("E_STREAM_RESET"));
-                                        }
-                                    }
+                                    bridge.stop(0);
+                                    bridge.record(StreamFault::Code("E_STREAM_RESET"));
                                     break;
                                 }
                                 // Bounded backpressure park (see reserve_for_recv):
@@ -55,19 +101,13 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
                                 match reserve_for_recv(b, sz, &mut stop_rx).await {
                                     RecvReserveOutcome::Reserved => {}
                                     RecvReserveOutcome::TimedOut => {
-                                        recv_stream.stop(0);
-                                        if let Ok(mut g) = read_error_slot_clone.lock() {
-                                            if g.is_none() {
-                                                *g = Some(StreamFault::Code(
-                                                    "E_BACKPRESSURE_TIMEOUT",
-                                                ));
-                                            }
-                                        }
+                                        bridge.stop(0);
+                                        bridge.record(StreamFault::Code("E_BACKPRESSURE_TIMEOUT"));
                                         break;
                                     }
                                     RecvReserveOutcome::Stopped(code) => {
                                         if let Some(c) = code {
-                                            recv_stream.stop(c);
+                                            bridge.stop(c);
                                         }
                                         break;
                                     }
@@ -80,14 +120,14 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
                             // reservation via Drop.
                             let _probe_send = await_probe::enter(&await_probe::BRIDGE_SEND);
                             tokio::select! {
-                                sent = read_tx.send(chunk) => {
+                                sent = bridge.read_tx.send(chunk) => {
                                     if sent.is_err() {
                                         break;
                                     }
                                 }
                                 code = &mut stop_rx => {
                                     if let Ok(c) = code {
-                                        recv_stream.stop(c);
+                                        bridge.stop(c);
                                     }
                                     break;
                                 }
@@ -95,23 +135,20 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
                         }
                         Ok(None) => break,
                         Err(e) => {
-                            if let Ok(mut guard) = read_error_slot_clone.lock() {
-                                if guard.is_none() {
-                                    *guard = Some(StreamFault::from_read(&e));
-                                }
-                            }
+                            bridge.record(StreamFault::from_read(&e));
                             break;
                         }
                     }
                 }
                 code = &mut stop_rx => {
                     if let Ok(c) = code {
-                        recv_stream.stop(c);
+                        bridge.stop(c);
                     }
                     break;
                 }
             }
         }
+        bridge.ended = true;
     });
     (read_rx, stop_tx, Some(read_error_slot))
 }

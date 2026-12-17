@@ -1,0 +1,166 @@
+//! A stream bridge that panics must not look like a clean end: the handle
+//! reports `E_INTERNAL`, the peer sees a reset or STOP_SENDING, and every byte
+//! and slot comes back.
+
+use super::bridge_release_tests::{payload, settled, Rig, CAP};
+use super::bridges_write::panic_owner;
+use super::client_stream_tests::loopback_pair_with;
+use super::*;
+use crate::panic_guard::PANIC_POINTS;
+use crate::stream_fault::StreamFault;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+const BOUND: Duration = Duration::from_secs(3);
+const FAULT: StreamFault = StreamFault::Code("E_INTERNAL");
+
+fn arm(owner: u64, stage: &'static str) {
+    PANIC_POINTS.lock().unwrap().push((owner, stage));
+}
+
+async fn bounded<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T {
+    let out = tokio::time::timeout(BOUND, wait).await;
+    out.unwrap_or_else(|_| panic!("timed out: {what}"))
+}
+
+/// One admitted stream slot and the session counter that shows its release.
+fn slot(bidi: bool) -> (StreamGuard, impl Fn() -> u64) {
+    let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
+    let session = Arc::new(crate::session_registry::SessionMetrics::default());
+    metrics.streams_active.fetch_add(1, Ordering::Relaxed);
+    let counter = if bidi {
+        &session.streams_bidi_active
+    } else {
+        &session.streams_uni_active
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+    let guard = StreamGuard::server(Arc::clone(&metrics), session, bidi, None);
+    (guard, move || {
+        metrics.streams_active.load(Ordering::Relaxed)
+    })
+}
+
+async fn released(active: impl Fn() -> u64) {
+    bounded("the stream slot comes back", async {
+        while active() != 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
+async fn read_to_end(
+    mut peer: wtransport::RecvStream,
+) -> std::result::Result<(), wtransport::error::StreamReadError> {
+    let mut buf = vec![0u8; CAP];
+    bounded("the peer sees the stream end", async {
+        while peer.read(&mut buf).await?.is_some() {}
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets() {
+    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+        let (guard, active) = slot(false);
+        let rig = Rig::on(runtime, Some(guard)).await;
+        settled(rig.write(payload(CAP, 1))).await.expect("admitted");
+        let peer = rig.accept_peer().await;
+        rig.wait_queued("part of the chunk was accepted", |q| {
+            q > 0 && q < CAP as u64
+        })
+        .await;
+        let parked = rig.write(payload(CAP, 2));
+        rig.wait_for_parked_write().await;
+        arm(rig.panic_owner, "mid-write");
+        // Reading frees flow control, so the stalled write makes progress.
+        let end = read_to_end(peer).await;
+        assert_eq!(
+            end.expect_err("a truncated stream must not end cleanly"),
+            wtransport::error::StreamReadError::Reset(wtransport::VarInt::from_u32(0))
+        );
+        assert_eq!(settled(parked).await, Err("E_INTERNAL".to_string()));
+        rig.wait_queued("every send byte is given back", |q| q == 0)
+            .await;
+        released(active).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
+    let lb = loopback_pair_with(None).await;
+    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+        let opening = lb.client.open_bi().await.expect("open");
+        let (mut send, _recv) = opening.await.expect("bidi");
+        send.write_all(b"partial").await.expect("write");
+        let (guard, active) = slot(true);
+        let shared = Arc::new(Mutex::new(Some(guard)));
+        let state = WriteState::new(runtime);
+        arm(panic_owner(&*state), "write command");
+        let (tx, rx) = mpsc::channel(4);
+        let (done_tx, done_rx) = oneshot::channel();
+        tx.send(StreamCmd::FinishWithAck(done_tx)).await.unwrap();
+        spawn_bidi_write_bridge_on(
+            runtime.get(),
+            send,
+            Arc::clone(&shared),
+            rx,
+            Arc::clone(&state),
+        );
+        let outcome = bounded("the finish waiter settles", done_rx).await;
+        assert_eq!(outcome, Ok(Err(FAULT)), "the finish waiter hears the fault");
+        assert_eq!(state.fault(), Some(FAULT));
+        let (_peer_send, peer_recv) = bounded("the peer sees the stream", lb.server.accept_bi())
+            .await
+            .expect("accept");
+        read_to_end(peer_recv)
+            .await
+            .expect_err("a truncated stream must not end cleanly");
+        released(active).await;
+        assert!(shared.lock().unwrap().is_none());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
+    let lb = loopback_pair_with(None).await;
+    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+        let mut peer = lb
+            .client
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        peer.write_all(b"first").await.expect("write");
+        let recv = bounded("accepted", lb.server.accept_uni())
+            .await
+            .expect("accept");
+        let (guard, active) = slot(false);
+        let (mut rx, _stop, fault) =
+            spawn_recv_bridge_on_with_permit(runtime.get(), recv, Some(guard), None, None);
+        let fault = fault.expect("error slot");
+        let first = bounded("the first chunk", rx.recv()).await;
+        assert!(first.is_some());
+        arm(panic_owner(&*fault), "read");
+        peer.write_all(b"second").await.expect("write");
+        assert!(bounded("the reader ends", rx.recv()).await.is_none());
+        assert_eq!(
+            *fault.lock().unwrap(),
+            Some(FAULT),
+            "a reader must not take a panic for the end of the data"
+        );
+        // On the wire: a stream merely dropped is stopped with a bare 0.
+        let stopped = peer.quic_stream().stopped();
+        let code = bounded("the peer is told to stop", stopped).await;
+        let application_0 = wtransport::proto::application_error::remap(0).into_inner();
+        assert_eq!(
+            code.map(|code| code.map(u64::from)),
+            Ok(Some(application_0)),
+            "stopped with application code 0"
+        );
+        released(active).await;
+    }
+}

@@ -2,6 +2,7 @@
 
 use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
+use crate::panic_guard::panic_point;
 use crate::stream_fault::StreamFault;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -46,6 +47,47 @@ async fn wait_for_command(
     Ok(idle)
 }
 
+/// What one write bridge owns. A bridge that ends by panicking would otherwise
+/// look like a clean end: quinn finishes a dropped stream, so the peer would
+/// take truncated data for all of it.
+struct WriteBridge {
+    send_stream: wtransport::SendStream,
+    write_rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+    /// The command being carried out.
+    current: Option<StreamCmd>,
+    ended: bool,
+}
+
+impl Drop for WriteBridge {
+    /// The fault is recorded and the queue closed before the current command
+    /// gives its bytes back, so a writer those bytes wake reports the fault.
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        let fault = StreamFault::Code("E_INTERNAL");
+        self.state.record_fault(fault);
+        self.write_rx.close();
+        let _ = self.send_stream.reset(0);
+        if let Some(StreamCmd::FinishWithAck(done_tx)) = self.current.take() {
+            let _ = done_tx.send(Err(fault));
+        }
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: stream write task panicked (contained)"
+        );
+    }
+}
+
+/// Gives a bidi send half's slot share back however its bridge ends.
+struct SendSlotShare(SendSlot);
+
+impl Drop for SendSlotShare {
+    fn drop(&mut self) {
+        release_send_slot(&self.0);
+    }
+}
+
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
 /// A half whose command queue closes with no finish in it was let go of
@@ -67,10 +109,24 @@ async fn wait_for_command(
 /// answers with RESET_STREAM carrying that code and exits, which gives back
 /// the slot share the bridge holds without waiting for another write.
 pub(super) async fn run_write_bridge(
-    mut send_stream: wtransport::SendStream,
-    mut write_rx: mpsc::Receiver<StreamCmd>,
+    send_stream: wtransport::SendStream,
+    write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
+    let mut bridge = WriteBridge {
+        send_stream,
+        write_rx,
+        state,
+        current: None,
+        ended: false,
+    };
+    let WriteBridge {
+        send_stream,
+        write_rx,
+        state,
+        current,
+        ended,
+    } = &mut bridge;
     let stopped = send_stream.quic_stream().stopped();
     tokio::pin!(stopped);
     let mut watch_stop = true;
@@ -121,11 +177,12 @@ pub(super) async fn run_write_bridge(
                     continue;
                 }
             };
+            let cmd = current.insert(cmd);
+            panic_point(panic_owner(&**state), "write command");
             match cmd {
-                StreamCmd::Data(mut chunk) => {
+                StreamCmd::Data(chunk) => {
                     let written =
-                        abortable(&state.abort, write_releasing(&mut send_stream, &mut chunk))
-                            .await;
+                        abortable(&state.abort, write_releasing(send_stream, chunk, state)).await;
                     // On failure close the queue while the chunk still holds
                     // what the transport has not taken: releasing it wakes
                     // writers parked on the budget, and an open queue would
@@ -133,7 +190,7 @@ pub(super) async fn run_write_bridge(
                     // drop it unsent. The fault is recorded first, so a woken
                     // writer reports it.
                     match written {
-                        Ok(Ok(())) => {}
+                        Ok(Ok(())) => *current = None,
                         Ok(Err(e)) => {
                             if matches!(e, wtransport::error::StreamWriteError::NotConnected) {
                                 connection_lost = true;
@@ -151,24 +208,27 @@ pub(super) async fn run_write_bridge(
                 }
                 StreamCmd::Finish => {
                     if let Err(fault) =
-                        abortable(&state.abort, finish_send_stream(&mut send_stream)).await?
+                        abortable(&state.abort, finish_send_stream(send_stream)).await?
                     {
                         state.record_fault(fault);
                     }
                     return Ok(());
                 }
-                StreamCmd::FinishWithAck(done_tx) => {
-                    let ret = abortable(&state.abort, finish_send_stream(&mut send_stream)).await?;
+                StreamCmd::FinishWithAck(_) => {
+                    let ret = abortable(&state.abort, finish_send_stream(send_stream)).await?;
                     if let Err(fault) = ret {
                         state.record_fault(fault);
                     }
-                    let _ = done_tx.send(ret);
+                    if let Some(StreamCmd::FinishWithAck(done_tx)) = current.take() {
+                        let _ = done_tx.send(ret);
+                    }
                     return Ok(());
                 }
             }
         }
     }
     .await;
+    *current = None;
     if let Err(code) = outcome {
         let _ = send_stream.reset(code);
     }
@@ -180,6 +240,12 @@ pub(super) async fn run_write_bridge(
             chunk.end_session();
         }
     }
+    *ended = true;
+}
+
+/// What a test names to arm a [`panic_point`] in one stream's bridge.
+pub(super) fn panic_owner<T>(shared: &T) -> u64 {
+    std::ptr::from_ref(shared).addr() as u64
 }
 
 /// Write the whole chunk, giving its bytes back as the transport accepts
@@ -190,6 +256,7 @@ pub(super) async fn run_write_bridge(
 async fn write_releasing(
     send_stream: &mut wtransport::SendStream,
     chunk: &mut SendChunk,
+    state: &WriteState,
 ) -> std::result::Result<(), wtransport::error::StreamWriteError> {
     let len = chunk.as_bytes().len();
     let mut offset = 0;
@@ -202,6 +269,7 @@ async fn write_releasing(
             chunk.release_part(accepted);
             accepted = 0;
         }
+        panic_point(panic_owner(state), "mid-write");
     }
     Ok(())
 }
@@ -214,8 +282,8 @@ pub(super) fn spawn_bidi_write_bridge_on(
     state: WriteErrorSlot,
 ) {
     rt.spawn(async move {
+        let _share = SendSlotShare(slot);
         run_write_bridge(send_stream, write_rx, state).await;
-        release_send_slot(&slot);
     });
 }
 
