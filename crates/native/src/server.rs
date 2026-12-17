@@ -124,10 +124,10 @@ pub(crate) fn parse_sni_entries_json(
 }
 
 pub(crate) struct ServerRuntimeState {
+    /// Taken by `close()`: a server without it is closed.
     pub(crate) shutdown_tx: Option<watch::Sender<()>>,
     pub(crate) tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
     pub(crate) explicit_default_cert: bool,
-    pub(crate) closed: bool,
 }
 
 pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result<()> {
@@ -140,7 +140,7 @@ pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result
 }
 
 pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> Result<()> {
-    if state.closed {
+    if state.shutdown_tx.is_none() {
         return Err(napi::Error::from_reason(
             "E_SESSION_CLOSED: server is closed",
         ));

@@ -33,7 +33,6 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
             shutdown_tx: Some(shutdown_tx),
             tls_resolver: build_default_dev_resolver().expect("resolver"),
             explicit_default_cert: true,
-            closed: false,
         },
     );
     assert_eq!(handle.port(), 9);
@@ -85,6 +84,15 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
     assert_eq!(after_remove.unknown_sni_policy, "default");
     let _ = handle.metrics_snapshot().expect("metrics");
     handle.close().await.expect("close");
+    let after_close = handle
+        .remove_sni_cert("y.example".into())
+        .await
+        .expect_err("a closed server refuses rotation");
+    assert!(
+        after_close.reason.starts_with("E_SESSION_CLOSED"),
+        "a closed server refuses rotation: {}",
+        after_close.reason
+    );
 }
 
 /// A panic under one of the server's locks must not leave a server that can
@@ -102,7 +110,6 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
             shutdown_tx: Some(shutdown_tx),
             tls_resolver: build_default_dev_resolver().expect("resolver"),
             explicit_default_cert: true,
-            closed: false,
         },
     );
     *handle.session_tx.lock().unwrap() = Some(session_tx);

@@ -29,10 +29,9 @@ fn self_signed_pem() -> (String, String) {
 
 fn open_state(explicit_default_cert: bool) -> ServerRuntimeState {
     ServerRuntimeState {
-        shutdown_tx: None,
+        shutdown_tx: Some(tokio::sync::watch::channel(()).0),
         tls_resolver: build_default_dev_resolver().expect("dev resolver"),
         explicit_default_cert,
-        closed: false,
     }
 }
 
@@ -182,7 +181,6 @@ fn ensure_explicit_default_cert_requires_non_empty_default() {
         shutdown_tx: Some(shutdown_tx),
         tls_resolver: Arc::clone(&resolver),
         explicit_default_cert: false,
-        closed: false,
     };
     let err = ensure_explicit_default_cert(&missing).unwrap_err();
     assert!(err
@@ -190,10 +188,9 @@ fn ensure_explicit_default_cert_requires_non_empty_default() {
         .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"));
 
     let present = ServerRuntimeState {
-        shutdown_tx: None,
+        shutdown_tx: Some(tokio::sync::watch::channel(()).0),
         tls_resolver: resolver,
         explicit_default_cert: true,
-        closed: false,
     };
     assert!(ensure_explicit_default_cert(&present).is_ok());
 }
@@ -236,7 +233,7 @@ fn tls_rotation_helpers_manage_sni_and_reject_closed_server() {
         .reason
         .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
 
-    state.closed = true;
+    state.shutdown_tx = None;
     let closed = rotate_default_cert(&mut state, &cert_pem, &key_pem).unwrap_err();
     assert!(closed.reason.starts_with("E_SESSION_CLOSED"));
 }
@@ -457,7 +454,7 @@ fn rotation_reports_malformed_requests_as_invalid_argument() {
             .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
     }
     let mut closed = open_state(true);
-    closed.closed = true;
+    closed.shutdown_tx = None;
     let err = rotate_default_cert(&mut closed, "nope", "nope").unwrap_err();
     assert!(err.reason.starts_with("E_SESSION_CLOSED"));
     let mut conf = open_state(true);
@@ -612,7 +609,7 @@ fn a_half_specified_cert_key_pair_is_a_malformed_request() {
 fn sni_helpers_reject_closed_server() {
     let (cert_pem, key_pem) = self_signed_pem();
     let mut state = open_state(true);
-    state.closed = true;
+    state.shutdown_tx = None;
     assert!(replace_sni_certs_state(&state, "[]")
         .unwrap_err()
         .reason
@@ -1285,7 +1282,7 @@ fn tls_patch_rejects_malformed_fields_and_closed_server() {
         );
     }
     assert_eq!(sni_names(&state), ["a.example", "b.example"]);
-    state.closed = true;
+    state.shutdown_tx = None;
     assert!(patch(&mut state, serde_json::json!({}))
         .unwrap_err()
         .reason

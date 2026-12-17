@@ -22,7 +22,6 @@ impl ServerHandle {
     pub(super) async fn close_impl(&self) -> Result<()> {
         panic_guard::catch_panic(|| {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.closed = true;
             if let Some(tx) = state.shutdown_tx.take() {
                 let _ = tx.send(());
             }

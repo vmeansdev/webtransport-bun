@@ -141,7 +141,6 @@ impl ServerHandle {
                     tls_resolver,
                     explicit_default_cert: !tls_config.default_cert_pem.trim().is_empty()
                         && !tls_config.default_key_pem.trim().is_empty(),
-                    closed: false,
                 }),
             })
         })
