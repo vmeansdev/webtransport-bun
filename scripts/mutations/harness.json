@@ -1590,5 +1590,77 @@
     "packages/webtransport/test/cross-engine/server-error-codes.test.ts",
     "server TLS methods reject",
     "server TLS operation must reject, never fulfill"
+  ],
+  "2151": [
+    "crates/wasm/src/endpoint/connect_pending.rs",
+    "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",
+    "();",
+    "wasm",
+    "endpoint::tests::session_lifecycle::closing::close_capsule_arriving_with_the_200_keeps_its_code_and_reason",
+    "secondary must establish exactly once before closing"
+  ],
+  "2152": [
+    "crates/wasm/src/endpoint/connect_pending.rs",
+    "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });\n                    self.parse_extra_connect_capsules(h, stream_id);",
+    "self.parse_extra_connect_capsules(h, stream_id);\n                    self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",
+    "wasm",
+    "endpoint::tests::session_lifecycle::closing::close_capsule_arriving_with_the_200_keeps_its_code_and_reason",
+    "secondary must establish exactly once before closing"
+  ],
+  "2153": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "if s.qpack_encoder_rx.len() > MAX_H3_FRAME_SIZE as usize {",
+    "if false {",
+    "wasm",
+    "endpoint::tests::frames_qpack::parse_control_and_qpack_encoder_error_paths",
+    "encoder must reject 1 MiB plus one by size"
+  ],
+  "2154": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "if s.qpack_encoder_rx.len() > MAX_H3_FRAME_SIZE as usize {",
+    "if s.qpack_encoder_rx.len() >= MAX_H3_FRAME_SIZE as usize {",
+    "wasm",
+    "endpoint::tests::frames_qpack::parse_control_and_qpack_encoder_error_paths",
+    "encoder must accept exactly 1 MiB"
+  ],
+  "2155": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "if s.qpack_decoder_rx.len() > MAX_H3_FRAME_SIZE as usize {",
+    "if false {",
+    "wasm",
+    "endpoint::tests::frames_qpack::parse_qpack_decoder_oversized_buffer_fails_closed",
+    "decoder must reject 1 MiB plus one by size"
+  ],
+  "2156": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "if s.qpack_decoder_rx.len() > MAX_H3_FRAME_SIZE as usize {",
+    "if s.qpack_decoder_rx.len() >= MAX_H3_FRAME_SIZE as usize {",
+    "wasm",
+    "endpoint::tests::frames_qpack::parse_qpack_decoder_oversized_buffer_fails_closed",
+    "decoder must accept exactly 1 MiB"
+  ],
+  "2157": [
+    "crates/wasm/src/endpoint/stream_read.rs",
+    "!connect_ids.contains(id) && !self.paused.contains(hd)",
+    "!self.paused.contains(hd)",
+    "wasm",
+    "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
+    "duplicate CONNECT read"
+  ],
+  "2158": [
+    "crates/wasm/src/endpoint/stream_read_one.rs",
+    "if is_extra_self {",
+    "if is_extra_self && self.is_server {",
+    "wasm",
+    "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
+    "live WT reply must precede the secondary drain"
+  ],
+  "2159": [
+    "crates/wasm/src/endpoint/stream_read.rs",
+    "!connect_ids.contains(id) && !self.paused.contains(hd)",
+    "!connect_ids.contains(id) && self.paused.contains(hd)",
+    "wasm",
+    "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
+    "live WT reply must precede the secondary drain"
   ]
 }

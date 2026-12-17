@@ -287,15 +287,12 @@ fn close_capsule_arriving_with_the_200_keeps_its_code_and_reason() {
         })
         .collect();
     assert_eq!(closed, vec![(77, "go away".to_string())], "{events:?}");
-    let established = events
-        .iter()
-        .position(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
-    let closed_at = events
-        .iter()
-        .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }));
     assert!(
-        established < closed_at,
-        "established before closed: {events:?}"
+        matches!(events.as_slice(), [
+            WtEvent::SessionEstablished { conn, session_id },
+            WtEvent::SessionClosed {conn: closed_conn, session_id: closed_sid, ..}
+        ] if *conn == cid && *closed_conn == cid && *session_id == sid as u64 && *closed_sid == *session_id),
+        "secondary must establish exactly once before closing: {events:?}"
     );
 }
 

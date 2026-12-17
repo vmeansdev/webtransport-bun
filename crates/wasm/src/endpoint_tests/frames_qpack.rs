@@ -225,25 +225,28 @@ fn parse_control_and_qpack_encoder_error_paths() {
         }
     )));
 
-    // QPACK encoder stream too large.
+    // RFC 9204 §4.3.1. Every 0x20 sets capacity to zero. A Duplicate on
+    // an empty table would already fail, masking removal of the size guard.
     let mut server2 = WtEndpoint::new(true, saddr, caddr).unwrap();
     server2.handle_to_id.insert(h, 2);
     server2.id_to_handle.insert(2, h);
-    server2.sessions.insert(
-        h,
-        Session {
-            qpack_encoder_rx: vec![0; MAX_H3_FRAME_SIZE as usize + 1],
-            ..Session::default()
-        },
-    );
+    server2.sessions.insert(h, Session::default());
+    server2.sessions.get_mut(&h).unwrap().qpack_encoder_rx = vec![0x20; 1 << 20];
     server2.parse_qpack_encoder(h);
-    assert!(server2.events.iter().any(|e| matches!(
-        e,
-        WtEvent::ConnectionClosed {
-            code: QPACK_ENCODER_STREAM_ERROR,
-            ..
-        }
-    )));
+    assert!(
+        server2.events.is_empty(),
+        "encoder must accept exactly 1 MiB"
+    );
+    assert!(server2.sessions[&h].qpack_encoder_rx.is_empty());
+    server2.sessions.get_mut(&h).unwrap().qpack_encoder_rx = vec![0x20; (1 << 20) + 1];
+    server2.parse_qpack_encoder(h);
+    assert!(
+        matches!(server2.events.pop_front(), Some(WtEvent::ConnectionClosed {
+        conn: 2, code: 0x201, detail
+    }) if detail == "E_PROTOCOL: QPACK encoder stream too large"),
+        "encoder must reject 1 MiB plus one by size"
+    );
+    assert!(server2.events.is_empty());
 
     // Invalid QPACK encoder bytes (Duplicate on an empty dynamic table).
     let mut server3 = WtEndpoint::new(true, saddr, caddr).unwrap();
@@ -547,17 +550,26 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
         },
     );
     server.sessions.insert(h, sess);
-    let mut bytes = Vec::new();
-    crate::varint::encode(h3::stream_type::QPACK_DECODER, &mut bytes);
-    bytes.extend(std::iter::repeat_n(0xABu8, MAX_H3_FRAME_SIZE as usize + 8));
+    // RFC 9204 §4.4.2. A cancellation for stream zero is harmless even
+    // without outstanding references. An unmatched Section ACK is not.
+    let mut bytes = vec![0x03]; // QPACK decoder stream type, outside the cap
+    bytes.extend(std::iter::repeat_n(0x40, 1 << 20));
     server.process_in_stream(h, qdec, &bytes, false, Instant::now());
-    assert!(server.events.iter().any(|e| matches!(
-        e,
-        WtEvent::ConnectionClosed {
-            code: QPACK_DECODER_STREAM_ERROR,
-            ..
-        }
-    )));
+    assert!(
+        server.events.is_empty(),
+        "decoder must accept exactly 1 MiB"
+    );
+    assert!(server.sessions[&h].qpack_decoder_rx.is_empty());
+    // The stream type was already consumed. Every byte now counts.
+    bytes.fill(0x40);
+    server.process_in_stream(h, qdec, &bytes, false, Instant::now());
+    assert!(
+        matches!(server.events.pop_front(), Some(WtEvent::ConnectionClosed {
+        conn: 3, code: 0x202, detail
+    }) if detail == "E_PROTOCOL: QPACK decoder stream too large"),
+        "decoder must reject 1 MiB plus one by size"
+    );
+    assert!(server.events.is_empty());
 }
 
 #[test]

@@ -659,52 +659,77 @@ fn stream_resume_on_an_unpaused_stream_is_a_no_op() {
     );
 }
 
-/// A client's own secondary CONNECT bidi lives in `self_bidi`, but it is also a
-/// CONNECT stream — the generic reader must skip it so the capsule parser owns
-/// those bytes exclusively.
+/// A live client must deliver ordinary WT data before handling CONNECT
+/// capsules in the same read pass. A capsule must never become user data.
 #[test]
 fn read_streams_skips_self_opened_connect_streams() {
-    use quinn_proto::{Dir, Side};
+    use super::stream_release::{conn, drain, opened_handle, pump};
 
-    let (mut server, h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
-    let extra = StreamId::new(Side::Client, Dir::Bi, 4);
-    let plain = StreamId::new(Side::Client, Dir::Bi, 8);
-    {
-        let s = server.sessions.get_mut(&h).expect("session");
-        s.connect_self_opened = true;
-        s.extra_sessions.insert(extra);
-        s.self_bidi.insert(extra, 77);
-        s.self_bidi.insert(plain, 78);
+    let (mut server, mut client, cid) = establish_pair(2);
+    let server_id = conn(&server);
+    let h = client.id_to_handle[&cid];
+    let sid = u64::try_from(client.open_wt_session(cid)).expect("secondary CONNECT");
+    pump(&mut client, &mut server, 40);
+    let extra = StreamId::from(VarInt::from_u64(sid).unwrap());
+    assert!(client.sessions[&h].extra_sessions.contains(&extra));
+    drain(&mut client);
+    drain(&mut server);
+    let plain = u32::try_from(client.open_stream(cid, 0, true)).expect("primary bidi");
+    pump(&mut client, &mut server, 40);
+    let peer = opened_handle(&drain(&mut server));
+    drain(&mut client);
+    assert_eq!(server.stream_write(peer, b"reply"), 5);
+    assert!(server.drain_wt_session(server_id, sid));
+
+    // Queue the peer flight in QUIC without running the endpoint pump.
+    let now = Instant::now();
+    let mut packets = Vec::new();
+    server.poll_transmits(now, &mut packets);
+    for (packet, _) in packets {
+        if let Some(quinn_proto::DatagramEvent::ConnectionEvent(handle, event)) =
+            client.inner.handle(
+                now,
+                SADDR.parse().unwrap(),
+                None,
+                None,
+                bytes::BytesMut::from(packet.as_slice()),
+                &mut Vec::new(),
+            )
+        {
+            assert_eq!(handle, h);
+            client.conns.get_mut(&h).unwrap().handle_event(event);
+        }
     }
-
-    server.read_streams(h, Instant::now());
-
-    // The plain self-opened stream is read (and, with no connection attached,
-    // reported as finished); the CONNECT stream must never appear, because the
-    // capsule parser owns it.
-    let touched: Vec<u32> = server
-        .events
-        .iter()
-        .filter_map(|ev| match ev {
-            WtEvent::StreamData { stream, .. } | WtEvent::StreamReset { stream, .. } => {
-                Some(*stream)
-            }
-            _ => None,
-        })
-        .collect();
+    client.read_streams(h, now);
+    let events = drain(&mut client);
     assert!(
-        !touched.contains(&77),
-        "a self-opened CONNECT stream must not be read as a WT stream: {touched:?}"
+        matches!(events.as_slice(), [
+        WtEvent::StreamData {conn, stream, data, fin: false, ..},
+        WtEvent::SessionDraining {conn: drain_conn, session_id}
+    ] if *conn == cid && *stream == plain && data == b"reply" && *drain_conn == cid && *session_id == sid),
+        "live WT reply must precede the secondary drain: {events:?}"
     );
-    assert!(
-        server
-            .sessions
-            .get(&h)
-            .expect("session")
-            .extra_rx
-            .is_empty(),
-        "read_streams must not buffer capsule bytes"
+    assert!(client.sessions[&h]
+        .extra_rx
+        .get(&extra)
+        .is_none_or(Vec::is_empty));
+
+    // Also model a stale generic index for this CONNECT. With both CONNECTs
+    // now idle, each must be polled exactly once, in the protocol pass only.
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .self_bidi
+        .insert(extra, 77);
+    stream_read_one::PROTOCOL_READS.set(0);
+    client.read_streams(h, now);
+    assert_eq!(
+        stream_read_one::PROTOCOL_READS.get(),
+        2,
+        "duplicate CONNECT read"
     );
+    assert!(drain(&mut client).is_empty());
 }
 
 #[test]

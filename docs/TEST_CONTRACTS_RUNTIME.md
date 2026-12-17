@@ -206,6 +206,12 @@ Read one byte at a time until the type and WT session ID are known.
 Use 64 KiB reads for protocol data. A missing owner or missing application
 handle has zero payload allowance. Otherwise use remaining byte credit.
 
+On the WASM endpoint, each buffered QPACK instruction stream accepts
+exactly 1 MiB of valid instructions and rejects a larger buffer with the
+corresponding encoder or decoder stream error. During one read pass, process
+queued WebTransport data before CONNECT capsules. Poll each idle CONNECT
+stream once even if a stale bidirectional index also lists it.
+
 ## Runtime probes
 
 A native sink that reaches clean EOF does not stop the finished source.
