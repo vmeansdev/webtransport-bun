@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { existsSync, readFileSync } from "node:fs";
+import { checkBrowserInventory } from "./browser-inventory.ts";
 import {
 	ABSOLUTE_PATH_PATTERN,
 	ENV_SECRET_KEY_PATTERN,
@@ -230,6 +231,7 @@ export function isInteropReport(document: unknown): boolean {
 export function verifyEvidenceFile(
 	path: string,
 	mode: EvidenceMode = "auto",
+	list?: (config: string) => unknown,
 ): void {
 	if (!existsSync(path)) fail(`missing file ${JSON.stringify(path)}`);
 	let document: unknown;
@@ -243,6 +245,7 @@ export function verifyEvidenceFile(
 		verifyDocumentPrivacy(document);
 		if (mode === "interop" || (mode === "auto" && isInteropReport(document)))
 			verifyInteropSchema(document);
+		if (mode === "interop") checkBrowserInventory(path, list);
 	} catch (error) {
 		const reason = (
 			error instanceof Error ? error.message : String(error)

@@ -1743,6 +1743,54 @@
     "R5E10",
     "selecting identity cannot hide tarball damage"
   ],
+  "2081": [
+    "tools/interop/browser-inventory.ts",
+    "list(lane.config)",
+    "list(\"playwright.config.ts\")",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 release report names",
+    "release inventories must use their own configs"
+  ],
+  "2082": [
+    "tools/interop/browser-inventory.ts",
+    "if (remaining.size !== 0)",
+    "if (false)",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 discovery matches",
+    "discovery must reject missing cases"
+  ],
+  "2083": [
+    "tools/interop/browser-inventory.ts",
+    "if (!remaining.delete(JSON.stringify([spec.file, spec.title])))",
+    "if (!remaining.delete(JSON.stringify([spec.file, spec.title])) && false)",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 discovery matches",
+    "discovery must reject duplicate cases"
+  ],
+  "2084": [
+    "tools/interop/browser-inventory.ts",
+    "test.projectId !== project.id",
+    "false",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 discovery pins",
+    "discovery project must match execution"
+  ],
+  "2085": [
+    "tools/interop/browser-inventory.ts",
+    "test.expectedStatus !== \"passed\"",
+    "false",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 discovery pins",
+    "statically skipped cases cannot satisfy discovery"
+  ],
+  "2086": [
+    "tools/interop/verify-evidence.ts",
+    "checkBrowserInventory(path, list);",
+    "void 0;",
+    "tools/interop/tests/security-evidence.test.ts",
+    "R5E11 explicit interop verification",
+    "interop verification must run discovery"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",
