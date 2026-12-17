@@ -383,7 +383,7 @@ fn early_data_disabled_skips_0rtt_even_with_shared_store() {
 /// holds this for reading; a test that clears or overfills the vault holds
 /// it for writing, so it cannot evict an entry another test is about to
 /// import.
-static VAULT_TESTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+pub(crate) static VAULT_TESTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 #[test]
 fn export_import_client_tickets_round_trips_across_stores() {

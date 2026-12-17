@@ -546,7 +546,18 @@ fn tls_server_name_from_authority_only_strips_numeric_ports() {
 #[test]
 fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let hashes = vec![[7u8; 32]];
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let (mut server, hash) = WtEndpoint::new_with_generated_cert_with_limits_rate_limits_and_0rtt(
+        caddr,
+        "localhost",
+        14,
+        time::OffsetDateTime::now_utc().unix_timestamp() - 60,
+        WasmLimits::default(),
+        WasmRateLimits::default(),
+        true,
+    )
+    .expect("0rtt server");
+    let hashes = crate::verify::PinnedCertVerifier::parse_hashes(&hash).unwrap();
     let forged = [0u8; 64];
 
     let no_0rtt =
@@ -558,7 +569,7 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
     );
     assert!(!no_0rtt.import_client_ticket("localhost:4433", &forged));
 
-    let with_0rtt = WtEndpoint::new_client_pinned_with_limits_rate_limits_and_0rtt(
+    let mut with_0rtt = WtEndpoint::new_client_pinned_with_limits_rate_limits_and_0rtt(
         saddr,
         hashes,
         WasmLimits::default(),
@@ -574,10 +585,55 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
         !with_0rtt.import_client_ticket("localhost:4433", &forged),
         "an unauthenticated blob must be rejected"
     );
-    assert!(with_0rtt.dump_client_ticket(":4433").is_none());
+
+    // Mint a real TLS 1.3 ticket, not just a key-exchange hint.
+    let cid = u32::try_from(with_0rtt.connect("localhost")).unwrap();
+    let store = with_0rtt.ticket_store.clone().expect("private store");
+    let mut established = false;
+    for _ in 0..400 {
+        relay_client_to_server(&mut with_0rtt, &mut server);
+        relay_server_to_client(&mut server, &mut with_0rtt);
+        while server.poll_event().is_some() {}
+        while let Some(event) = with_0rtt.poll_event() {
+            established |= matches!(event, WtEvent::SessionEstablished { conn, .. } if conn == cid);
+        }
+        if established && store.client_ticket_count("localhost") > 0 {
+            break;
+        }
+    }
+    assert!(established);
+    let count = store.client_ticket_count("localhost");
+    assert!(count > 0, "expected a real localhost ticket");
+    #[cfg(not(target_arch = "wasm32"))]
+    let _vault = crate::ticket_store::VAULT_TESTS
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
     assert!(
-        !with_0rtt.import_client_ticket(":4433", &forged),
-        "a host-less authority must not hydrate any ticket key"
+        with_0rtt.dump_client_ticket(":4433").is_none(),
+        "hostless export must not select localhost"
+    );
+    assert_eq!(store.client_ticket_count("localhost"), count);
+    let blob = with_0rtt
+        .dump_client_ticket("localhost:4433")
+        .expect("valid host exports");
+    assert_eq!(store.client_ticket_count("localhost"), 0);
+    assert!(
+        !no_0rtt.import_client_ticket("localhost:4433", &blob),
+        "disabled storage cannot hydrate a real ticket"
+    );
+    assert!(
+        !with_0rtt.import_client_ticket(":4433", &blob),
+        "hostless import must not select localhost"
+    );
+    assert_eq!(store.client_ticket_count("localhost"), 0);
+    assert!(
+        with_0rtt.import_client_ticket("localhost:4433", &blob),
+        "rejected imports must leave the token usable"
+    );
+    assert_eq!(store.client_ticket_count("localhost"), count);
+    assert!(
+        !with_0rtt.import_client_ticket("localhost:4433", &blob),
+        "ticket token is single use"
     );
 }
 

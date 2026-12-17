@@ -84,6 +84,20 @@ fn datagram_size_respects_negotiated_transport_capacity_stably() {
     let effective = client
         .max_datagram_size(conn, 0)
         .expect("established connection supports datagrams");
+    let h = client.id_to_handle[&conn];
+    let transport = client
+        .conns
+        .get_mut(&h)
+        .unwrap()
+        .datagrams()
+        .max_size()
+        .unwrap();
+    // CONNECT stream zero has a one-byte quarter stream ID.
+    assert_eq!(
+        effective + 1,
+        transport,
+        "advertised payload must use all QUIC capacity except the quarter ID"
+    );
     assert!(effective > 0);
     assert!(effective < 64 * 1024);
     assert!(client.send_datagram(conn, 0, &vec![0; effective]));

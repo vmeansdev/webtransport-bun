@@ -2518,5 +2518,69 @@
     "packages/webtransport/test/wasm/endpoint/wasm-relay.test.ts",
     "addressed: relay owns the offset Buffer",
     "original relay source"
+  ],
+  "2401": [
+    "crates/wasm/src/endpoint/events.rs",
+    "if self.events.len() >= MAX_PENDING_EVENTS {",
+    "if self.events.len() >= MAX_PENDING_EVENTS - 1 {",
+    "wasm",
+    "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
+    "event 65536 must be admitted"
+  ],
+  "2402": [
+    "crates/wasm/src/endpoint/events.rs",
+    "if self.events.len() >= MAX_PENDING_EVENTS {",
+    "if self.events.len() > MAX_PENDING_EVENTS {",
+    "wasm",
+    "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
+    "overflow must preserve the admitted tail"
+  ],
+  "2403": [
+    "crates/wasm/src/endpoint/predicates.rs",
+    "u32::try_from(value).unwrap_or(u32::MAX)",
+    "value as u32",
+    "wasm",
+    "endpoint::tests::budgets_limits::clamp_and_charge_helpers_cover_boundary_branches",
+    "first overflow must saturate instead of wrapping"
+  ],
+  "2404": [
+    "crates/wasm/src/endpoint/stream_io.rs",
+    "!flow.may_open(bidi)",
+    "!flow.may_open(bidi) || (!bidi && flow.writable(1) == 0)",
+    "wasm",
+    "endpoint::tests::session_lifecycle::flow_limits::the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header",
+    "exhausted data credit must allow a uni header"
+  ],
+  "2405": [
+    "crates/wasm/src/endpoint/stream_io.rs",
+    "!flow.may_open(bidi)",
+    "!flow.may_open(bidi) || (bidi && flow.writable(1) == 0)",
+    "wasm",
+    "endpoint::tests::session_lifecycle::flow_limits::a_zero_data_limit_still_lets_streams_open",
+    "zero data credit must allow a bidi header"
+  ],
+  "2406": [
+    "crates/wasm/src/endpoint/datagrams.rs",
+    "Some(configured.min(transport.saturating_sub(context_len)))",
+    "Some(configured.min(transport.saturating_sub(context_len + 1)))",
+    "wasm",
+    "endpoint::tests::datagrams::datagram_size_respects_negotiated_transport_capacity_stably",
+    "advertised payload must use all QUIC capacity except the quarter ID"
+  ],
+  "2407": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "let host = tls_server_name_from_authority(server_name)?;",
+    "let host = tls_server_name_from_authority(server_name).unwrap_or_else(|| \"localhost\".to_string());",
+    "wasm",
+    "endpoint::tests::tls_zero_rtt::client_ticket_vault_fails_closed_without_store_host_or_valid_blob",
+    "hostless export must not select localhost"
+  ],
+  "2408": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "let Some(host) = tls_server_name_from_authority(server_name) else {\n            return false;\n        };",
+    "let host = tls_server_name_from_authority(server_name).unwrap_or_else(|| \"localhost\".to_string());",
+    "wasm",
+    "endpoint::tests::tls_zero_rtt::client_ticket_vault_fails_closed_without_store_host_or_valid_blob",
+    "hostless import must not select localhost"
   ]
 }

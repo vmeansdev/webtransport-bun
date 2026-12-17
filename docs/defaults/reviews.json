@@ -316,8 +316,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
-    "digest": "06d67c191efd4f1eab6cfb543f0410ad82d8a0f019ef513f7b7e20201460c2b8",
-    "reason": "Initialize header receipt in synthetic streams without changing the tested endpoint budget."
+    "digest": "9291c7a0636febfb153a05fd3f2fa4a4c17cd89e2cbd4ca221a9f4d721565ff3",
+    "reason": "Verify the final admitted event as well as overflow, and saturation at the first out-of-range value. Both limits are unchanged."
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
@@ -331,8 +331,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
     "decision": "no-default",
-    "digest": "452e617ec21065e7d662812a983b336dffd42d0c9037d0810b582b98424a67f1",
-    "reason": "Initialize header state for datagram fixtures without changing delivery caps."
+    "digest": "bfeb6fdd64c7caac0bf602425a3eeb79537c03afc296acfb0291d498f81e8694",
+    "reason": "Compute expected payload size from the actual QUIC transport ceiling less a one-byte quarter stream identifier in the established-session test."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
     "decision": "no-default",
@@ -356,8 +356,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
     "decision": "no-default",
-    "digest": "ec4002b3e05c5626db84265b6813d3047bdb1beeae0c1c34e516573640d294eb",
-    "reason": "Set request phase in synthetic lifecycle streams with unchanged flow limits."
+    "digest": "76d3d3468f3f8f07c3ecc3fe134adedad93dc1081828dd754a8bc25d8f9d8424",
+    "reason": "Check signed handles before conversion in uni and bidi flow-control tests, preserving session setup and all window sizes."
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
@@ -393,5 +393,20 @@
     "decision": "no-default",
     "digest": "68106b5ed12051a6dbcccaa6e94f0c4a3c3df61486887541e9da710d274869d9",
     "reason": "Check exact byte sequences through whole-chunk reads under bounded waits and exercise logging on a real stalled write. The fixtures do not set runtime policy."
+  },
+  "file/crates/wasm/src/ticket_store.rs": {
+    "decision": "no-default",
+    "digest": "f3b1450970f7518de84f927d5649c70d08c9aff36a2adad0fe87b56522a091a3",
+    "reason": "Expose the vault test lock only under cfg(test) so real-ticket controls cannot race a concurrent reset."
+  },
+  "file/crates/wasm/src/ticket_store_tests.rs": {
+    "decision": "no-default",
+    "digest": "3b56a4dff3d4fd01d85750de4dd8731ac54cb8f576a1da053e8c020ba34868a3",
+    "reason": "Share the existing ticket test lock with the endpoint tests. No production cache settings changed."
+  },
+  "file/crates/wasm/src/endpoint_tests/tls_zero_rtt.rs": {
+    "decision": "no-default",
+    "digest": "860dad26c56e6f8f7f14c1e8eafc29f7a9612cec305d24cccdc0f017e523d0f5",
+    "reason": "Use a real TLS 1.3 session ticket to exercise host identity restrictions in the fixture, preserving existing replay controls."
   }
 }

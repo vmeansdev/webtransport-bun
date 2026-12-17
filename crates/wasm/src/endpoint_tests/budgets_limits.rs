@@ -103,10 +103,27 @@ fn event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
-    endpoint.events = std::iter::repeat_n(WtEvent::Connected { conn: 1 }, 65_536).collect();
-    endpoint.event_reservations = std::iter::repeat_with(|| None).take(65_536).collect();
+    endpoint.events = std::iter::repeat_n(WtEvent::Connected { conn: 1 }, 65_535).collect();
+    endpoint.event_reservations = std::iter::repeat_with(|| None).take(65_535).collect();
 
     endpoint.push_event(WtEvent::Connected { conn: 2 });
+    assert_eq!(
+        endpoint.events.len(),
+        65_536,
+        "event 65536 must be admitted"
+    );
+    assert_eq!(endpoint.event_reservations.len(), 65_536);
+    assert!(matches!(
+        endpoint.events.back(),
+        Some(WtEvent::Connected { conn: 2 })
+    ));
+    assert_eq!(endpoint.take_last_error(), None);
+
+    endpoint.push_event(WtEvent::Connected { conn: 3 });
+    assert!(
+        matches!(endpoint.events.back(), Some(WtEvent::Connected { conn: 2 })),
+        "overflow must preserve the admitted tail"
+    );
     assert_eq!(endpoint.events.len(), 65_536);
     assert_eq!(endpoint.event_reservations.len(), 65_536);
     assert_eq!(
@@ -521,6 +538,11 @@ fn capacity_wait_queue_deduplicates_and_round_robins_50k_waiters() {
 fn clamp_and_charge_helpers_cover_boundary_branches() {
     assert_eq!(clamp_varint_to_u32(0), 0);
     assert_eq!(clamp_varint_to_u32(u32::MAX as u64), u32::MAX);
+    assert_eq!(
+        clamp_varint_to_u32(u64::from(u32::MAX) + 1),
+        u32::MAX,
+        "first overflow must saturate instead of wrapping"
+    );
     assert_eq!(clamp_varint_to_u32(u64::MAX), u32::MAX);
 
     assert_eq!(clamp_wt_max_sessions(0), 1);

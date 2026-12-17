@@ -239,3 +239,5 @@ use vault::{
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ticket_store_tests.rs"]
 mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use tests::VAULT_TESTS;

@@ -3328,7 +3328,7 @@
     "sha256": "0c72f171d3043350314844e6b996e7f6bc52303056f42298b53e1fdabb87c9bf"
   },
   "crates/wasm/src/endpoint_tests/budgets_limits.rs": {
-    "sha256": "bda1443f6524324f80c89fe39102f3c68a13467236a7a2e201fcd5c68cde08cc",
+    "sha256": "869de3f9b9ba648066042efca08cc6135d47d9aa8f535c733e3b548d6a05d570",
     "candidates": [
       "max_datagram_size: 4,",
       "max_queued_bytes_global: 4,",
@@ -3489,7 +3489,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/datagrams.rs": {
-    "sha256": "9cfbf2c29de54a71f112b353dcd61494907094faedaadff7fcf40649a64160ff",
+    "sha256": "da26fc794d7eadbfd9586c245a9dd3d860d592e1af69fd641ec3ac410f841a68",
     "candidates": [
       "max_datagram_size: 4,",
       "..WasmLimits::default()",
@@ -3793,7 +3793,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
-    "sha256": "9110a8ed5d069b3c051be964f8ede73267396ee11740c931fa0bc7d01fb14bb3",
+    "sha256": "d7aa507e9a9e12565002c13ad6945850ae0e5e6fbb50016a13a3254ba310fe23",
     "candidates": [
       "max_table_capacity: 256,",
       "max_blocked_streams: 1,",
@@ -3893,7 +3893,7 @@
     "sha256": "1a1e929e5c19f4c5e236a3897776f2778093ebb6217aee259eeb267d84b838e5"
   },
   "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs": {
-    "sha256": "112dd07a4b9702bcfbaf895f185b75206574431b581a00c541c3549d11627826",
+    "sha256": "94f65861b8ea61a75f7f900bfdef39ed1015607de438f86fddb65e9e444c8eb0",
     "candidates": [
       "WasmLimits::default(),",
       "WasmLimits::default(),",
@@ -3905,9 +3905,12 @@
       "max_streams_per_session_bidi: 3,",
       "..WasmLimits::default()",
       "WasmRateLimits::default(),",
+      "WasmLimits::default(),",
+      "WasmRateLimits::default(),",
       "WtEndpoint::new_client_pinned_with_limits(saddr, hashes.clone(), WasmLimits::default())",
       "WasmLimits::default(),",
       "WasmRateLimits::default(),",
+      ".unwrap_or_else(|e| e.into_inner());",
       "WasmLimits::default(),",
       "WasmRateLimits::default(),",
       "max_table_capacity: 0,",
@@ -4538,7 +4541,7 @@
     ]
   },
   "crates/wasm/src/ticket_store.rs": {
-    "sha256": "3143ac0b3c485bb7475a684c0c4e425d93ba186d56dc3349b8eaab3c1050c463",
+    "sha256": "f5c31a3a703a2763ff65a6ee25fae74574958899967572c6370cf533c76d7621",
     "candidates": [
       "const CLIENT_TICKET_BLOB_MAGIC: &[u8; 4] = b\"WT0T\";",
       "const CLIENT_TICKET_TOKEN_LEN: usize = 32;",
@@ -4582,7 +4585,7 @@
     ]
   },
   "crates/wasm/src/ticket_store_tests.rs": {
-    "sha256": "ee118f1c519c8a394d035530c6db2ba1ad6d30b6cf2e2be22e11e150e2f9a124",
+    "sha256": "be5cac07e4949fae3cba599312664ee6a83e5e1c7e8d256d4a122801bac4dcb7",
     "candidates": [
       "const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433));",
       "const CLIENT_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5544));",

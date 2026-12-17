@@ -407,8 +407,9 @@ fn the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header(
     assert_eq!(flow_of(&server, sid).written(), 10);
 
     // A new stream's header goes out at zero credit and is not counted.
-    let b = server.open_stream(sconn, sid, false) as u32;
-    assert!(b > 0);
+    let b = server.open_stream(sconn, sid, false);
+    assert!(b > 0, "exhausted data credit must allow a uni header");
+    let b = b as u32;
     assert_eq!(server.stream_write(b, b"x"), 0);
     assert_eq!(server.stream_write(b, b""), 0);
     assert_eq!(flow_of(&server, sid).written(), 10);
@@ -428,8 +429,9 @@ fn a_zero_data_limit_still_lets_streams_open() {
     let (mut server, mut client, cid, sconn) = ungranted_pair();
     let sid = primary_id(&server);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 0);
-    let a = server.open_stream(sconn, sid, true) as u32;
-    assert!(a > 0);
+    let a = server.open_stream(sconn, sid, true);
+    assert!(a > 0, "zero data credit must allow a bidi header");
+    let a = a as u32;
     assert_eq!(server.stream_write(a, b"x"), 0);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 5);
     assert_eq!(server.stream_write(a, b"abcdefgh"), 5);
