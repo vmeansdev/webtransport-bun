@@ -35,27 +35,36 @@ impl ToNapiValue for GroupBatch {
             queue.woken = false;
         }
         let mut array = std::ptr::null_mut();
+        // SAFETY: napi calls this with a live `env` on the JS thread, inside a
+        // handle scope that outlives every value made here.
         napi::check_status!(unsafe { napi::sys::napi_create_array(env, &mut array) })?;
         let mut taken = CrossingTally::default();
         while let Some(entry) =
             val.shared
                 .take_for_crossing(&mut taken, val.max_entries, GROUP_CROSSING_MAX_BYTES)
         {
+            // SAFETY: as above.
             let key = unsafe { u32::to_napi_value(env, entry.key)? };
             // Each arm consumes the payload: it is dropped (and its
             // reservation released) when the conversion returns.
             let value = match entry.payload {
+                // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Batch(batch)) => unsafe {
                     CoalescedChunks::to_napi_value(env, batch)?
                 },
+                // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Single(payload)) => unsafe {
                     PayloadBuffer::to_napi_value(env, payload)?
                 },
+                // SAFETY: as above.
                 GroupPayload::End => unsafe { Null::to_napi_value(env, Null)? },
+                // SAFETY: as above.
                 GroupPayload::Error(code) => unsafe { String::to_napi_value(env, code)? },
             };
             let at = ((taken.entries - 1) * 2) as u32;
+            // SAFETY: as above; `array` and `key` belong to this scope.
             napi::check_status!(unsafe { napi::sys::napi_set_element(env, array, at, key) })?;
+            // SAFETY: as above; `array` and `value` belong to this scope.
             napi::check_status!(unsafe { napi::sys::napi_set_element(env, array, at + 1, value) })?;
         }
         Ok(array)

@@ -151,9 +151,13 @@ fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
     assert_eq!(batch.len, 5);
     assert_eq!(stream_queued.load(Ordering::Relaxed), 5);
 
-    let mut dst = vec![0u8; batch.len];
+    let mut dst = [std::mem::MaybeUninit::uninit(); 5];
     batch.copy_to(&mut dst);
-    assert_eq!(dst, vec![1, 2, 3, 4, 5]);
+    // SAFETY: `copy_to` returns only once every byte has been written.
+    assert_eq!(
+        dst.map(|byte| unsafe { byte.assume_init() }),
+        [1, 2, 3, 4, 5]
+    );
     assert_eq!(batch.to_contiguous(), vec![1, 2, 3, 4, 5]);
     // Still reserved: the bytes have not reached JavaScript yet.
     assert_eq!(stream_queued.load(Ordering::Relaxed), 5);
@@ -161,6 +165,13 @@ fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
     drop(batch);
     assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
     assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+#[should_panic(expected = "payload shorter than its engine buffer")]
+fn coalesced_chunks_refuse_to_leave_engine_memory_unwritten() {
+    let batch = CoalescedChunks::for_tests(vec![1, 2, 3]);
+    batch.copy_to(&mut [std::mem::MaybeUninit::uninit(); 4]);
 }
 
 // A preloaded bridge must not wait for another chunk or a timer.

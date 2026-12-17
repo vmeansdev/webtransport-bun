@@ -22,6 +22,7 @@
 //! than the pressure is worth.
 
 use std::ffi::c_void;
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
 
@@ -190,8 +191,12 @@ impl TypeName for PayloadBuffer {
 /// Report `delta` bytes to the engine. Accounting is advisory: a failure must
 /// not fail the payload delivery, but the +/- pair still has to balance, so
 /// both directions ignore errors identically.
+///
+/// # Safety
+/// `env` must be live and on its own JS thread.
 unsafe fn adjust_external_memory(env: sys::napi_env, delta: i64) {
     let mut adjusted = 0i64;
+    // SAFETY: live `env` by contract; the out-pointer is local.
     let _ = unsafe { sys::napi_adjust_external_memory(env, delta, &mut adjusted) };
 }
 
