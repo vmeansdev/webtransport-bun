@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "7adaf9700e4579d7df6470492348371cfccbbd1371a73c462d2a619abb116af1",
-    "reason": "Observe actual late discard callbacks and compare independent stream directions without imposing an ordering contract."
+    "digest": "30c626ef4140b3384217b1cba467417fb62e29b4cfeff7e50997ec58c29d2d73",
+    "reason": "Exercise cleanup for cold and pre-close failures and signed fractional deltas, full median cohorts and safe-integer source thresholds."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "633786178a6a9a83e0f2337443537c01d32ae92ab7d3e1a08ef9f86fd08e95ae",
-    "reason": "Cancel the losing drain deadline when a pipe settles to release captured reader buffers, retaining the existing timeout."
+    "digest": "5f7cfc99446a4ae6cac52fc132ef285871ab2dcf201c8e8a5d100a59930a0afe",
+    "reason": "Validate comparator charge consistency and representability before computing medians. Enforce four and two hundred session evidence while preserving the original tolerance and deadlines."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

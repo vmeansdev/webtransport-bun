@@ -6696,7 +6696,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "5f3c6d89203ddb3584a3ff3e1e2c2298318b15eb81d65db1e335c09e69c3ba5f",
+    "sha256": "3b21dec3ed830901bb1f484e2e8d55287a6382ede980292dc49ed2045d192b70",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6729,6 +6729,18 @@
       "sampleCount: 3,",
       "exitCode: 0,",
       "exitedWithinMs: 875,",
+      "rssMb: 10.25,",
+      "heapUsedMb: 0,",
+      "externalMb: 1.75,",
+      "arrayBuffersMb: 0,",
+      "physFootprintMb: 4.5,",
+      "rssMb: 100,",
+      "heapUsedMb: 1,",
+      "externalMb: 1,",
+      "arrayBuffersMb: 0,",
+      "heapUsedMb: 1,",
+      "externalMb: 1,",
+      "arrayBuffersMb: 0,",
       "rssMb: 43.3,",
       "heapUsedMb: 8,",
       "externalMb: 1,",
@@ -7150,7 +7162,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "056511dd201d5e8a14c233e9bc184c92c75eca92a4358e37002e364d769db411",
+    "sha256": "10e880e462d9ede318ac6c1a0f34ffee8998e96848d917d234fe50e0e6eef59a",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",

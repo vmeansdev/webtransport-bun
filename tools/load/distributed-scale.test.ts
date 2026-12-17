@@ -124,6 +124,10 @@ async function campaignFixture() {
 		path,
 		moduleText +
 			`
+        export function comparator(getMemorySample, releaseNativeMemory, Bun) {
+            ${declaration("sampleComparatorMemory")}
+            return sampleComparatorMemory();
+        }
         const RealDrains = WorkloadDrains;
         export function campaign({seal, Bun, crypto, ensureClientBinary, generateLocalhostCert, createServer,
             runCommandWithBoundedOutput, checkPrimary, sampleComparatorMemory, getMemorySample,
@@ -151,6 +155,11 @@ async function campaignFixture() {
     `,
 	);
 	return (await import(pathToFileURL(path).href)) as {
+		comparator(
+			read: () => object,
+			purge: () => void,
+			runtime: object,
+		): Promise<object>;
 		campaign(
 			mocks: object,
 		): (config: ScaleCampaignConfig) => Promise<RunSummary>;
@@ -186,6 +195,8 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 		let admitLate!: () => void;
 		let closes = 0;
 		let cleanup = false;
+		let rejectSample = 0;
+		let certCleanups = 0;
 		let rejected = false;
 		let blocked: "echo" | "incoming" | "outgoing" | "stream" | "reader" | null =
 			null;
@@ -201,11 +212,23 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			Bun: {
 				sleep: () => new Promise<void>((resolve) => setImmediate(resolve)),
 			},
-			generateLocalhostCert: () => ({ cleanup() {} }),
+			generateLocalhostCert: () => ({
+				cleanup() {
+					certCleanups++;
+				},
+			}),
 			ensureClientBinary: async () => "controlled-client",
 			getMemorySample: () => memory,
 			sampleComparatorMemory: async () => {
-				if (++samples === 3) {
+				if (++samples === rejectSample) {
+					const readings = [memory, { ...memory, physFootprintMb: 6 }, memory];
+					return fixture.comparator(
+						() => readings.shift()!,
+						() => {},
+						{ sleep: async () => {} },
+					);
+				}
+				if (samples === 3) {
 					if (cleanup) throw Error("stop before normal close");
 					admitLate();
 				}
@@ -460,6 +483,23 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 				events.filter((e) => e === "close"),
 				"exceptional close exactly once",
 			).toEqual(["close"]);
+			for (const position of [1, 3]) {
+				rejectSample = position;
+				cleanup = false;
+				events.length = 0;
+				certCleanups = 0;
+				samples = 0;
+				await expect(
+					awaitWithTimeout("invalid comparator cleanup", run(config), 5000),
+				).rejects.toThrow("mixed charged-memory sources");
+				expect(certCleanups, "certificate cleanup at reading " + position).toBe(
+					1,
+				);
+				expect(
+					events.filter((e) => e === "close"),
+					"server cleanup at reading " + position,
+				).toEqual(position === 1 ? [] : ["close"]);
+			}
 		}
 	}
 }, 15000);
@@ -505,6 +545,158 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(policy.datagramSendBufferBytes).toBe(64 * 1024);
 		expect(policy.datagramChannelCapacity).toBe(2048);
 		expect(policy.datagramChannelPolicy).toBe("fixed-h2-candidate-disproved");
+	});
+
+	test("validate all comparator readings before selection", async () => {
+		const { comparator } = await campaignFixture();
+		const sample = {
+			rssMb: 10.25,
+			heapUsedMb: 0,
+			externalMb: 1.75,
+			arrayBuffersMb: 0,
+			physFootprintMb: 4.5,
+		};
+		const lower = { ...sample, rssMb: 9.75, physFootprintMb: 4.25 };
+		const input = {
+			coldStart: sample,
+			serviceReady: sample,
+			preClose: sample,
+			postClose: lower,
+			peak: sample,
+		};
+		const result = buildMemoryTelemetry(input);
+		expect(
+			result.serviceReadyToPostCloseDeltaMb,
+			"signed fractional recovery",
+		).toBe(-0.25);
+		expect(
+			result.coldStartDiagnostic.deltaMb,
+			"signed fractional cold diagnostic",
+		).toBe(-0.25);
+		for (const key of Object.keys(sample)) {
+			for (const invalid of [
+				-0.125,
+				NaN,
+				Infinity,
+				Number.MAX_SAFE_INTEGER / 1048576 + 1,
+			]) {
+				const bad = { ...sample, [key]: invalid };
+				expect(
+					() => buildMemoryTelemetry({ ...input, preClose: bad }),
+					"invalid phase " + key + " " + invalid,
+				).toThrow("invalid memory reading: " + key);
+			}
+		}
+		expect(
+			() => buildMemoryTelemetry({ ...input, peak: { ...sample, rssMb: -1 } }),
+			"validate independent peak RSS",
+		).toThrow("invalid memory reading: rssMb");
+		const rows = [lower, sample, { ...sample, physFootprintMb: Infinity }];
+		await expect(
+			comparator(
+				() => rows.shift()!,
+				() => {},
+				{ sleep: async () => {} },
+			),
+			"invalid nonmedian reading",
+		).rejects.toThrow("invalid memory reading: physFootprintMb");
+	});
+
+	test("reject mixed charge across comparator phases", () => {
+		const plain = {
+			rssMb: 100,
+			heapUsedMb: 1,
+			externalMb: 1,
+			arrayBuffersMb: 0,
+		};
+		const charged = { ...plain, physFootprintMb: 35 };
+		const peak = { ...plain, rssMb: 150 };
+		const post = { ...plain, rssMb: 140, physFootprintMb: 50 };
+		const input = {
+			coldStart: charged,
+			serviceReady: charged,
+			preClose: charged,
+			postClose: post,
+			peak,
+		};
+		expect(
+			buildMemoryTelemetry(input).serviceReadyRecoveryRatio,
+			"charged recovery ignores raw peak source",
+		).toBe(1.4286);
+		for (const phase of [
+			"coldStart",
+			"serviceReady",
+			"preClose",
+			"postClose",
+		]) {
+			expect(
+				() => buildMemoryTelemetry({ ...input, [phase]: plain }),
+				"mixed charge rejected at " + phase,
+			).toThrow("mixed charged-memory sources");
+		}
+		expect(
+			() =>
+				buildMemoryTelemetry({
+					...input,
+					coldStart: plain,
+					serviceReady: plain,
+				}),
+			"reject false half-baseline recovery",
+		).toThrow("mixed charged-memory sources");
+	});
+
+	test("reject mixed charge before choosing the median", async () => {
+		const { comparator } = await campaignFixture();
+		const read = (rssMb: number, physFootprintMb?: number) => ({
+			rssMb,
+			physFootprintMb,
+			heapUsedMb: 1,
+			externalMb: 1,
+			arrayBuffersMb: 0,
+		});
+		const run = (values: object[]) => {
+			const calls: (string | number)[] = [];
+			const result = comparator(
+				() => {
+					calls.push("read");
+					return values.shift()!;
+				},
+				() => calls.push("purge"),
+				{
+					gc: () => calls.push("gc"),
+					sleep: async (ms: number) => {
+						calls.push(ms);
+					},
+				},
+			);
+			return { calls, result };
+		};
+		const charged = run([read(90, 40), read(100, 30), read(80, 35)]);
+		expect(await charged.result, "median by charged memory").toEqual(
+			read(80, 35),
+		);
+		expect(charged.calls, "unchanged comparator cadence").toEqual([
+			"purge",
+			"gc",
+			200,
+			"read",
+			100,
+			"read",
+			100,
+			"read",
+		]);
+		expect(
+			await run([read(90), read(100), read(80)]).result,
+			"RSS fallback median",
+		).toEqual(read(90));
+		for (let i = 0; i < 3; i++) {
+			const values = [read(90, 40), read(100, 30), read(80, 35)];
+			values[i] = read(110);
+			await expect(
+				run(values).result,
+				"reject mixed median at " + i,
+			).rejects.toThrow("mixed charged-memory sources");
+		}
 	});
 
 	test("records dual RSS baselines and makes service-ready authoritative", () => {
@@ -865,6 +1057,86 @@ describe("Task 14 distributed scale evidence", () => {
 		]);
 	});
 
+	test("warmup evidence requires both reference counts and valid signed measurements", () => {
+		const sample = (sessions: number, coldToServiceReadyDeltaMb: number) => ({
+			sessions,
+			coldToServiceReadyDeltaMb,
+		});
+		const pair = [sample(4, -0.5), sample(200, 0.5)];
+		expect(assertWarmupNotLoaded(pair), "inclusive signed spread").toEqual([]);
+		for (const sessions of [4, 200])
+			expect(
+				assertWarmupNotLoaded([sample(sessions, 0), sample(20, 0)]),
+				"both reference counts required",
+			).toEqual([
+				"warmup baseline requires both 4-session and 200-session samples",
+			]);
+		for (const sessions of [0, -1, 1.5, NaN, Infinity, 2 ** 53])
+			expect(
+				assertWarmupNotLoaded([...pair, sample(sessions, 0)]),
+				"reject invalid campaign count",
+			).toEqual(["warmup sessions must be a positive safe integer"]);
+		for (const delta of [NaN, Infinity, -Infinity])
+			expect(
+				assertWarmupNotLoaded([...pair, sample(4, delta)]),
+				"reject nonfinite warmup observation",
+			).toEqual(["warmup coldToServiceReadyDeltaMb must be finite"]);
+		for (const tolerance of [-0.01, NaN, Infinity, 1 + Number.EPSILON])
+			expect(
+				assertWarmupNotLoaded(pair, tolerance),
+				"do not relax warmup tolerance",
+			).toEqual(["warmup baseline tolerance must be between 0 and 1 MiB"]);
+		expect(
+			assertWarmupNotLoaded([sample(4, -1), sample(200, -1)], 0),
+			"identical medians at zero tolerance",
+		).toEqual([]);
+		expect(
+			assertWarmupNotLoaded(pair, 0.5),
+			"stricter warmup tolerance",
+		).toEqual([
+			"warmup baseline scales with campaign size: coldToServiceReadyDeltaMb median -0.500MB at 4 sessions vs 0.500MB at 200 sessions (delta 1.000MB exceeds 0.500MB tolerance)",
+		]);
+	});
+
+	test("warmup medians resist ordering and compare the entire spread", () => {
+		const samples = (sessions: number, ...values: number[]) =>
+			values.map((coldToServiceReadyDeltaMb) => ({
+				sessions,
+				coldToServiceReadyDeltaMb,
+			}));
+		// Medians 2 and 3. Neither the first readings nor the means qualify.
+		const rows = [...samples(4, 30, 1, 2), ...samples(200, 4, 0, 9, 2)];
+		expect(assertWarmupNotLoaded(rows), "use sorted cohort medians").toEqual(
+			[],
+		);
+		expect(
+			assertWarmupNotLoaded([...rows].reverse()),
+			"warmup verdict independent of order",
+		).toEqual([]);
+		expect(
+			assertWarmupNotLoaded([...rows, ...samples(20, 0.5)]),
+			"compare additional cohort with both required medians",
+		).toEqual([
+			"warmup baseline scales with campaign size: coldToServiceReadyDeltaMb median 0.500MB at 20 sessions vs 3.000MB at 200 sessions (delta 2.500MB exceeds 1.000MB tolerance)",
+		]);
+		expect(
+			assertWarmupNotLoaded([
+				...samples(4, 3.125, 0, 7, 3),
+				...samples(200, 2),
+			]),
+			"reverse growth beyond tolerance",
+		).toEqual([
+			"warmup baseline scales with campaign size: coldToServiceReadyDeltaMb median 2.000MB at 200 sessions vs 3.063MB at 4 sessions (delta 1.063MB exceeds 1.000MB tolerance)",
+		]);
+		expect(
+			assertWarmupNotLoaded([
+				...samples(4, Number.MAX_VALUE, Number.MAX_VALUE),
+				...samples(200, Number.MAX_VALUE),
+			]),
+			"finite midpoint remains representable",
+		).toEqual([]);
+	});
+
 	test("aggregates owner-scoped native residency counters without hiding availability", () => {
 		expect(
 			buildNativeOwnerTelemetry(
@@ -1216,10 +1488,17 @@ describe("Task 14 distributed scale evidence", () => {
 				"inconsistent server-observed source identity proof",
 			);
 		}
-		for (const value of [0, -1, 1.2, NaN, Infinity])
-			expect(evaluateSourceIdentityProof(proof, value)).toContain(
-				"invalid minimum source identity count",
-			);
+		expect(
+			evaluateSourceIdentityProof(proof, Number.MAX_SAFE_INTEGER),
+			"safe maximum remains a valid threshold",
+		).toEqual([
+			"server-observed sourceIdentityCount 2 below required 9007199254740991",
+		]);
+		for (const value of [0, -1, 1.2, NaN, Infinity, 2 ** 53])
+			expect(
+				evaluateSourceIdentityProof(proof, value),
+				"unsafe identity threshold",
+			).toContain("invalid minimum source identity count");
 	});
 	test("marks loopback-only diversity as requiring an external environment", () => {
 		const proof = buildSourceIdentityProof(["127.0.0.1", "::1"]);
@@ -1259,7 +1538,10 @@ describe("Task 14 distributed scale evidence", () => {
 		]);
 		expect(
 			rampWorkloadFailures(config, { ...client, loadStreamsOpened: undefined }),
-		).toHaveLength(1);
+			"missing workload stream count",
+		).toEqual([
+			"load-client 0 offered unknown of 120000 scheduled streams after ramp",
+		]);
 	});
 	test("10k defaults split the 10ms launch cadence across both ports without inventing identities", () => {
 		const clientCount = scaleGeneratorCount(10000, 1);

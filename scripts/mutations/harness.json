@@ -16727,6 +16727,278 @@
     "every facade failure.*strictW3CErrors on,",
     "\"code\": \"E_MUTANT_UNI_CAP\""
   ],
+  "5220": [
+    "tools/load/distributed-scale.ts",
+    "requireConsistentCharge(comparatorSamples);",
+    "",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge across comparator phases",
+    "mixed charge rejected at coldStart"
+  ],
+  "5221": [
+    "tools/load/distributed-scale.ts",
+    "requireConsistentCharge(samples);",
+    "",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "reject mixed median at 0"
+  ],
+  "5222": [
+    "tools/load/distributed-scale.ts",
+    "available > 0 && available < samples.length",
+    "available === samples.length - 1",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge across comparator phases",
+    "reject false half-baseline recovery"
+  ],
+  "5223": [
+    "tools/load/distributed-scale.ts",
+    "chargedMb(a) - chargedMb(b)",
+    "a.rssMb - b.rssMb",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "median by charged memory"
+  ],
+  "5224": [
+    "tools/load/distributed-scale.ts",
+    "if (i > 0) await Bun.sleep(100);",
+    "if (i > 0) await Bun.sleep(101);",
+    "tools/load/distributed-scale.test.ts",
+    "reject mixed charge before choosing the median",
+    "unchanged comparator cadence"
+  ],
+  "5225": [
+    "tools/load/distributed-scale.ts",
+    "value < 0 ||",
+    "false ||",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "invalid phase rssMb -0.125"
+  ],
+  "5226": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isFinite(value) ||\n\t\t\tvalue < 0",
+    "value < 0",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "invalid phase rssMb NaN"
+  ],
+  "5227": [
+    "tools/load/distributed-scale.ts",
+    "value * 1024 * 1024 > Number.MAX_SAFE_INTEGER",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "invalid phase rssMb 8589934593"
+  ],
+  "5228": [
+    "tools/load/distributed-scale.ts",
+    "validateMemoryReading(input.peak);",
+    "",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "validate independent peak RSS"
+  ],
+  "5229": [
+    "tools/load/distributed-scale.ts",
+    "requireConsistentCharge(samples);",
+    "",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "invalid nonmedian reading"
+  ],
+  "5230": [
+    "tools/load/distributed-scale.ts",
+    "cert.cleanup();",
+    "if (servers.length) cert.cleanup();",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "certificate cleanup at reading 1"
+  ],
+  "5231": [
+    "tools/load/distributed-scale.ts",
+    "cert.cleanup();",
+    "if (!servers.length || serversClosed) cert.cleanup();",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "certificate cleanup at reading 3"
+  ],
+  "5232": [
+    "tools/load/distributed-scale.ts",
+    "chargedMb(input.postClose) - chargedMb(input.serviceReady)",
+    "Math.abs(chargedMb(input.postClose) - chargedMb(input.serviceReady))",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "signed fractional recovery"
+  ],
+  "5233": [
+    "tools/load/distributed-scale.ts",
+    "chargedMb(input.postClose) - chargedMb(input.coldStart)",
+    "Math.abs(chargedMb(input.postClose) - chargedMb(input.coldStart))",
+    "tools/load/distributed-scale.test.ts",
+    "validate all comparator readings",
+    "signed fractional cold diagnostic"
+  ],
+  "5240": [
+    "tools/load/distributed-scale.ts",
+    "median: medianOf(values)",
+    "median: values[0]",
+    "tools/load/distributed-scale.test.ts",
+    "warmup medians resist",
+    "use sorted cohort medians"
+  ],
+  "5241": [
+    "tools/load/distributed-scale.ts",
+    "const sorted = [...values].sort((a, b) => a - b);",
+    "const sorted = [...values];",
+    "tools/load/distributed-scale.test.ts",
+    "warmup medians resist",
+    "use sorted cohort medians"
+  ],
+  "5242": [
+    "tools/load/distributed-scale.ts",
+    "median: medianOf(values)",
+    "median: values.reduce((a,b)=>a+b)/values.length",
+    "tools/load/distributed-scale.test.ts",
+    "warmup medians resist",
+    "use sorted cohort medians"
+  ],
+  "5243": [
+    "tools/load/distributed-scale.ts",
+    "const medians = [...bySessions.entries()]",
+    "const medians = [...bySessions.entries()].filter(([n])=>n===4||n===200)",
+    "tools/load/distributed-scale.test.ts",
+    "warmup medians resist",
+    "compare additional cohort with both required medians"
+  ],
+  "5244": [
+    "tools/load/distributed-scale.ts",
+    "Number.isFinite(sum) ? sum / 2 : lower / 2 + upper / 2",
+    "sum / 2",
+    "tools/load/distributed-scale.test.ts",
+    "warmup medians resist",
+    "finite midpoint remains representable"
+  ],
+  "5245": [
+    "tools/load/distributed-scale.ts",
+    "!bySessions.has(4) || !bySessions.has(200)",
+    "!bySessions.has(200)",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "both reference counts required"
+  ],
+  "5246": [
+    "tools/load/distributed-scale.ts",
+    "!bySessions.has(4) || !bySessions.has(200)",
+    "!bySessions.has(4)",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "both reference counts required"
+  ],
+  "5247": [
+    "tools/load/distributed-scale.ts",
+    "Number.isSafeInteger(delta?.sessions)",
+    "Number.isInteger(delta?.sessions)",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "reject invalid campaign count"
+  ],
+  "5248": [
+    "tools/load/distributed-scale.ts",
+    "delta.sessions < 1",
+    "delta.sessions < 0",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "reject invalid campaign count"
+  ],
+  "5249": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isFinite(delta.coldToServiceReadyDeltaMb)",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "reject nonfinite warmup observation"
+  ],
+  "5250": [
+    "tools/load/distributed-scale.ts",
+    "!Number.isFinite(toleranceMb) || toleranceMb < 0",
+    "toleranceMb < 0",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "do not relax warmup tolerance"
+  ],
+  "5251": [
+    "tools/load/distributed-scale.ts",
+    "toleranceMb < 0 || toleranceMb > 1",
+    "toleranceMb < 0",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "do not relax warmup tolerance"
+  ],
+  "5252": [
+    "tools/load/distributed-scale.ts",
+    "spread > toleranceMb",
+    "spread >= toleranceMb",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "inclusive signed spread"
+  ],
+  "5253": [
+    "tools/load/distributed-scale.ts",
+    "spread > toleranceMb",
+    "spread > 1",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "stricter warmup tolerance"
+  ],
+  "5254": [
+    "tools/load/distributed-scale.ts",
+    "toleranceMb < 0 || toleranceMb > 1",
+    "toleranceMb <= 0 || toleranceMb > 1",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "identical medians at zero tolerance"
+  ],
+  "5255": [
+    "tools/load/distributed-scale.ts",
+    "toleranceMb < 0 || toleranceMb > 1",
+    "toleranceMb > 1",
+    "tools/load/distributed-scale.test.ts",
+    "warmup evidence requires",
+    "do not relax warmup tolerance"
+  ],
+  "5256": [
+    "tools/load/distributed-scale.ts",
+    "Number.isSafeInteger(minimumIdentityCount)",
+    "Number.isInteger(minimumIdentityCount)",
+    "tools/load/distributed-scale.test.ts",
+    "rejects inconsistent identity evidence",
+    "unsafe identity threshold"
+  ],
+  "5257": [
+    "tools/load/distributed-scale.ts",
+    "minimumIdentityCount < 1)",
+    "minimumIdentityCount < 1 || minimumIdentityCount===Number.MAX_SAFE_INTEGER)",
+    "tools/load/distributed-scale.test.ts",
+    "rejects inconsistent identity evidence",
+    "safe maximum remains a valid threshold"
+  ],
+  "5258": [
+    "tools/load/distributed-scale.ts",
+    "actual ?? \"unknown\"",
+    "actual ?? 0",
+    "tools/load/distributed-scale.test.ts",
+    "ramp accounting excludes",
+    "missing workload stream count"
+  ],
+  "5259": [
+    "tools/load/distributed-scale.ts",
+    "of ${expected} scheduled ${label} after ramp",
+    "of ${expected} scheduled ${actual===undefined?\"datagrams\":label} after ramp",
+    "tools/load/distributed-scale.test.ts",
+    "ramp accounting excludes",
+    "missing workload stream count"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

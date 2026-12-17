@@ -2,6 +2,8 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { hostname, release } from "node:os";
 import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -305,9 +307,12 @@ export function coldStartDiagnosticThreshold(
 function medianOf(values: number[]): number {
 	const sorted = [...values].sort((a, b) => a - b);
 	const middle = Math.floor(sorted.length / 2);
-	return sorted.length % 2 === 1
-		? (sorted[middle] as number)
-		: ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
+	const upper = sorted[middle] as number;
+	if (sorted.length % 2 === 1) return upper;
+	const lower = sorted[middle - 1] as number;
+	// Finite values can overflow when added before division.
+	const sum = lower + upper;
+	return Number.isFinite(sum) ? sum / 2 : lower / 2 + upper / 2;
 }
 
 /**
@@ -318,8 +323,14 @@ export function assertWarmupNotLoaded(
 	deltas: { sessions: number; coldToServiceReadyDeltaMb: number }[],
 	toleranceMb = 1.0,
 ): string[] {
+	if (!Number.isFinite(toleranceMb) || toleranceMb < 0 || toleranceMb > 1)
+		return ["warmup baseline tolerance must be between 0 and 1 MiB"];
 	const bySessions = new Map<number, number[]>();
 	for (const delta of deltas) {
+		if (!Number.isSafeInteger(delta?.sessions) || delta.sessions < 1)
+			return ["warmup sessions must be a positive safe integer"];
+		if (!Number.isFinite(delta.coldToServiceReadyDeltaMb))
+			return ["warmup coldToServiceReadyDeltaMb must be finite"];
 		const bucket = bySessions.get(delta.sessions) ?? [];
 		bucket.push(delta.coldToServiceReadyDeltaMb);
 		bySessions.set(delta.sessions, bucket);
@@ -329,6 +340,8 @@ export function assertWarmupNotLoaded(
 			"warmup baseline scaling guard needs coldToServiceReadyDeltaMb samples from at least two session counts",
 		];
 	}
+	if (!bySessions.has(4) || !bySessions.has(200))
+		return ["warmup baseline requires both 4-session and 200-session samples"];
 	const medians = [...bySessions.entries()]
 		.map(([sessions, values]) => ({ sessions, median: medianOf(values) }))
 		.sort((a, b) => a.sessions - b.sessions);
@@ -551,6 +564,33 @@ export function buildNativeOwnerTelemetry(
 	};
 }
 
+function validateMemoryReading(sample: MemorySample): void {
+	for (const key of [
+		"rssMb",
+		"heapUsedMb",
+		"externalMb",
+		"arrayBuffersMb",
+		"physFootprintMb",
+	] as const) {
+		const value = sample[key];
+		if (key === "physFootprintMb" && value == null) continue;
+		if (
+			typeof value !== "number" ||
+			!Number.isFinite(value) ||
+			value < 0 ||
+			value * 1024 * 1024 > Number.MAX_SAFE_INTEGER
+		)
+			throw new Error("invalid memory reading: " + key);
+	}
+}
+
+function requireConsistentCharge(samples: MemorySample[]): void {
+	for (const sample of samples) validateMemoryReading(sample);
+	const available = samples.filter((s) => s.physFootprintMb != null).length;
+	if (available > 0 && available < samples.length)
+		throw new Error("mixed charged-memory sources in comparator readings");
+}
+
 export function buildMemoryTelemetry(input: {
 	coldStart: MemorySample;
 	serviceReady: MemorySample;
@@ -562,6 +602,14 @@ export function buildMemoryTelemetry(input: {
 	coldStartDiagnosticThreshold?: number;
 	aborted?: boolean;
 }): MemoryTelemetry {
+	const comparatorSamples = [
+		input.coldStart,
+		input.serviceReady,
+		input.preClose,
+		input.postClose,
+	];
+	requireConsistentCharge(comparatorSamples);
+	validateMemoryReading(input.peak);
 	const chargedRatio = (baseline: MemorySample): number | null =>
 		!input.aborted && chargedMb(baseline) > 0
 			? Number((chargedMb(input.postClose) / chargedMb(baseline)).toFixed(4))
@@ -574,12 +622,6 @@ export function buildMemoryTelemetry(input: {
 	const serviceReadyRecoveryRatio = chargedRatio(input.serviceReady);
 	const coldStartRecoveryRatioRss = rssRatio(input.coldStart);
 	const serviceReadyRecoveryRatioRss = rssRatio(input.serviceReady);
-	const comparatorSamples = [
-		input.coldStart,
-		input.serviceReady,
-		input.preClose,
-		input.postClose,
-	];
 	const chargedMetric: MemoryTelemetry["chargedMetric"] =
 		comparatorSamples.every((s) => s.physFootprintMb != null)
 			? process.platform === "linux"
@@ -2441,6 +2483,7 @@ async function sampleComparatorMemory(): Promise<MemorySample> {
 		if (i > 0) await Bun.sleep(100);
 		samples.push(getMemorySample(true));
 	}
+	requireConsistentCharge(samples);
 	samples.sort((a, b) => chargedMb(a) - chargedMb(b));
 	return samples[1] as MemorySample;
 }
@@ -3161,74 +3204,74 @@ async function runOneCampaign(
 	if (!cert) {
 		throw new Error("distributed-scale: failed to generate localhost TLS cert");
 	}
-	const configFailures = validateScaleCampaignConfig(config);
-	if (configFailures.length > 0) {
-		throw new Error(configFailures.join("\n"));
-	}
-
-	const failures: string[] = [];
-	const mainClientPlans = buildMainClientPlans(config);
-	const rampMs =
-		config.sessions >= 10000 && config.workloadMode === "probe" ? 16000 : 0;
-	const clientBin = await ensureClientBinary(rampMs > 0);
-	const serverSessionCaps = Array.from(
-		{ length: config.serverCount },
-		(_, serverIndex) =>
-			mainClientPlans
-				.filter((plan) => plan.serverIndex === serverIndex)
-				.reduce((sum, plan) => sum + plan.requestedSessions, 0),
-	);
 	const servers: ReturnType<typeof createServer>[] = [];
-	const metricsSnapshotters: Array<
-		() => ReturnType<ReturnType<typeof createServer>["metricsSnapshot"]>
-	> = [];
-	const serverObservedPeerIps = new Set<string>();
-	const coldStartMemory = await sampleComparatorMemory();
-	let serviceReadyMemory = coldStartMemory;
-	let peakMemory = coldStartMemory;
-	let preCloseMemory = coldStartMemory;
-	let postCloseMemory = coldStartMemory;
-	let peakRssMb = coldStartMemory.rssMb;
-	let peakLiveSessions = 0;
-	let peakStreams = 0;
-	let peakQueuedBytesGlobal = 0;
-	let serverDatagramSends = 0;
-	let probeBatchTail = 0;
-	let serverDatagramsReceived = 0;
-	const readerCounts: ReaderCounts = {};
-	const readerRun = crypto.randomUUID();
-	const serverDatagramsReceivedByPort: Record<string, number> = {};
-	let serverBidiStreamsOpened = 0;
-	let serverUniStreamsOpened = 0;
-	let serverStreamsAccepted = 0;
-	const serverStreamsAcceptedByPort: Record<string, number> = {};
-	let serverDatagramErrors = 0;
-	let serverStreamErrors = 0;
-	let liveSetHeldMs = 0;
-	let liveSetStartedAt: number | null = null;
-	let finalGauges: FinalGauges = aggregateGauges([]);
-	let nativeOwnerTelemetry = buildNativeOwnerTelemetry([], []);
 	let serversClosed = false;
-	const drains = new WorkloadDrains();
-	const reviewRequired: string[] = [];
-	const allocatorRelief: AllocatorReliefTelemetry[] = [];
-	let warmupTelemetry: RssWarmupTelemetry = {
-		kind: "not-run",
-		serverWarmupCycles: 0,
-		serversWarmed: 0,
-		sameProcess: false,
-		streamStackWarmed: false,
-		streamWarmupSessions: 0,
-		streamWarmupStreamsOpened: 0,
-		datagramStackWarmed: false,
-		datagramWarmupSessions: 0,
-		datagramWarmupDatagramsReceived: 0,
-		nativeClientPrewarmed: false,
-		allocatorReliefApplied: false,
-		processRestarted: false,
-	};
-
 	try {
+		const configFailures = validateScaleCampaignConfig(config);
+		if (configFailures.length > 0) {
+			throw new Error(configFailures.join("\n"));
+		}
+
+		const failures: string[] = [];
+		const mainClientPlans = buildMainClientPlans(config);
+		const rampMs =
+			config.sessions >= 10000 && config.workloadMode === "probe" ? 16000 : 0;
+		const clientBin = await ensureClientBinary(rampMs > 0);
+		const serverSessionCaps = Array.from(
+			{ length: config.serverCount },
+			(_, serverIndex) =>
+				mainClientPlans
+					.filter((plan) => plan.serverIndex === serverIndex)
+					.reduce((sum, plan) => sum + plan.requestedSessions, 0),
+		);
+		const metricsSnapshotters: Array<
+			() => ReturnType<ReturnType<typeof createServer>["metricsSnapshot"]>
+		> = [];
+		const serverObservedPeerIps = new Set<string>();
+		const coldStartMemory = await sampleComparatorMemory();
+		let serviceReadyMemory = coldStartMemory;
+		let peakMemory = coldStartMemory;
+		let preCloseMemory = coldStartMemory;
+		let postCloseMemory = coldStartMemory;
+		let peakRssMb = coldStartMemory.rssMb;
+		let peakLiveSessions = 0;
+		let peakStreams = 0;
+		let peakQueuedBytesGlobal = 0;
+		let serverDatagramSends = 0;
+		let probeBatchTail = 0;
+		let serverDatagramsReceived = 0;
+		const readerCounts: ReaderCounts = {};
+		const readerRun = crypto.randomUUID();
+		const serverDatagramsReceivedByPort: Record<string, number> = {};
+		let serverBidiStreamsOpened = 0;
+		let serverUniStreamsOpened = 0;
+		let serverStreamsAccepted = 0;
+		const serverStreamsAcceptedByPort: Record<string, number> = {};
+		let serverDatagramErrors = 0;
+		let serverStreamErrors = 0;
+		let liveSetHeldMs = 0;
+		let liveSetStartedAt: number | null = null;
+		let finalGauges: FinalGauges = aggregateGauges([]);
+		let nativeOwnerTelemetry = buildNativeOwnerTelemetry([], []);
+		const drains = new WorkloadDrains();
+		const reviewRequired: string[] = [];
+		const allocatorRelief: AllocatorReliefTelemetry[] = [];
+		let warmupTelemetry: RssWarmupTelemetry = {
+			kind: "not-run",
+			serverWarmupCycles: 0,
+			serversWarmed: 0,
+			sameProcess: false,
+			streamStackWarmed: false,
+			streamWarmupSessions: 0,
+			streamWarmupStreamsOpened: 0,
+			datagramStackWarmed: false,
+			datagramWarmupSessions: 0,
+			datagramWarmupDatagramsReceived: 0,
+			nativeClientPrewarmed: false,
+			allocatorReliefApplied: false,
+			processRestarted: false,
+		};
+
 		const warmup = await warmNativeServerForRssBaseline(
 			clientBin,
 			cert,
@@ -4180,6 +4223,8 @@ function residencyHost() {
 	}
 	return {
 		platform: process.platform,
+		kernel: release(),
+		hostDigest: createHash("sha256").update(hostname()).digest("hex"),
 		arch: process.arch,
 		glibc,
 		isolatedTcache,
