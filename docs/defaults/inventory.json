@@ -2647,7 +2647,7 @@
     ]
   },
   "crates/reference/src/load_client/pacing.rs": {
-    "sha256": "0a94878f3cbd6d5f6aeacebaefecaf27fcaece52bd7e082e240c4ab7b56281c5"
+    "sha256": "3a9836b3b2a137d2e43e48902506dc9dec8bf03ef9316ba8c43a184802012018"
   },
   "crates/reference/src/load_client/probes.rs": {
     "sha256": "e4bdb966ee9309f1c17a015b2a4ba460e4e308e92ba250c97830b466f7aed8b2",
@@ -2666,7 +2666,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "dc79c910ed8e02f1a1c9e545e3d0a56fe8ecc682204441c9385a0a22f4f9377c",
+    "sha256": "cd1a106665ba95dca7111f5de7db84b32140c0547580fe22656f0f939e0d1a28",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
@@ -2689,7 +2689,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "735ff581264f8a0a5bad091e3c8d030b41b32d5279ff8cdd5b2294b3f7b04a36",
+    "sha256": "0f18748a75e445347a9a30b1a6494cd5cd010d75a92339b27d213701a88e6b1e",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",

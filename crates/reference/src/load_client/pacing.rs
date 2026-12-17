@@ -210,3 +210,14 @@ pub(super) fn arrival_grid(
 pub(super) fn timer_send_allowed(due: Instant, end: Instant, now: Instant, first: bool) -> bool {
     (first && due <= end) || (due < end && now < end)
 }
+
+// Reader tokens count successful submissions. A truncated timer period must
+// never create an extra token just before the exclusive time cutoff.
+pub(super) fn reader_slot_available(
+    sent: u64,
+    rate: u64,
+    duration: Duration,
+    elapsed: Duration,
+) -> bool {
+    elapsed < duration && sent < rate.saturating_mul(duration.as_secs())
+}

@@ -86,8 +86,8 @@
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
-    "digest": "8d1ab619af391bedcba7900d9e63d2f4f076667f7df323bb78a9c9de658aad50",
-    "reason": "Include a still-future shifted timer slot within the requested interval without changing requested cadence."
+    "digest": "ecb14aa02fc9dba8ea56569c08f15c6ee19513267353925343b1d72d4d9de1bc",
+    "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines."
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
@@ -96,8 +96,8 @@
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "9e5edc390e55ab5c1f63764911e218119be4fa4c0a530aae37ecf5878e0c6cab",
-    "reason": "Exercise zero, one and non-integral period reader token boundaries and same-sequence retries."
+    "digest": "18c5d721198c382716b850b8ddd5850ccf4b09ee45d691f5cb91d305cd1d8f6c",
+    "reason": "Address reader quota tests through pacing after moving the helper for source structure."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "2b0d414947e92650fdb340e358af27ea712897b52d8582aa2ec7af39fa2cce82",
-    "reason": "Disallow extra reader tokens from non-dividing periods without shifting the original send cutoff or changing other traffic."
+    "digest": "a159bc27d1645e7730788c82de346cdcb86f74d424eb8c5a83ea1bc9dfb02981",
+    "reason": "Use the pacing module to guard successful reader sequence count before each timer submission."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",

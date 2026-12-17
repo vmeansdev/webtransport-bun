@@ -15904,7 +15904,7 @@
     "first absent port blocks worst"
   ],
   "4986": [
-    "crates/reference/src/load_client/session.rs",
+    "crates/reference/src/load_client/pacing.rs",
     "sent < rate.saturating_mul",
     "sent <= rate.saturating_mul",
     "load-client",
@@ -15912,7 +15912,7 @@
     "zero rate"
   ],
   "4987": [
-    "crates/reference/src/load_client/session.rs",
+    "crates/reference/src/load_client/pacing.rs",
     "elapsed < duration && sent",
     "elapsed <= duration && sent",
     "load-client",
@@ -15920,7 +15920,7 @@
     "exclusive cutoff"
   ],
   "4988": [
-    "crates/reference/src/load_client/session.rs",
+    "crates/reference/src/load_client/pacing.rs",
     "rate.saturating_mul(duration.as_secs())",
     "rate",
     "load-client",
@@ -15928,7 +15928,7 @@
     "second window"
   ],
   "4989": [
-    "crates/reference/src/load_client/session.rs",
+    "crates/reference/src/load_client/pacing.rs",
     "sent < rate.saturating_mul",
     "sent.saturating_add(1) < rate.saturating_mul",
     "load-client",

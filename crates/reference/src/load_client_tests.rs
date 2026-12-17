@@ -447,7 +447,7 @@ async fn precision_wake_keeps_the_due_time_and_leaves_the_interval_alone() {
 
 #[test]
 fn timer_reader_tokens_stop_at_quota_and_exclusive_cutoff() {
-    use super::session::reader_slot_available as available;
+    use super::pacing::reader_slot_available as available;
     let second = Duration::from_secs(1);
     let last = Duration::from_nanos(999_999_999);
     assert!(!available(0, 0, second, Duration::ZERO), "zero rate");
