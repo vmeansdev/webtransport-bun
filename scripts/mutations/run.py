@@ -254,7 +254,7 @@ def kind(number):
         if 3820 <= number <= 3834 or 3930 <= number <= 3949:
             return "upload"
         if (3870 <= number <= 3929 or 3950 <= number <= 4009
-                or 4320 <= number <= 4346 or 4560 <= number <= 4602 or 4960 <= number <= 4985 or 4990 <= number <= 5002):
+                or 4320 <= number <= 4346 or 4560 <= number <= 4602 or 4960 <= number <= 4985 or 4990 <= number <= 5002 or 5040 <= number <= 5042):
             return "repo-policy"
         if 2160 <= number <= 2179 or number >= 2551:
             return "evidence"

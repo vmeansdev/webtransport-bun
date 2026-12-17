@@ -16191,6 +16191,30 @@
     "tests::lifecycle",
     "server ECN wire marking"
   ],
+  "5040": [
+    "tools/load/distributed-scale.ts",
+    "\n\t\t\t\t\t\t\t\t\t\t\t\tsessionDatagramProbeSent = true;\n\t\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t} finally {\n\t\t\t\t\t\t\t\t\t\tawait iterator.return?.();\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t\tdrains.track(task);",
+    "\n\t\t\t\t\t\t\t\t\t\t\t\tsessionDatagramProbeSent = true;\n\t\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t} finally {\n\t\t\t\t\t\t\t\t\t\tawait iterator.return?.();\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t\tvoid task;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "pending task blocks evidence drain-all/echo"
+  ],
+  "5041": [
+    "tools/load/distributed-scale.ts",
+    "\n\t\t\t\t\t\t\t\tconst task = drainSessionStreamsBeforeDeadline(\n\t\t\t\t\t\t\t\t\tsession,\n\t\t\t\t\t\t\t\t\tdrainDeadline,\n\t\t\t\t\t\t\t\t\tcountStream,\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tdrains.track(task);",
+    "\n\t\t\t\t\t\t\t\tconst task = drainSessionStreamsBeforeDeadline(\n\t\t\t\t\t\t\t\t\tsession,\n\t\t\t\t\t\t\t\t\tdrainDeadline,\n\t\t\t\t\t\t\t\t\tcountStream,\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tvoid task;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "pending task blocks evidence drain-all/stream"
+  ],
+  "5042": [
+    "tools/load/distributed-scale.ts",
+    "\n\t\t\t\t\t\t\t\tconst task = runProbeStreamHandlers(\n\t\t\t\t\t\t\t\t\tsession,\n\t\t\t\t\t\t\t\t\tdrainDeadline,\n\t\t\t\t\t\t\t\t\tcountStream,\n\t\t\t\t\t\t\t\t\t() => {\n\t\t\t\t\t\t\t\t\t\tserverBidiStreamsOpened += 1;\n\t\t\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\t\t\t() => {\n\t\t\t\t\t\t\t\t\t\tserverUniStreamsOpened += 1;\n\t\t\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tdrains.track(task);",
+    "\n\t\t\t\t\t\t\t\tconst task = runProbeStreamHandlers(\n\t\t\t\t\t\t\t\t\tsession,\n\t\t\t\t\t\t\t\t\tdrainDeadline,\n\t\t\t\t\t\t\t\t\tcountStream,\n\t\t\t\t\t\t\t\t\t() => {\n\t\t\t\t\t\t\t\t\t\tserverBidiStreamsOpened += 1;\n\t\t\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\t\t\t() => {\n\t\t\t\t\t\t\t\t\t\tserverUniStreamsOpened += 1;\n\t\t\t\t\t\t\t\t\t},\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tvoid task;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "pending task blocks evidence probe/incoming"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

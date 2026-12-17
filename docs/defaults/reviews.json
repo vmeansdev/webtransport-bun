@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "5220f580b06471b70db667b49da32fa1ce92e5cf9b751c11aecf2d56fdee4aac",
-    "reason": "Exercise late errors and pending drains in all workload modes, both pipe timeout directions and reversed port latency fixtures."
+    "digest": "4391010869ce94fecec6fac87dbee9ddab616559fa957bd9f62b747989f35728",
+    "reason": "Hold each probe, stream and datagram drain independently before final evidence and preserve late failure isolation."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",

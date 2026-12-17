@@ -187,8 +187,9 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 		let closes = 0;
 		let cleanup = false;
 		let rejected = false;
-		let blocked = false;
-		const lateFailure = Promise.withResolvers<void>();
+		let blocked: "echo" | "incoming" | "outgoing" | "stream" | "reader" | null =
+			null;
+		let lateFailure: ReturnType<typeof Promise.withResolvers<void>>;
 		const budgets: number[] = [];
 		let samples = 0;
 		const run = fixture.campaign({
@@ -241,6 +242,7 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 						},
 						async sendDatagram(data: Uint8Array) {
 							echoes.push([...data]);
+							if (blocked === "reader") return lateFailure.promise;
 						},
 					});
 				return {
@@ -273,6 +275,7 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 				count: () => void,
 			) => {
 				if (rejected && samples >= 2) throw Error("failed streams");
+				if (blocked === "stream" && samples >= 2) return lateFailure.promise;
 				count();
 			},
 			runOverloadPhase: async () => {
@@ -296,16 +299,17 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			echoProbeAndDrain: async () => {
 				events.push("echo");
 				if (rejected) throw Error("failed echo");
-				if (blocked && mode === "probe") return lateFailure.promise;
+				if (blocked === "echo") return lateFailure.promise;
 			},
 			runProbeStreamHandlers: async () => {
 				events.push("incoming");
 				if (rejected) throw Error("failed incoming");
+				if (blocked === "incoming") return lateFailure.promise;
 			},
 			exerciseServerStreamProbe: async () => {
 				events.push("outgoing");
 				if (rejected) throw Error("failed outgoing");
-				if (blocked) return lateFailure.promise;
+				if (blocked === "outgoing") return lateFailure.promise;
 			},
 			closeCampaignServer: async () => {
 				events.push("close");
@@ -404,21 +408,30 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 		expect(bad.serverStreamErrors, "count rejected streams").toBe(2);
 		expect(bad.failures, "rejected tasks completed").not.toContain(timeout);
 		rejected = false;
-		{
+		// Hold one branch at a time. A second pending branch could conceal
+		// missing registration of the first one.
+		const branches =
+			mode === "probe"
+				? (["echo", "incoming"] as const)
+				: mode === "drain-all"
+					? (["outgoing", "stream", "echo"] as const)
+					: (["outgoing", "stream", "reader"] as const);
+		for (const [index, branch] of branches.entries()) {
 			samples = 0;
-			blocked = true;
+			lateFailure = Promise.withResolvers<void>();
+			blocked = branch;
 			try {
 				const timed = await awaitWithTimeout(
 					"blocked campaign",
 					run(config),
 					2000,
 				);
-				expect(budgets, "one absolute drain budget per campaign").toEqual([
-					5000, 5000, 5000,
-				]);
+				expect(budgets, "one absolute drain budget per campaign").toEqual(
+					Array(index + 3).fill(5000),
+				);
 				expect(
 					timed.failures.filter((f) => f === timeout),
-					"pending task blocks evidence",
+					"pending task blocks evidence " + mode + "/" + branch,
 				).toEqual([timeout]);
 				const snapshot = [...timed.failures];
 				lateFailure.reject(new Error("delayed failure"));
@@ -433,7 +446,7 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 				).toBe(0);
 			} finally {
 				lateFailure.resolve();
-				blocked = false;
+				blocked = null;
 			}
 		}
 		if (mode === "probe") {
