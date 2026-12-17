@@ -5231,6 +5231,30 @@
     "session::tests::queued_drain_reports_an_expired_deadline_without_touching_the_queue",
     "expired drain removed a queued handle"
   ],
+  "2637": [
+    "crates/native/src/session/stream_discard.rs",
+    "tokio::time::timeout_at(deadline, lock.lock()).await.ok()",
+    "{let _ = deadline; lock.try_lock().ok()}",
+    "native",
+    "session::tests::discard_deadline_bounds_the_accept_lock_phase",
+    "accept lock deadline changed"
+  ],
+  "2638": [
+    "crates/native/src/session/stream_discard.rs",
+    "let poll = (deadline - now).min(STREAM_DISCARD_POLL);",
+    "let poll = deadline - now;",
+    "native",
+    "session::tests::wait_phase_reports_completed_count_on_deadline",
+    "direct wait exceeded 50ms poll limit"
+  ],
+  "2639": [
+    "crates/native/src/session/stream_discard.rs",
+    "if state.is_closed() {\n            break;",
+    "if state.is_closed() {\n            outcome.timed_out = deadline.is_some_and(|d| d <= Instant::now());\n            break;",
+    "native",
+    "session::tests::direct_closure_precedes_deadline_at_same_instant",
+    "direct closure outranks simultaneous expiry"
+  ],
   "2641": [
     "tools/load/scale-latency.ts",
     "if (exported === seconds) return true;",

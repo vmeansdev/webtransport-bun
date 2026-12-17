@@ -31,6 +31,8 @@ jobs:
           - { os: ubuntu-24.04, shard: rust-bridge }
           - { os: ubuntu-24.04, shard: rust-child }
           - { os: ubuntu-24.04, shard: rust-wire }
+          - { os: ubuntu-24.04, shard: rust-wait }
+          - { os: ubuntu-24.04, shard: rust-fork }
           - { os: ubuntu-24.04, shard: rust-quinn }
           - { os: ubuntu-24.04, shard: evidence }
           - { os: ubuntu-24.04, shard: rust-codec-1 }
@@ -93,4 +95,4 @@ jobs:
           pattern: probes-*
           path: evidence
       - name: Check both ledgers against the checked-out revision
-        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls evidence/probes-Linux-rust-budget evidence/probes-Linux-rust-writes evidence/probes-Linux-rust-bridge evidence/probes-Linux-rust-child evidence/probes-Linux-rust-wire evidence/probes-Linux-rust-quinn evidence/probes-Linux-evidence evidence/probes-Linux-rust-codec-1 evidence/probes-Linux-rust-codec-2 evidence/probes-Linux-rust-codec-3 evidence/probes-Linux-rust-codec-4 evidence/probes-Linux-rust-codec-5
+        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission evidence/probes-Linux-rust-tls evidence/probes-Linux-rust-budget evidence/probes-Linux-rust-writes evidence/probes-Linux-rust-bridge evidence/probes-Linux-rust-child evidence/probes-Linux-rust-wire evidence/probes-Linux-rust-wait evidence/probes-Linux-rust-fork evidence/probes-Linux-rust-quinn evidence/probes-Linux-evidence evidence/probes-Linux-rust-codec-1 evidence/probes-Linux-rust-codec-2 evidence/probes-Linux-rust-codec-3 evidence/probes-Linux-rust-codec-4 evidence/probes-Linux-rust-codec-5

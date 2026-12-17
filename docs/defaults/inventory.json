@@ -1727,7 +1727,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "b5af9901dda2b76511b9748ba85cc07cea5313fced138c23d7e0e5e68fb1b3be",
+    "sha256": "c1fc42519a56709ae6f32f9ecde75f536a28f9d06f45a65687c05f07d8289aad",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1743,7 +1743,7 @@
       "let mut outcome = StreamDiscardOutcome::default();",
       "let sink = FakeDiscardSink::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
-      "let sink = Arc::new(FakeDiscardSink::default());",
+      "let sink = FakeDiscardSink::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
       "completed: 2,",
       "errored: 1,",
@@ -1754,6 +1754,8 @@
       "let sink = FakeDiscardSink::default();",
       "let sink = FakeDiscardSink::default();",
       "let sink = FakeDiscardSink::default();",
+      "let sink = FakeDiscardSink::default();",
+      "let mut outcome = StreamDiscardOutcome::default();",
       "let sink = FakeDiscardSink::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
       "let sink = FakeDiscardSink::default();",

@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "038c0ff6a54c1c622026a3571d23e926e7c30bce8088f23fec732eae22ea64e0",
-    "reason": "Check first failure chronology, failed direct counts and queue contents on prior expiry."
+    "digest": "6fcbcae73947e5a504fedf7a8a2249fe283b154b8df62a58ec1a2fdb9fb15201",
+    "reason": "Use deterministic time to verify queue lock expiry, poll shortening and simultaneous direct closure."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",

@@ -9,6 +9,7 @@ use tokio::sync::Notify;
 struct FakeDiscardSink {
     completed: AtomicU64,
     errors: std::sync::Mutex<Vec<String>>,
+    polls: std::sync::Mutex<Vec<Instant>>,
     closed: AtomicBool,
 }
 
@@ -34,6 +35,7 @@ impl StreamDiscardSink for FakeDiscardSink {
     }
 
     fn is_closed(&self) -> bool {
+        self.polls.lock().unwrap().push(Instant::now());
         self.closed.load(Ordering::Acquire)
     }
 }
@@ -182,24 +184,24 @@ async fn queued_drain_reports_an_expired_deadline_without_touching_the_queue() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn wait_phase_without_a_deadline_returns_once_the_session_closes() {
-    let sink = Arc::new(FakeDiscardSink::default());
-    let closer = Arc::clone(&sink);
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        closer.record(Ok(()));
-        closer.closed.store(true, Ordering::Release);
-    });
-
+    let sink = FakeDiscardSink::default();
     let mut outcome = StreamDiscardOutcome::default();
-    tokio::time::timeout(
-        Duration::from_secs(1),
-        wait_for_stream_discard(sink.as_ref(), None, &mut outcome),
-    )
+    let start = Instant::now();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(wait_for_stream_discard(&sink, None, &mut outcome), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            sink.record(Ok(()));
+            sink.closed.store(true, Ordering::Release);
+        });
+    })
     .await
     .expect("session closure must unpark discard");
-
+    assert!(
+        start.elapsed() <= Duration::from_millis(50),
+        "no-deadline poll exceeded 50ms"
+    );
     assert_eq!(outcome.completed, 1);
     assert!(!outcome.timed_out, "a close is not a deadline expiry");
 }
@@ -250,7 +252,7 @@ async fn discard_streams_drains_the_queue_then_reports_the_session_count() {
     assert_eq!(count, Some(2));
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn discard_streams_reports_the_count_when_a_close_race_ends_the_drain() {
     let sink = FakeDiscardSink::default();
     let rx = Arc::new(tokio::sync::Mutex::new(queued_streams(vec![
@@ -259,23 +261,22 @@ async fn discard_streams_reports_the_count_when_a_close_race_ends_the_drain() {
         Ok(()),
     ])));
 
-    let started = std::time::Instant::now();
-    let count = discard_streams_for_session(
-        "uni",
-        rx,
-        sink,
-        Some(Instant::now() + Duration::from_secs(5)),
+    let started = Instant::now();
+    let count = tokio::time::timeout(
+        Duration::from_secs(6),
+        discard_streams_for_session("uni", rx, sink, Some(started + Duration::from_secs(5))),
     )
-    .await;
-
+    .await
+    .expect("bounded close-race drain");
     assert_eq!(count, Some(1), "the close race keeps what was delivered");
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
+    assert_eq!(
+        started.elapsed(),
+        Duration::ZERO,
         "a terminal error must skip the wait phase"
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn discard_streams_is_bounded_by_a_parked_accept_pull() {
     let rx = Arc::new(tokio::sync::Mutex::new(queued_streams(vec![Ok(())])));
     let held = Arc::clone(&rx);
@@ -283,25 +284,25 @@ async fn discard_streams_is_bounded_by_a_parked_accept_pull() {
     let sink = FakeDiscardSink::default();
     sink.record(Ok(()));
 
-    let started = std::time::Instant::now();
-    let count = discard_streams_for_session(
-        "bidi",
-        rx,
-        sink,
-        Some(Instant::now() + Duration::from_millis(40)),
+    sink.record(Ok(()));
+    let started = Instant::now();
+    let count = tokio::time::timeout(
+        Duration::from_secs(1),
+        discard_streams_for_session("bidi", rx, sink, Some(started + Duration::from_millis(40))),
     )
-    .await;
-    let elapsed = started.elapsed();
-
+    .await
+    .expect("bounded parked accept");
     assert_eq!(
         count,
-        Some(1),
+        Some(2),
         "a held queue still reports what the accept loop consumed"
     );
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "the lock phase must honour the deadline, took {elapsed:?}"
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_millis(40),
+        "parked accept deadline changed"
     );
+    assert_eq!(guard.len(), 1);
     drop(guard);
 }
 
@@ -340,12 +341,25 @@ async fn wait_phase_reports_completed_count_on_deadline() {
     sink.record(Ok(()));
     sink.record(Err("E_STREAM_RESET".to_string()));
     let mut outcome = StreamDiscardOutcome::default();
-    wait_for_stream_discard(
-        &sink,
-        Some(Instant::now() + Duration::from_millis(60)),
-        &mut outcome,
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stream_discard(
+            &sink,
+            Some(started + Duration::from_millis(60)),
+            &mut outcome,
+        ),
     )
-    .await;
+    .await
+    .expect("bounded direct wait");
+    let polls = sink.polls.lock().unwrap().clone();
+    assert_eq!(polls.first(), Some(&started));
+    assert_eq!(polls.last(), Some(&(started + Duration::from_millis(60))));
+    assert!(
+        polls
+            .windows(2)
+            .all(|p| p[1] - p[0] <= Duration::from_millis(50)),
+        "direct wait exceeded 50ms poll limit"
+    );
     assert_eq!(started.elapsed(), Duration::from_millis(60));
     assert_eq!(
         outcome.errored, 1,
@@ -373,23 +387,64 @@ async fn wait_phase_returns_count_when_session_closes() {
     assert!(!outcome.timed_out);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn discard_deadline_bounds_the_accept_lock_phase() {
     let lock = Arc::new(tokio::sync::Mutex::new(0u8));
     let held = Arc::clone(&lock);
     let guard = held.lock_owned().await;
-    let started = std::time::Instant::now();
-    let acquired =
-        lock_with_deadline(&lock, Some(Instant::now() + Duration::from_millis(40))).await;
-    let elapsed = started.elapsed();
+    let started = Instant::now();
+    let acquired = tokio::time::timeout(
+        Duration::from_secs(1),
+        lock_with_deadline(&lock, Some(started + Duration::from_millis(40))),
+    )
+    .await
+    .expect("bounded accept lock");
     assert!(acquired.is_none(), "held lock must not be acquired");
-    assert!(
-        elapsed < Duration::from_millis(2000),
-        "lock phase must honour the caller deadline, took {:?}",
-        elapsed
+    assert_eq!(
+        started.elapsed(),
+        Duration::from_millis(40),
+        "accept lock deadline changed"
     );
     drop(guard);
-    assert!(lock_with_deadline(&lock, None).await.is_some());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), lock_with_deadline(&lock, None))
+            .await
+            .unwrap()
+            .is_some()
+    );
+    for deadline in [Some(Instant::now() + Duration::from_millis(40)), None] {
+        let held = lock.try_lock().unwrap();
+        let start = Instant::now();
+        let (got, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::join!(lock_with_deadline(&lock, deadline), async move {
+                tokio::time::sleep(Duration::from_millis(19)).await;
+                drop(held);
+            })
+        })
+        .await
+        .expect("bounded wake on release");
+        assert!(got.is_some(), "released queue must be acquired");
+        assert_eq!(start.elapsed(), Duration::from_millis(19));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_closure_precedes_deadline_at_same_instant() {
+    let sink = FakeDiscardSink::default();
+    sink.record(Ok(()));
+    sink.closed.store(true, Ordering::Release);
+    let mut outcome = StreamDiscardOutcome::default();
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stream_discard(&sink, Some(Instant::now()), &mut outcome),
+    )
+    .await
+    .expect("bounded simultaneous close");
+    assert!(
+        !outcome.timed_out,
+        "direct closure outranks simultaneous expiry"
+    );
+    assert_eq!(outcome.completed, 1);
 }
 
 #[test]
