@@ -76,8 +76,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
     server.id_to_handle.insert(1, h);
     let connect = StreamId::new(Side::Client, Dir::Bi, 0);
     let mut sess = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
 
@@ -349,8 +348,7 @@ fn parse_connect_qpack_blocked_with_zero_max_closes() {
     client.sessions.insert(
         h2,
         Session {
-            connect_stream: Some(StreamId::new(Side::Client, Dir::Bi, 0)),
-            connect_self_opened: true,
+            primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
             connect_rx: frame,
             qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings::disabled()),
             ..Session::default()

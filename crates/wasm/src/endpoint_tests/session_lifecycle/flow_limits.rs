@@ -33,7 +33,13 @@ fn the_servers_grants_follow_its_2xx_and_break_nothing() {
     // the response headers.
     assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);
     let cev = drain(&mut client);
-    assert!(client.sessions.values().next().unwrap().established);
+    assert!(client
+        .sessions
+        .values()
+        .next()
+        .unwrap()
+        .primary
+        .established());
     assert!(!cev.iter().any(|ev| matches!(
         ev,
         WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
@@ -199,7 +205,7 @@ fn a_flow_record_lives_exactly_as_long_as_its_session() {
     let primary = primary_id(&server);
     drain(&mut server);
     let h = server.id_to_handle[&sconn];
-    let sid = server.sessions[&h].connect_stream.unwrap();
+    let sid = server.sessions[&h].primary.stream().unwrap();
     server.abort_wt_session(
         h,
         sid,
@@ -465,7 +471,7 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         }
         Bad::Raw(frame) => {
             let ch = client.id_to_handle[&cid];
-            let connect = client.sessions[&ch].connect_stream.unwrap();
+            let connect = client.sessions[&ch].primary.stream().unwrap();
             client.write_protocol(ch, connect, &frame, false);
             pump(&mut client, &mut server, 40);
         }

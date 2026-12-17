@@ -381,8 +381,7 @@ fn drain_datagrams_skips_unknown_session_and_respects_capacity() {
     endpoint.sessions.insert(
         h,
         Session {
-            established: true,
-            connect_stream: Some(connect),
+            primary: Primary::live_accepted(connect),
             ..Session::default()
         },
     );

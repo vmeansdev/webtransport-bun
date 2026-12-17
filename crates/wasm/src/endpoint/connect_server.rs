@@ -101,7 +101,10 @@ impl WtEndpoint {
             // client closes the connection. One handshake per connection: a
             // further session on it (wtMaxSessions > 1) costs no handshake but
             // does take an open-session slot, as each native session does.
-            let first_connect = self.sessions.get(&h).is_some_and(|s| !s.established);
+            let first_connect = self
+                .sessions
+                .get(&h)
+                .is_some_and(|s| !s.primary.established());
             let session_id = u64::from(stream_id);
             let admitted = if first_connect {
                 self.rate_limiter
@@ -154,10 +157,8 @@ impl WtEndpoint {
 
             self.write_status_headers(h, stream_id, "200");
             if let Some(s) = self.sessions.get_mut(&h) {
-                if !s.established || s.connect_stream.is_none() {
-                    s.connect_stream = Some(stream_id);
-                    s.established = true;
-                    s.connect_closed = false;
+                if !s.primary.established() || s.primary.stream().is_none() {
+                    s.primary.accept(stream_id);
                 } else {
                     s.extra_sessions.insert(stream_id);
                 }

@@ -730,8 +730,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
         .attach_connection(2, caddr, Instant::now());
     let wt2 = StreamId::new(Side::Client, Dir::Uni, 1);
     let mut sess2 = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
     sess2.in_streams.insert(
@@ -836,8 +835,7 @@ fn process_in_stream_rate_limits_server_stream_opens() {
         .check_connection(now, 1, RateLimitDimension::StreamOpen)
         .unwrap();
     let mut sess = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
     sess.in_streams.insert(

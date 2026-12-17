@@ -251,7 +251,8 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
         .values()
         .next()
         .unwrap()
-        .connect_stream
+        .primary
+        .stream()
         .unwrap();
     let backlogged = |server: &WtEndpoint| {
         server

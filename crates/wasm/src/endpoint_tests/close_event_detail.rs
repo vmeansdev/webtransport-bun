@@ -42,7 +42,8 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
     // A hits a non-fatal error: its stream write blocks on a full window.
     let session_a = u64::from(
         server.sessions[&server.id_to_handle[&conn_a]]
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     let chunk = vec![0xabu8; 64 * 1024];
@@ -110,7 +111,7 @@ fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
     client.sessions.insert(
         h,
         Session {
-            connect_self_opened: true,
+            primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
             connect_deadline: Some(t0),
             ..Session::default()
         },

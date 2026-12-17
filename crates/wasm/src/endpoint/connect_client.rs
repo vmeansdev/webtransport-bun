@@ -15,17 +15,17 @@ impl WtEndpoint {
                 (
                     decode_connect_header(
                         &s.connect_rx,
-                        if s.connect_closed {
+                        if s.primary.is_closed() {
                             ConnectPhase::Other
-                        } else if s.established {
+                        } else if s.primary.established() {
                             ConnectPhase::Tunnel
                         } else {
                             ConnectPhase::Response
                         },
                     ),
-                    s.established,
-                    s.connect_closed,
-                    s.connect_stream,
+                    s.primary.established(),
+                    s.primary.is_closed(),
+                    s.primary.stream(),
                 )
             };
             let (header, total, ftype) = match hdr {
@@ -52,9 +52,11 @@ impl WtEndpoint {
                 // Post-200 DATA frames on the CONNECT stream carry session
                 // capsules (§6).
                 let capsule = self.sessions.get_mut(&h).and_then(|s| {
-                    let payload = (ftype == h3::frame::DATA && s.established && !s.connect_closed)
-                        .then(|| Some((s.connect_stream?, s.connect_rx[header..total].to_vec())))
-                        .flatten();
+                    let payload = s
+                        .primary
+                        .live_stream()
+                        .filter(|_| ftype == h3::frame::DATA)
+                        .map(|sid| (sid, s.connect_rx[header..total].to_vec()));
                     s.connect_rx.drain(..total);
                     payload
                 });
@@ -96,7 +98,7 @@ impl WtEndpoint {
                 ConnectStatusKind::Success if !established => {
                     let session_id = connect_stream.map(u64::from).unwrap_or(0);
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        s.established = true;
+                        s.primary.establish();
                         s.connect_deadline = None; // handshake done
                     }
                     self.handshake_reservations.remove(&h);

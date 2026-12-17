@@ -91,8 +91,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
     let mut session = Session {
-        connect_stream: Some(session_sid),
-        established: true,
+        primary: Primary::live_accepted(session_sid),
         ..Default::default()
     };
     session.in_streams.insert(
@@ -332,8 +331,7 @@ fn open_stream_and_write_fail_when_quic_conn_missing() {
     endpoint.sessions.insert(
         h,
         Session {
-            established: true,
-            connect_stream: Some(sid),
+            primary: Primary::live_accepted(sid),
             ..Session::default()
         },
     );

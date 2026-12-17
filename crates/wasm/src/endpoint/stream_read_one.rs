@@ -20,7 +20,7 @@ impl WtEndpoint {
         let is_connect_self = self
             .sessions
             .get(&h)
-            .map(|s| s.connect_self_opened && s.connect_stream == Some(id))
+            .map(|s| s.primary.is_self_opened() && s.primary.stream() == Some(id))
             .unwrap_or(false);
         if is_connect_self {
             self.read_primary_connect(h, id);
@@ -41,7 +41,7 @@ impl WtEndpoint {
         let is_extra_self = self
             .sessions
             .get(&h)
-            .is_some_and(|s| s.connect_self_opened && s.extra_sessions.contains(&id));
+            .is_some_and(|s| s.primary.is_self_opened() && s.extra_sessions.contains(&id));
         if is_extra_self {
             self.read_extra_connect(h, id);
             return;
@@ -235,7 +235,7 @@ impl WtEndpoint {
             return;
         };
         let is_connect_stream = s.is_wt_connect(id);
-        let is_primary_connect = s.connect_stream == Some(id);
+        let is_primary_connect = s.primary.stream() == Some(id);
         match final_outcome {
             // The complete field section can still be decoded when the
             // encoder stream catches up, even if its own stream has a FIN.

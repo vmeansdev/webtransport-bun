@@ -85,10 +85,10 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if !s.established {
+        if !s.primary.established() {
             return;
         }
-        if session_less_after_handshake(s.established, s.active_wt_count()) {
+        if session_less_after_handshake(s.primary.established(), s.active_wt_count()) {
             s.connect_deadline.get_or_insert(now + grace);
             self.session_reservations.remove(&h);
         } else {
@@ -240,8 +240,7 @@ impl WtEndpoint {
                 let Some(s) = self.sessions.get_mut(&h) else {
                     return;
                 };
-                s.connect_stream = Some(bidi);
-                s.connect_self_opened = true;
+                s.primary.open(bidi);
                 let encoded = s.encode_connect_request(bidi);
                 self.write_encoded_headers(h, bidi, encoded);
             }

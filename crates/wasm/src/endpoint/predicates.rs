@@ -68,20 +68,6 @@ pub(super) fn clamp_wt_max_sessions(value: u64) -> u64 {
     value.clamp(1, WT_MAX_SESSIONS_HARD_CAP)
 }
 
-/// Whether the primary CONNECT session still counts as live.
-pub(super) fn primary_wt_session_live(
-    established: bool,
-    connect_closed: bool,
-    has_connect_stream: bool,
-) -> bool {
-    established && !connect_closed && has_connect_stream
-}
-
-/// Client sessions awaiting CONNECT answers contribute a deadline.
-pub(super) fn should_track_connect_deadline(established: bool, connect_closed: bool) -> bool {
-    !established && !connect_closed
-}
-
 /// Pick the sooner of two deadlines (used by `next_timeout_ms`).
 pub(super) fn sooner_deadline(current: Option<Instant>, candidate: Instant) -> Option<Instant> {
     Some(match current {
@@ -134,12 +120,11 @@ pub(super) fn next_timeout_value(now: Instant, soonest: Option<Instant>) -> f64 
 
 /// Client CONNECT deadline has elapsed without establish/close.
 pub(super) fn connect_deadline_expired(
-    established: bool,
-    connect_closed: bool,
+    primary: Primary,
     deadline: Option<Instant>,
     now: Instant,
 ) -> bool {
-    !established && !connect_closed && deadline.is_some_and(|d| d <= now)
+    primary.awaiting_establish() && deadline.is_some_and(|d| d <= now)
 }
 
 /// A connection that finished its handshake and has no session left

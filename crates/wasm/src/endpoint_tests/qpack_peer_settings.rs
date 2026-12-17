@@ -166,7 +166,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
         "{:?}",
         server.events
     );
-    assert!(!server.sessions[&h].established);
+    assert!(!server.sessions[&h].primary.established());
 
     // Another connection on the same endpoint is unaffected.
     let h2 = ConnectionHandle(1);
@@ -193,7 +193,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
     );
     server.sessions.insert(h2, sess);
     server.parse_server_connect(h2, sid2);
-    assert!(server.sessions[&h2].established);
+    assert!(server.sessions[&h2].primary.established());
 }
 
 /// Deliver a valid CONNECT section ahead of its encoder-stream instructions;

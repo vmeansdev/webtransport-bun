@@ -13,8 +13,7 @@ fn connect_stream_end_emits_session_closed_once() {
     server.id_to_handle.insert(7, h);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     let sess = Session {
-        established: true,
-        connect_stream: Some(sid),
+        primary: Primary::live_accepted(sid),
         ..Session::default()
     };
     server.sessions.insert(h, sess);
@@ -40,7 +39,7 @@ fn connect_stream_end_emits_session_closed_once() {
             .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
         "a session close must not tear down the QUIC connection"
     );
-    assert!(server.sessions.get(&h).unwrap().connect_closed);
+    assert!(server.sessions.get(&h).unwrap().primary.is_closed());
 }
 
 /// close_conn tears down exactly one connection: the closed peer sees the
@@ -261,7 +260,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
         },
     );
     server.retry_blocked_connects(h);
-    assert!(server.sessions.get(&h).unwrap().established);
+    assert!(server.sessions.get(&h).unwrap().primary.established());
 }
 
 #[test]
@@ -451,8 +450,7 @@ fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
     let mut sess = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         ..Session::default()
     };
     sess.extra_sessions.insert(extra);
@@ -460,14 +458,13 @@ fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
 
     endpoint.on_connect_stream_ended(h, extra, false);
     assert!(!endpoint.sessions[&h].extra_sessions.contains(&extra));
-    assert!(endpoint.sessions[&h].established);
+    assert!(endpoint.sessions[&h].primary.established());
 
     endpoint.on_connect_stream_ended(h, primary, true);
-    assert!(endpoint.sessions[&h].connect_closed);
+    assert!(endpoint.sessions[&h].primary.is_closed());
 
     let session = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         ..Session::default()
     };
     let good = h3::wrap_datagram(u64::from(primary), b"hi");
@@ -551,7 +548,7 @@ fn open_and_close_wt_session_live_multi_session() {
     assert_eq!((local, peer), (1, 1));
     assert!(client.close_wt_session(cid, 0, 0, b"primary"));
     let handle = client.id_to_handle[&cid];
-    assert!(client.sessions[&handle].connect_closed);
+    assert!(client.sessions[&handle].primary.is_closed());
     assert!(client.conns.contains_key(&handle));
 }
 
@@ -659,8 +656,7 @@ fn live_connect_streams_drops_a_closed_primary_but_keeps_extras() {
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let extra = StreamId::new(Side::Client, Dir::Bi, 1);
     let mut session = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         ..Session::default()
     };
     session.extra_sessions.insert(extra);
@@ -669,7 +665,7 @@ fn live_connect_streams_drops_a_closed_primary_but_keeps_extras() {
         vec![primary, extra]
     );
 
-    session.connect_closed = true;
+    set_closed(&mut session.primary, true);
     assert_eq!(
         session.live_connect_streams().collect::<Vec<_>>(),
         vec![extra]
@@ -716,7 +712,7 @@ fn failing_a_session_before_establish_emits_connection_closed_once() {
         })
         .count();
     assert_eq!(closed, 1, "a second failure must not re-emit");
-    assert!(server.sessions[&h].connect_closed);
+    assert!(server.sessions[&h].primary.is_closed());
 }
 
 /// §3.2 — DRAIN is only meaningful on an established session, and each of the
@@ -731,7 +727,10 @@ fn drain_wt_session_refuses_sessions_that_are_not_established() {
     let extra = StreamId::new(Side::Client, Dir::Bi, 4);
     {
         let s = server.sessions.get_mut(&h).expect("session");
-        s.connect_stream = Some(connect_sid);
+        s.primary = Primary::Pending(PrimaryConnect {
+            stream: connect_sid,
+            origin: ConnectOrigin::PeerOpened,
+        });
         s.extra_sessions.insert(extra);
     }
 
@@ -805,10 +804,10 @@ fn closing_a_primary_session_before_its_connect_is_answered_aborts_the_connect()
         let b = relay_server_to_client(&mut server, &mut client);
         let s = &client.sessions[&h];
         assert!(
-            !s.established,
+            !s.primary.established(),
             "the CONNECT must be caught before its answer"
         );
-        if s.connect_stream.is_some() {
+        if s.primary.stream().is_some() {
             connect_sent = true;
             break;
         }
@@ -823,10 +822,10 @@ fn closing_a_primary_session_before_its_connect_is_answered_aborts_the_connect()
 
     assert!(client.close_wt_session(cid, 0, 9, b"never mind"));
     let s = &client.sessions[&h];
-    assert!(s.connect_closed);
+    assert!(s.primary.is_closed());
     assert!(!s
         .connect_stop_after_fin_ack
-        .contains(&s.connect_stream.unwrap()));
+        .contains(&s.primary.stream().unwrap()));
     assert!(matches!(
         client.poll_event(),
         Some(WtEvent::SessionClosed {

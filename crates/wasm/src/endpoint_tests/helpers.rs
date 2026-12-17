@@ -111,8 +111,7 @@ pub(super) fn client_with_established_peer(
     client.id_to_handle.insert(conn_id, h);
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let sess = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         authority: "localhost".into(),
         settings_received: true,
         peer_settings: Some(h3::PeerSettings {
@@ -250,7 +249,7 @@ pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u3
 
 pub(super) fn server_primary_session(server: &WtEndpoint) -> u64 {
     let sess = server.sessions.values().next().unwrap();
-    u64::from(sess.connect_stream.unwrap())
+    u64::from(sess.primary.stream().unwrap())
 }
 
 pub(super) fn has_pending_out(ep: &WtEndpoint) -> bool {
@@ -331,4 +330,31 @@ pub(super) fn accept_peer_streams(ep: &mut WtEndpoint) {
     for handle in paused {
         ep.stream_resume(handle);
     }
+}
+
+/// The primary with its CONNECT stream, established fact and closed fact as
+/// given; a test that walks those facts one at a time sets them through here.
+pub(super) fn primary_state(
+    connect: Option<PrimaryConnect>,
+    established: bool,
+    closed: bool,
+) -> Primary {
+    match (connect, established, closed) {
+        (connect, established, true) => Primary::Closed {
+            connect,
+            established,
+        },
+        (Some(connect), true, false) => Primary::Live(connect),
+        (Some(connect), false, false) => Primary::Pending(connect),
+        (None, false, false) => Primary::Unopened,
+        (None, true, false) => panic!("an established primary always has its CONNECT stream"),
+    }
+}
+
+pub(super) fn set_established(primary: &mut Primary, established: bool) {
+    *primary = primary_state(primary.connect(), established, primary.is_closed());
+}
+
+pub(super) fn set_closed(primary: &mut Primary, closed: bool) {
+    *primary = primary_state(primary.connect(), primary.established(), closed);
 }

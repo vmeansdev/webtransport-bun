@@ -44,7 +44,8 @@ fn pair_with_open_stream() -> (WtEndpoint, WtEndpoint, u32, u64) {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     drain(&mut client);
@@ -137,7 +138,8 @@ fn an_over_cap_peer_stream_is_refused_with_application_code_0() {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     drain(&mut client);

@@ -26,7 +26,7 @@ impl WtEndpoint {
             self.set_last_error("E_UNSUPPORTED_ARGUMENT: open_wt_session is client-only");
             return -1;
         }
-        if !session.established {
+        if !session.primary.established() {
             self.set_last_error("E_SESSION_CLOSED: primary session not established");
             return -1;
         }
@@ -82,11 +82,11 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
-        let is_primary = session.connect_stream == Some(sid);
+        let is_primary = session.primary.stream() == Some(sid);
         // §3.2: capsules may only be written once the session is established.
         // A CONNECT still awaiting its 2xx is aborted with RESET_STREAM instead.
         let established = if is_primary {
-            session.established && !session.connect_closed
+            session.primary.live_stream().is_some()
         } else {
             session.extra_sessions.contains(&sid)
         };
@@ -94,7 +94,7 @@ impl WtEndpoint {
         session.flow.remove(&sid);
         session.recv_flow.remove(&sid);
         if is_primary {
-            session.connect_closed = true;
+            session.primary.close();
         } else {
             session.extra_sessions.remove(&sid);
         }
@@ -149,8 +149,8 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
-        let established = if session.connect_stream == Some(sid) {
-            session.established && !session.connect_closed
+        let established = if session.primary.stream() == Some(sid) {
+            session.primary.live_stream().is_some()
         } else {
             session.extra_sessions.contains(&sid)
         };

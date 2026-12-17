@@ -444,13 +444,7 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
-    endpoint.sessions.insert(
-        h,
-        Session {
-            connect_stream: None,
-            ..Session::default()
-        },
-    );
+    endpoint.sessions.insert(h, Session::default());
     assert_eq!(endpoint.open_stream(1, 0, true), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
@@ -724,7 +718,7 @@ fn read_streams_skips_self_opened_connect_streams() {
         .insert(extra, 77);
     stream_read_one::PROTOCOL_READS.with_borrow_mut(Vec::clear);
     client.read_streams(h, now);
-    let primary = client.sessions[&h].connect_stream.unwrap();
+    let primary = client.sessions[&h].primary.stream().unwrap();
     assert_ne!(primary, extra);
     let mut reads = stream_read_one::PROTOCOL_READS.take();
     reads.sort_unstable();

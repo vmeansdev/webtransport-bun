@@ -300,7 +300,7 @@ fn send_on_connect_stream(
     bytes: &[u8],
 ) {
     let ch = client.id_to_handle[&cid];
-    let connect = client.sessions[&ch].connect_stream.unwrap();
+    let connect = client.sessions[&ch].primary.stream().unwrap();
     let mut now = Instant::now();
     let step = std::time::Duration::from_millis(1);
     let mut off = 0;
@@ -385,7 +385,7 @@ fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() 
     let (mut server, _client, _cid) = establish_pair(2);
     server_events(&mut server);
     let h = *server.id_to_handle.values().next().unwrap();
-    let sid = server.sessions[&h].connect_stream.unwrap();
+    let sid = server.sessions[&h].primary.stream().unwrap();
     // 80 frames x 1000 drain capsules: 80,000 events if each one is queued,
     // more than the 65,536 event queue.
     let frame = crate::capsule::encode_drain().repeat(1000);
@@ -659,7 +659,10 @@ fn retirement_forwards_identifier_requests_behind_the_reset_token() {
     client.inner = Endpoint::new(Arc::new(config), None, true, None);
     let id = client.connect("localhost");
     pump(&mut client, &mut server, 600);
-    assert!(client.sessions.values().any(|session| session.established));
+    assert!(client
+        .sessions
+        .values()
+        .any(|session| session.primary.established()));
     let before = generated.load(Ordering::Relaxed);
     let now = Instant::now();
     client.close_conn(id as u32, 0, b"", now);

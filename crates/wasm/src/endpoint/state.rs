@@ -61,6 +61,165 @@ pub(super) struct PendingClientConnect {
     pub(super) deadline: Option<Instant>,
 }
 
+/// Who opened a primary CONNECT stream: this endpoint (client) or the peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConnectOrigin {
+    SelfOpened,
+    PeerOpened,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PrimaryConnect {
+    pub(super) stream: StreamId,
+    pub(super) origin: ConnectOrigin,
+}
+
+/// The primary WebTransport session of a connection. Its CONNECT stream id is
+/// the session id for datagrams and streams.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Primary {
+    /// No CONNECT stream yet.
+    #[default]
+    Unopened,
+    /// Client CONNECT sent, awaiting its 2xx.
+    Pending(PrimaryConnect),
+    Live(PrimaryConnect),
+    /// Closed, refused or torn down, so Closed is emitted exactly once for the
+    /// connection teardown path. `established` records whether the handshake
+    /// had produced a session first: a connection that never carried one is
+    /// on the handshake deadline, one that did is on the idle grace period.
+    Closed {
+        connect: Option<PrimaryConnect>,
+        established: bool,
+    },
+}
+
+impl Primary {
+    pub(super) fn connect(self) -> Option<PrimaryConnect> {
+        match self {
+            Self::Unopened => None,
+            Self::Pending(connect) | Self::Live(connect) => Some(connect),
+            Self::Closed { connect, .. } => connect,
+        }
+    }
+
+    pub(super) fn stream(self) -> Option<StreamId> {
+        self.connect().map(|connect| connect.stream)
+    }
+
+    pub(super) fn is_self_opened(self) -> bool {
+        self.connect()
+            .is_some_and(|connect| connect.origin == ConnectOrigin::SelfOpened)
+    }
+
+    /// The live primary's stream, if any.
+    pub(super) fn live_stream(self) -> Option<StreamId> {
+        match self {
+            Self::Live(connect) => Some(connect.stream),
+            Self::Unopened | Self::Pending(_) | Self::Closed { .. } => None,
+        }
+    }
+
+    /// A session has been established on this connection at some point.
+    pub(super) fn established(self) -> bool {
+        match self {
+            Self::Live(_) => true,
+            Self::Closed { established, .. } => established,
+            Self::Unopened | Self::Pending(_) => false,
+        }
+    }
+
+    pub(super) fn is_closed(self) -> bool {
+        matches!(self, Self::Closed { .. })
+    }
+
+    /// Still on the way to its first session: nothing established or closed.
+    pub(super) fn awaiting_establish(self) -> bool {
+        matches!(self, Self::Unopened | Self::Pending(_))
+    }
+
+    /// Record the client's own CONNECT stream.
+    pub(super) fn open(&mut self, stream: StreamId) {
+        let connect = PrimaryConnect {
+            stream,
+            origin: ConnectOrigin::SelfOpened,
+        };
+        *self = match *self {
+            Self::Unopened | Self::Pending(_) => Self::Pending(connect),
+            Self::Live(_) => Self::Live(connect),
+            Self::Closed { established, .. } => Self::Closed {
+                connect: Some(connect),
+                established,
+            },
+        };
+    }
+
+    /// The client's CONNECT got its 2xx.
+    pub(super) fn establish(&mut self) {
+        *self = match *self {
+            Self::Pending(connect) => Self::Live(connect),
+            Self::Closed { connect, .. } => Self::Closed {
+                connect,
+                established: true,
+            },
+            other @ (Self::Unopened | Self::Live(_)) => other,
+        };
+    }
+
+    /// A peer's CONNECT accepted as the primary session.
+    pub(super) fn accept(&mut self, stream: StreamId) {
+        *self = Self::Live(PrimaryConnect {
+            stream,
+            origin: ConnectOrigin::PeerOpened,
+        });
+    }
+
+    pub(super) fn close(&mut self) {
+        *self = match *self {
+            Self::Unopened => Self::Closed {
+                connect: None,
+                established: false,
+            },
+            Self::Pending(connect) => Self::Closed {
+                connect: Some(connect),
+                established: false,
+            },
+            Self::Live(connect) => Self::Closed {
+                connect: Some(connect),
+                established: true,
+            },
+            closed @ Self::Closed { .. } => closed,
+        };
+    }
+}
+
+#[cfg(test)]
+impl Primary {
+    /// A live primary whose CONNECT the peer opened.
+    pub(super) fn live_accepted(stream: StreamId) -> Self {
+        Self::Live(PrimaryConnect {
+            stream,
+            origin: ConnectOrigin::PeerOpened,
+        })
+    }
+
+    /// A live primary on a CONNECT this endpoint opened.
+    pub(super) fn live_opened(stream: StreamId) -> Self {
+        Self::Live(PrimaryConnect {
+            stream,
+            origin: ConnectOrigin::SelfOpened,
+        })
+    }
+
+    /// A client CONNECT of our own still awaiting its 2xx.
+    pub(super) fn pending_opened(stream: StreamId) -> Self {
+        Self::Pending(PrimaryConnect {
+            stream,
+            origin: ConnectOrigin::SelfOpened,
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Session {
     /// Protocol bytes waiting for send credit, per QUIC send stream.
@@ -70,11 +229,9 @@ pub(super) struct Session {
     pub(super) settings_received: bool,
     pub(super) peer_settings: Option<h3::PeerSettings>,
     pub(super) control_send_stream: Option<StreamId>,
-    /// Primary CONNECT bidi stream id (client: self-opened; server: first
-    /// accepted). Session id for datagrams/streams is this stream's id.
-    pub(super) connect_stream: Option<StreamId>,
+    pub(super) primary: Primary,
     /// Additional established CONNECT stream ids (multi-session). Together with
-    /// `connect_stream` these are the live WT sessions on this QUIC connection.
+    /// the live primary these are the WT sessions on this QUIC connection.
     pub(super) extra_sessions: HashSet<StreamId>,
     /// CONNECT streams of sessions we closed, whose receive half is stopped
     /// once the peer acknowledges our close capsule and FIN. Sending the
@@ -83,12 +240,6 @@ pub(super) struct Session {
     pub(super) connect_stop_after_fin_ack: HashSet<StreamId>,
     /// Client: secondary CONNECTs awaiting SETTINGS/200 (keyed by stream id).
     pub(super) pending_client_connects: HashMap<StreamId, PendingClientConnect>,
-    /// True when we (client) opened the primary CONNECT stream ourselves.
-    pub(super) connect_self_opened: bool,
-    pub(super) established: bool,
-    /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
-    /// end), so Closed is emitted exactly once for the connection teardown path.
-    pub(super) connect_closed: bool,
     /// Deadline by which the connection must have carried a session. Before
     /// the first session is established it bounds a handshake that would
     /// otherwise hang forever because QUIC keep-alives defeat the idle timeout
@@ -144,24 +295,18 @@ impl Session {
     /// Pending client CONNECTs count toward `SETTINGS_WT_MAX_SESSIONS` so
     /// callers cannot open unbounded secondary streams while waiting on 200.
     pub(super) fn active_wt_count(&self) -> usize {
-        let primary = if primary_wt_session_live(
-            self.established,
-            self.connect_closed,
-            self.connect_stream.is_some(),
-        ) {
-            1
-        } else {
-            0
-        };
-        primary + self.extra_sessions.len() + self.pending_client_connects.len()
+        usize::from(self.primary.live_stream().is_some())
+            + self.extra_sessions.len()
+            + self.pending_client_connects.len()
     }
 
     pub(super) fn is_wt_connect(&self, id: StreamId) -> bool {
-        self.connect_stream == Some(id) || self.extra_sessions.contains(&id)
+        self.primary.stream() == Some(id) || self.extra_sessions.contains(&id)
     }
 
     pub(super) fn all_connect_streams(&self) -> impl Iterator<Item = StreamId> + '_ {
-        self.connect_stream
+        self.primary
+            .stream()
             .into_iter()
             .chain(self.extra_sessions.iter().copied())
     }
@@ -171,8 +316,9 @@ impl Session {
     /// inbound streams naming the dead session are rejected rather than
     /// demuxed onto it.
     pub(super) fn live_connect_streams(&self) -> impl Iterator<Item = StreamId> + '_ {
-        self.connect_stream
-            .filter(|_| !self.connect_closed)
+        self.primary
+            .stream()
+            .filter(|_| !self.primary.is_closed())
             .into_iter()
             .chain(self.extra_sessions.iter().copied())
     }
@@ -181,8 +327,8 @@ impl Session {
     /// (datagrams, streams, drain): established and not yet closed. A closed
     /// primary or a CONNECT still awaiting its answer does not resolve.
     pub(super) fn resolve_wt_session(&self, session_id: u64) -> Option<StreamId> {
-        self.connect_stream
-            .filter(|_| self.established && !self.connect_closed)
+        self.primary
+            .live_stream()
             .into_iter()
             .chain(self.extra_sessions.iter().copied())
             .find(|sid| u64::from(*sid) == session_id)

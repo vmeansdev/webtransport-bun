@@ -122,8 +122,7 @@ fn session_helpers_count_connect_streams_and_resolve_qsids() {
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let extra = StreamId::new(Side::Client, Dir::Bi, 1);
     let mut session = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         ..Session::default()
     };
     session.extra_sessions.insert(extra);
@@ -140,13 +139,13 @@ fn session_helpers_count_connect_streams_and_resolve_qsids() {
     assert_eq!(session.session_for_qsid(u64::from(extra) / 4), Some(extra));
     assert_eq!(session.session_for_qsid(999_999), None);
 
-    session.connect_closed = true;
+    set_closed(&mut session.primary, true);
     assert_eq!(
         session.active_wt_count(),
         1,
         "closed primary still counts extras"
     );
-    session.established = false;
+    set_established(&mut session.primary, false);
     assert_eq!(session.active_wt_count(), 1);
 }
 
@@ -253,16 +252,17 @@ fn sooner_deadline_and_active_wt_count_edges() {
     assert_eq!(sooner_deadline(Some(later), now), Some(now));
 
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    let accepted = PrimaryConnect {
+        stream: sid,
+        origin: ConnectOrigin::PeerOpened,
+    };
     let sess = Session {
-        established: true,
-        connect_closed: true,
-        connect_stream: Some(sid),
+        primary: primary_state(Some(accepted), true, true),
         ..Session::default()
     };
     assert_eq!(sess.active_wt_count(), 0);
     let sess2 = Session {
-        established: false,
-        connect_stream: Some(sid),
+        primary: primary_state(Some(accepted), false, false),
         ..Session::default()
     };
     assert_eq!(sess2.active_wt_count(), 0);
@@ -308,32 +308,47 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
         0.0,
         "deadline equality is due"
     );
+    let connect = Some(PrimaryConnect {
+        stream: StreamId::new(Side::Client, Dir::Bi, 0),
+        origin: ConnectOrigin::SelfOpened,
+    });
+    let pending = primary_state(connect, false, false);
+    let live = primary_state(connect, true, false);
+    let refused = primary_state(connect, false, true);
+    let ended = primary_state(connect, true, true);
     assert!(
-        connect_deadline_expired(false, false, Some(now), now),
+        connect_deadline_expired(pending, Some(now), now),
         "CONNECT expires at equality"
     );
     assert_eq!(next_timeout_value(now, Some(earlier)), 0.0);
     assert_eq!(next_timeout_value(now, None), -1.0);
 
-    assert!(connect_deadline_expired(false, false, Some(earlier), now));
-    assert!(!connect_deadline_expired(true, false, Some(earlier), now));
-    assert!(!connect_deadline_expired(false, true, Some(earlier), now));
-    assert!(!connect_deadline_expired(false, false, Some(later), now));
-    assert!(!connect_deadline_expired(false, false, None, now));
+    assert!(connect_deadline_expired(pending, Some(earlier), now));
+    assert!(connect_deadline_expired(
+        Primary::Unopened,
+        Some(earlier),
+        now
+    ));
+    assert!(!connect_deadline_expired(live, Some(earlier), now));
+    assert!(!connect_deadline_expired(refused, Some(earlier), now));
+    assert!(!connect_deadline_expired(pending, Some(later), now));
+    assert!(!connect_deadline_expired(pending, None, now));
 
     assert!(datagram_payload_exceeds_caps(100, 50, None));
     assert!(datagram_payload_exceeds_caps(40, 100, Some(30)));
     assert!(!datagram_payload_exceeds_caps(40, 100, Some(50)));
     assert!(!datagram_payload_exceeds_caps(40, 100, None));
 
-    assert!(primary_wt_session_live(true, false, true));
-    assert!(!primary_wt_session_live(true, true, true));
-    assert!(!primary_wt_session_live(false, false, true));
-    assert!(!primary_wt_session_live(true, false, false));
+    assert!(live.live_stream().is_some());
+    assert!(ended.live_stream().is_none());
+    assert!(pending.live_stream().is_none());
+    assert!(Primary::Unopened.live_stream().is_none());
 
-    assert!(should_track_connect_deadline(false, false));
-    assert!(!should_track_connect_deadline(true, false));
-    assert!(!should_track_connect_deadline(false, true));
+    assert!(pending.awaiting_establish());
+    assert!(Primary::Unopened.awaiting_establish());
+    assert!(!live.awaiting_establish());
+    assert!(!refused.awaiting_establish());
+    assert!(!ended.awaiting_establish());
 
     assert!(should_stop_read_batch(false, true));
     assert!(should_stop_read_batch(true, false));
@@ -610,8 +625,7 @@ fn next_timeout_includes_only_connect_and_sessionless_deadlines() {
         (true, true, 0.0),
     ] {
         let session = client.sessions.get_mut(&h).unwrap();
-        session.established = established;
-        session.connect_closed = closed;
+        session.primary = primary_state(session.primary.connect(), established, closed);
         session.connect_deadline = Some(Instant::now());
         assert_eq!(
             client.next_timeout_ms(),

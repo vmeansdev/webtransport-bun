@@ -123,7 +123,7 @@ impl WtEndpoint {
         let established = self
             .sessions
             .get(&h)
-            .map(|s| s.established)
+            .map(|s| s.primary.established())
             .unwrap_or(false);
         if is_primary_connect && !established {
             self.fail_session_before_establish(

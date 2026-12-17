@@ -45,7 +45,8 @@ fn a_session_opens_streams_up_to_its_cap_past_quinns_default_of_100() {
             .values()
             .next()
             .unwrap()
-            .connect_stream
+            .primary
+            .stream()
             .unwrap(),
     );
     for i in 0..150 {
@@ -84,7 +85,8 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
                 .values()
                 .next()
                 .unwrap()
-                .connect_stream
+                .primary
+                .stream()
                 .unwrap(),
         );
         let s = client.open_stream(cid, session, false) as u32;

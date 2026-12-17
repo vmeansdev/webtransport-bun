@@ -157,7 +157,7 @@ impl WtEndpoint {
         if self
             .sessions
             .get(&h)
-            .map(|s| s.connect_self_opened && !s.connect_rx.is_empty())
+            .map(|s| s.primary.is_self_opened() && !s.connect_rx.is_empty())
             .unwrap_or(false)
         {
             self.parse_client_connect(h);

@@ -106,8 +106,8 @@ impl WtEndpoint {
         }
         // Pending CONNECT / post-accept handshake deadlines (unestablished).
         for s in self.sessions.values() {
-            if should_track_connect_deadline(s.established, s.connect_closed)
-                || session_less_after_handshake(s.established, s.active_wt_count())
+            if s.primary.awaiting_establish()
+                || session_less_after_handshake(s.primary.established(), s.active_wt_count())
             {
                 if let Some(t) = s.connect_deadline {
                     soonest = sooner_deadline(soonest, t);
@@ -138,9 +138,7 @@ impl WtEndpoint {
         let expired: Vec<ConnectionHandle> = self
             .sessions
             .iter()
-            .filter(|(_, s)| {
-                connect_deadline_expired(s.established, s.connect_closed, s.connect_deadline, now)
-            })
+            .filter(|(_, s)| connect_deadline_expired(s.primary, s.connect_deadline, now))
             .map(|(h, _)| *h)
             .collect();
         for h in expired {
@@ -162,7 +160,7 @@ impl WtEndpoint {
             .filter(|(h, s)| {
                 !self.locally_closed.contains(h)
                     && idle_deadline_expired(
-                        s.established,
+                        s.primary.established(),
                         s.active_wt_count(),
                         s.connect_deadline,
                         now,

@@ -181,9 +181,9 @@ impl WtEndpoint {
         };
         let live = match self.sessions.get_mut(&h) {
             Some(s) => {
-                let removed = if s.connect_stream == Some(sid) {
-                    let was_live = s.established && !s.connect_closed;
-                    s.connect_closed = true;
+                let removed = if s.primary.stream() == Some(sid) {
+                    let was_live = s.primary.live_stream().is_some();
+                    s.primary.close();
                     was_live
                 } else {
                     s.extra_sessions.remove(&sid)
@@ -239,10 +239,10 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if s.connect_closed {
+        if s.primary.is_closed() {
             return;
         }
-        s.connect_closed = true;
+        s.primary.close();
         s.extra_sessions.clear();
         if self.locally_closed.insert(h) {
             self.push_event(WtEvent::ConnectionClosed {

@@ -19,7 +19,15 @@ pub(super) fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
 }
 
 pub(super) fn session(ep: &WtEndpoint) -> u64 {
-    u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    u64::from(
+        ep.sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .stream()
+            .unwrap(),
+    )
 }
 
 pub(super) fn conn(ep: &WtEndpoint) -> u32 {
