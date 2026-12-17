@@ -2,7 +2,7 @@
 
 use super::{
     build_wtransport_client_config, check_pooling_compatibility, connect_destination_ip,
-    connect_url_and_resolver, map_connecting_error, parse_client_limits, parse_congestion_control,
+    connect_url_and_resolver, map_connecting_error, parse_congestion_control,
     parse_qpack_max_table_capacity, parse_server_certificate_hashes, run_connect_0rtt, CLIENT_POOL,
     CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, DEFAULT_CLIENT_IDLE_TIMEOUT_MS,
     DEFAULT_HANDSHAKE_TIMEOUT_MS,
@@ -58,10 +58,10 @@ impl ConnectOptions {
     }
 }
 
-fn parse_connect_options(opts_json: &str) -> ConnectResult<ConnectOptions> {
-    let opts = serde_json::from_str::<serde_json::Value>(opts_json).unwrap_or_default();
-    let client_limits = parse_client_limits(opts_json).map_err(std::io::Error::other)?;
-
+fn parse_connect_options(
+    opts: serde_json::Value,
+    client_limits: crate::limits::Limits,
+) -> ConnectResult<ConnectOptions> {
     let tls_opts = opts.get("tls");
     let insecure_skip_verify = tls_opts
         .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
@@ -221,8 +221,14 @@ async fn connect_pooled(
     })
 }
 
-pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<RunConnectResult> {
-    let o = parse_connect_options(&opts_json)?;
+/// `opts` and `client_limits` were parsed and validated by the caller, which
+/// throws on those synchronously; every other option error comes back here.
+pub(super) async fn run_connect(
+    url: &str,
+    opts: serde_json::Value,
+    client_limits: crate::limits::Limits,
+) -> ConnectResult<RunConnectResult> {
+    let o = parse_connect_options(opts, client_limits)?;
     super::tls::preload_platform_roots(o.insecure_skip_verify).await?;
     let server_name = o.server_name.as_deref();
 

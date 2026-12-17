@@ -144,10 +144,15 @@ impl Limits {
     pub fn from_json(json: &str) -> std::result::Result<Self, String> {
         let v: serde_json::Value = serde_json::from_str(json)
             .map_err(|e| format!("E_INVALID_ARGUMENT: limits must be a JSON object: {e}"))?;
+        Self::from_value(&v)
+    }
+
+    /// [`Limits::from_json`] for a value already parsed.
+    pub fn from_value(v: &serde_json::Value) -> std::result::Result<Self, String> {
         if !v.is_object() {
             return Err("E_INVALID_ARGUMENT: limits must be an object".to_string());
         }
-        let field = |key: &str| integer_field(&v, key, floor_of(key));
+        let field = |key: &str| integer_field(v, key, floor_of(key));
         let mut lim = Self::default();
         if let Some(n) = field("maxSessions")? {
             lim.max_sessions = n;
@@ -178,9 +183,9 @@ impl Limits {
         }
         // Explicit QUIC windows: omitted leaves the window derived from the
         // byte governors; set means a positive integer.
-        lim.stream_receive_window = integer_field(&v, "streamReceiveWindow", 1)?;
-        lim.receive_window = integer_field(&v, "receiveWindow", 1)?;
-        lim.send_window = integer_field(&v, "sendWindow", 1)?;
+        lim.stream_receive_window = integer_field(v, "streamReceiveWindow", 1)?;
+        lim.receive_window = integer_field(v, "receiveWindow", 1)?;
+        lim.send_window = integer_field(v, "sendWindow", 1)?;
         if let Some(n) = field("backpressureTimeoutMs")? {
             lim.backpressure_timeout_ms = n;
         }

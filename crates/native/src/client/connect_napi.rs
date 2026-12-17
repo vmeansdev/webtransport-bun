@@ -2,8 +2,9 @@
 
 use super::{
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    parse_client_limits, remove_client_registry_entry, report_client_registry_recovery,
-    run_connect, ClientSessionClosed, ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
+    parse_client_limits, parse_client_options, remove_client_registry_entry,
+    report_client_registry_recovery, run_connect, ClientSessionClosed, ClientSessionHandle,
+    ConnectResult, CLIENT_HANDLE_REGISTRY,
 };
 use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::CLIENT_RUNTIME;
@@ -84,13 +85,16 @@ fn connect_inner(
             },
         )?;
 
-    let client_limits = parse_client_limits(&opts_json).map_err(napi::Error::from_reason)?;
+    let opts = parse_client_options(&opts_json).map_err(napi::Error::from_reason)?;
+    let client_limits = parse_client_limits(&opts).map_err(napi::Error::from_reason)?;
     let bp_timeout_ms = client_limits.backpressure_timeout_ms;
     let log_channel = match log {
         Some(log_fn) => crate::client_log::open_client_log_channel(
             CLIENT_RUNTIME.handle(),
             Some(crate::deliver_to_tsfn(crate::log_callback_bridge(&log_fn)?)),
-            parse_log_debug(&opts_json),
+            opts.get("debug")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
         ),
         None => None,
     };
@@ -98,7 +102,7 @@ fn connect_inner(
     CLIENT_RUNTIME.spawn(async move {
         let registered = std::sync::OnceLock::new();
         let connect = async {
-            match run_connect(&url, opts_json)
+            match run_connect(&url, opts, client_limits.clone())
                 .await
                 .map_err(|e| {
                     let error = wt_from_upstream_error(e.to_string());
@@ -141,14 +145,6 @@ fn connect_inner(
     });
 
     Ok(())
-}
-
-/// `debug` in the connect options: log events keep their detail.
-fn parse_log_debug(opts_json: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(opts_json)
-        .ok()
-        .and_then(|opts| opts.get("debug")?.as_bool())
-        .unwrap_or(false)
 }
 
 /// Take the client session handle from the registry. Call after connect callback succeeds.

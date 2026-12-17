@@ -5,11 +5,12 @@ use super::{
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
     config::ClientTransportOptions, congestion_controller_label, connect_destination_ip,
     handle_connect_callback_status, insert_registry_entry, mark_client_closed_and_notify,
-    parse_client_limits, parse_congestion_control, parse_qpack_max_table_capacity,
-    platform_root_certs, remove_registry_entry, run_client_datagram_forwarder,
-    settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
-    ClientDatagramReadState, ClientMetrics, ClientSessionHandle, CongestionControlMode,
-    ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
+    parse_client_limits, parse_client_options, parse_congestion_control,
+    parse_qpack_max_table_capacity, platform_root_certs, remove_registry_entry,
+    run_client_datagram_forwarder, settle_client_receive_accounting_after_close,
+    try_reserve_client_queued_bytes, ClientDatagramReadState, ClientMetrics, ClientSessionHandle,
+    CongestionControlMode, ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY,
+    CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -712,10 +713,30 @@ fn build_root_cert_store_rejects_malformed_cert_pem() {
 }
 
 #[test]
-fn parse_client_limits_rejects_invalid_json() {
-    let err = parse_client_limits("{").expect_err("expected invalid JSON");
+fn parse_client_options_rejects_invalid_json() {
+    let err = parse_client_options("{").expect_err("expected invalid JSON");
     assert!(err.starts_with("E_INTERNAL:"), "{err}");
     assert!(err.contains("client options JSON"), "{err}");
+}
+
+#[test]
+fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
+    let limits = parse_client_limits(&json!({ "limits": { "maxDatagramSize": 900 } }))
+        .expect("valid limits");
+    assert_eq!(limits.max_datagram_size, 900);
+    assert_eq!(
+        parse_client_limits(&json!({}))
+            .expect("defaults")
+            .max_datagram_size,
+        crate::limits::Limits::default().max_datagram_size
+    );
+    assert_eq!(
+        parse_client_limits(&json!({ "limits": 5 })).expect_err("not an object"),
+        "E_INVALID_ARGUMENT: limits must be an object"
+    );
+    let err = parse_client_limits(&json!({ "limits": { "maxDatagramSize": -1 } }))
+        .expect_err("below the floor");
+    assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
 }
 
 #[test]
@@ -2235,7 +2256,7 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
         let opts =
             json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
         let url = format!("https://{addr}/");
-        let dial = super::run_connect(&url, opts.to_string());
+        let dial = super::run_connect(&url, opts, crate::limits::Limits::default());
         let (_peer, result) =
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await

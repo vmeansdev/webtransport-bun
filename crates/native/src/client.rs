@@ -51,7 +51,7 @@ pub(crate) use config::{congestion_controller_label, insecure_loopback_client_co
 use close_flush::note_closing_connection;
 use config::{
     build_quic_transport_config, build_wtransport_client_config, check_pooling_compatibility,
-    effective_max_datagram_size, parse_client_limits,
+    effective_max_datagram_size, parse_client_limits, parse_client_options,
 };
 use connect::run_connect;
 use connect_0rtt::run_connect_0rtt;

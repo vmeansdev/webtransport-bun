@@ -4,18 +4,21 @@ use super::client_bind_config;
 use super::tls::{build_client_tls_config, build_root_cert_store};
 use std::sync::Arc;
 
-pub(super) fn parse_client_limits(
+/// The connect options JSON, parsed once for every reader.
+pub(super) fn parse_client_options(
     opts_json: &str,
+) -> std::result::Result<serde_json::Value, String> {
+    serde_json::from_str(opts_json)
+        .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))
+}
+
+pub(super) fn parse_client_limits(
+    opts: &serde_json::Value,
 ) -> std::result::Result<crate::limits::Limits, String> {
-    let parsed: serde_json::Value = serde_json::from_str(opts_json)
-        .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))?;
-    if let Some(limits) = parsed.get("limits") {
-        let s = serde_json::to_string(limits)
-            .map_err(|e| format!("E_INTERNAL: invalid limits payload: {}", e))?;
-        crate::limits::Limits::from_json(&s)
-    } else {
-        Ok(crate::limits::Limits::default())
-    }
+    opts.get("limits").map_or_else(
+        || Ok(crate::limits::Limits::default()),
+        crate::limits::Limits::from_value,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
