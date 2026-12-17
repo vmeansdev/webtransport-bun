@@ -19,7 +19,7 @@ const linux = "runner.os == 'Linux'";
 const pkg =
 	/^packages\/webtransport\/test\/(?!wasm\/)(?:.+\.test|helpers\/.+)\.ts$/;
 const fork = (match: RegExp, command: string): Target[] => [
-	{ match, command, job: "test", condition: "runner.os == 'macOS'" },
+	{ match, command, job: "macos-rust-checks" },
 	{ match, command, job: "windows-forks" },
 	{ match, command, job: "linux-rust-checks" },
 ];
@@ -98,6 +98,12 @@ export const targets: Target[] = [
 	{
 		match: /^crates\/(native|adversary|reference)\//,
 		job: "test",
+		condition: "runner.os != 'macOS'",
+		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
+	},
+	{
+		match: /^crates\/(native|adversary|reference)\//,
+		job: "macos-rust-checks",
 		command: `bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${runner}" -- cargo test --workspace`,
 	},
 	{

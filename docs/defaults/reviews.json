@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "d1b1664369a8c35695a531ad04a05f7fe27b6e1b8cd663d9660c2c996dea758a",
-    "reason": "Linux runs all seven WASM, vendored and fuzz commands in a required parallel job. The same compiler, platform coverage, collector checks and execution limit apply."
+    "digest": "58529131d9935c1b35f59420dbccf9e0bbbe5c49ab9f9b0b06f452026e52c6de",
+    "reason": "Resolve the runner mirror list into two signature-preserving HTTPS sources and separate the macOS Rust checks with mandatory evidence validation. Preserve all thresholds and targets."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",

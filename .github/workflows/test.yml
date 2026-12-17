@@ -889,6 +889,63 @@ jobs:
         # so without this a change that breaks a fuzz target lands unnoticed.
         run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
 
+  macos-rust-checks:
+    name: macOS Rust clippy/test gates
+    # The macOS Rust gates (clippy, both vendored fork suites and the recorded
+    # workspace tests) run in this dedicated job instead of the matrix lane so
+    # the cargo-test-macOS release record has exactly one producer and no step
+    # can be skipped or forgiven. Commands, toolchain, Bun and suppression env
+    # must stay identical to the matrix lane they replace.
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Cache cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-macos-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: cargo clippy
+        run: cargo clippy --workspace -- -D clippy::all
+      - name: cargo test (vendored wtransport fork)
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo test
+        # Recorded as release evidence (native-local-gates, cross-platform-matrix).
+        run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
+        if: always()
+        with:
+          name: release-evidence-native-gates-macos-rust
+          path: ${{ runner.temp }}/release-evidence/
+          if-no-files-found: error
+          retention-days: 90
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -955,17 +1012,17 @@ jobs:
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
       - name: cargo clippy
+        # macOS runs clippy unconditionally in macos-rust-checks.
+        if: runner.os != 'macOS'
         run: cargo clippy --workspace -- -D clippy::all
-      - name: cargo test (vendored wtransport fork)
-        # The fork is a separate workspace and its socket driver is OS-specific.
-        if: runner.os == 'macOS'
-        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
-      - name: cargo test (vendored quinn-proto fork)
-        # Run the fork's flow-control and stream scheduling tests on each OS.
-        if: runner.os == 'macOS'
-        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      # The vendored fork suites no longer run in the matrix: macOS moved to
+      # macos-rust-checks, Linux runs them in linux-rust-checks and Windows in
+      # windows-forks.
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
+        # macOS records in macos-rust-checks, so the matrix stays out to keep
+        # cargo-test-macOS a single-producer record.
+        if: runner.os != 'macOS'
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
       - name: Build test-fixture binaries
         # The adversarial-protocol suite spawns crates/adversary. Build it in a
@@ -1348,7 +1405,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, macos-rust-checks, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04
@@ -1363,8 +1420,61 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-evidence-native-gates-*
-          path: cross-platform
-          merge-multiple: true
+          path: cross-platform-parts
+      - name: Validate native gate evidence sources
+        # Each native-gates artifact lands in its own subdirectory so every
+        # record path is attributed to a named source before any merge. All
+        # four expected sources must be present, no unexpected source may
+        # appear, and the cargo-test-macOS record must exist exactly once and
+        # come from macos-rust-checks. A record path shared by two sources
+        # aborts before anything is copied. Only then are the verified
+        # contents of each source flattened into cross-platform/ so the
+        # joined artifact keeps commands/<record>.json at its root (the
+        # download no longer uses merge-multiple, which overwrites silently).
+        run: |
+          set -euo pipefail
+          parts=cross-platform-parts
+          expected="release-evidence-native-gates-ubuntu-24.04 release-evidence-native-gates-macos-latest release-evidence-native-gates-windows-latest release-evidence-native-gates-macos-rust"
+          for src in $expected; do
+            if [ ! -d "$parts/$src" ]; then
+              echo "missing native gate evidence source: $src" >&2
+              exit 1
+            fi
+          done
+          while IFS= read -r entry; do
+            name=${entry#"$parts/"}
+            case " $expected " in
+              *" $name "*) ;;
+              *)
+                echo "unexpected native gate evidence source: $name" >&2
+                exit 1
+                ;;
+            esac
+          done < <(find "$parts" -mindepth 1 -maxdepth 1 -type d | sort)
+          macos_records=$(find "$parts" -type f -path '*/commands/cargo-test-macOS.json' | wc -l)
+          if [ "$macos_records" -ne 1 ]; then
+            echo "expected exactly one cargo-test-macOS record, found $macos_records" >&2
+            exit 1
+          fi
+          if [ ! -f "$parts/release-evidence-native-gates-macos-rust/commands/cargo-test-macOS.json" ]; then
+            echo "cargo-test-macOS must be produced by macos-rust-checks" >&2
+            exit 1
+          fi
+          seen="$RUNNER_TEMP/native-gate-record-paths"
+          : > "$seen"
+          while IFS= read -r -d '' f; do
+            rel=${f#"$parts/"}
+            rel=${rel#*/}
+            if grep -Fxq -- "$rel" "$seen"; then
+              echo "duplicate native gate record path across sources: $rel" >&2
+              exit 1
+            fi
+            printf '%s\n' "$rel" >> "$seen"
+          done < <(find "$parts" -type f -print0 | sort -z)
+          mkdir -p cross-platform
+          for src in $expected; do
+            cp -R "$parts/$src/." cross-platform/
+          done
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-evidence-runtime-consumers-*

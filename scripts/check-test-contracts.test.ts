@@ -213,6 +213,46 @@ test("A10 standalone, generated, browser and fork suites resolve to CI commands"
 	expect(plans.size).toBe(9);
 });
 
+test("vendored fork and native cargo plans bind macOS execution to macos-rust-checks", () => {
+	const forkPath = "vendor/wtransport-fork/wtransport/tests/session_close.rs";
+	const nativePath = "crates/reference/src/load_client/deadline_tests.rs";
+	const forkAlias = suiteAlias(forkPath);
+	const nativeAlias = suiteAlias(nativePath);
+	if (!forkAlias || !nativeAlias) {
+		throw new Error("Missing suite alias for vendored or native path");
+	}
+	const sample = new Map<string, string>([
+		[forkAlias, forkPath],
+		[nativeAlias, nativePath],
+	]);
+	const rules = targets.filter((rule) =>
+		[forkPath, nativePath].some((path) => rule.match.test(path)),
+	);
+	const plans = executionManifest(sample, rules);
+	expect(plans.get(forkAlias)?.map((row) => row.job)).toEqual([
+		"macos-rust-checks",
+		"windows-forks",
+		"linux-rust-checks",
+	]);
+	expect(plans.get(nativeAlias)?.map((row) => row.job)).toEqual([
+		"test",
+		"macos-rust-checks",
+	]);
+	const withoutMacos = () => {
+		const document = Bun.YAML.parse(
+			readFileSync(
+				resolve(import.meta.dir, "../.github/workflows/test.yml"),
+				"utf8",
+			),
+		) as { jobs: Record<string, unknown> };
+		delete document.jobs["macos-rust-checks"];
+		return JSON.stringify(document);
+	};
+	expect(() => executionManifest(sample, rules, withoutMacos)).toThrow(
+		"Missing blocking execution in test/macos-rust-checks:",
+	);
+});
+
 test("generator registration must survive for both server engines", () => {
 	const helper = "helpers/fin-ack-suite.ts";
 	const suites = new Map([[helper, `packages/webtransport/test/${helper}`]]);
