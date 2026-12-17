@@ -1,4 +1,5 @@
 //! NAPI bindings for SessionHandle. Risk-module coverage floors target `session.rs` logic.
+use crate::client_stream::StreamKind;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
@@ -218,7 +219,7 @@ impl SessionHandle {
     pub fn wait_bidi_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, "bidi").await
+            wait_session_stream_capacity(id, timeout_ms, StreamKind::Bidi).await
         })
     }
 
@@ -250,7 +251,7 @@ impl SessionHandle {
     pub fn wait_uni_capacity(&self, env: Env, timeout_ms: u32) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            wait_session_stream_capacity(id, timeout_ms, "uni").await
+            wait_session_stream_capacity(id, timeout_ms, StreamKind::Uni).await
         })
     }
 

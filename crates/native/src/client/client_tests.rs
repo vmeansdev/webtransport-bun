@@ -436,21 +436,45 @@ fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from
 #[test]
 fn stream_caps_admit_up_to_the_cap_per_direction_and_release_on_drop() {
     let m = Arc::new(super::ClientMetrics::default());
-    assert!(!m.try_admit_stream(true, 0));
-    assert!(m.try_admit_stream(true, 2));
-    let held = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(m.try_admit_stream(true, 2));
-    let second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(!m.try_admit_stream(true, 2), "third bidi must be refused");
-    assert!(m.try_admit_stream(false, 1), "uni has its own cap");
-    let uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
-    assert!(!m.try_admit_stream(false, 1));
+    assert!(!m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 0));
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2));
+    let held = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2));
+    let second = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(
+        !m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2),
+        "third bidi must be refused"
+    );
+    assert!(
+        m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1),
+        "uni has its own cap"
+    );
+    let uni = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Uni,
+    );
+    assert!(!m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1));
     assert_eq!(m.streams_active.load(Ordering::Relaxed), 3);
     drop(held);
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 1);
-    assert!(m.try_admit_stream(true, 2), "a released slot is reusable");
-    let replacement = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(!m.try_admit_stream(true, 0), "a zero cap admits nothing");
+    assert!(
+        m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2),
+        "a released slot is reusable"
+    );
+    let replacement = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(
+        !m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 0),
+        "a zero cap admits nothing"
+    );
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 2);
     assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 1);
     drop((second, uni, replacement));
@@ -466,7 +490,11 @@ fn concurrent_admissions_never_exceed_the_cap() {
         let handles: Vec<_> = (0..16)
             .map(|_| {
                 let m = Arc::clone(&m);
-                scope.spawn(move || (0..100).filter(|_| m.try_admit_stream(true, 50)).count())
+                scope.spawn(move || {
+                    (0..100)
+                        .filter(|_| m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 50))
+                        .count()
+                })
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("thread")).sum()
@@ -478,12 +506,12 @@ fn concurrent_admissions_never_exceed_the_cap() {
 #[tokio::test]
 async fn accept_admitted_refuses_streams_over_the_cap_and_keeps_accepting() {
     let m = Arc::new(super::ClientMetrics::default());
-    assert!(m.try_admit_stream(false, 1));
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1));
     // The one slot is taken; it frees after the third refusal, as a
     // finishing stream would.
     let held = std::sync::Mutex::new(Some(crate::client_stream::StreamGuard::client(
         Arc::clone(&m),
-        false,
+        crate::client_stream::StreamKind::Uni,
     )));
     let next = std::sync::atomic::AtomicU32::new(0);
     let refused = std::sync::Mutex::new(Vec::new());
@@ -500,7 +528,7 @@ async fn accept_admitted_refuses_streams_over_the_cap_and_keeps_accepting() {
             }
         },
         &m,
-        false,
+        crate::client_stream::StreamKind::Uni,
         1,
     )
     .await

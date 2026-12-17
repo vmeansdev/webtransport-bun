@@ -58,11 +58,11 @@ const SERVER: &[Contract] = &[
     ("discard_bidi_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_bidi_streams_for_session }"),
     ("discard_uni_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_uni_streams_for_session }"),
     ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session }"),
-    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity bidi }"),
+    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Bidi }"),
     ("accept_bidi_stream", "Promise<ClientBidiStreamHandle | null>", "self.spawn_on_runtime", "Stream { await accept_bidi_stream_for_session }"),
     ("handle_bidi_probe", "Promise<boolean>", "self.spawn_on_runtime", "Stream { await handle_bidi_probe_for_session }"),
     ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session }"),
-    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity uni }"),
+    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Uni }"),
     ("accept_uni_stream", "Promise<ClientUniRecvHandle | null>", "self.spawn_on_runtime", "Stream { await accept_uni_stream_for_session }"),
     ("handle_uni_probe", "Promise<number>", "self.spawn_on_runtime", "Stream { await handle_uni_probe_for_session }"),
 ];

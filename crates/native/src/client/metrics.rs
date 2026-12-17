@@ -1,6 +1,8 @@
 //! Per-client-session metrics and channel request type aliases.
 
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::client_stream::{
+    ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::oneshot;
@@ -86,11 +88,10 @@ impl ClientMetrics {
     /// Counts a new stream against the session caps, or refuses it. Opens and
     /// accepts run on separate tasks, so the check and the increment are one
     /// compare-and-swap: two racing streams can never both take the last slot.
-    pub(crate) fn try_admit_stream(&self, bidi: bool, cap: u64) -> bool {
-        let counter = if bidi {
-            &self.streams_bidi_active
-        } else {
-            &self.streams_uni_active
+    pub(crate) fn try_admit_stream(&self, kind: StreamKind, cap: u64) -> bool {
+        let counter = match kind {
+            StreamKind::Bidi => &self.streams_bidi_active,
+            StreamKind::Uni => &self.streams_uni_active,
         };
         let admitted = counter
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {

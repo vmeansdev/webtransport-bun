@@ -4,15 +4,32 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+/// Which of a session's two stream caps a stream counts against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamKind {
+    Bidi,
+    Uni,
+}
+
+impl StreamKind {
+    /// The name diagnostics use.
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Bidi => "bidi",
+            Self::Uni => "uni",
+        }
+    }
+}
+
 pub(super) enum StreamGuardAction {
     Client {
         metrics: Arc<crate::client::ClientMetrics>,
-        bidi: bool,
+        kind: StreamKind,
     },
     Server {
         metrics: Arc<crate::server_metrics::ServerMetrics>,
         session: Arc<crate::session_registry::SessionMetrics>,
-        bidi: bool,
+        kind: StreamKind,
         capacity_notify: Option<Arc<Notify>>,
     },
 }
@@ -77,20 +94,20 @@ impl StreamGuard {
     }
 
     /// Releases a slot taken by `ClientMetrics::try_admit_stream`.
-    pub fn client(metrics: Arc<crate::client::ClientMetrics>, bidi: bool) -> Self {
-        Self::new(StreamGuardAction::Client { metrics, bidi })
+    pub fn client(metrics: Arc<crate::client::ClientMetrics>, kind: StreamKind) -> Self {
+        Self::new(StreamGuardAction::Client { metrics, kind })
     }
 
     pub fn server(
         metrics: Arc<crate::server_metrics::ServerMetrics>,
         session: Arc<crate::session_registry::SessionMetrics>,
-        bidi: bool,
+        kind: StreamKind,
         capacity_notify: Option<Arc<Notify>>,
     ) -> Self {
         Self::new(StreamGuardAction::Server {
             metrics,
             session,
-            bidi,
+            kind,
             capacity_notify,
         })
     }
@@ -139,29 +156,27 @@ impl Drop for SlotRelease {
     fn drop(&mut self) {
         let abandoned = self.abandoned.load(Ordering::Acquire);
         match &self.action {
-            StreamGuardAction::Client { metrics, bidi } => {
+            StreamGuardAction::Client { metrics, kind } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
                 if abandoned {
                     metrics.record_stream_abandoned();
                 }
-                let counter = if *bidi {
-                    &metrics.streams_bidi_active
-                } else {
-                    &metrics.streams_uni_active
+                let counter = match kind {
+                    StreamKind::Bidi => &metrics.streams_bidi_active,
+                    StreamKind::Uni => &metrics.streams_uni_active,
                 };
                 counter.fetch_sub(1, Ordering::AcqRel);
             }
             StreamGuardAction::Server {
                 metrics,
                 session,
-                bidi,
+                kind,
                 capacity_notify,
             } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
-                let counter = if *bidi {
-                    &session.streams_bidi_active
-                } else {
-                    &session.streams_uni_active
+                let counter = match kind {
+                    StreamKind::Bidi => &session.streams_bidi_active,
+                    StreamKind::Uni => &session.streams_uni_active,
                 };
                 counter.fetch_sub(1, Ordering::Relaxed);
                 if abandoned {

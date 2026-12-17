@@ -5,7 +5,7 @@ use super::{
 };
 use crate::client_stream::{
     spawn_uni_send_bridge_on, BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle,
-    ClientUniSendHandle, StreamBudget,
+    ClientUniSendHandle, StreamBudget, StreamKind,
 };
 use crate::error::{stream_opening_error_message, AcceptRefusal};
 use std::sync::Arc;
@@ -79,14 +79,17 @@ fn spawn_open_bi_task<F>(
         crate::panic_guard::PanicScope::Conn(conn.clone()),
         async move {
             while let Some(resp_tx) = until_ended(&mut ended, open_bi_rx.recv()).await {
-                if !cm_bi.try_admit_stream(true, max_streams_bidi) {
-                    cm_bi.log(crate::client_log::ClientLogEvent::StreamLimit { bidi: true });
+                if !cm_bi.try_admit_stream(StreamKind::Bidi, max_streams_bidi) {
+                    cm_bi.log(crate::client_log::ClientLogEvent::StreamLimit(
+                        StreamKind::Bidi,
+                    ));
                     if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                         crate::report_channel_failure("client open_bidi response");
                     }
                     continue;
                 }
-                let slot = crate::client_stream::StreamGuard::client(Arc::clone(&cm_bi), true);
+                let slot =
+                    crate::client_stream::StreamGuard::client(Arc::clone(&cm_bi), StreamKind::Bidi);
                 let r = match crate::client_stream::open_with_credit(conn_bi.open_bi()) {
                     Ok(opening) => match opening.await {
                         Ok((send, recv)) => Ok(ClientBidiStreamHandle::new_deferred_with_budget(
@@ -125,15 +128,17 @@ fn spawn_open_uni_task<F>(
         crate::panic_guard::PanicScope::Conn(conn.clone()),
         async move {
             while let Some(resp_tx) = until_ended(&mut ended, open_uni_rx.recv()).await {
-                if !cm_uni.try_admit_stream(false, max_streams_uni) {
-                    cm_uni.log(crate::client_log::ClientLogEvent::StreamLimit { bidi: false });
+                if !cm_uni.try_admit_stream(StreamKind::Uni, max_streams_uni) {
+                    cm_uni.log(crate::client_log::ClientLogEvent::StreamLimit(
+                        StreamKind::Uni,
+                    ));
                     if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                         crate::report_channel_failure("client open_uni response");
                     }
                     continue;
                 }
                 let mut guard =
-                    crate::client_stream::StreamGuard::client(Arc::clone(&cm_uni), false);
+                    crate::client_stream::StreamGuard::client(Arc::clone(&cm_uni), StreamKind::Uni);
                 let r = match crate::client_stream::open_with_credit(conn_uni.open_uni()) {
                     Ok(opening) => match opening.await {
                         Ok(send) => {
@@ -184,7 +189,7 @@ fn spawn_accept_bi_task<F>(
                     || conn_accept_bi.accept_bi(),
                     crate::client_stream::refuse_peer_bidi,
                     &cm_accept_bi,
-                    true,
+                    StreamKind::Bidi,
                     max_streams_bidi,
                 )
                 .await
@@ -229,7 +234,7 @@ fn spawn_accept_uni_task<F>(
                     || conn_accept_uni.accept_uni(),
                     |recv: wtransport::RecvStream| recv.stop(0),
                     &cm_accept_uni,
-                    false,
+                    StreamKind::Uni,
                     max_streams_uni,
                 )
                 .await

@@ -34,7 +34,16 @@ fn slot(bidi: bool) -> (StreamGuard, impl Fn() -> u64) {
         &session.streams_uni_active
     };
     counter.fetch_add(1, Ordering::Relaxed);
-    let guard = StreamGuard::server(Arc::clone(&metrics), session, bidi, None);
+    let guard = StreamGuard::server(
+        Arc::clone(&metrics),
+        session,
+        if bidi {
+            crate::client_stream::StreamKind::Bidi
+        } else {
+            crate::client_stream::StreamKind::Uni
+        },
+        None,
+    );
     (guard, move || {
         metrics.streams_active.load(Ordering::Relaxed)
     })

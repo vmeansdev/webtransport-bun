@@ -117,7 +117,7 @@ impl<'ast> Visit<'ast> for Body<'ast> {
                 if p.path
                     .segments
                     .first()
-                    .is_some_and(|s| s.ident == "AsyncOpKind") =>
+                    .is_some_and(|s| s.ident == "AsyncOpKind" || s.ident == "StreamKind") =>
             {
                 self.operations
                     .push(p.path.segments.last().unwrap().ident.to_string());

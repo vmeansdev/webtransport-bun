@@ -100,9 +100,7 @@ pub(crate) enum ClientLogEvent<'a> {
         message: &'a str,
     },
     /// A local stream open was refused at the session's stream cap.
-    StreamLimit {
-        bidi: bool,
-    },
+    StreamLimit(crate::client_stream::StreamKind),
     BackpressureTimeout(BackpressureOp),
     /// The session ended without a local close; `reason` is the close reason.
     SessionEnded {
@@ -117,8 +115,8 @@ impl ClientLogEvent<'_> {
     fn latch(self) -> u8 {
         match self {
             Self::ConnectFailed { .. } => 1,
-            Self::StreamLimit { bidi: true } => 1 << 1,
-            Self::StreamLimit { bidi: false } => 1 << 2,
+            Self::StreamLimit(crate::client_stream::StreamKind::Bidi) => 1 << 1,
+            Self::StreamLimit(crate::client_stream::StreamKind::Uni) => 1 << 2,
             Self::BackpressureTimeout(BackpressureOp::DatagramSend) => 1 << 3,
             Self::BackpressureTimeout(BackpressureOp::StreamWrite) => 1 << 4,
             Self::BackpressureTimeout(BackpressureOp::StreamRead) => 1 << 5,
@@ -190,14 +188,13 @@ fn render(
                 (false, _) => ("warn", format!("connect failed: {code}")),
             }
         }
-        ClientLogEvent::StreamLimit { bidi } => (
+        ClientLogEvent::StreamLimit(kind) => (
             "warn",
             format!(
                 "limit exceeded: {} (E_LIMIT_EXCEEDED)",
-                if bidi {
-                    "maxStreamsPerSessionBidi"
-                } else {
-                    "maxStreamsPerSessionUni"
+                match kind {
+                    crate::client_stream::StreamKind::Bidi => "maxStreamsPerSessionBidi",
+                    crate::client_stream::StreamKind::Uni => "maxStreamsPerSessionUni",
                 }
             ),
         ),

@@ -884,7 +884,11 @@ fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
     let guard = StreamGuard::server(
         Arc::clone(&metrics),
         Arc::clone(&session),
-        bidi,
+        if bidi {
+            crate::client_stream::StreamKind::Bidi
+        } else {
+            crate::client_stream::StreamKind::Uni
+        },
         Some(notify),
     );
     ((metrics, session, released), guard)
@@ -934,8 +938,9 @@ async fn a_delivered_stream_dropped_untouched_is_counted_as_abandoned() {
 fn a_client_slot_counts_an_abandoned_stream_on_its_session() {
     let metrics = Arc::new(crate::client::ClientMetrics::default());
     for (abandon, expected) in [(false, 0), (true, 1)] {
-        assert!(metrics.try_admit_stream(true, 1));
-        let mut guard = StreamGuard::client(Arc::clone(&metrics), true);
+        assert!(metrics.try_admit_stream(crate::client_stream::StreamKind::Bidi, 1));
+        let mut guard =
+            StreamGuard::client(Arc::clone(&metrics), crate::client_stream::StreamKind::Bidi);
         if abandon {
             guard.mark_abandoned();
         }
@@ -954,8 +959,9 @@ fn a_client_session_warns_on_its_first_abandoned_stream_only() {
         ..Default::default()
     });
     for _ in 0..3 {
-        assert!(metrics.try_admit_stream(false, 1));
-        let mut guard = StreamGuard::client(Arc::clone(&metrics), false);
+        assert!(metrics.try_admit_stream(crate::client_stream::StreamKind::Uni, 1));
+        let mut guard =
+            StreamGuard::client(Arc::clone(&metrics), crate::client_stream::StreamKind::Uni);
         guard.mark_abandoned();
         drop(guard);
     }

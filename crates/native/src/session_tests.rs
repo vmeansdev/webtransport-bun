@@ -82,7 +82,10 @@ async fn queued_discard_preserves_completed_count_when_a_stream_errors() {
     assert_eq!(outcome.first_failure, Some(CLOSED));
 
     outcome.completed = sink.completed();
-    assert_eq!(finish_stream_discard("bidi", outcome), Some(2));
+    assert_eq!(
+        finish_stream_discard(crate::client_stream::StreamKind::Bidi, outcome),
+        Some(2)
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -93,7 +96,10 @@ async fn close_race_does_not_mark_the_drain_failed() {
         timed_out: false,
         first_failure: Some(CLOSED),
     };
-    assert_eq!(finish_stream_discard("uni", outcome), Some(7));
+    assert_eq!(
+        finish_stream_discard(crate::client_stream::StreamKind::Uni, outcome),
+        Some(7)
+    );
 
     // A reset race is non-terminal: it is diagnostic only and must not
     // shrink or replace the delivered count.
@@ -221,14 +227,20 @@ async fn unexpected_discard_errors_are_reported_but_never_shrink_the_count() {
         timed_out: false,
         first_failure: Some(RESET),
     };
-    assert_eq!(finish_stream_discard("uni", expected), Some(2));
+    assert_eq!(
+        finish_stream_discard(crate::client_stream::StreamKind::Uni, expected),
+        Some(2)
+    );
     let outcome = StreamDiscardOutcome {
         completed: 4,
         errored: 1,
         timed_out: false,
         first_failure: Some(DiscardFault::DeferredLockPoisoned),
     };
-    assert_eq!(finish_stream_discard("bidi", outcome), Some(4));
+    assert_eq!(
+        finish_stream_discard(crate::client_stream::StreamKind::Bidi, outcome),
+        Some(4)
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -241,7 +253,7 @@ async fn discard_streams_drains_the_queue_then_reports_the_session_count() {
     ])));
 
     let count = discard_streams_for_session(
-        "bidi",
+        crate::client_stream::StreamKind::Bidi,
         rx,
         sink,
         Some(Instant::now() + Duration::from_millis(500)),
@@ -263,7 +275,12 @@ async fn discard_streams_reports_the_count_when_a_close_race_ends_the_drain() {
     let started = Instant::now();
     let count = tokio::time::timeout(
         Duration::from_secs(6),
-        discard_streams_for_session("uni", rx, sink, Some(started + Duration::from_secs(5))),
+        discard_streams_for_session(
+            crate::client_stream::StreamKind::Uni,
+            rx,
+            sink,
+            Some(started + Duration::from_secs(5)),
+        ),
     )
     .await
     .expect("bounded close-race drain");
@@ -287,7 +304,12 @@ async fn discard_streams_is_bounded_by_a_parked_accept_pull() {
     let started = Instant::now();
     let count = tokio::time::timeout(
         Duration::from_secs(1),
-        discard_streams_for_session("bidi", rx, sink, Some(started + Duration::from_millis(40))),
+        discard_streams_for_session(
+            crate::client_stream::StreamKind::Bidi,
+            rx,
+            sink,
+            Some(started + Duration::from_millis(40)),
+        ),
     )
     .await
     .expect("bounded parked accept");
@@ -367,7 +389,10 @@ async fn wait_phase_reports_completed_count_on_deadline() {
     assert_eq!(outcome.completed, 1);
     assert!(outcome.timed_out);
     assert_eq!(outcome.first_failure, Some(RESET));
-    assert_eq!(finish_stream_discard("bidi", outcome), Some(1));
+    assert_eq!(
+        finish_stream_discard(crate::client_stream::StreamKind::Bidi, outcome),
+        Some(1)
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -475,7 +500,10 @@ fn discard_error_classification_separates_terminal_and_expected() {
 #[test]
 fn empty_discard_still_reports_nothing() {
     assert_eq!(
-        finish_stream_discard("bidi", StreamDiscardOutcome::default()),
+        finish_stream_discard(
+            crate::client_stream::StreamKind::Bidi,
+            StreamDiscardOutcome::default()
+        ),
         None
     );
 }
@@ -548,33 +576,95 @@ fn handle_metrics_keep_the_retained_block_once_the_registry_entry_is_gone() {
 #[test]
 fn stream_kind_has_capacity_respects_global_and_per_kind_caps() {
     let sm = SessionMetrics::default();
-    assert!(stream_kind_has_capacity("bidi", 0, 10, &sm, 2, 2));
-    assert!(stream_kind_has_capacity("uni", 0, 10, &sm, 2, 2));
-    assert!(!stream_kind_has_capacity("other", 0, 10, &sm, 2, 2));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Bidi,
+        0,
+        10,
+        &sm,
+        2,
+        2
+    ));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Uni,
+        0,
+        10,
+        &sm,
+        2,
+        2
+    ));
 
     sm.streams_bidi_active.store(2, Ordering::Relaxed);
     assert!(
-        !stream_kind_has_capacity("bidi", 2, 10, &sm, 2, 3),
+        !stream_kind_has_capacity(crate::client_stream::StreamKind::Bidi, 2, 10, &sm, 2, 3),
         "bidi cap uses its own limit"
     );
-    assert!(stream_kind_has_capacity("uni", 2, 10, &sm, 2, 3));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Uni,
+        2,
+        10,
+        &sm,
+        2,
+        3
+    ));
     sm.streams_uni_active.store(2, Ordering::Relaxed);
     assert!(
-        stream_kind_has_capacity("uni", 4, 10, &sm, 2, 3),
+        stream_kind_has_capacity(crate::client_stream::StreamKind::Uni, 4, 10, &sm, 2, 3),
         "third uni slot still available"
     );
     sm.streams_bidi_active.store(1, Ordering::Relaxed);
     sm.streams_uni_active.store(3, Ordering::Relaxed);
-    assert!(!stream_kind_has_capacity("uni", 4, 10, &sm, 2, 3));
-    assert!(stream_kind_has_capacity("bidi", 4, 10, &sm, 2, 3));
+    assert!(!stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Uni,
+        4,
+        10,
+        &sm,
+        2,
+        3
+    ));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Bidi,
+        4,
+        10,
+        &sm,
+        2,
+        3
+    ));
 
     // Global cap blocks even when per-kind still has room.
     sm.streams_bidi_active.store(0, Ordering::Relaxed);
     sm.streams_uni_active.store(0, Ordering::Relaxed);
-    assert!(!stream_kind_has_capacity("bidi", 10, 10, &sm, 2, 2));
-    assert!(stream_kind_has_capacity("bidi", 9, 10, &sm, 2, 2));
-    assert!(!stream_kind_has_capacity("uni", 10, 10, &sm, 2, 3));
-    assert!(stream_kind_has_capacity("uni", 9, 10, &sm, 2, 3));
+    assert!(!stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Bidi,
+        10,
+        10,
+        &sm,
+        2,
+        2
+    ));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Bidi,
+        9,
+        10,
+        &sm,
+        2,
+        2
+    ));
+    assert!(!stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Uni,
+        10,
+        10,
+        &sm,
+        2,
+        3
+    ));
+    assert!(stream_kind_has_capacity(
+        crate::client_stream::StreamKind::Uni,
+        9,
+        10,
+        &sm,
+        2,
+        3
+    ));
 }
 
 #[tokio::test(start_paused = true)]
@@ -582,7 +672,11 @@ async fn wait_capacity_with_timeout_unknown_session_is_closed() {
     let start = Instant::now();
     let err = tokio::time::timeout(
         Duration::from_secs(1),
-        wait_session_stream_capacity("no-such-session".into(), 30, "bidi"),
+        wait_session_stream_capacity(
+            "no-such-session".into(),
+            30,
+            crate::client_stream::StreamKind::Bidi,
+        ),
     )
     .await
     .expect("bounded missing session")
@@ -596,7 +690,11 @@ async fn wait_capacity_returns_closed_when_snapshot_missing() {
     let start = Instant::now();
     let err = tokio::time::timeout(
         Duration::from_secs(1),
-        wait_stream_kind_capacity_with_timeout(50, "bidi", &mut || None),
+        wait_stream_kind_capacity_with_timeout(
+            50,
+            crate::client_stream::StreamKind::Bidi,
+            &mut || None,
+        ),
     )
     .await
     .expect("bounded missing session")
@@ -611,18 +709,22 @@ async fn wait_capacity_succeeds_when_already_under_cap() {
     let notify = Arc::new(Notify::new());
     tokio::time::timeout(
         Duration::from_secs(1),
-        wait_stream_kind_capacity_with_timeout(50, "bidi", &mut || {
-            Some(StreamCapacityView {
-                global_active: 0,
-                max_global: 10,
-                bidi_active: 0,
-                uni_active: 0,
-                max_bidi: 2,
-                max_uni: 2,
-                global_notify: Arc::new(Notify::new()),
-                notify: Arc::clone(&notify),
-            })
-        }),
+        wait_stream_kind_capacity_with_timeout(
+            50,
+            crate::client_stream::StreamKind::Bidi,
+            &mut || {
+                Some(StreamCapacityView {
+                    global_active: 0,
+                    max_global: 10,
+                    bidi_active: 0,
+                    uni_active: 0,
+                    max_bidi: 2,
+                    max_uni: 2,
+                    global_notify: Arc::new(Notify::new()),
+                    notify: Arc::clone(&notify),
+                })
+            },
+        ),
     )
     .await
     .expect("bounded capacity wait")
@@ -636,18 +738,22 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
     let notify = Arc::new(Notify::new());
     let err = tokio::time::timeout(
         Duration::from_secs(1),
-        wait_stream_kind_capacity_with_timeout(20, "uni", &mut || {
-            Some(StreamCapacityView {
-                global_active: 2,
-                max_global: 10,
-                bidi_active: 0,
-                uni_active: 2,
-                max_bidi: 2,
-                max_uni: 2,
-                global_notify: Arc::new(Notify::new()),
-                notify: Arc::clone(&notify),
-            })
-        }),
+        wait_stream_kind_capacity_with_timeout(
+            20,
+            crate::client_stream::StreamKind::Uni,
+            &mut || {
+                Some(StreamCapacityView {
+                    global_active: 2,
+                    max_global: 10,
+                    bidi_active: 0,
+                    uni_active: 2,
+                    max_bidi: 2,
+                    max_uni: 2,
+                    global_notify: Arc::new(Notify::new()),
+                    notify: Arc::clone(&notify),
+                })
+            },
+        ),
     )
     .await
     .expect("bounded capacity wait")
@@ -682,7 +788,9 @@ async fn wait_capacity_wakes_when_notify_fires() {
         })
     };
     let mut waiter = std::pin::pin!(wait_stream_kind_capacity_with_timeout(
-        500, "bidi", &mut load
+        500,
+        crate::client_stream::StreamKind::Bidi,
+        &mut load
     ));
     poll_fn(|cx| {
         assert!(waiter.as_mut().poll(cx).is_pending());
@@ -1460,12 +1568,20 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         "the synchronous path must not count as a parking send"
     );
 
-    wait_session_stream_capacity(id.clone().into(), 200, "bidi")
-        .await
-        .expect("bidi capacity");
-    wait_session_stream_capacity(id.clone().into(), 200, "uni")
-        .await
-        .expect("uni capacity");
+    wait_session_stream_capacity(
+        id.clone().into(),
+        200,
+        crate::client_stream::StreamKind::Bidi,
+    )
+    .await
+    .expect("bidi capacity");
+    wait_session_stream_capacity(
+        id.clone().into(),
+        200,
+        crate::client_stream::StreamKind::Uni,
+    )
+    .await
+    .expect("uni capacity");
 
     let _bidi = create_bidi_stream_for_session(&id, false)
         .await
@@ -1563,18 +1679,22 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
 
     // Zero timeout while over capacity hits the deadline branch before sleep.
     let notify = Arc::new(Notify::new());
-    let deadline_err = wait_stream_kind_capacity_with_timeout(0, "bidi", &mut || {
-        Some(StreamCapacityView {
-            global_active: 0,
-            max_global: 10,
-            bidi_active: 2,
-            uni_active: 0,
-            max_bidi: 2,
-            max_uni: 2,
-            global_notify: Arc::new(Notify::new()),
-            notify: Arc::clone(&notify),
-        })
-    })
+    let deadline_err = wait_stream_kind_capacity_with_timeout(
+        0,
+        crate::client_stream::StreamKind::Bidi,
+        &mut || {
+            Some(StreamCapacityView {
+                global_active: 0,
+                max_global: 10,
+                bidi_active: 2,
+                uni_active: 0,
+                max_bidi: 2,
+                max_uni: 2,
+                global_notify: Arc::new(Notify::new()),
+                notify: Arc::clone(&notify),
+            })
+        },
+    )
     .await
     .unwrap_err();
     assert_eq!(deadline_err.reason, "E_BACKPRESSURE_TIMEOUT");
@@ -2806,25 +2926,29 @@ async fn capacity_rechecks_after_registering_for_wake() {
     let start = Instant::now();
     let result = tokio::time::timeout(
         Duration::from_secs(1),
-        wait_stream_kind_capacity_with_timeout(40, "bidi", &mut || {
-            let captured = full;
-            if full {
-                // The final slot holder exits after the counters are read but
-                // before the snapshot can be used to register the waiter.
-                full = false;
-                notify.notify_waiters();
-            }
-            Some(StreamCapacityView {
-                global_active: 1,
-                max_global: 2,
-                bidi_active: u64::from(captured),
-                uni_active: 0,
-                max_bidi: 1,
-                max_uni: 0,
-                global_notify: Arc::new(Notify::new()),
-                notify: Arc::clone(&notify),
-            })
-        }),
+        wait_stream_kind_capacity_with_timeout(
+            40,
+            crate::client_stream::StreamKind::Bidi,
+            &mut || {
+                let captured = full;
+                if full {
+                    // The final slot holder exits after the counters are read but
+                    // before the snapshot can be used to register the waiter.
+                    full = false;
+                    notify.notify_waiters();
+                }
+                Some(StreamCapacityView {
+                    global_active: 1,
+                    max_global: 2,
+                    bidi_active: u64::from(captured),
+                    uni_active: 0,
+                    max_bidi: 1,
+                    max_uni: 0,
+                    global_notify: Arc::new(Notify::new()),
+                    notify: Arc::clone(&notify),
+                })
+            },
+        ),
     )
     .await
     .unwrap();
@@ -2873,7 +2997,7 @@ async fn another_session_releases_the_global_stream_slot() {
         let mut wait = std::pin::pin!(wait_session_stream_capacity(
             Arc::from(b.id.as_str()),
             500,
-            "bidi"
+            crate::client_stream::StreamKind::Bidi
         ));
         poll_fn(|cx| {
             assert!(
@@ -3349,10 +3473,14 @@ async fn stream_capacity_after_writer_observed_session_loss() {
         .await;
         let id = session.id.as_str();
         let sm = session_registry::get_session_metrics(id).unwrap();
-        wait_session_stream_capacity(Arc::from(id), 50, "bidi")
+        wait_session_stream_capacity(Arc::from(id), 50, crate::client_stream::StreamKind::Bidi)
             .await
             .expect("live spare bidi capacity");
-        let mut wait = std::pin::pin!(wait_session_stream_capacity(Arc::from(id), 500, "uni"));
+        let mut wait = std::pin::pin!(wait_session_stream_capacity(
+            Arc::from(id),
+            500,
+            crate::client_stream::StreamKind::Uni
+        ));
         let wake = Arc::new(Observed::default());
         let waker = Waker::from(wake.clone());
         let mut cx = Context::from_waker(&waker);
@@ -3367,9 +3495,10 @@ async fn stream_capacity_after_writer_observed_session_loss() {
             panic!("closed uni capacity still waiting");
         };
         assert_eq!(err.reason, "E_SESSION_CLOSED");
-        let err = wait_session_stream_capacity(Arc::from(id), 50, "bidi")
-            .await
-            .expect_err("closed session incorrectly reported spare capacity");
+        let err =
+            wait_session_stream_capacity(Arc::from(id), 50, crate::client_stream::StreamKind::Bidi)
+                .await
+                .expect_err("closed session incorrectly reported spare capacity");
         assert_eq!(
             err.reason, "E_SESSION_CLOSED",
             "spare capacity after lifecycle close"

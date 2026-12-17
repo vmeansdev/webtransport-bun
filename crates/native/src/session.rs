@@ -1,6 +1,7 @@
 //! Session capacity, datagram, and stream helpers (NAPI-free).
 //! NAPI bindings live in `session_napi.rs`. Coverage floors target this module.
 
+use crate::client_stream::StreamKind;
 use napi::Result;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -49,7 +50,7 @@ pub(crate) fn reserve_datagram_permit<T>(
 /// Pure capacity predicate used by stream-open waiters.
 #[cfg(test)]
 pub(crate) fn stream_kind_has_capacity(
-    kind: &str,
+    kind: StreamKind,
     global_active: u64,
     max_global: u64,
     session_metrics: &SessionMetrics,
@@ -68,7 +69,7 @@ pub(crate) fn stream_kind_has_capacity(
 }
 
 pub(crate) fn stream_kind_view_has_capacity(
-    kind: &str,
+    kind: StreamKind,
     global_active: u64,
     max_global: u64,
     bidi_active: u64,
@@ -78,9 +79,8 @@ pub(crate) fn stream_kind_view_has_capacity(
 ) -> bool {
     let global_ok = global_active < max_global;
     let kind_ok = match kind {
-        "bidi" => bidi_active < max_bidi,
-        "uni" => uni_active < max_uni,
-        _ => false,
+        StreamKind::Bidi => bidi_active < max_bidi,
+        StreamKind::Uni => uni_active < max_uni,
     };
     global_ok && kind_ok
 }
@@ -91,7 +91,7 @@ pub(crate) fn stream_kind_view_has_capacity(
 /// caller's closure type.
 pub(crate) async fn wait_stream_kind_capacity_with_timeout(
     timeout_ms: u32,
-    kind: &'static str,
+    kind: StreamKind,
     load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
@@ -126,9 +126,8 @@ pub(crate) async fn wait_stream_kind_capacity_with_timeout(
         // While locally blocked, only this session can free the necessary
         // slot or end the wait by closing. Recheck both limits on every wake.
         let local_blocked = match kind {
-            "bidi" => view.bidi_active >= view.max_bidi,
-            "uni" => view.uni_active >= view.max_uni,
-            _ => true,
+            StreamKind::Bidi => view.bidi_active >= view.max_bidi,
+            StreamKind::Uni => view.uni_active >= view.max_uni,
         };
         tokio::select! {
             biased;

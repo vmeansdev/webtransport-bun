@@ -13,7 +13,7 @@ pub(super) async fn accept_admitted<T, E, F, Fut>(
     mut accept: F,
     refuse: impl Fn(T),
     metrics: &Arc<ClientMetrics>,
-    bidi: bool,
+    kind: crate::client_stream::StreamKind,
     cap: u64,
 ) -> std::result::Result<(T, crate::client_stream::StreamGuard), E>
 where
@@ -22,8 +22,8 @@ where
 {
     loop {
         let stream = accept().await?;
-        if metrics.try_admit_stream(bidi, cap) {
-            let guard = crate::client_stream::StreamGuard::client(Arc::clone(metrics), bidi);
+        if metrics.try_admit_stream(kind, cap) {
+            let guard = crate::client_stream::StreamGuard::client(Arc::clone(metrics), kind);
             return Ok((stream, guard));
         }
         refuse(stream);

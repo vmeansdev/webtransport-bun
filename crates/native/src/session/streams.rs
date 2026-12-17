@@ -193,7 +193,7 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> Result<u32> {
 pub(crate) async fn wait_session_stream_capacity(
     id: std::sync::Arc<str>,
     timeout_ms: u32,
-    kind: &'static str,
+    kind: crate::client_stream::StreamKind,
 ) -> Result<()> {
     let sm = session_registry::get_session_metrics(&id)
         .ok_or_else(|| napi::Error::from_reason("E_SESSION_CLOSED"))?;

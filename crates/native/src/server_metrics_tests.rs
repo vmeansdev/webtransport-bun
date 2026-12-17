@@ -212,7 +212,14 @@ fn stream_admission_release_returns_capacity() {
     let metrics = Arc::new(ServerMetrics::default());
     let session = Arc::new(SessionMetrics::default());
     let admit = || metrics.try_admit_stream_with_session(&session.streams_uni_active, 1, 1);
-    let guard = || StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), false, None);
+    let guard = || {
+        StreamGuard::server(
+            Arc::clone(&metrics),
+            Arc::clone(&session),
+            crate::client_stream::StreamKind::Uni,
+            None,
+        )
+    };
 
     assert!(admit());
     let first = guard();
@@ -265,8 +272,12 @@ async fn stream_admission_guard_released_when_create_future_is_cancelled() {
         let (metrics, session) = (Arc::clone(&metrics), Arc::clone(&session));
         tokio::spawn(async move {
             assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
-            let _guard =
-                StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), true, None);
+            let _guard = StreamGuard::server(
+                Arc::clone(&metrics),
+                Arc::clone(&session),
+                crate::client_stream::StreamKind::Bidi,
+                None,
+            );
             let _ = started_tx.send(());
             std::future::pending::<()>().await;
         })

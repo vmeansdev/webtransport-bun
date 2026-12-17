@@ -7793,16 +7793,16 @@
   ],
   "3167": [
     "crates/native/src/session.rs",
-    "\"uni\" => uni_active < max_uni",
-    "\"uni\" => uni_active < max_bidi",
+    "StreamKind::Uni => uni_active < max_uni",
+    "StreamKind::Uni => uni_active < max_bidi",
     "native",
     "session::tests::stream_kind_has_capacity_respects_global_and_per_kind_caps",
     "third uni slot still available"
   ],
   "3168": [
     "crates/native/src/session.rs",
-    "\"bidi\" => bidi_active < max_bidi",
-    "\"bidi\" => bidi_active < max_uni",
+    "StreamKind::Bidi => bidi_active < max_bidi",
+    "StreamKind::Bidi => bidi_active < max_uni",
     "native",
     "session::tests::stream_kind_has_capacity_respects_global_and_per_kind_caps",
     "bidi cap uses its own limit"

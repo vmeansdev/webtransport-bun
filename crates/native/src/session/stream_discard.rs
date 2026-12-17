@@ -188,12 +188,15 @@ pub(super) async fn wait_for_stream_discard<S: StreamDiscardSink>(
 /// Project a drain outcome onto the N-API contract (`number | null`). `None`
 /// means the drain saw nothing at all; every other case reports the delivered
 /// count, including close races and deadline expiry.
-pub(super) fn finish_stream_discard(kind: &str, outcome: StreamDiscardOutcome) -> Option<u64> {
+pub(super) fn finish_stream_discard(
+    kind: crate::client_stream::StreamKind,
+    outcome: StreamDiscardOutcome,
+) -> Option<u64> {
     if let Some(fault) = outcome.first_failure {
         if !fault.is_expected() {
             crate::runtime_events::report_stderr!(
                 "webtransport-native: {} discard completed {} stream(s) with {} error(s); first: {}",
-                kind, outcome.completed, outcome.errored, fault.diagnostic()
+                kind.label(), outcome.completed, outcome.errored, fault.diagnostic()
             );
         }
     }
@@ -209,7 +212,7 @@ pub(super) fn finish_stream_discard(kind: &str, outcome: StreamDiscardOutcome) -
 }
 
 pub(super) async fn discard_streams_for_session<T, S>(
-    kind: &str,
+    kind: crate::client_stream::StreamKind,
     accept_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Box<T>>>>,
     state: S,
     deadline: Option<Instant>,
@@ -259,7 +262,13 @@ pub(crate) async fn discard_bidi_streams_for_session(
     else {
         return Ok(None);
     };
-    Ok(discard_streams_for_session("bidi", bidi_rx, state, deadline).await)
+    Ok(discard_streams_for_session(
+        crate::client_stream::StreamKind::Bidi,
+        bidi_rx,
+        state,
+        deadline,
+    )
+    .await)
 }
 
 /// Consume accepted uni streams without crossing the N-API wrapper boundary.
@@ -276,5 +285,11 @@ pub(crate) async fn discard_uni_streams_for_session(
     else {
         return Ok(None);
     };
-    Ok(discard_streams_for_session("uni", uni_rx, state, deadline).await)
+    Ok(discard_streams_for_session(
+        crate::client_stream::StreamKind::Uni,
+        uni_rx,
+        state,
+        deadline,
+    )
+    .await)
 }

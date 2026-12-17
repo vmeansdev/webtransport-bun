@@ -74,7 +74,7 @@ pub(super) fn spawn_bidi_accept_loop(
                         let guard = client_stream::StreamGuard::server(
                             Arc::clone(&m_bidi),
                             Arc::clone(&sm_bidi),
-                            true,
+                            client_stream::StreamKind::Bidi,
                             stream_capacity_notify_bidi.clone(),
                         );
                         if bidi_discard.is_enabled() {
@@ -177,7 +177,7 @@ pub(super) fn spawn_uni_accept_loop(
                         let guard = client_stream::StreamGuard::server(
                             Arc::clone(&m_uni),
                             Arc::clone(&sm_uni),
-                            false,
+                            client_stream::StreamKind::Uni,
                             stream_capacity_notify_uni.clone(),
                         );
                         if uni_discard.is_enabled() {

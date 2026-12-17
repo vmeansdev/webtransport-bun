@@ -46,7 +46,7 @@ pub(super) fn spawn_create_bidi_loop(
                 let guard = client_stream::StreamGuard::server(
                     Arc::clone(&m_create_bi),
                     Arc::clone(&sm_create_bi),
-                    true,
+                    client_stream::StreamKind::Bidi,
                     stream_capacity_notify_create_bi.clone(),
                 );
                 let r =
@@ -127,7 +127,7 @@ pub(super) fn spawn_create_uni_loop(
                 let mut guard = client_stream::StreamGuard::server(
                     Arc::clone(&m_create_uni),
                     Arc::clone(&sm_create_uni),
-                    false,
+                    client_stream::StreamKind::Uni,
                     stream_capacity_notify_create_uni.clone(),
                 );
                 let result = match client_stream::open_with_credit(conn_create_uni.open_uni()) {

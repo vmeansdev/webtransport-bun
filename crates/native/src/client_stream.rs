@@ -57,8 +57,8 @@ pub use chunk::{CoalescedChunks, StreamChunk};
 pub(crate) use discard::{
     await_probe, discard_recv_stream, discard_recv_stream_zero_copy, STREAM_READ_BUFFER_BYTES,
 };
-pub use guard::StreamGuard;
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
+pub use guard::{StreamGuard, StreamKind};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
 pub use sink_ref::sink_buffer_refs_live_for_tests;
