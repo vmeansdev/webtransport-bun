@@ -2423,6 +2423,102 @@
     "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
     "live WT reply must precede the secondary drain"
   ],
+  "2160": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "aggregateHash !== digest",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate hash mismatch"
+  ],
+  "2161": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.source.head !== ctx.commit",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate source head differs from candidate"
+  ],
+  "2162": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.totalDurationSeconds !== seconds",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate configured duration differs from claim"
+  ],
+  "2163": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.datagramsReceived > doc.datagramsSent",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "invalid aggregate datagram count"
+  ],
+  "2164": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.deliveryRatio !== doc.datagramsReceived / doc.datagramsSent",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate delivery ratio differs from counters"
+  ],
+  "2165": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "segment.index !== offset + 1",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate segment position or filename differs"
+  ],
+  "2166": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "segment.file !== file",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "aggregate segment position or filename differs"
+  ],
+  "2167": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "end - start < (seconds / count) * 980",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "insufficient measured segment duration"
+  ],
+  "2168": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "!count || count !== doc.segmentCount",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "unexpected soak runner or campaign geometry"
+  ],
+  "2169": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "maxGap > 300000",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks sealed",
+    "invalid campaign gap policy"
+  ],
+  "2170": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "start < previousEnd - 5000",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks hosted",
+    "aggregate segment gap or overlap exceeds policy"
+  ],
+  "2171": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "start > previousEnd + maxGap",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E24 checks hosted",
+    "aggregate segment gap or overlap exceeds policy"
+  ],
   "2201": [
     "tools/load/client-transcript.ts",
     "c.exitCode !== 1",

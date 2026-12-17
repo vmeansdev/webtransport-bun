@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,6 +161,17 @@ export function npmPublishIdentity(ctx: ProofContext): string[] {
 	return problems;
 }
 
+// Match the producer's canonical JSON without importing its native addon.
+function canonicalSoakValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalSoakValue);
+	if (!isObject(value)) return value;
+	return Object.fromEntries(
+		Object.keys(value)
+			.sort((a, b) => a.localeCompare(b))
+			.map((key) => [key, canonicalSoakValue(value[key])]),
+	);
+}
+
 export function soakAggregate(
 	ctx: ProofContext,
 	spec: Extract<ProofSpec, { kind: "soak-aggregate" }>,
@@ -187,17 +199,67 @@ export function soakAggregate(
 		segments.some((s) => !isObject(s) || s.status !== "pass")
 	)
 		problems.push("aggregate lists a missing or failed segment");
-	// Segments run their workload for the full planned share of the campaign;
-	// a 2% allowance covers setup/teardown rounding, nothing more.
-	const required = spec.hours * 3600 * 0.98;
+	if (!isObject(doc.source) || doc.source.head !== ctx.commit)
+		problems.push("aggregate source head differs from candidate");
+	const seconds = spec.hours * 3600;
+	const count =
+		doc.runnerType === "self-hosted"
+			? 1
+			: doc.runnerType === "github-hosted"
+				? seconds / 17280
+				: 0;
+	if (!count || count !== doc.segmentCount)
+		problems.push("unexpected soak runner or campaign geometry");
+	// The producer sums configured integer durations. Wall time is independently
+	// measured and still allows the existing 2% rounding tolerance per segment.
+	if (doc.totalDurationSeconds !== seconds)
+		problems.push("aggregate configured duration differs from claim");
+	const maxGap = isObject(doc.thresholds) ? doc.thresholds.maxGapMs : null;
 	if (
-		typeof doc.totalDurationSeconds !== "number" ||
-		doc.totalDurationSeconds < required
+		typeof maxGap !== "number" ||
+		!Number.isSafeInteger(maxGap) ||
+		maxGap < 0 ||
+		maxGap > 300000
 	)
-		problems.push(`aggregate covers less than ${spec.hours}h of soak`);
+		problems.push("invalid campaign gap policy");
+	let previousEnd = 0;
+	for (const [offset, segment] of segments.entries()) {
+		if (!isObject(segment)) continue;
+		const { startedAtMs: start, endedAtMs: end } = segment;
+		const file = `soak-segment-${String(offset + 1).padStart(2, "0")}-of-${String(count).padStart(2, "0")}.json`;
+		if (segment.index !== offset + 1 || segment.file !== file)
+			problems.push("aggregate segment position or filename differs");
+		if (
+			!positiveInt(start) ||
+			!positiveInt(end) ||
+			end - start < (seconds / count) * 980
+		)
+			problems.push("insufficient measured segment duration");
+		else {
+			if (
+				offset > 0 &&
+				typeof maxGap === "number" &&
+				(start < previousEnd - 5000 || start > previousEnd + maxGap)
+			)
+				problems.push("aggregate segment gap or overlap exceeds policy");
+			previousEnd = end;
+		}
+	}
 	if (!positiveInt(doc.datagramsSent))
 		problems.push("aggregate sent no datagrams");
-	if (typeof doc.aggregateHash !== "string")
-		problems.push("aggregate has no aggregateHash");
+	else if (
+		typeof doc.datagramsReceived !== "number" ||
+		!Number.isSafeInteger(doc.datagramsReceived) ||
+		doc.datagramsReceived < 0 ||
+		doc.datagramsReceived > doc.datagramsSent
+	)
+		problems.push("invalid aggregate datagram count");
+	else if (doc.deliveryRatio !== doc.datagramsReceived / doc.datagramsSent)
+		problems.push("aggregate delivery ratio differs from counters");
+	const { aggregateHash, ...payload } = doc;
+	const digest = createHash("sha256")
+		.update(JSON.stringify(canonicalSoakValue(payload)))
+		.digest("hex");
+	if (aggregateHash !== digest) problems.push("aggregate hash mismatch");
 	return problems;
 }

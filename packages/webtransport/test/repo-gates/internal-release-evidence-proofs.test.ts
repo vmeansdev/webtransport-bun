@@ -1,5 +1,6 @@
 /** Fault-matrix, provenance and content-allowlist proofs for release evidence. */
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -579,6 +580,182 @@ describe("supply-chain-provenance proof", () => {
 	});
 });
 
+function soakFixture(commit: string) {
+	return {
+		mode: "aggregate",
+		status: "pass",
+		segmentCount: 1,
+		expectedSegmentCount: 1,
+		candidateCommit: commit,
+		seed: "campaign-2026-10-30",
+		continuityTokenDigest: "b".repeat(64),
+		source: { head: commit, dirty: false },
+		workflowSource: { ref: "refs/tags/v1.0.0-rc.2", sha: commit },
+		runnerType: "self-hosted",
+		runnerMode: "dedicated",
+		runnerProfile: "large",
+		rates: { sessions: 500, datagramsPerSec: 500, streamsPerSec: 5 },
+		thresholds: {
+			maxSessionErrors: 0,
+			maxDatagramErrors: 0,
+			maxStreamErrors: 0,
+			rssTrendMaxRel: 0.1,
+			rssTrendMinAbsMb: 32,
+			rssCeilMb: 1750,
+			maxGapMs: 60000,
+		},
+		debugKnobs: {
+			heapDebug: false,
+			heapDebugIntervalMs: 0,
+			committedAbortMb: 2200,
+		},
+		h7Delivery: {
+			datagramBatchRequested: 64,
+			datagramBatchResolved: 64,
+			payloadDeliveryRequested: "default",
+			payloadDeliveryResolved: "default",
+			diagnosticsEnabled: false,
+		},
+		datagramsSent: 1000,
+		datagramsReceived: 1000,
+		deliveryRatio: 1,
+		toolchain: {
+			bun: "1.3.14",
+			rustc: "rustc 1.95.0 (a1b2c3d4e 2026-07-01)",
+			cc: { path: "/usr/bin/cc", version: "cc (Ubuntu 13.2.0) 13.2.0" },
+			cxx: {
+				path: "/usr/bin/c++",
+				version: "c++ (Ubuntu 13.2.0) 13.2.0",
+			},
+		},
+		segments: [
+			{
+				index: 1,
+				file: "soak-segment-01-of-01.json",
+				finalStateHash: "c".repeat(64),
+				startedAtMs: 1,
+				endedAtMs: 86400001,
+				status: "pass",
+			},
+		],
+		totalDurationSeconds: 86400,
+		aggregateHash: "d".repeat(64),
+	};
+}
+
+describe("soak claim proof", () => {
+	const commit = "0123456789abcdef0123456789abcdef01234567";
+	function check(
+		input: ReturnType<typeof soakFixture>,
+		hours = 24,
+		reseal = true,
+	) {
+		const { aggregateHash, ...payload } = input;
+		const canonical = (value: unknown): unknown => {
+			if (Array.isArray(value)) return value.map(canonical);
+			if (value && typeof value === "object")
+				return Object.fromEntries(
+					Object.entries(value)
+						.sort(([a], [b]) => a.localeCompare(b))
+						.map(([key, v]) => [key, canonical(v)]),
+				);
+			return value;
+		};
+		const doc = {
+			...payload,
+			aggregateHash: reseal
+				? createHash("sha256")
+						.update(JSON.stringify(canonical(payload)))
+						.digest("hex")
+				: aggregateHash,
+		};
+		return validateClaimProof(committedClaim(`soak-${hours}h`), {
+			producerKind: "github-actions",
+			root: PROJECT_ROOT,
+			commit,
+			members: [
+				{
+					name: `soak/soak-aggregate-${hours}h.json`,
+					data: new TextEncoder().encode(JSON.stringify(doc)),
+				},
+			],
+		});
+	}
+	it("R5E24 checks sealed campaign source, configured time, elapsed time and counters", () => {
+		const doc = soakFixture(commit);
+		expect(check(doc)).toEqual([]);
+		expect(check(doc, 24, false)).toEqual(["aggregate hash mismatch"]);
+		expect(
+			check({ ...doc, source: { head: "b".repeat(40), dirty: false } }),
+		).toEqual(["aggregate source head differs from candidate"]);
+		expect(check({ ...doc, totalDurationSeconds: 86399 })).toEqual([
+			"aggregate configured duration differs from claim",
+		]);
+		expect(check({ ...doc, datagramsReceived: 1001 })).toEqual([
+			"invalid aggregate datagram count",
+		]);
+		expect(check({ ...doc, deliveryRatio: 0.5 })).toEqual([
+			"aggregate delivery ratio differs from counters",
+		]);
+		const one = doc.segments[0];
+		if (!one) throw new Error("missing fixture segment");
+		expect(check({ ...doc, segments: [{ ...one, index: 19 }] })).toEqual([
+			"aggregate segment position or filename differs",
+		]);
+		expect(
+			check({
+				...doc,
+				segments: [{ ...one, file: "soak-segment-02-of-01.json" }],
+			}),
+		).toEqual(["aggregate segment position or filename differs"]);
+		expect(
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 84672000 }] }),
+		).toEqual([]);
+		expect(
+			check({ ...doc, segments: [{ ...one, endedAtMs: 1 + 84671999 }] }),
+		).toEqual(["insufficient measured segment duration"]);
+		expect(
+			check({ ...doc, segments: [{ ...one, startedAtMs: 2, endedAtMs: 1 }] }),
+		).toEqual(["insufficient measured segment duration"]);
+		expect(check({ ...doc, runnerType: "unknown" })).toContain(
+			"unexpected soak runner or campaign geometry",
+		);
+		expect(
+			check({ ...doc, thresholds: { ...doc.thresholds, maxGapMs: 300001 } }),
+		).toEqual(["invalid campaign gap policy"]);
+	});
+	it("R5E24 checks hosted 24h and 72h gap and overlap independently", () => {
+		for (const hours of [24, 72]) {
+			const doc = soakFixture(commit);
+			const one = doc.segments[0];
+			if (!one) throw new Error("missing segment");
+			const count = hours === 24 ? 5 : 15;
+			const hosted = (gap: number) => ({
+				...doc,
+				runnerType: "github-hosted",
+				segmentCount: count,
+				expectedSegmentCount: count,
+				totalDurationSeconds: hours * 3600,
+				segments: Array.from({ length: count }, (_, i) => ({
+					...one,
+					index: i + 1,
+					file: `soak-segment-${String(i + 1).padStart(2, "0")}-of-${String(count).padStart(2, "0")}.json`,
+					startedAtMs: 1 + i * (17280000 + gap),
+					endedAtMs: 17280001 + i * (17280000 + gap),
+				})),
+			});
+			expect(check(hosted(60000), hours)).toEqual([]);
+			expect(check(hosted(-5000), hours)).toEqual([]);
+			expect(check(hosted(60001), hours)).toContain(
+				"aggregate segment gap or overlap exceeds policy",
+			);
+			expect(check(hosted(-5001), hours)).toContain(
+				"aggregate segment gap or overlap exceeds policy",
+			);
+		}
+	});
+});
+
 // ---- content allowlist -----------------------------------------------------
 
 describe("evidence content allowlist", () => {
@@ -967,66 +1144,10 @@ describe("evidence content allowlist", () => {
 			[
 				"soak-24h",
 				[
-					member("soak/soak-aggregate-0123456789ab-5x.json", {
-						mode: "aggregate",
-						status: "pass",
-						segmentCount: 1,
-						expectedSegmentCount: 1,
-						candidateCommit: commit,
-						seed: "campaign-2026-10-30",
-						continuityTokenDigest: "b".repeat(64),
-						source: { head: commit, dirty: false },
-						workflowSource: { ref: "refs/tags/v1.0.0-rc.2", sha: commit },
-						runnerType: "self-hosted",
-						runnerMode: "dedicated",
-						runnerProfile: "large",
-						rates: { sessions: 500, datagramsPerSec: 500, streamsPerSec: 5 },
-						thresholds: {
-							maxSessionErrors: 0,
-							maxDatagramErrors: 0,
-							maxStreamErrors: 0,
-							rssTrendMaxRel: 0.1,
-							rssTrendMinAbsMb: 32,
-							rssCeilMb: 1750,
-							maxGapMs: 60000,
-						},
-						debugKnobs: {
-							heapDebug: false,
-							heapDebugIntervalMs: 0,
-							committedAbortMb: 2200,
-						},
-						h7Delivery: {
-							datagramBatchRequested: 64,
-							datagramBatchResolved: 64,
-							payloadDeliveryRequested: "default",
-							payloadDeliveryResolved: "default",
-							diagnosticsEnabled: false,
-						},
-						datagramsSent: 1000,
-						datagramsReceived: 1000,
-						deliveryRatio: 1,
-						toolchain: {
-							bun: "1.3.14",
-							rustc: "rustc 1.95.0 (a1b2c3d4e 2026-07-01)",
-							cc: { path: "/usr/bin/cc", version: "cc (Ubuntu 13.2.0) 13.2.0" },
-							cxx: {
-								path: "/usr/bin/c++",
-								version: "c++ (Ubuntu 13.2.0) 13.2.0",
-							},
-						},
-						segments: [
-							{
-								index: 1,
-								file: "soak-segment-01-of-01.json",
-								finalStateHash: "c".repeat(64),
-								startedAtMs: 1,
-								endedAtMs: 86400001,
-								status: "pass",
-							},
-						],
-						totalDurationSeconds: 86400,
-						aggregateHash: "d".repeat(64),
-					}),
+					member(
+						"soak/soak-aggregate-0123456789ab-5x.json",
+						soakFixture(commit),
+					),
 				],
 			],
 			[
