@@ -9118,5 +9118,205 @@
     "load-client",
     "stats::tests::soak_outcomes_count_terminal_status_once",
     "disjoint terminal outcomes"
+  ],
+  "3510": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServerSession {",
+    "export interface PortableServerSession {goAway?():void;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoGoAwayOnPortable TS2344"
+  ],
+  "3511": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServerSession {",
+    "export interface PortableServerSession {unwrap?():unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoUnwrapOnPortable TS2344"
+  ],
+  "3512": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServerSession {",
+    "export interface PortableServerSession {sendDatagramBatch?(ds:readonly Uint8Array[]):unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoSendDatagramBatchOnPortable TS2344"
+  ],
+  "3513": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServerSession {",
+    "export interface PortableServerSession {getStats?():unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoGetStatsOnPortable TS2344"
+  ],
+  "3514": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServer {",
+    "export interface PortableServer {updateCert?(tls:unknown):Promise<void>;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoUpdateCertOnPortable TS2344"
+  ],
+  "3515": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServer {",
+    "export interface PortableServer {sendDatagramMirror?(targets:readonly string[],payload:Uint8Array):unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoSendDatagramMirrorOnPortable TS2344"
+  ],
+  "3516": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServer {",
+    "export interface PortableServer {sendDatagramMirrorPaced?(targets:readonly string[],payload:Uint8Array):unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoPacedMirrorOnPortable TS2344"
+  ],
+  "3517": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServer {",
+    "export interface PortableServer {readMirrorReports?(max?:number):unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoReadMirrorReportsOnPortable TS2344"
+  ],
+  "3518": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export interface PortableServer {",
+    "export interface PortableServer {setDatagramReflector?(rule:unknown):unknown;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoReflectorOnPortable TS2344"
+  ],
+  "3519": [
+    "packages/webtransport/src/portable/portable-types.ts",
+    "export type PortableLimits = {",
+    "export type PortableLimits = {sendWindow?:number;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoQuicWindowsOnPortableLimits TS2344"
+  ],
+  "3520": [
+    "packages/webtransport/src/wasm/options-defaults.ts",
+    "export type WasmLimitsOptions = {",
+    "export type WasmLimitsOptions = {receiveWindow?:number;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoQuicWindowsOnWasmLimits TS2344"
+  ],
+  "3521": [
+    "packages/webtransport/src/native/facade/w3c-datagrams.ts",
+    "private constructor(",
+    "public constructor(",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertPrivateNativeSendGroup TS2344"
+  ],
+  "3522": [
+    "packages/webtransport/src/wasm/facade/wt-open.ts",
+    "private constructor(",
+    "public constructor(",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertPrivateWasmSendGroup TS2344"
+  ],
+  "3523": [
+    "packages/webtransport/src/native/types/types-server.ts",
+    "export interface WebTransportServer {",
+    "export interface WebTransportServer {setDatagramReflector?(rule:unknown):void;",
+    "packages/webtransport/test/cross-engine/public-surface-contract.test.ts",
+    "public declaration guards compile",
+    "_AssertNoReflectorOnNative TS2344"
+  ],
+  "3530": [
+    "packages/webtransport/src/sink-reader.ts",
+    "magic !== SINK_MAGIC || version !== SINK_LAYOUT_VERSION",
+    "version !== SINK_LAYOUT_VERSION",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "unsupported registry",
+    "bad sink magic alone"
+  ],
+  "3531": [
+    "packages/webtransport/src/native/session/session-common.ts",
+    "return await fn(timeoutMs);",
+    "const reply=await fn(timeoutMs);return typeof reply===\"number\" ? timeoutMs as T : reply;",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "session routes",
+    "actual discarded datagram count"
+  ],
+  "3532": [
+    "packages/webtransport/src/native/streams/stream-common.ts",
+    "nativeHandle?.stopSending?.(0);",
+    "void 0;",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "finish and abort",
+    "failed stop attempted before reset"
+  ],
+  "3533": [
+    "packages/webtransport/src/native/session/session-common.ts",
+    "return (await fn?.()) ?? fallback;",
+    "const reply = (await fn?.()) ?? fallback;return reply===2 ? 1 as T : reply;",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "session routes",
+    "uni echo handled"
+  ],
+  "3534": [
+    "packages/webtransport/src/native/session/session-common.ts",
+    "return (await fn?.()) ?? fallback;",
+    "const reply = (await fn?.()) ?? fallback;return reply===false ? true as T : reply;",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "session routes",
+    "live bidi miss"
+  ],
+  "3535": [
+    "packages/webtransport/src/native/server/server-internals-binding.ts",
+    "\"E_UNSUPPORTED_ARGUMENT: sendDatagramMirrorPaced needs the egress pacer; pass createServer({ egressPacer: { pps } }) or set WEBTRANSPORT_PACER_PPS before creating the server\",",
+    "\"E_UNSUPPORTED_ARGUMENT: this addon was built without the egress pacer, so sendDatagramMirrorPaced has nothing to schedule onto\",",
+    "packages/webtransport/test/unit/resource-contracts.test.ts",
+    "paced admission refuses",
+    "different pacer diagnostics"
+  ],
+  "3536": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "this.host.onCallbackError?.(error);",
+    "this.host.onCallbackError?.(new Error(\"wrong reason\"));",
+    "packages/webtransport/test/unit/reservation-ownership.test.ts",
+    "rejected reservations",
+    "stream callback diagnostic"
+  ],
+  "3537": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "hostReservationsActive: this.hostReservations.size,",
+    "hostReservationsActive: 0,",
+    "packages/webtransport/test/unit/reservation-ownership.test.ts",
+    "partial release and session shutdown",
+    "live host ownership snapshot"
+  ],
+  "3538": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "return this.isReleased;",
+    "return true;",
+    "packages/webtransport/test/unit/reservation-ownership.test.ts",
+    "partial release and session shutdown",
+    "live sibling token"
+  ],
+  "3539": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (error) {",
+    "if (error) { this.hostQueuedBytesPerStream.clear();",
+    "packages/webtransport/test/unit/reservation-ownership.test.ts",
+    "rejected reservations",
+    "stream balance survives refusal"
+  ],
+  "3540": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (nextGlobal > this.host.options.limits.maxQueuedBytesGlobal) {",
+    "if (nextGlobal > this.host.options.limits.maxQueuedBytesGlobal && nextSession > this.host.options.limits.maxQueuedBytesPerSession) {",
+    "packages/webtransport/test/unit/reservation-ownership.test.ts",
+    "rejected reservations",
+    "global cap alone"
   ]
 }
