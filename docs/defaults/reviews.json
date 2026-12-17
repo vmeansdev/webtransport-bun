@@ -1056,7 +1056,7 @@
   },
   "file/crates/wasm/build-wasm.sh": {
     "decision": "no-default",
-    "digest": "45a4490b0489cea48884bb6355b826ca41adc5604531d3aa9b9ab350e17d7af5",
-    "reason": "Both tool paths enforced: rustup branch resolves rustc/cargo/rustdoc absolutely via rustup which --toolchain VERSION and require_exact_tool (nonempty, executable, absolute path, token-prefixed exact version) before any cargo metadata/clean/build, exports RUSTC/RUSTDOC and prepends the resolved bin dir to PATH; non-rustup fallback additionally enforces an exact absolute rustdoc (previously unchecked) and proves the wasm32 target with a real tiny rlib metadata compile. Targets, wasm-bindgen checks, CC/AR detection, flags, cleanup/import checks and policy handling unchanged."
+    "digest": "e898cfe07643f193dc5d53d3848742eaf940b7abceedd2783b6afaf0a3a039c4",
+    "reason": "Windows tool paths now round-trip through cygpath before Cargo receives them. The compiler version probe checks command success as well as output, with all WASM feature and import checks unchanged."
   }
 }

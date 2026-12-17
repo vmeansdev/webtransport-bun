@@ -7,6 +7,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	realpathSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -739,21 +740,36 @@ describe("GitHub Actions release policy", () => {
 			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc',
 			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" cargo',
 			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustdoc',
-			'export RUSTC="$RUSTC_ABS" RUSTDOC="$RUSTDOC_ABS"',
+			'export RUSTC="$RUSTC_WIN" RUSTDOC="$RUSTDOC_WIN"',
 			'PATH="$(dirname "$CARGO_ABS"):$PATH"',
 			"path must be absolute",
 			"--target wasm32-unknown-unknown --emit=metadata",
 			"cannot compile a probe for wasm32-unknown-unknown",
+			"MSYS/Cygwin shells need cygpath",
+			"--version exited nonzero",
+			'"$CYGPATH_BIN" -u --',
+			'"$CYGPATH_BIN" -m --',
+			"does not identify the same file",
 		]) {
 			expect(wasm).toContain(snippet);
 		}
 		expect(
 			wasm.match(/require_exact_tool "\$RUSTDOC_ABS" rustdoc/g)?.length ?? 0,
 		).toBeGreaterThanOrEqual(2);
+		// Both binding branches must normalize through cygpath before any use.
+		expect(
+			wasm.match(/to_shell_path "\$RUSTC_ABS" rustc/g)?.length ?? 0,
+		).toBeGreaterThanOrEqual(2);
+		expect(
+			wasm.match(/to_windows_path "\$RUSTC_ABS" rustc/g)?.length ?? 0,
+		).toBeGreaterThanOrEqual(2);
+		expect(
+			wasm.match(/--version exited nonzero/g)?.length ?? 0,
+		).toBeGreaterThanOrEqual(2);
 		expect(wasm.indexOf('require_exact_tool "$CARGO_ABS" cargo')).toBeLessThan(
 			wasm.indexOf("metadata --format-version"),
 		);
-		expect(wasm.indexOf('export RUSTC="$RUSTC_ABS"')).toBeLessThan(
+		expect(wasm.indexOf('export RUSTC="$RUSTC_WIN"')).toBeLessThan(
 			wasm.indexOf("metadata --format-version"),
 		);
 	});
@@ -1009,6 +1025,195 @@ describe("GitHub Actions release policy", () => {
 					noRustdocWasm.stderr,
 					"non-rustup WASM also enforces an exact rustdoc",
 				).toContain(`rustdoc for Rust ${version} not found`);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
+	it.skipIf(process.platform === "win32")(
+		"normalizes drive-rooted Windows tool paths only on verified MSYS/Cygwin shells",
+		() => {
+			const version = RELEASE_TOOLCHAIN.rust[0];
+			if (!version) {
+				throw new Error("release toolchain pin missing");
+			}
+			const root = mkdtempSync(join(tmpdir(), "win100-"));
+			try {
+				const fake = join(root, "fake bin");
+				const noCyg = join(root, "fake no cyg");
+				const posixDir = join(root, "My Tools", "tc");
+				const drive = "C:/Users/My Tools/tc";
+				const driveBack = "C:\\Users\\My Tools\\tc";
+				const driveDrift = "C:/Users/My Tools/tc-drift";
+				const execLog = join(root, "exec.log");
+				const rustcLog = join(root, "rustc.log");
+				mkdirSync(fake, { recursive: true });
+				mkdirSync(noCyg, { recursive: true });
+				mkdirSync(posixDir, { recursive: true });
+				const bunPath = Bun.which("bun");
+				expect(bunPath).toBeTruthy();
+				symlinkSync(String(bunPath), join(fake, "bun"));
+				for (const tool of ["uname", "rustup", "bun"]) {
+					symlinkSync(join(fake, tool), join(noCyg, tool));
+				}
+				const writeShim = (dir: string, name: string, body: string) =>
+					writeFileSync(join(dir, name), `#!/bin/bash\n${body}\n`, {
+						mode: 0o755,
+					});
+				writeShim(fake, "uname", 'echo "${UNAME_OUT:-Linux}"');
+				writeShim(
+					fake,
+					"cygpath",
+					[
+						"mode=$1; path=$3",
+						'if [ -n "${CYGPATH_FAIL:-}" ] && [ "$mode" = -u ]; then echo bogus; exit 7; fi',
+						'if [ -n "${CYGPATH_EMPTY:-}" ] && [ "$mode" = -u ]; then exit 0; fi',
+						'if [ -n "${CYGPATH_NONABS:-}" ] && [ "$mode" = -u ]; then echo "tools/wrong/rustc.exe"; exit 0; fi',
+						"norm=${path//\\\\/\\/}",
+						"case $mode in",
+						"  -u)",
+						"    case $norm in",
+						`      "${driveDrift}"*) echo "${posixDir}\${norm#"${driveDrift}"}-drift" ;;`,
+						`      "${drive}"*) echo "${posixDir}\${norm#"${drive}"}" ;;`,
+						'      *) echo "$norm" ;;',
+						"    esac ;;",
+						"  -m)",
+						'    if [ -n "${CYGPATH_DRIFT:-}" ]; then',
+						`      case $path in "${posixDir}"*) echo "${driveDrift}\${path#"${posixDir}"}" ;; *) echo "$path" ;; esac`,
+						"    else",
+						`      case $path in "${posixDir}"*) echo "${drive}\${path#"${posixDir}"}" ;; *) echo "$path" ;; esac`,
+						"    fi ;;",
+						"esac",
+					].join("\n"),
+				);
+				writeShim(
+					fake,
+					"rustup",
+					[
+						'if [ "$1" = --version ]; then echo "rustup 1.28.2 (win100 shim)"; [ -n "${RUSTUP_FAIL:-}" ] && exit 4; exit 0; fi',
+						'if [ "$1" = which ]; then tool=$4; case "$WIN_STYLE" in',
+						'  slash) echo "$WIN_DRIVE/$tool.exe" ;;',
+						'back) printf \'%s\\\\%s.exe\\n\' "$WIN_DRIVE_BACK" "$tool" ;;',
+						'  driverel) echo "C:$tool.exe" ;;',
+						'  relative) echo "tools/$tool.exe" ;;',
+						'  posix) echo "$WIN_POSIX/$tool.exe" ;;',
+						"esac; exit 0; fi",
+						'if [ "$1" = target ]; then echo wasm32-unknown-unknown; exit 0; fi',
+						"exit 9",
+					].join("\n"),
+				);
+				for (const tool of ["rustc", "cargo", "rustdoc"]) {
+					writeShim(
+						posixDir,
+						`${tool}.exe`,
+						[
+							'echo "$0" >> "$EXEC_LOG"',
+							'if [ "$1" = --version ]; then',
+							"  name=${0##*/}; name=${name%.exe}",
+							'  echo "$name $TOOL_VERSION (win100 shim)"',
+							'  if [ "$name" = cargo ]; then echo "RUSTC=$RUSTC" >> "$RUSTC_LOG"; fi',
+							'  if [ "$name" = rustc ] && [ -n "${TOOL_FAIL:-}" ]; then exit 6; fi',
+							"  exit 0",
+							"fi",
+							"exit 0",
+						].join("\n"),
+					);
+				}
+				expect(existsSync(join(noCyg, "uname"))).toBe(true);
+				expect(existsSync(join(noCyg, "cygpath"))).toBe(false);
+				const baseEnv: Record<string, string> = {
+					TMPDIR: root,
+					HOME: root,
+					TOOL_VERSION: version,
+					EXEC_LOG: execLog,
+					RUSTC_LOG: rustcLog,
+					WIN_POSIX: posixDir,
+					WIN_DRIVE: drive,
+					WIN_DRIVE_BACK: driveBack,
+					UNAME_OUT: "MINGW64_NT-10.0-19045",
+					WIN_STYLE: "slash",
+				};
+				const runWin = (extra: Record<string, string>, binDir = fake) =>
+					spawnSync(
+						join(PROJECT_ROOT, "crates", "wasm", "build-wasm.sh"),
+						["pkg"],
+						{
+							encoding: "utf8",
+							timeout: 5000,
+							env: {
+								...baseEnv,
+								PATH: `${binDir}${delimiter}/usr/bin${delimiter}/bin`,
+								...extra,
+							},
+						},
+					);
+				const bound = runWin({});
+				expect(bound.status, bound.stderr).not.toBe(0);
+				expect(
+					String(bound.stderr),
+					"drive-rooted paths with spaces bind through and reach the wasm-bindgen gate",
+				).toContain("wasm-bindgen-cli missing");
+				expect(String(bound.stderr)).not.toContain("must be absolute");
+				const execs = readFileSync(execLog, "utf8");
+				const shellRun = execs
+					.split("\n")
+					.find((line) => line.endsWith("rustc.exe"));
+				expect(shellRun, "exec and PATH use the cygpath -u shell form").toBe(
+					join(posixDir, "rustc.exe"),
+				);
+				expect(realpathSync(String(shellRun))).toBe(
+					realpathSync(join(posixDir, "rustc.exe")),
+				);
+				expect(
+					readFileSync(rustcLog, "utf8"),
+					"cargo-visible RUSTC uses the verified cygpath -m drive form of the same file",
+				).toContain(`RUSTC=${drive}/rustc.exe`);
+				const backRun = runWin({ WIN_STYLE: "back" });
+				expect(
+					String(backRun.stderr),
+					"backslash drive form of the same file binds identically",
+				).toContain("wasm-bindgen-cli missing");
+				expect(String(runWin({ WIN_STYLE: "driverel" }).stderr)).toContain(
+					"drive-relative",
+				);
+				expect(String(runWin({ WIN_STYLE: "relative" }).stderr)).toContain(
+					"path must be absolute, got tools/rustc.exe",
+				);
+				expect(String(runWin({ CYGPATH_FAIL: "1" }).stderr)).toContain(
+					"cygpath could not convert",
+				);
+				expect(String(runWin({ CYGPATH_EMPTY: "1" }).stderr)).toContain(
+					"returned no shell path",
+				);
+				expect(String(runWin({ CYGPATH_NONABS: "1" }).stderr)).toContain(
+					"converted rustc path is not absolute",
+				);
+				expect(String(runWin({ CYGPATH_DRIFT: "1" }).stderr)).toContain(
+					"does not identify the same file",
+				);
+				const toolFail = String(runWin({ TOOL_FAIL: "1" }).stderr);
+				expect(toolFail).toContain("rustc at");
+				expect(
+					toolFail,
+					"plausible --version output with a failing exit must not pass",
+				).toContain("--version exited nonzero");
+				const rustupFail = String(runWin({ RUSTUP_FAIL: "1" }).stderr);
+				expect(rustupFail).toContain("rustup at");
+				expect(
+					rustupFail,
+					"the rustup --version probe checks its own exit status too",
+				).toContain("--version exited nonzero");
+				expect(
+					String(runWin({}, noCyg).stderr),
+					"MSYS/Cygwin detection without cygpath fails closed",
+				).toContain("need cygpath");
+				const linuxRun = runWin({ UNAME_OUT: "Linux", WIN_STYLE: "posix" });
+				expect(String(linuxRun.stderr)).toContain("wasm-bindgen-cli missing");
+				expect(
+					String(linuxRun.stderr),
+					"POSIX shells never consult cygpath and keep current behavior",
+				).not.toContain("cygpath");
 			} finally {
 				rmSync(root, { recursive: true, force: true });
 			}
