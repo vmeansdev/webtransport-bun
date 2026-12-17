@@ -381,3 +381,60 @@ async fn soak_probe_and_workload_terminal_outcomes() {
         assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=1 probeSends=1 refusedStreams=0 datagrams=1/0/1 streams=5/1/4", "successful workload FIN counted once");
     }).await.expect("bounded soak outcome controls");
 }
+
+#[test]
+fn final_stream_slot_boundaries() {
+    use super::stream_timer::final_stream_slot;
+    let end = Instant::now() + Duration::from_secs(1);
+    let period = Duration::from_millis(500);
+    let us = Duration::from_micros;
+    assert_eq!(final_stream_slot(end, period, end), None, "exclusive end");
+    assert_eq!(
+        final_stream_slot(end + us(1), period, end),
+        None,
+        "past end"
+    );
+    for remaining in [500, 1000, 3000] {
+        let due = end - us(remaining);
+        assert_eq!(
+            final_stream_slot(due, period, end),
+            Some(due),
+            "inclusive wake margin {remaining}"
+        );
+    }
+    assert_eq!(
+        final_stream_slot(end - us(3001), period, end),
+        None,
+        "outside precision window"
+    );
+    assert_eq!(
+        final_stream_slot(end - us(1001), us(1000), end),
+        None,
+        "nonfinal slot"
+    );
+    assert_eq!(
+        final_stream_slot(end - us(1000), us(1000), end),
+        Some(end - us(1000)),
+        "next tick at cutoff"
+    );
+}
+
+#[tokio::test]
+async fn precision_wake_keeps_the_due_time_and_leaves_the_interval_alone() {
+    use super::stream_timer::stream_tick;
+    use tokio::time::{interval_at, timeout};
+    let now = Instant::now();
+    let mut timer = interval_at(now.into(), Duration::from_secs(1));
+    let due = now + Duration::from_millis(10);
+    let limit = Duration::from_secs(1);
+    let tick = timeout(limit, stream_tick(&mut timer, Some(due)))
+        .await
+        .unwrap();
+    assert!(Instant::now() >= due, "submitted early");
+    assert_eq!(tick, due, "precision tick keeps its schedule");
+    assert_eq!(
+        timeout(limit, stream_tick(&mut timer, None)).await.unwrap(),
+        now,
+        "ordinary interval tick"
+    );
+}

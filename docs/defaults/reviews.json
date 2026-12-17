@@ -96,8 +96,8 @@
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "8880399067c6337994be1e783ec1f13bc948388663e25a2de2b58af8bc8cbf71",
-    "reason": "Compare actual probe and workload completions with independent terminal counters on loopback."
+    "digest": "618aea9f72512a45bb3dafbad8f9147c52ddefa0683f4d1e1f8d1d606b9e74c5",
+    "reason": "Check final stream timing and cancellation boundaries independently of real network latency. No production settings changed."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "b6bfcf8e808873ee25dafe704840569699ce080a44097a801ba5d002cdec52f6",
-    "reason": "Classify failed finishes separately from stream opens and account for post-accept reclassification."
+    "digest": "83bad17983c5a85a416870624b1250e0822373968ad9846f5b9259ec996db745",
+    "reason": "Arm at most one precision wake for the final scheduled stream. Exclude late wakes and rerun load generation under full contention."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -863,5 +863,15 @@
     "decision": "no-default",
     "digest": "2a930ffb1c733e6a0d04dcc72422fd302b469c50b11f39891e6d48de9c3921ac",
     "reason": "Validate GOAWAY payload, sender role and nonincreasing IDs before updating the drain watch. No negotiated limit changes."
+  },
+  "file/crates/reference/src/load_client.rs": {
+    "decision": "no-default",
+    "digest": "89106e8656d11e5fb540c8a3b4bb6f8282e804365a5aba1f557f31465146442c",
+    "reason": "Register the dedicated final-slot load timer. Repeat stream issuance and cutoff measurements on the revised generator."
+  },
+  "file/crates/reference/src/load_client/stream_timer.rs": {
+    "decision": "no-default",
+    "digest": "361c6146e6534090e845ba646f4924322db4cc1a7228403ecf867c4af5cfbcc0",
+    "reason": "Avoid millisecond coalescing for the last legal ramped stream with a bounded cooperative wait. Preserve ordinary rates, phase, skipped ticks and deadline."
   }
 }

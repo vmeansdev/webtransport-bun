@@ -1,9 +1,9 @@
 use super::latency_probe::{monotonic_ns, read_stamp, write_stamp};
+use super::stream_timer::{final_stream_slot, stream_tick};
 use super::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::time::interval_at;
 
 pub(super) struct SessionLoad {
     pub(super) stream_phase: Duration,
@@ -69,19 +69,13 @@ pub(super) async fn run_session(
     let mut selected = false;
     let mut stream_sequence = 0u64;
     let mut datagram_sequence = 0u64;
-    let stream_interval = if streams_per_sec > 0 {
-        Duration::from_secs_f64(1.0 / streams_per_sec as f64)
-    } else {
-        Duration::from_secs(3600)
-    };
-
-    // Do not release every ramped stream on the same initial tick.
-    let mut st_ticker = interval_at((start + stream_phase).into(), stream_interval);
-    st_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
+    let mut st_ticker = super::stream_timer::interval(start + stream_phase, streams_per_sec);
+    let stream_interval = st_ticker.period();
     // Reuse the payload buffer, stamping each datagram's unique prefix.
     let mut padded = vec![b'x'; payload_bytes];
     let end = start + duration;
+    let mut last_slot = final_stream_slot(start + stream_phase, stream_interval, end);
+    let mut stream_done = false;
     let direct = if let Some(clock) = clock {
         let Some(reg) = clock.start_session(
             schedule,
@@ -228,8 +222,12 @@ pub(super) async fn run_session(
                     }
                 }
             }
-            _ = st_ticker.tick(), if streams_per_sec > 0 && elapsed < duration => {
-                if Instant::now() >= end { continue; }
+            due = stream_tick(&mut st_ticker, last_slot), if streams_per_sec > 0 && !stream_done && elapsed < duration => {
+                let now = Instant::now();
+                stream_done = last_slot.is_some() || now >= end;
+                if now >= end { continue; }
+                let next = due + stream_interval;
+                last_slot = if now < next { final_stream_slot(next, stream_interval, end) } else { None };
                 if let Some(stats) = &counters.soak { stats.streams.begin(); }
                 let result = if stream_sequence.is_multiple_of(2) {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();

@@ -2569,7 +2569,7 @@
     ]
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "9353383c5d3bc4dbd3020491e0fb57a65adcaa63bd3626cf38ddd7641877bc28",
+    "sha256": "d60b98a51a8cce5d3cc2794a47160d159604236cf1c7a55dd9a8b6edad6aadda",
     "candidates": [
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
     ]
@@ -2665,7 +2665,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "b0f79339f9168ee5c03d2bf703b5450444e68bc4d9f7da385823d43c95b78bf0",
+    "sha256": "b5ae4085dc79c8be9f57379a4f0ff9e729d411367d295b0e8d4c20be82705e89",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
@@ -2681,8 +2681,14 @@
       "..Default::default()"
     ]
   },
+  "crates/reference/src/load_client/stream_timer.rs": {
+    "sha256": "4627a6f14e3905d566acf340f2867b13984f963327725f27add3402af333aba7",
+    "candidates": [
+      "const WAKE_MARGIN: Duration = Duration::from_millis(3);"
+    ]
+  },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "f2ca5fb3cb171fdd0097d0fef56756c94f93c595b7b6e12c37d5255403f48486",
+    "sha256": "14fa71c7a14cba1c84a97e06955af0436286f6ce232d5c574ee92b3fdbc78207",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",

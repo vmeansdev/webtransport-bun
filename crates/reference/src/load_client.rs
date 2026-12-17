@@ -14,6 +14,8 @@ mod probes;
 mod run;
 #[path = "load_client/session.rs"]
 mod session;
+#[path = "load_client/stream_timer.rs"]
+mod stream_timer;
 #[path = "load_client/socket.rs"]
 mod socket;
 #[path = "load_client/stats.rs"]

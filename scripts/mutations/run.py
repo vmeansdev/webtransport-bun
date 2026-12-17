@@ -135,7 +135,7 @@ def kind(number):
             return "rust-handles"
         if suite == "early-data":
             return "rust-early"
-        if suite == "load-client" and 3502 <= number <= 3506:
+        if suite == "load-client" and (3502 <= number <= 3506 or 4030 <= number <= 4033):
             return "rust-load"
         if suite == "wtransport-proto":
             return "rust-frames"

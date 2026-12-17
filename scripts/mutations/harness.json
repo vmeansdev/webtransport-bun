@@ -11671,6 +11671,38 @@
     "A09 ordered native setup",
     "A09 ordered setup"
   ],
+  "4030": [
+    "crates/reference/src/load_client/stream_timer.rs",
+    "!left.is_zero() && ",
+    "",
+    "load-client",
+    "tests::final_stream_slot_boundaries",
+    "exclusive end"
+  ],
+  "4031": [
+    "crates/reference/src/load_client/stream_timer.rs",
+    "left <= period",
+    "true",
+    "load-client",
+    "tests::final_stream_slot_boundaries",
+    "nonfinal slot"
+  ],
+  "4032": [
+    "crates/reference/src/load_client/stream_timer.rs",
+    "left <= WAKE_MARGIN",
+    "true",
+    "load-client",
+    "tests::final_stream_slot_boundaries",
+    "outside precision window"
+  ],
+  "4033": [
+    "crates/reference/src/load_client/stream_timer.rs",
+    "left <= WAKE_MARGIN",
+    "left < WAKE_MARGIN",
+    "load-client",
+    "tests::final_stream_slot_boundaries",
+    "inclusive wake margin"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
