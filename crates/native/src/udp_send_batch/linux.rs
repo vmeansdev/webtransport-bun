@@ -122,8 +122,8 @@ pub(super) fn try_send_priority(
 }
 
 /// One kernel message per transmit. The headers point into the three slices,
-/// each into its own element: indexing the slices here would reborrow them
-/// whole and invalidate the pointers already stored.
+/// each into its own element. Indexing the callers' `Vec`s instead would
+/// reborrow every element and invalidate the pointers already stored.
 fn build_messages(
     batched: &[&OwnedTransmit],
     names: &[socket2::SockAddr],

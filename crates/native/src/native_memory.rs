@@ -187,6 +187,8 @@ mod tests {
         target_env = "gnu",
         any(target_arch = "aarch64", target_arch = "x86_64")
     ))]
+    // lib.rs selects System under Miri, which cannot run mmap.
+    #[cfg(not(miri))]
     #[test]
     fn mapped_linux_addon_uses_one_process_wide_trim_per_runtime() {
         let _: crate::NativeAllocator = crate::arm64_allocator::NativeAllocator;
