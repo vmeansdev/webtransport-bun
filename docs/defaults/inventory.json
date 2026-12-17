@@ -8011,7 +8011,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "31a1159902f74f5614ba36dd4f205f9cd8a5bcdf54f589e7d640ab4c9075acdd",
+    "sha256": "409445657fbe0894d578cdc4670cab149a1e3ab473cc411644ac342d5e08dbff",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8137,7 +8137,11 @@
       "segmentCount: 1,",
       "durationSeconds: 86400,",
       "durationMs: 86400000,",
-      "timeout: 2_000,",
+      "const observed = JSON.parse(child.stdout.trim().split(\"\\n\").at(-1) ?? \"{}\");",
+      "exitCode: 0,",
+      "timedOut: false,",
+      "passLineSeen: false,",
+      "result.stdout.trim().split(\"\\n\").at(-1) ?? \"{}\",",
       "segmentCount: 5,",
       "durationSeconds: 17280,",
       "timeout: 5000,",
@@ -8543,7 +8547,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "b5dc87881e2366bf476e409c469d7d4e7e3475e86900d57136061c90fc4d917d",
+    "sha256": "9d4e33b5073583aad4ff0ba73ebfe1cf46801810aa05f4d361f7d5fb93061be4",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -8644,6 +8648,7 @@
       "const HEAP_DEBUG = process.env.SOAK_HEAP_DEBUG === \"1\";",
       "const HEAP_DEBUG_INTERVAL_MS = requireNumberEnv(",
       "const COMMITTED_ABORT_MB = requireNumberEnv(\"SOAK_COMMITTED_ABORT_MB\", 0);",
+      "drained: true as const,",
       "drained: false as const,",
       "exitCode ?? -1,",
       "peakSessions: snapshot.peakSessions ?? 0,",

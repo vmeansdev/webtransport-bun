@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "9f70c17dd9de74ead1b0926b82bb3b57ef9838f0284bfc00bad95b783a3e910f",
-    "reason": "Distinguish each phase count and multiple reconnects from boolean or permuted replay counters."
+    "digest": "e5ece1057038fc9407a1283d396d13e3417bad25ff910e6d21fe13a0ca8f3b8a",
+    "reason": "Verify real process readiness, terminal exit and bounded cancellation under controlled negative fixtures without changing shipped settings."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "60207d0c5bd9cf303e5cec2e73fa89a38bea9b080917992578396c8d7292c91a",
-    "reason": "Require live and replayed workload headers and timing to match each phase and enforce recorded continuity ceilings without relaxing any limit."
+    "digest": "1d906419554a5b5f6b1eeda181357c7e32f66feac518c88033183b05ea890b42",
+    "reason": "Bound pipe cancellation by the existing drain deadline without changing child timeout values or workload duration."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",

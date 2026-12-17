@@ -2681,11 +2681,19 @@ export async function runLoadClient(
 		Bun.sleep(CHILD_OUTPUT_DRAIN_MS).then(() => ({ drained: false as const })),
 	]);
 	if (!output.drained) {
-		await Promise.all([stdoutCapture.cancel(), stderrCapture.cancel()]);
+		// A stream source can leave cancel() pending even after its reader
+		// observes EOF. Bound cancellation and final output by the same deadline.
 		output = await Promise.race([
-			Promise.all([stdoutCapture.promise, stderrCapture.promise]).then(
-				([stdout, stderr]) => ({ drained: true as const, stdout, stderr }),
-			),
+			Promise.all([
+				stdoutCapture.promise,
+				stderrCapture.promise,
+				stdoutCapture.cancel(),
+				stderrCapture.cancel(),
+			]).then(([stdout, stderr]) => ({
+				drained: true as const,
+				stdout,
+				stderr,
+			})),
 			Bun.sleep(CHILD_OUTPUT_DRAIN_MS).then(() => ({
 				drained: false as const,
 			})),

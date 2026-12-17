@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -590,6 +591,26 @@ function writeMalformedH7Pair(label: string, seg: SegmentArtifact) {
 	return paths;
 }
 
+// Infrastructure failures cannot count as CLI validation failures.
+function runBounded(
+	command: string,
+	args: string[],
+	env: NodeJS.ProcessEnv = process.env,
+	timeout = 5000,
+) {
+	const result = spawnSync(command, args, {
+		cwd: ROOT,
+		encoding: "utf8",
+		env,
+		timeout,
+		killSignal: "SIGKILL",
+	});
+	if (result.error) throw result.error;
+	if (result.signal || result.status === null)
+		throw new Error(`soak subprocess terminated by ${result.signal}`);
+	return result;
+}
+
 function runValidator(overrides: Record<string, string | undefined> = {}) {
 	const env: Record<string, string> = {};
 	for (const [key, value] of Object.entries(process.env)) {
@@ -615,7 +636,7 @@ function runValidator(overrides: Record<string, string | undefined> = {}) {
 		if (value === undefined) delete env[key];
 		else env[key] = value;
 	}
-	return spawnSync("bash", [VALIDATOR], { cwd: ROOT, encoding: "utf8", env });
+	return runBounded("bash", [VALIDATOR], env);
 }
 
 /** The fixed hosted-H7 lane tuple the validator pins before any setup runs. */
@@ -1970,38 +1991,131 @@ describe("soak campaign integrity", () => {
 		).toEqual(["soak-segment-01-of-02.json", "soak-segment-02-of-02.json"]);
 	});
 
+	test("soak subprocess deadline is distinct from a normal validator refusal", () => {
+		const refusal = runBounded(process.execPath, ["-e", "process.exit(1)"]);
+		expect(refusal.status).toBe(1);
+		expect(
+			() =>
+				runBounded(
+					process.execPath,
+					[
+						"-e",
+						'process.on("SIGTERM",()=>{});setTimeout(()=>process.exit(1),1500)',
+					],
+					process.env,
+					400,
+				),
+			"deadline must throw ETIMEDOUT",
+		).toThrow(/ETIMEDOUT/);
+		if (process.platform !== "win32") {
+			const dir = mkdtempSync(join(tmpdir(), "validator-signal-"));
+			tempRoots.push(dir);
+			const startup = join(dir, "startup.sh");
+			writeFileSync(startup, 'kill -KILL "$$"\n');
+			expect(
+				() => runValidator({ BASH_ENV: startup }),
+				"signals must not count as refusal",
+			).toThrow("terminated by SIGKILL");
+		}
+	});
+
+	test("load drain bounds both pipe cancellation promises", () => {
+		// Simulate an exited child with inherited pipe writers. One source
+		// acknowledges cancellation, the other leaves its cancel promise pending.
+		const probe = [
+			`import { runLoadClient } from ${JSON.stringify(HARNESS)};`,
+			"const cancelled = [];",
+			"const pipe = name => new ReadableStream({ cancel() { cancelled.push(name); if(name === 'stderr') return new Promise(() => {}); } });",
+			"Bun.spawn = () => ({ exited: Promise.resolve(0), stdout:pipe('stdout'), stderr:pipe('stderr') });",
+			'const result=await Promise.race([runLoadClient("pipes", [], 100), Bun.sleep(750).then(()=>null)]);',
+			"console.log(JSON.stringify({ cancelled:cancelled.sort(), result }));",
+		].join("\n");
+		const child = runBounded(
+			process.execPath,
+			["-e", probe],
+			{ ...process.env, SOAK_CHILD_OUTPUT_DRAIN_MS: "30" },
+			2000,
+		);
+		expect(child.status, child.stderr).toBe(0);
+		const observed = JSON.parse(child.stdout.trim().split("\n").at(-1) ?? "{}");
+		expect(observed.cancelled, "cancel both unfinished captures").toEqual([
+			"stderr",
+			"stdout",
+		]);
+		expect(
+			observed.result,
+			"cancel promise must not hold up the load summary",
+		).toMatchObject({
+			exitCode: 0,
+			timedOut: false,
+			passLineSeen: false,
+			stdout: "[stdout drain deadline exceeded]",
+			stderr: "[stderr drain deadline exceeded]",
+		});
+	});
+
 	test("timed-out load clients are hard-killed and output draining stays bounded", () => {
 		const stubbornChild = [
-			'process.on("SIGTERM", () => {});',
+			'process.on("SIGTERM", () => process.stderr.write("term-seen\\n"));',
 			'process.stdout.write("child-ready\\n");',
 			"setTimeout(() => process.exit(0), 10_000);",
 		].join("");
+		// Observe the actual child independently of the summary. Only intercept
+		// spawn in this isolated probe, never in the test runner.
 		const probe = [
 			`import { runLoadClient } from ${JSON.stringify(HARNESS)};`,
-			`const result = await runLoadClient("kill-probe", [process.execPath, "-e", ${JSON.stringify(stubbornChild)}], 25);`,
-			'if (!result.timedOut) throw new Error("expected timeout");',
-			'console.log("PROBE_PASS");',
+			"const spawn = Bun.spawn; let child;",
+			"Bun.spawn = (...args) => child = spawn(...args);",
+			"try {",
+			`const result = await runLoadClient("kill-probe", [process.execPath, "-e", ${JSON.stringify(stubbornChild)}], 500);`,
+			'const reaped = await Promise.race([child.exited, Promise.resolve("still running")]);',
+			"console.log(JSON.stringify({timedOut:result.timedOut,stdout:result.stdout,stderr:result.stderr,exitCode:result.exitCode,reaped,signal:child.signalCode}));",
+			'} finally { if (child && child.exitCode === null && !child.signalCode) child.kill("SIGKILL"); }',
 		].join("\n");
-		const result = spawnSync(process.execPath, ["-e", probe], {
-			cwd: ROOT,
-			encoding: "utf8",
-			env: {
+		const result = runBounded(
+			process.execPath,
+			["-e", probe],
+			{
 				...process.env,
-				SOAK_CHILD_EXIT_GRACE_MS: "25",
-				SOAK_CHILD_OUTPUT_DRAIN_MS: "25",
+				SOAK_CHILD_EXIT_GRACE_MS: "200",
+				SOAK_CHILD_OUTPUT_DRAIN_MS: "150",
 			},
-			killSignal: "SIGKILL",
-			timeout: 2_000,
-		});
+			2000,
+		);
+		expect(result.status, result.stderr).toBe(0);
+		const observed = JSON.parse(
+			result.stdout.trim().split("\n").at(-1) ?? "{}",
+		);
 
-		expect(result.status).toBe(0);
-		expect(result.stdout).toContain("PROBE_PASS");
-	}, 5_000);
+		expect(observed.timedOut, "deadline reported by load runner").toBe(true);
+		expect(
+			observed.reaped,
+			"load runner must reap before returning",
+		).toBeNumber();
+		expect(observed.stdout, "load client reached signal handler setup").toBe(
+			"child-ready\n",
+		);
+		expect(observed.exitCode, "report actual reaped status").toBe(
+			observed.reaped,
+		);
+		if (process.platform !== "win32") {
+			expect(
+				observed.stderr,
+				"graceful termination attempted before escalation",
+			).toBe("term-seen\n");
+			expect(observed.signal, "hard kill after ignored SIGTERM").toBe(
+				"SIGKILL",
+			);
+		}
+	}, 5000);
 
 	test("bounded process stdout reads kill stubborn children on timeout", async () => {
+		const root = mkdtempSync(join(tmpdir(), "soak-stubborn-"));
+		tempRoots.push(root);
+		const ready = join(root, "ready");
 		const stubbornChild = [
 			'process.on("SIGTERM", () => {});',
-			'process.stdout.write("child-ready\\n");',
+			`require("node:fs").writeFileSync(${JSON.stringify(ready)},"ready");`,
 			"setTimeout(() => process.exit(0), 10_000);",
 		].join("");
 		const { readProcessTextBounded } = await import("./soak-addon.ts");
@@ -2009,17 +2123,27 @@ describe("soak campaign integrity", () => {
 			stdout: "pipe",
 			stderr: "ignore",
 		});
-
-		await expect(
-			readProcessTextBounded("stubborn-probe", proc, 25),
-		).rejects.toThrow(/timed out/i);
-		expect(
-			await Promise.race([
-				proc.exited.then(() => "exited"),
-				Bun.sleep(1000).then(() => "live"),
-			]),
-		).toBe("exited");
-	}, 5_000);
+		try {
+			const deadline = performance.now() + 2000;
+			while (!existsSync(ready) && performance.now() < deadline)
+				await Bun.sleep(10);
+			expect(existsSync(ready), "stdout probe installed SIGTERM handler").toBe(
+				true,
+			);
+			await expect(
+				readProcessTextBounded("stubborn-probe", proc, 250),
+			).rejects.toThrow("stubborn-probe timed out after 250ms");
+			expect(
+				await Promise.race([proc.exited, Promise.resolve("live")]),
+				"stdout timeout must reap before rejecting",
+			).toBeNumber();
+			if (process.platform !== "win32")
+				expect(proc.signalCode, "stdout timeout hard kill").toBe("SIGKILL");
+		} finally {
+			if (proc.exitCode === null && !proc.signalCode) proc.kill("SIGKILL");
+			await Promise.race([proc.exited, Bun.sleep(1000)]);
+		}
+	}, 5000);
 });
 
 type SoakStep = {
@@ -2099,6 +2223,7 @@ describe("hosted soak orchestration policy", () => {
 					cwd: ROOT,
 					encoding: "utf8",
 					timeout: 5000,
+					killSignal: "SIGKILL",
 					env: {
 						...process.env,
 						RUNNER_TEMP: root,
@@ -2173,6 +2298,7 @@ describe("hosted soak orchestration policy", () => {
 				cwd: ROOT,
 				encoding: "utf8",
 				timeout: 5000,
+				killSignal: "SIGKILL",
 			},
 		);
 		expect(verified.status, verified.stderr).toBe(0);
@@ -3059,6 +3185,7 @@ describe("h7 hosted evidence contract", () => {
 				},
 				encoding: "utf8",
 				timeout: 10000,
+				killSignal: "SIGKILL",
 			},
 		);
 		expect(probe.status, probe.stderr).toBe(0);
@@ -3107,7 +3234,7 @@ describe("h7 hosted evidence contract", () => {
 
 	test("verify-h7-hosted exits nonzero from the CLI on a mismatch", () => {
 		const { aggregatePath, segmentPath } = writeH7Pair("cli", h7Segment());
-		const args = (sha: string) => [
+		const args = (sha: string, ref = H7_REF) => [
 			HARNESS,
 			"verify-h7-hosted",
 			aggregatePath,
@@ -3125,21 +3252,35 @@ describe("h7 hosted evidence contract", () => {
 			"--continuity-token",
 			H7_TOKEN,
 			"--workflow-ref",
-			H7_REF,
+			ref,
 		];
-		const ok = spawnSync(process.execPath, args(H7_SHA), {
-			cwd: ROOT,
-			encoding: "utf8",
-		});
-		expect(ok.status).toBe(0);
-		expect(ok.stdout).toContain("soak-addon: H7 hosted PASS");
+		const ok = runBounded(process.execPath, args(H7_SHA));
+		expect(ok.status, "hosted successful exit").toBe(0);
+		expect(ok.stdout.trim(), "hosted success banner").toBe(
+			"soak-addon: H7 hosted PASS",
+		);
 
-		const bad = spawnSync(process.execPath, args("9".repeat(40)), {
-			cwd: ROOT,
-			encoding: "utf8",
-		});
-		expect(bad.status).not.toBe(0);
-		expect(bad.stdout).not.toContain("soak-addon: H7 hosted PASS");
+		const other = "9".repeat(40);
+		const wrongRef = runBounded(process.execPath, args(other));
+		expect(wrongRef.status, "workflow mismatch exit").toBe(1);
+		expect(wrongRef.stderr, "workflow mismatch cause").toContain(
+			`expected workflow ref must name the expected commit: expected "refs/tags/h7-batch-delivery-${other}", found "${H7_REF}"`,
+		);
+		expect(wrongRef.stdout, "no success on wrong tag").not.toContain(
+			"soak-addon: H7 hosted PASS",
+		);
+
+		const bad = runBounded(
+			process.execPath,
+			args(other, `refs/tags/h7-batch-delivery-${other}`),
+		);
+		expect(bad.status, "artifact mismatch exit").toBe(1);
+		expect(bad.stderr, "artifact mismatch cause").toContain(
+			`segment candidateCommit: expected "${other}", found "${H7_SHA}"`,
+		);
+		expect(bad.stdout, "no success on wrong candidate").not.toContain(
+			"soak-addon: H7 hosted PASS",
+		);
 	});
 });
 

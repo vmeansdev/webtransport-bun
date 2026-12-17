@@ -14879,6 +14879,166 @@
     "installed page limits retries",
     "first Chrome open deadline"
   ],
+  "4850": [
+    "tools/load/soak-addon.test.ts",
+    "env,\n\t\ttimeout,\n\t\tkillSignal:",
+    "env,\n\t\ttimeout: 1800,\n\t\tkillSignal:",
+    "tools/load/soak-addon.test.ts",
+    "soak subprocess deadline",
+    "deadline must throw ETIMEDOUT"
+  ],
+  "4851": [
+    "tools/load/soak-addon.test.ts",
+    "if (result.error) throw result.error;",
+    "if (false && result.error) throw result.error;",
+    "tools/load/soak-addon.test.ts",
+    "soak subprocess deadline",
+    "deadline must throw ETIMEDOUT"
+  ],
+  "4852": [
+    "tools/load/soak-addon.test.ts",
+    "return runBounded(\"bash\", [VALIDATOR], env);",
+    "return spawnSync(\"bash\",[VALIDATOR],{env,encoding:\"utf8\",timeout:5000,killSignal:\"SIGKILL\"});",
+    "tools/load/soak-addon.test.ts",
+    "soak subprocess deadline",
+    "signals must not count as refusal"
+  ],
+  "4853": [
+    "tools/load/soak-addon.ts",
+    "output = await Promise.race([\n\t\t\tPromise.all([\n\t\t\t\tstdoutCapture.promise,",
+    "await Promise.all([stdoutCapture.cancel(),stderrCapture.cancel()]);\n\t\toutput = await Promise.race([\n\t\t\tPromise.all([\n\t\t\t\tstdoutCapture.promise,",
+    "tools/load/soak-addon.test.ts",
+    "load drain bounds",
+    "cancel promise must not hold up the load summary"
+  ],
+  "4854": [
+    "tools/load/soak-addon.ts",
+    "stdoutCapture.cancel(),",
+    "Promise.resolve(),",
+    "tools/load/soak-addon.test.ts",
+    "load drain bounds",
+    "cancel both unfinished captures"
+  ],
+  "4855": [
+    "tools/load/soak-addon.ts",
+    "stderrCapture.cancel(),",
+    "Promise.resolve(),",
+    "tools/load/soak-addon.test.ts",
+    "load drain bounds",
+    "cancel both unfinished captures"
+  ],
+  "4856": [
+    "tools/load/soak-addon.ts",
+    "exitCode ?? -1,\n\t\ttimedOut,",
+    "exitCode ?? -1,\n\t\tfalse,",
+    "tools/load/soak-addon.test.ts",
+    "timed-out load clients",
+    "deadline reported by load runner"
+  ],
+  "4857": [
+    "tools/load/soak-addon.ts",
+    "signalChild(child, \"SIGKILL\");",
+    "void child;",
+    "tools/load/soak-addon.test.ts",
+    "timed-out load clients",
+    "load runner must reap before returning"
+  ],
+  "4858": [
+    "tools/load/soak-addon.ts",
+    "exitCode ?? -1,\n\t\ttimedOut,",
+    "0,\n\t\ttimedOut,",
+    "tools/load/soak-addon.test.ts",
+    "timed-out load clients",
+    "report actual reaped status"
+  ],
+  "4859": [
+    "tools/load/soak-addon.ts",
+    "signalChild(child, \"SIGTERM\");",
+    "void child;",
+    "tools/load/soak-addon.test.ts",
+    "timed-out load clients",
+    "graceful termination attempted before escalation"
+  ],
+  "4860": [
+    "tools/load/soak-addon.ts",
+    "exitCode ?? -1,\n\t\ttimedOut,\n\t\tstdout,",
+    "exitCode ?? -1,\n\t\ttimedOut,\n\t\t\"\",",
+    "tools/load/soak-addon.test.ts",
+    "timed-out load clients",
+    "load client reached signal handler setup"
+  ],
+  "4861": [
+    "tools/load/soak-addon.ts",
+    "signalChild(proc, \"SIGKILL\");",
+    "void proc;",
+    "tools/load/soak-addon.test.ts",
+    "bounded process stdout reads",
+    "stdout timeout must reap before rejecting"
+  ],
+  "4862": [
+    "tools/load/soak-addon.ts",
+    "console.log(\"soak-addon: H7 hosted PASS\");",
+    "console.log(\"soak-addon: wrong lane\");",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "hosted success banner"
+  ],
+  "4863": [
+    "tools/load/soak-addon.ts",
+    "console.log(\"soak-addon: H7 hosted PASS\");",
+    "console.log(\"soak-addon: H7 hosted PASS\"); process.exit(1);",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "hosted successful exit"
+  ],
+  "4864": [
+    "tools/load/soak-addon.ts",
+    "console.error(error);\n\t\tprocess.exit(1);",
+    "console.error(error);\n\t\tprocess.exit(2);",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "workflow mismatch exit"
+  ],
+  "4865": [
+    "tools/load/soak-addon.ts",
+    "\"expected workflow ref must name the expected commit\",",
+    "\"unrelated validation failure\",",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "workflow mismatch cause"
+  ],
+  "4866": [
+    "tools/load/soak-addon.ts",
+    "\"segment candidateCommit\",\n\t\tsegment.candidateCommit,",
+    "\"segment candidateCommit\",\n\t\texpectations.sha,",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "artifact mismatch cause"
+  ],
+  "4867": [
+    "tools/load/soak-addon.ts",
+    "console.error(error);\n\t\tprocess.exit(1);",
+    "console.error(error);\n\t\tprocess.exit(String(error).includes(\"segment candidateCommit\")?2:1);",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "artifact mismatch exit"
+  ],
+  "4868": [
+    "tools/load/soak-addon.ts",
+    "console.error(error);\n\t\tprocess.exit(1);",
+    "console.error(error); if(String(error).includes(\"segment candidateCommit\"))console.log(\"soak-addon: H7 hosted PASS\");\n\t\tprocess.exit(1);",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "no success on wrong candidate"
+  ],
+  "4869": [
+    "tools/load/soak-addon.ts",
+    "console.error(error);\n\t\tprocess.exit(1);",
+    "console.error(error); if(String(error).includes(\"expected workflow ref must name\"))console.log(\"soak-addon: H7 hosted PASS\");\n\t\tprocess.exit(1);",
+    "tools/load/soak-addon.test.ts",
+    "verify-h7-hosted exits",
+    "no success on wrong tag"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
