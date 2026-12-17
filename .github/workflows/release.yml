@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - name: Cargo audit (Rust dependencies)
         run: |
           cargo install cargo-audit --locked --version 0.22.2
@@ -189,7 +189,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -397,13 +397,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
       - name: Put llvm-symbolizer on PATH
-        # Same as fuzz.yml: the pinned 1.95.0 llvm-tools-preview ships no
+        # Same as fuzz.yml: the pinned 1.100.1 llvm-tools-preview ships no
         # llvm-symbolizer, so release-smoke falls back to the runner's LLVM.
         run: |
           sym="$(command -v llvm-symbolizer || true)"
@@ -419,7 +419,7 @@ jobs:
           echo "$RUNNER_TEMP/llvm-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/llvm-bin/llvm-symbolizer" --version | head -2
       - name: Install pinned fuzz tooling
-        run: rustup run 1.95.0 cargo install cargo-fuzz --locked --version 0.13.1
+        run: rustup run 1.100.1 cargo install cargo-fuzz --locked --version 0.13.1
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build fuzz targets
@@ -427,7 +427,7 @@ jobs:
         # fuzzing, not building (the first target timed out compiling).
         working-directory: tools/fuzz
         # Same invocation shape as release-smoke's `cargo fuzz run`.
-        run: rustup run 1.95.0 cargo fuzz build --fuzz-dir . --sanitizer none
+        run: rustup run 1.100.1 cargo fuzz build --fuzz-dir . --sanitizer none
       - name: Release fuzz smoke
         run: bun run fuzz:release-smoke
       - name: Validate the public fuzz report
@@ -457,7 +457,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
           targets: wasm32-unknown-unknown
       - id: build
@@ -488,9 +488,9 @@ jobs:
     env:
       WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
       # cargo-llvm-cov --branch emits -Z coverage-options=branch, which the
-      # pinned stable 1.95.0 rejects unless bootstrap is set. This is the same
+      # pinned stable 1.100.1 rejects unless bootstrap is set. This is the same
       # escape hatch cargo-llvm-cov applies internally; it keeps the pinned
-      # 1.95.0 compiler (no nightly), only unlocking the branch flag.
+      # 1.100.1 compiler (no nightly), only unlocking the branch flag.
       RUSTC_BOOTSTRAP: "1"
       # ring compiles C for wasm32; use LLVM's clang/llvm-ar (not the macOS
       # brew paths build-wasm.sh defaults to). Mirrors the green wasm job.
@@ -500,7 +500,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           components: llvm-tools-preview
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -853,7 +853,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -895,7 +895,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -967,7 +967,7 @@ jobs:
           merge-multiple: true
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -1119,7 +1119,7 @@ jobs:
           path: distributed-scale-evidence
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
-          toolchain: 1.95.0
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

@@ -57,7 +57,7 @@ def verify(text, routes):
     require("if" not in pip and pip["run"] == "python -m pip install -r scripts/mutations/requirements.txt"
             and checkout_i < python_i < pip_i, "Python dependency order")
     rust_i, rust = action("dtolnay/rust-toolchain", "Rust setup")
-    require("if" not in rust and rust.get("with", {}).get("toolchain") == "1.95.0" and pip_i < rust_i, "Rust version")
+    require("if" not in rust and rust.get("with", {}).get("toolchain") == "1.100.1" and pip_i < rust_i, "Rust version")
     bun_i, bun = action("oven-sh/setup-bun", "Bun setup")
     install_i, install = find(lambda s: s.get("run") == "bun install --frozen-lockfile", "Bun dependencies")
     require(bun.get("if") == install.get("if") == "runner.os == 'Linux'" and

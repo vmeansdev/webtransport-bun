@@ -181,7 +181,7 @@ function segment(
 		},
 		toolchain: {
 			bun: "1.3.14",
-			rustc: "rustc 1.95.0",
+			rustc: "rustc 1.100.1",
 			cc: { path: "/usr/bin/clang", version: "clang version 18.1.8" },
 			cxx: { path: "/usr/bin/clang++", version: "clang version 18.1.8" },
 		},
@@ -1618,7 +1618,7 @@ describe("soak campaign integrity", () => {
 		const leakyRuntime = segment(1, {
 			toolchain: {
 				bun: "1.3.13",
-				rustc: "rustc 1.95.0",
+				rustc: "rustc 1.100.1",
 				cc: { path: "/usr/bin/clang", version: "clang version 18.1.8" },
 				cxx: { path: "/usr/bin/clang++", version: "clang version 18.1.8" },
 			},
@@ -2518,7 +2518,7 @@ describe("hosted soak orchestration policy", () => {
 		const actions = steps.filter((step) => step.uses);
 		for (const action of actions) expect(action.uses).toMatch(/@[0-9a-f]{40}$/);
 		for (const [action, key, value] of [
-			["dtolnay/rust-toolchain", "toolchain", "1.95.0"],
+			["dtolnay/rust-toolchain", "toolchain", "1.100.1"],
 			["actions/setup-node", "node-version", "22.23.1"],
 			["oven-sh/setup-bun", "bun-version", "1.4.5"],
 		] as const) {

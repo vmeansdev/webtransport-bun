@@ -83,7 +83,7 @@ describe("fuzz release proof", () => {
 			["-print_final_stats=1", "-print_final_stats=0"],
 			["-timeout=10", "-timeout=0"],
 			["-rss_limit_mb=4096", "-rss_limit_mb=0"],
-			["1.95.0", "stable"],
+			["1.100.1", "stable"],
 		] as const) {
 			rejects((r) => {
 				const c = command(r, "h3_frames");

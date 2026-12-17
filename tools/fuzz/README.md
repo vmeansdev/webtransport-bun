@@ -23,7 +23,7 @@ no separate job:
 ## Deep fuzzing (cargo-fuzz, pinned release toolchain)
 
 Release fuzzing now runs through `tools/fuzz/release-smoke.ts` using
-`rustup run 1.95.0 ...` as declared in `.github/release-toolchain.json`. The
+`rustup run 1.100.1 ...` as declared in `.github/release-toolchain.json`. The
 runner requires `cargo-fuzz` plus `llvm-symbolizer` (pinned toolchain
 `llvm-tools-preview` when present, otherwise PATH / Homebrew LLVM) so crash
 artifacts stay symbolized and actionable. Invocations use `--fuzz-dir .` and

@@ -161,11 +161,11 @@ describe("Task 14 benchmark evidence", () => {
 			commit,
 			machine: "darwin/arm64/local/runner-a",
 			bunVersion: "1.3.14",
-			rustcVersion: "rustc 1.95.0",
+			rustcVersion: "rustc 1.100.1",
 		};
 		expect(validateApprovedBaselineContext(baseline, current)).toEqual([]);
 		expect(toolchainHash(current.bunVersion, current.rustcVersion)).toBe(
-			createHash("sha256").update("1.3.14\nrustc 1.95.0").digest("hex"),
+			createHash("sha256").update("1.3.14\nrustc 1.100.1").digest("hex"),
 		);
 
 		expect(
@@ -227,7 +227,7 @@ describe("Task 14 benchmark evidence", () => {
 				commit: "a".repeat(40),
 				machine: "darwin/arm64/local/runner-a",
 				bunVersion: "1.3.14",
-				rustcVersion: "rustc 1.95.0",
+				rustcVersion: "rustc 1.100.1",
 				dirtyWorkingTree: true,
 				explicitMachineBinding: true,
 				ciBoundRun: false,
@@ -241,7 +241,7 @@ describe("Task 14 benchmark evidence", () => {
 				commit: "a".repeat(40),
 				machine: "darwin/arm64/local/runner-a",
 				bunVersion: "1.3.14",
-				rustcVersion: "rustc 1.95.0",
+				rustcVersion: "rustc 1.100.1",
 				dirtyWorkingTree: false,
 				explicitMachineBinding: false,
 				ciBoundRun: false,
@@ -481,7 +481,7 @@ function approvedBaseline(
 	overrides: Partial<ApprovedBaselines> = {},
 ): ApprovedBaselines {
 	const bunVersion = overrides.bunVersion ?? "1.3.14";
-	const rustcVersion = overrides.rustcVersion ?? "rustc 1.95.0";
+	const rustcVersion = overrides.rustcVersion ?? "rustc 1.100.1";
 	const commit = overrides.commit ?? "a".repeat(40);
 	const artifactPath =
 		overrides.artifactPath ?? ".release-evidence/bench/capture.json";

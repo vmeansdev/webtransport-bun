@@ -75,7 +75,7 @@ function fixture(pid = 1, t = 0): Campaign {
 	return {
 		source: { dirty: false, sha: "a".repeat(40) },
 		bunVersion: "1.4.5",
-		rustcVersion: "rustc 1.95.0 (test)",
+		rustcVersion: "rustc 1.100.1 (test)",
 		loadClientEnv: { probeTimeoutMs: null, clientBinOverridden: false },
 		transportPolicy: {
 			revision: "native-h1a-flow-control-h1b-datagram-rx256k-tx64k",
@@ -860,4 +860,21 @@ test("residency reconciles all observed latency counts with accepted probe sessi
 	).toContain("latency ports");
 	opening.count = 5000;
 	expect(workloadFailures(a)).toEqual([]);
+});
+
+test("rejects stale or conflicting toolchain scale evidence", () => {
+	// Residency evidence recorded on the superseded 1.95.0 pin, on a
+	// floating or suffix-less toolchain label, or on a different patch is
+	// not 1.100.1 profile evidence. The fixture itself must still pass.
+	expect(matchesProfile(fixture())).toBe(true);
+	for (const rustcVersion of [
+		"rustc 1.95.0 (test)",
+		"rustc 1.100.1",
+		"rustc stable (test)",
+		"rustc 1.100.0 (test)",
+	]) {
+		const a = fixture();
+		a.rustcVersion = rustcVersion;
+		expect(matchesProfile(a), rustcVersion).toBe(false);
+	}
 });

@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "082b5f9ae825a643acaa8066397680a168f52ec6e161e02395219adeda8ee022",
-    "reason": "Every full-suite step (`Unit tests`, the minimum-Bun full package suite, and both Bun coverage steps) installs the pinned Node 24.17.0 immediately beforehand on every OS, unconditionally, and sets `WEBTRANSPORT_FIXTURE_LIFECYCLE=1` step-locally so the package fixture lifecycle reports the resolved node/npm identity paths and the manifest-read npm version exactly once per test, including on failure."
+    "digest": "7cc191a4e6a169a52c41690798f31e907a6058d24df8fa1f24f33f410cc8a9b8",
+    "reason": "All 10 test-matrix toolchain pins moved to 1.100.1; per-arch matrix and negative pin checks unchanged."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "ae9b34eebc0cb68d006ab7edae3f348e2fdf4b2c82081c97ca8c2a0ffe2cf6cd",
-    "reason": "Use independent admission expectations and separate malformed overload counters in fixtures without touching scale gate thresholds."
+    "digest": "dbfc8872cdd0ce673f3f6b36a17f7eb4ede8520fbe5b64f6fe0aab7a592c33d8",
+    "reason": "Positive fixture moved to 1.100.1 and new focused guard added: conflicting/label-less/1.100.0 toolchains and negative 1.95.0 scale evidence are all rejected."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "df37daf289c5ad7d8b00ac8b5d011afb5404cc68c7d6f5d3081274981763db1c",
-    "reason": "Require one timing sample for each admitted session per metric in the 10k calibration verifier."
+    "digest": "e16c46cce73b6dd452eed380f7c356ec7a6bbaa277169d1bc8723cf6da5ec0db",
+    "reason": "Residency acceptance predicate now requires a rustc 1.100.1 label; 1.95.0 evidence is no longer promotable."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "9be8639f6ed4927e3e226858fc32fcc136775f7b4e496911804619585f192131",
-    "reason": "Check exact warm and tail memory medians plus the complete recovered phase failure list."
+    "digest": "d7762485bdc10fa48e830399169ae56b4e9b5d3be27f9105e719459ce61310ab",
+    "reason": "Positive soak/segment/runtime fixtures follow 1.100.1; the Bun 1.3.13 negative leak fixture and synthetic hashes preserved; workflow-contract expectation tracks soak-long.yml's new pin."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
@@ -961,8 +961,8 @@
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "3cb064682b16cb275cc930eafee8da247be820605af7380cb9f6e8dfa9190ac4",
-    "reason": "Exercise independent named mode, delivery, stream and latency evidence controls before accepting warmup comparisons."
+    "digest": "b01c8e339d9cc63ab8109281ed1ffb1d92e0c1c903f690691f240556b231842f",
+    "reason": "Synthetic warmup toolchain fixture follows the 1.100.1 pin."
   },
   "file/crates/native/src/ack_cadence.rs": {
     "decision": "no-default",
@@ -1023,5 +1023,20 @@
     "decision": "no-default",
     "digest": "fc48923ac7664205d87236e4ca6e1344cb9a1619cb758e4d25343167c6dea411",
     "reason": "Exercise timer accounting and cleanup with an explicit causal failure diagnostic."
+  },
+  "file/rust-toolchain.toml": {
+    "decision": "no-default",
+    "digest": "e9b709468bd8e2a1f0a7c1b142b75ab6a1cf0a6f072202dc71aa2f2556fde896",
+    "reason": "Active stable selection pinned to exact 1.100.1; only 1.100.1 is allowed from now on."
+  },
+  "file/.github/release-toolchain.json": {
+    "decision": "no-default",
+    "digest": "ede1781894eeda9aa1da8b56a960d406b620ea6acc3e290807a13e72521f46f0",
+    "reason": "Release-toolchain inventory rust entry moved to 1.100.1 so CI, evidence gates and external runners select the same pinned stable."
+  },
+  "file/tools/bench/bench-lib.test.ts": {
+    "decision": "no-default",
+    "digest": "78b945cac0df16545f0b5e70d85af0160db436691db7ef330145b667b14398db",
+    "reason": "Baseline toolchain fixtures and both toolchainHash sides moved consistently to 1.100.1; hash stays self-consistent."
   }
 }

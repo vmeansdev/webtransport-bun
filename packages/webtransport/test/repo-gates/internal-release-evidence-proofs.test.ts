@@ -657,7 +657,7 @@ function soakFixture(commit: string) {
 		deliveryRatio: 1,
 		toolchain: {
 			bun: "1.3.14",
-			rustc: "rustc 1.95.0 (a1b2c3d4e 2026-07-01)",
+			rustc: "rustc 1.100.1 (a1b2c3d4e 2026-07-01)",
 			cc: {
 				path: "/usr/bin/cc",
 				version: "cc (Ubuntu 13.2.0) 13.2.0",

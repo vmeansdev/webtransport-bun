@@ -73,7 +73,7 @@ function campaign(sessions: number, pid: number, delta: number) {
 			glibc: null,
 		},
 		bunVersion: "1.4.5",
-		rustcVersion: "rustc 1.95.0",
+		rustcVersion: "rustc 1.100.1",
 		serverReceiveRuntimeRequested: null,
 		loadClientEnv: { probeTimeoutMs: null, clientBinOverridden: false },
 		transportPolicy: nativeTransportPolicySnapshot(),

@@ -3,6 +3,6 @@
 # target is not listed: crates/wasm/build-wasm.sh adds it on demand, and
 # listing it would download it in every native CI job.
 [toolchain]
-channel = "1.95.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

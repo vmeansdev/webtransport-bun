@@ -541,7 +541,7 @@ export function iwaEvidencePair(commit: string) {
 
 /** Test-only report for the fake GitHub Actions run and proof mutations. */
 export function fuzzSmoke() {
-	const cargo = ["rustup", "run", "1.95.0", "cargo"];
+	const cargo = ["rustup", "run", "1.100.1", "cargo"];
 	const crashRoot = ".release-evidence/fuzz/crashes";
 	const result = (
 		command: string[],
@@ -568,8 +568,8 @@ export function fuzzSmoke() {
 		createdAt: "2026-10-29T10:00:00.000Z",
 		fixedDurationSecs: 30,
 		toolchain: {
-			rust: "1.95.0",
-			cargo: "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+			rust: "1.100.1",
+			cargo: "cargo 1.100.1 (f2d3ce0bd 2026-03-21)",
 			cargoFuzz: "cargo-fuzz 0.13.1",
 			llvmSymbolizer: "[redacted-host-path]",
 		},

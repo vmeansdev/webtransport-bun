@@ -1,9 +1,9 @@
 {
   ".github/release-toolchain.json": {
-    "sha256": "a903120ce868e78a078290d3b3192cb2f1aa9da99086d9f0b12dfa4237a49d68"
+    "sha256": "27081f57f3af8b5db40e96aeb12e25352a85268bbb52e2f001f7c761a014737b"
   },
   ".github/workflows/test.yml": {
-    "sha256": "7c9e05d0af3178011531b06a619acd7ee919b42e4dd13cbdabf0baad619554c6"
+    "sha256": "259cf21e85a6c83a87e2763193fce29fb2883f8e7eb045563dc106f33de25e25"
   },
   "Cargo.lock": {
     "sha256": "219d7c61845a4bf3d8367756a06b02051955b0706b5aafef8859add60097a041"
@@ -6188,7 +6188,7 @@
     "sha256": "b29ee45ee36c11ff02a2cb37e34de6e6ccfde6d11bed2775b99d35224992df11"
   },
   "rust-toolchain.toml": {
-    "sha256": "6dc87ad013963387ec13930a8310b93c7645066a1b27b9e6c2c06d18be2f7378"
+    "sha256": "867633561865681175bb127f00177690598f4b6c21c8a4134886974f270a1640"
   },
   "scripts/check-defaults.py": {
     "sha256": "a5aed54c865e5f3ad0f117f805e60b0a928ddd268ac095b324fff5a11b8e253d"
@@ -6206,7 +6206,7 @@
     "sha256": "e89fd465ea438d557905a63fce379b58406fe24f17fac0ab649e224433a15394"
   },
   "tools/bench/bench-lib.test.ts": {
-    "sha256": "213e7ef89545b33d38367709d9f64ac046b6d770d9f7e4accefb7bd632727809",
+    "sha256": "880e4647398f63d46d2bff8eceb73fb7ce09fa186ec293d97c52cefa0dee6aa9",
     "candidates": [
       "const ROOT = resolve(import.meta.dir, \"../..\");",
       "const TEMP_ROOTS: string[] = [];",
@@ -6226,7 +6226,7 @@
       "?.run ?? \"\";",
       ".map((step) => step.run ?? \"\")",
       "const bunVersion = overrides.bunVersion ?? \"1.3.14\";",
-      "const rustcVersion = overrides.rustcVersion ?? \"rustc 1.95.0\";",
+      "const rustcVersion = overrides.rustcVersion ?? \"rustc 1.100.1\";",
       "const commit = overrides.commit ?? \"a\".repeat(40);",
       "overrides.artifactPath ?? \".release-evidence/bench/capture.json\";",
       "maxAncestryDistance: 32,",
@@ -7946,7 +7946,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "fe28f27b13d31a1f87c70bf0d07d07c828a5084589cb08dfb3be01d3cef5a410",
+    "sha256": "521e89e0670770abc2b9fcd27fd687b04e311959da19e1da672e85ebb3fba56a",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -8085,7 +8085,7 @@
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "bd690c5e0f8ed62ed65d47c91906535d3c7742f3da645e3ecd583e1563447a2d",
+    "sha256": "52edbab7cc65dd949372e36311e1e232486b70d1f544b3eb7f9a65090d43e471",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",
@@ -8139,7 +8139,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "a4aee52d6eac98007bf1d6e13a137a623ae09dde2f914f048816291e9266078b",
+    "sha256": "5abc8ccdec66d2e1c85bd06c90a412fe7210746aa50469748a186e357e75c270",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8911,7 +8911,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "de715211d7988df608a9f452a466a650ef9106aec55f8470553b020faab13fcb",
+    "sha256": "03e254f196aae4ba891d16a702a8a53c89941e2498f394ff9272e44a2605a868",
     "candidates": [
       "count: 1,",
       "sumSecs: 0.001,",
