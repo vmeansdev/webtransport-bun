@@ -1225,14 +1225,30 @@ function validateDeliveryRecord(segment: SegmentMetadata): void {
 	if (!delivery.diagnosticsEnabled && delivery.diagnostics !== null) {
 		throw new Error(`${label} recorded diagnostics while reporting them off`);
 	}
-	for (const [field, value] of [
-		["datagramsSent", delivery.datagramsSent],
-		["datagramsReceived", delivery.datagramsReceived],
-		["deliveryRatio", delivery.deliveryRatio],
-	] as const) {
-		if (!Number.isFinite(value) || (value as number) < 0) {
-			throw new Error(`${label} has a non-finite or negative ${field}`);
+	// The hosted summary duplicates the main-load counts. A resealed segment
+	// must not be able to claim traffic its load client never recorded.
+	for (const field of ["datagramsSent", "datagramsReceived"] as const) {
+		const value = delivery[field];
+		if (!Number.isSafeInteger(value) || value < 0) {
+			throw new Error(`${label} has invalid ${field}`);
 		}
+		if (segment.mainLoad?.[field] !== value) {
+			throw new Error(`${label} ${field} disagrees with mainLoad`);
+		}
+	}
+	// Each successful send can produce at most one echo in this workload.
+	if (delivery.datagramsReceived > delivery.datagramsSent) {
+		throw new Error(`${label} datagramsReceived exceeds datagramsSent`);
+	}
+	if (!Number.isFinite(delivery.deliveryRatio) || delivery.deliveryRatio < 0) {
+		throw new Error(`${label} has a non-finite or negative deliveryRatio`);
+	}
+	const ratio =
+		delivery.datagramsSent > 0
+			? delivery.datagramsReceived / delivery.datagramsSent
+			: 0;
+	if (delivery.deliveryRatio !== ratio) {
+		throw new Error(`${label} deliveryRatio disagrees with datagram counters`);
 	}
 }
 
@@ -1502,6 +1518,13 @@ export function aggregateSegments(
 		(sum, segment) => sum + segment.h7Delivery.datagramsReceived,
 		0,
 	);
+
+	if (
+		!Number.isSafeInteger(datagramsSent) ||
+		!Number.isSafeInteger(datagramsReceived)
+	) {
+		throw new Error("unsafe aggregate datagram totals");
+	}
 
 	const aggregatePayload = {
 		mode: "aggregate" as const,

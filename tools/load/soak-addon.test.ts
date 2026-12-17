@@ -1336,6 +1336,11 @@ describe("h7 hosted evidence contract", () => {
 		const delivery = (
 			patch: Record<string, unknown>,
 		): Record<string, unknown> => ({
+			mainLoad: {
+				...segment(1).mainLoad,
+				datagramsSent: patch.datagramsSent ?? 1_000_000,
+				datagramsReceived: patch.datagramsReceived ?? 990_000,
+			},
 			h7Delivery: {
 				datagramBatchRequested: "64",
 				datagramBatchResolved: 64,
@@ -1385,7 +1390,7 @@ describe("h7 hosted evidence contract", () => {
 			],
 			[
 				"no datagrams sent",
-				delivery({ datagramsSent: 0, deliveryRatio: 0 }),
+				delivery({ datagramsSent: 0, datagramsReceived: 0, deliveryRatio: 0 }),
 				/no datagrams sent/i,
 			],
 			// Caught one layer earlier, by validateDeliveryRecord's finiteness
@@ -1622,6 +1627,11 @@ describe("h7 hosted evidence contract", () => {
 			const belowFloor = writeH7Pair(
 				"tp-low",
 				h7Segment({
+					mainLoad: {
+						...segment(1).mainLoad,
+						datagramsSent: sent,
+						datagramsReceived: sent,
+					},
 					h7Delivery: {
 						datagramBatchRequested: "64",
 						datagramBatchResolved: 64,
@@ -2551,5 +2561,64 @@ describe("soak trend analysis", () => {
 			expect.stringContaining("phase reconnect-churn recovery sessions"),
 		);
 		expect(result.failures.join("\n")).not.toContain("recovery streams");
+	});
+});
+
+describe("binds delivery evidence to main load", () => {
+	test("recomputes the delivery fraction from matching integer counts", () => {
+		const valid = h7Segment();
+		valid.h7Delivery.datagramsReceived = 950_000;
+		valid.mainLoad.datagramsReceived = 950_000;
+		valid.h7Delivery.deliveryRatio = 0.95;
+		const pair = writeH7Pair("ratio-edge", seal(valid));
+		expect(() =>
+			verifyH7Hosted(pair.aggregatePath, pair.segmentPath, H7_EXPECTATIONS),
+		).not.toThrow();
+		valid.h7Delivery.deliveryRatio = 0.99;
+		expect(() => aggregateSegments([seal(valid)])).toThrow(
+			"deliveryRatio disagrees with datagram counters",
+		);
+	});
+
+	for (const field of ["datagramsSent", "datagramsReceived"] as const) {
+		test(`rejects a resealed segment with contradictory ${field}`, () => {
+			const seg = h7Segment();
+			seg.mainLoad[field] += 1;
+			expect(() => aggregateSegments([seal(seg)])).toThrow(
+				`${field} disagrees with mainLoad`,
+			);
+		});
+		test(`requires safe integer ${field} even when both records agree`, () => {
+			for (const invalid of [999_999.5, Number.MAX_SAFE_INTEGER + 1]) {
+				const seg = h7Segment();
+				seg.h7Delivery[field] = invalid;
+				seg.mainLoad[field] = invalid;
+				seg.h7Delivery.deliveryRatio =
+					seg.h7Delivery.datagramsReceived / seg.h7Delivery.datagramsSent;
+				expect(() => aggregateSegments([seal(seg)]), String(invalid)).toThrow(
+					`invalid ${field}`,
+				);
+			}
+		});
+	}
+
+	test("rejects more echoes than sends even with a matching ratio", () => {
+		const seg = h7Segment();
+		seg.h7Delivery.datagramsReceived = 1_000_001;
+		seg.mainLoad.datagramsReceived = 1_000_001;
+		seg.h7Delivery.deliveryRatio = 1_000_001 / 1_000_000;
+		expect(() => aggregateSegments([seal(seg)])).toThrow(
+			"datagramsReceived exceeds datagramsSent",
+		);
+	});
+
+	test("rejects unsafe aggregate totals of individually valid counts", () => {
+		const first = segment(1);
+		first.mainLoad.datagramsSent = Number.MAX_SAFE_INTEGER;
+		first.h7Delivery.datagramsSent = Number.MAX_SAFE_INTEGER;
+		first.h7Delivery.deliveryRatio = 10 / Number.MAX_SAFE_INTEGER;
+		expect(() => aggregateSegments([seal(first), segment(2)])).toThrow(
+			"unsafe aggregate datagram totals",
+		);
 	});
 });
