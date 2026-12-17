@@ -5,8 +5,9 @@ use crate::close_info::{
     LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE, SERVER_CLOSING_CLOSE_CODE,
     SERVER_CLOSING_CLOSE_REASON,
 };
-use crate::runtime_events::emit_log;
+use crate::runtime_events::{emit_log, log_observed};
 use crate::{limits, panic_guard, rate_limit, server, server_metrics, spawn_tracked};
+use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -27,9 +28,12 @@ pub(super) struct AcceptCtx {
 }
 
 impl AcceptCtx {
-    fn log(&self, level: &str, msg: std::fmt::Arguments<'_>, peer: Option<(&str, u32)>) {
-        let (ip, port) = match peer {
-            Some((ip, port)) => (Some(ip), Some(port)),
+    fn log(&self, level: &str, msg: std::fmt::Arguments<'_>, peer: Option<(IpAddr, u32)>) {
+        let peer = peer
+            .filter(|_| log_observed(&self.log_tx))
+            .map(|(ip, port)| (ip.to_string(), port));
+        let (ip, port) = match &peer {
+            Some((ip, port)) => (Some(ip.as_str()), Some(*port)),
             None => (None, None),
         };
         emit_log(&self.log_tx, !self.debug_logs, level, msg, None, ip, port);
@@ -94,15 +98,20 @@ pub(super) fn spawn_accept_loop(
     );
 }
 
-fn format_error_chain(err: &dyn std::error::Error) -> String {
-    let mut chain = err.to_string();
-    let mut src = err;
-    while let Some(s) = src.source() {
-        chain.push_str(" <- ");
-        chain.push_str(&s.to_string());
-        src = s;
+/// An error and its sources as `outer <- inner <- ...`, written only when a
+/// log event is actually formatted.
+struct ErrorChain<'a>(&'a dyn std::error::Error);
+
+impl std::fmt::Display for ErrorChain<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)?;
+        let mut src = self.0;
+        while let Some(s) = src.source() {
+            write!(f, " <- {s}")?;
+            src = s;
+        }
+        Ok(())
     }
-    chain
 }
 
 async fn handle_incoming_session(
@@ -113,10 +122,7 @@ async fn handle_incoming_session(
 ) {
     let _handshake_admission = handshake_admission;
     let incoming_peer = incoming_session.remote_address();
-    let (in_ip, in_port) = (
-        incoming_peer.ip().to_string(),
-        u32::from(incoming_peer.port()),
-    );
+    let (in_ip, in_port) = (incoming_peer.ip(), u32::from(incoming_peer.port()));
     let session_request = match handshake.bound(incoming_session).await {
         Ok(Ok(r)) => {
             ctx.log(
@@ -136,25 +142,27 @@ async fn handle_incoming_session(
                     "handshake timed out before CONNECT (handshakeTimeoutMs={})",
                     ctx.limits.handshake_timeout_ms
                 ),
-                Some((&in_ip, in_port)),
+                Some((in_ip, in_port)),
             );
             return;
         }
         Ok(Err(e)) => {
             ctx.log(
                 "warn",
-                format_args!(
-                    "handshake failed (incoming_session): {}",
-                    format_error_chain(&e)
-                ),
-                Some((&in_ip, in_port)),
+                format_args!("handshake failed (incoming_session): {}", ErrorChain(&e)),
+                Some((in_ip, in_port)),
             );
             return;
         }
     };
 
     let is_0rtt = session_request.is_0rtt();
-    let authority = session_request.authority().to_string();
+    // Peer-chosen text that only log lines read; not copied when none is seen.
+    let authority = if log_observed(&ctx.log_tx) {
+        session_request.authority().to_owned()
+    } else {
+        String::new()
+    };
     let peer_addr = session_request.remote_address();
     let peer_ip_addr = peer_addr.ip();
     let (peer_ip, peer_port) = (peer_ip_addr.to_string(), peer_addr.port() as u32);
@@ -172,7 +180,7 @@ async fn handle_incoming_session(
         ctx.log(
             "warn",
             format_args!("rate limited: handshake token bucket"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
@@ -189,7 +197,7 @@ async fn handle_incoming_session(
         ctx.log(
             "warn",
             format_args!("rate limited: per-IP handshake burst"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
@@ -210,7 +218,7 @@ async fn handle_incoming_session(
         ctx.log(
             "warn",
             format_args!("limit exceeded: maxSessions"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         // Refuse at the CONNECT, before any 200: a client must never
         // see its session established and then closed with 3992.
@@ -237,7 +245,7 @@ async fn handle_incoming_session(
             ctx.log(
                 "debug",
                 format_args!("handshake timed out answering CONNECT authority={authority:?} (handshakeTimeoutMs={})", ctx.limits.handshake_timeout_ms),
-                Some((&in_ip, in_port)),
+                Some((in_ip, in_port)),
             );
             return;
         }
@@ -248,7 +256,7 @@ async fn handle_incoming_session(
             ctx.log(
                 "info",
                 format_args!("session accepted peer={peer_ip}:{peer_port} authority={authority:?}"),
-                Some((&peer_ip, peer_port)),
+                Some((peer_ip_addr, peer_port)),
             );
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
@@ -262,10 +270,14 @@ async fn handle_incoming_session(
                 "error",
                 format_args!(
                     "session accept failed authority={authority:?} error={}",
-                    format_error_chain(&e)
+                    ErrorChain(&e)
                 ),
                 None,
             );
         }
     }
 }
+
+#[cfg(test)]
+#[path = "handshake_tests.rs"]
+mod tests;

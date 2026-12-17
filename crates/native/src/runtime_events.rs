@@ -88,6 +88,13 @@ fn stderr_warnings_enabled() -> bool {
     })
 }
 
+/// Whether a log event with this sender can reach anyone: a JS listener, or
+/// stderr in a diagnostic run. Text that only a log would show is built after
+/// asking this.
+pub(crate) fn log_observed(tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>) -> bool {
+    tx.is_some() || stderr_warnings_enabled()
+}
+
 pub(crate) fn parse_stderr_warnings(raw: Option<&str>) -> bool {
     matches!(raw.map(str::trim), Some("1"))
 }
