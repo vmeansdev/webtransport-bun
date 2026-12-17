@@ -207,7 +207,7 @@ impl StreamReadGroup {
         self.shared
             .queue
             .lock()
-            .map(|q| q.entries.len() as u32)
+            .map(|q| q.len() as u32)
             .unwrap_or(0)
     }
 }

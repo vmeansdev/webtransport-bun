@@ -9,9 +9,7 @@ fn data(len: usize) -> Result<Option<FeedChunk>> {
 
 fn drain(shared: &GroupShared) -> Vec<(u32, &'static str, usize)> {
     let mut queue = shared.queue.lock().unwrap();
-    queue
-        .entries
-        .drain(..)
+    std::iter::from_fn(|| queue.pop_front())
         .map(|e| match e.payload {
             GroupPayload::Data(b) => (e.key, "data", b.len()),
             GroupPayload::End => (e.key, "end", 0),
@@ -72,7 +70,7 @@ async fn feeder_forwards_the_error_code_and_stops() {
     .await;
     assert_eq!(calls, 1);
     let mut queue = shared.queue.lock().unwrap();
-    match &queue.entries.pop_front().unwrap().payload {
+    match &queue.pop_front().unwrap().payload {
         GroupPayload::Error(code) => assert_eq!(code, "E_STREAM_RESET"),
         _ => panic!("expected the error entry"),
     }
@@ -481,4 +479,28 @@ fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
         drain(&shared).is_empty(),
         "cancel must purge the queued byte"
     );
+}
+
+#[test]
+fn the_queue_counts_entries_per_key_and_purges_only_a_key_that_has_some() {
+    let mut queue = GroupQueue::default();
+    for key in [1, 2, 1, 3] {
+        queue.push_back(GroupEntry {
+            key,
+            payload: GroupPayload::End,
+        });
+    }
+    assert_eq!(queue.counts(), HashMap::from([(1, 2), (2, 1), (3, 1)]));
+    // A key with nothing queued leaves the queue alone.
+    assert!(queue.purge(9).is_empty());
+    assert_eq!(queue.len(), 4);
+    let purged = queue.purge(1);
+    assert_eq!(purged.iter().map(|e| e.key).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(queue.iter().map(|e| e.key).collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(queue.counts(), HashMap::from([(2, 1), (3, 1)]));
+    // Popping a key's last entry forgets the key, so the map stays bounded.
+    assert_eq!(queue.pop_front().map(|e| e.key), Some(2));
+    assert_eq!(queue.counts(), HashMap::from([(3, 1)]));
+    queue.clear();
+    assert!(queue.counts().is_empty() && queue.is_empty());
 }
