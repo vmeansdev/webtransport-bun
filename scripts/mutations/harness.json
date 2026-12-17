@@ -1799,6 +1799,30 @@
     "R5E10",
     "tarball digest mismatch"
   ],
+  "2092": [
+    "scripts/record-command.ts",
+    "WEBTRANSPORT_PACKAGE_MATRIX_NODE:",
+    "UNUSED_WEBTRANSPORT_PACKAGE_MATRIX_NODE:",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "R5E13",
+    "recorded Node version must reach the consumer"
+  ],
+  "2093": [
+    "scripts/packaging/package-artifact/smoke.ts",
+    "process.env.WEBTRANSPORT_PACKAGE_MATRIX_NODE,",
+    "undefined,",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "R5E14",
+    "package CLI must enforce runtime pin"
+  ],
+  "2094": [
+    "scripts/packaging/package-artifact/smoke.ts",
+    "verifySmoke(runtime, stdout);",
+    "void stdout;",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "R5E14",
+    "package CLI must require observed smoke completion"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",

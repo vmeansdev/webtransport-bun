@@ -792,3 +792,57 @@ test("R5P5 package deadlines accept canonical timer milliseconds", () => {
 		else process.env[key] = previous;
 	}
 });
+
+test.serial.skipIf(process.platform === "win32")(
+	"R5E14 zero-exit package helpers cannot omit runtime or smoke evidence",
+	async () => {
+		const root = mkdtempSync(join(tmpdir(), "wt-smoke-evidence-"));
+		tempRoots.push(root);
+		const input = join(root, "fixture.tgz");
+		writeFileSync(input, "fixture");
+		const npm = join(root, "npm");
+		const runtime = join(root, "fixture-deno");
+		writeFileSync(npm, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		writeFileSync(
+			runtime,
+			[
+				"#!/bin/sh",
+				'if [ "$1" = "--version" ]; then echo "deno $TEST_DENO_VERSION"; exit 0; fi',
+				'if [ "$TEST_DENO_MARKER" = "yes" ]; then echo "deno exact-package import + datagram + uni + bidi smoke OK"; fi',
+				"exit 0",
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+		const run = (version: string, marker: string) =>
+			runGuarded(
+				[
+					"scripts/test-package-artifact.ts",
+					"smoke",
+					input,
+					"--runtime",
+					"deno",
+				],
+				{
+					...process.env,
+					PATH: `${root}:${process.env.PATH ?? ""}`,
+					WEBTRANSPORT_PACKAGE_MATRIX_NODE: "22.23.1",
+					WEBTRANSPORT_DENO_COMMAND: runtime,
+					TEST_DENO_VERSION: version,
+					TEST_DENO_MARKER: marker,
+				},
+			);
+		const control = await run("2.9.3", "yes");
+		expect(control.status, control.stderr).toBe(0);
+		const wrong = await run("2.9.2", "yes");
+		expect(wrong.stderr, "package CLI must enforce runtime pin").toContain(
+			"unexpected deno version",
+		);
+		expect(wrong.status).toBe(1);
+		const empty = await run("2.9.3", "no");
+		expect(
+			empty.stderr,
+			"package CLI must require observed smoke completion",
+		).toContain("missing or ambiguous deno smoke completion");
+		expect(empty.status).toBe(1);
+	},
+);

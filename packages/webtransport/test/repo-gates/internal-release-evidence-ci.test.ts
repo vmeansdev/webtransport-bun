@@ -637,7 +637,7 @@ it("R5E10 fetch checks original publish bytes and accepts a separate candidate a
 	const commit = fixture.commit;
 	const version = TAG.slice(1);
 	const name = `webtransport-bun-webtransport-${version}.tgz`;
-	const bytes = "x".repeat(64 * 1024) + "trailing bytes";
+	const bytes = `${"x".repeat(64 * 1024)}trailing bytes`;
 	const release = writeTree(inputDir(fixture, "release"), {
 		[name]: `${bytes}changed`,
 		"candidate-identity.json": {
@@ -747,4 +747,45 @@ it("R5E10 fetch checks original publish bytes and accepts a separate candidate a
 	expect(uploaded.status, uploaded.stderr).toBe(0);
 	const verified = cli(fixture, "verify", "--integrity-only");
 	expect(verified.status, verified.stderr).toBe(0);
+});
+
+it("R5E13 recorder forwards the selected package runtime version to the real child", () => {
+	const fixture = makeFixture();
+	for (const script of ["record-command.ts", "record-identity.ts"]) {
+		writeTree(fixture.root, {
+			[`scripts/${script}`]: readFileSync(
+				join(PROJECT_ROOT, "scripts", script),
+				"utf8",
+			),
+		});
+	}
+	const result = spawnSync(
+		process.execPath,
+		[
+			join(fixture.root, "scripts/record-command.ts"),
+			"--name",
+			"package-consumers-Windows-node20.19.0",
+			"--out",
+			fixture.store,
+			"--",
+			process.execPath,
+			"-e",
+			"console.log(process.env.WEBTRANSPORT_PACKAGE_MATRIX_NODE)",
+		],
+		{
+			cwd: fixture.store,
+			env: {
+				...fixture.env,
+				GITHUB_SHA: fixture.commit,
+				WEBTRANSPORT_PACKAGE_MATRIX_NODE: "18.20.4",
+			},
+			encoding: "utf8",
+			timeout: 5000,
+		},
+	);
+	expect(result.status, result.stderr).toBe(0);
+	expect(
+		result.stdout.trim(),
+		"recorded Node version must reach the consumer",
+	).toBe("20.19.0");
 });
