@@ -300,7 +300,6 @@ fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
         false, // allow_early_session
         0,     // qpack_max_table_capacity (static-only)
         crate::server_spawn::BindOptions::default(),
-        3,
     )
     .expect("0-RTT server start");
     (crate::server_spawn::ShutdownOnDrop(Some(shutdown_tx)), port)

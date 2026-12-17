@@ -23,7 +23,6 @@ fn start_0rtt_server(host: &str) -> (crate::server_spawn::ShutdownOnDrop, u16) {
         false,
         0,
         crate::server_spawn::BindOptions::default(),
-        3,
     )
     .expect("0-RTT server start");
     (crate::server_spawn::ShutdownOnDrop(Some(shutdown_tx)), port)

@@ -1,7 +1,4 @@
-use super::{
-    is_addr_in_use_error, map_startup_recv_timeout_error, should_retry_startup_error,
-    spawn_server_instance, BindOptions, ShutdownOnDrop,
-};
+use super::{map_startup_recv_timeout_error, spawn_server_instance, BindOptions, ShutdownOnDrop};
 use crate::limits::Limits;
 use crate::rate_limit::RateLimits;
 use crate::server::wait_for_server_drain;
@@ -12,10 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
-fn startup_recv_helpers_cover_retry_and_timeout_branches() {
-    assert!(should_retry_startup_error("Address already in use", 0, 2));
-    assert!(!should_retry_startup_error("Address already in use", 1, 2));
-    assert!(!should_retry_startup_error("connection refused", 0, 2));
+fn startup_recv_helpers_cover_the_timeout_branches() {
     assert_eq!(
         map_startup_recv_timeout_error(std::sync::mpsc::RecvTimeoutError::Timeout),
         "server startup timed out"
@@ -24,6 +18,11 @@ fn startup_recv_helpers_cover_retry_and_timeout_branches() {
         map_startup_recv_timeout_error(std::sync::mpsc::RecvTimeoutError::Disconnected),
         "server startup channel disconnected"
     );
+}
+
+fn is_addr_in_use_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("address already in use") || lower.contains("addrinuse")
 }
 
 #[test]
@@ -57,7 +56,6 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
         false,
         0,
         BindOptions::default(),
-        3,
     )
     .expect("server should start");
     assert_ne!(bound_port, 0, "OS must assign a non-zero ephemeral port");
@@ -128,66 +126,9 @@ fn spawn_server_instance_reports_addr_in_use() {
         false,
         0,
         BindOptions::default(),
-        1,
     )
     .expect_err("port held by UDP socket should fail QUIC bind");
     assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
-}
-
-#[test]
-fn spawn_server_instance_retries_then_fails_on_addr_in_use() {
-    let held = std::net::UdpSocket::bind("127.0.0.1:0").expect("hold port");
-    let port = held.local_addr().expect("addr").port();
-    let server_id = u64::MAX - 22;
-    let started = std::time::Instant::now();
-    let err = spawn_server_instance(
-        server_id,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        port,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions::default(),
-        2,
-    )
-    .expect_err("held port must fail after retry");
-    assert!(
-        started.elapsed() >= std::time::Duration::from_millis(100),
-        "missing retry backoff"
-    );
-    assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
-}
-
-#[test]
-fn spawn_server_instance_zero_retries_fails_immediately() {
-    let err = spawn_server_instance(
-        u64::MAX - 23,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions::default(),
-        0,
-    )
-    .expect_err("zero retries must fail without attempting bind");
-    assert_eq!(err, "server startup failed");
 }
 
 /// SO_REUSEPORT lets a second socket join the port. What the kernel then
@@ -328,7 +269,6 @@ fn two_server_instances_bind_the_same_port_with_reuse_port() {
         false,
         0,
         bind.clone(),
-        1,
     )
     .expect("first reusePort server should start");
     let _first = ShutdownOnDrop(Some(first_tx));
@@ -349,7 +289,6 @@ fn two_server_instances_bind_the_same_port_with_reuse_port() {
         false,
         0,
         bind,
-        1,
     )
     .expect("second reusePort server should share the port");
     let _second = ShutdownOnDrop(Some(second_tx));
@@ -389,7 +328,6 @@ async fn a_client_handshakes_against_an_endpoint_issuing_quic_lb_cids() {
         false,
         0,
         bind,
-        3,
     )
     .expect("QUIC-LB server should start");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
@@ -517,7 +455,6 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
             reuse_port: true,
             ..Default::default()
         },
-        1,
     )
     .expect("reusePort server should start");
     let _first = ShutdownOnDrop(Some(first_tx));
@@ -538,7 +475,6 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
         false,
         0,
         BindOptions::default(),
-        1,
     )
     .expect_err("a plain bind must not join the reusePort group");
     assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");

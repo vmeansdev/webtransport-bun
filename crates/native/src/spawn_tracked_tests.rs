@@ -336,7 +336,6 @@ async fn panic_conn_scope_closes_connection() {
         false,
         0,
         crate::server_spawn::BindOptions::default(),
-        3,
     )
     .expect("server start");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
@@ -404,7 +403,6 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
             false,
             0,
             crate::server_spawn::BindOptions::default(),
-            1,
         )
         .expect("server start");
         let _shutdown = ShutdownOnDrop(Some(shutdown_tx));

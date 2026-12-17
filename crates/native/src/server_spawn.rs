@@ -157,19 +157,6 @@ pub(crate) const fn reuse_port_supported() -> bool {
     cfg!(unix)
 }
 
-pub(crate) fn is_addr_in_use_error(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("address already in use") || lower.contains("addrinuse")
-}
-
-pub(crate) fn should_retry_startup_error(
-    message: &str,
-    attempt: usize,
-    max_retries: usize,
-) -> bool {
-    is_addr_in_use_error(message) && attempt + 1 < max_retries
-}
-
 pub(crate) fn map_startup_recv_timeout_error(err: std::sync::mpsc::RecvTimeoutError) -> String {
     match err {
         std::sync::mpsc::RecvTimeoutError::Timeout => "server startup timed out".to_string(),
@@ -196,54 +183,36 @@ pub(crate) fn spawn_server_instance(
     allow_early_session: bool,
     qpack_max_table_capacity: u64,
     bind: BindOptions,
-    max_retries: usize,
 ) -> std::result::Result<(watch::Sender<()>, u16), String> {
-    const RETRY_DELAY: Duration = Duration::from_millis(100);
-
     crate::udp_send_batch::validate_configured_output_mode()?;
-    let mut last_err: Option<String> = None;
+    let (shutdown_tx, shutdown_rx) = watch::channel(());
+    let (startup_tx, startup_rx) = std::sync::mpsc::channel::<std::result::Result<u16, String>>();
 
-    for attempt in 0..max_retries {
-        let (shutdown_tx, shutdown_rx) = watch::channel(());
-        let (startup_tx, startup_rx) =
-            std::sync::mpsc::channel::<std::result::Result<u16, String>>();
+    crate::spawn_wtransport_server(
+        server_id,
+        Arc::clone(&metrics),
+        limits.clone(),
+        rate_limits.clone(),
+        host.to_string(),
+        port,
+        shutdown_rx,
+        session_tx.clone(),
+        log_tx.clone(),
+        Arc::clone(&tls_resolver),
+        congestion_control,
+        debug,
+        enable_0rtt,
+        allow_early_session,
+        qpack_max_table_capacity,
+        bind,
+        startup_tx,
+    );
 
-        crate::spawn_wtransport_server(
-            server_id,
-            Arc::clone(&metrics),
-            limits.clone(),
-            rate_limits.clone(),
-            host.to_string(),
-            port,
-            shutdown_rx,
-            session_tx.clone(),
-            log_tx.clone(),
-            Arc::clone(&tls_resolver),
-            congestion_control,
-            debug,
-            enable_0rtt,
-            allow_early_session,
-            qpack_max_table_capacity,
-            bind.clone(),
-            startup_tx,
-        );
-
-        match startup_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(bound_port)) => return Ok((shutdown_tx, bound_port)),
-            Ok(Err(msg)) => {
-                if should_retry_startup_error(&msg, attempt, max_retries) {
-                    last_err = Some(msg);
-                    drop(shutdown_tx);
-                    std::thread::sleep(RETRY_DELAY);
-                    continue;
-                }
-                return Err(msg);
-            }
-            Err(err) => return Err(map_startup_recv_timeout_error(err)),
-        }
+    match startup_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(bound_port)) => Ok((shutdown_tx, bound_port)),
+        Ok(Err(msg)) => Err(msg),
+        Err(err) => Err(map_startup_recv_timeout_error(err)),
     }
-
-    Err(last_err.unwrap_or_else(|| "server startup failed".to_string()))
 }
 
 /// Sends shutdown when dropped so panic/early-return paths still stop the accept loop.

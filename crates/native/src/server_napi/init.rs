@@ -111,7 +111,6 @@ impl ServerHandle {
                     steering,
                     udp_send_buffer_bytes,
                 },
-                1,
             )
             .map_err(|msg| {
                 napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))

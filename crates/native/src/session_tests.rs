@@ -764,7 +764,6 @@ fn start_loopback_server(
         false,
         0,
         crate::server_spawn::BindOptions::default(),
-        3,
     )
     .expect("server start");
     (metrics, ShutdownOnDrop(Some(shutdown_tx)), port)
@@ -1351,7 +1350,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         false,
         0,
         crate::server_spawn::BindOptions::default(),
-        3,
     )
     .expect("server start");
     assert_ne!(port, 0, "OS must assign a non-zero ephemeral port");
