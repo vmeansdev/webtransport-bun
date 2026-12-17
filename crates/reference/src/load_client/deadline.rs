@@ -114,7 +114,19 @@ impl Lane {
 type Request = Option<(usize, Lane)>;
 
 fn park_duration(left: Duration) -> Duration {
-    left.saturating_sub(Duration::from_micros(150))
+    park_with_slack(left, cfg!(target_os = "macos"))
+}
+
+fn park_with_slack(left: Duration, coalesced: bool) -> Duration {
+    let park = left.saturating_sub(Duration::from_micros(150));
+    // On macOS a 1.45 ms channel timeout took ~2.18 ms at the median.
+    // Recheck the absolute deadline after a shorter interruptible park.
+    // Keep the 150 us spin limit and the existing per-lane spacing.
+    if coalesced && left > Duration::from_millis(1) {
+        park / 2
+    } else {
+        park
+    }
 }
 
 pub(super) struct Driver {

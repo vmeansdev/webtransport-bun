@@ -46,3 +46,23 @@ async fn noncooperative_worker_is_counted_even_if_abort_cannot_stop_it() {
         Err("load-client: incomplete tasks: overdue=1 panicked=0 cancelled=0 pending=1".into())
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_window_precedes_join_grace() {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let worker = tokio::spawn(async {});
+    let finish = finish_reconnect(vec![worker], deadline);
+    tokio::pin!(finish);
+    tokio::select! {
+        biased;
+        outcome = &mut finish => panic!("cleanup began during reconnect load: {outcome:?}"),
+        _ = tokio::time::sleep(Duration::from_secs(44)) => {}
+    }
+    assert!(
+        matches!(
+            tokio::time::timeout(Duration::from_secs(2), finish).await,
+            Ok(Ok(()))
+        ),
+        "reconnect worker must reach its full deadline before cleanup"
+    );
+}

@@ -14,11 +14,25 @@ fn schedule(start: Instant) -> DatagramSchedule {
 #[test]
 fn long_waits_park_until_the_last_150_microseconds() {
     assert_eq!(
-        park_duration(Duration::from_millis(2)),
+        park_with_slack(Duration::from_millis(2), false),
         Duration::from_micros(1850)
     );
     assert_eq!(park_duration(Duration::from_micros(150)), Duration::ZERO);
     assert_eq!(park_duration(Duration::ZERO), Duration::ZERO);
+    let slot = Duration::from_millis(2);
+    assert_eq!(
+        park_with_slack(slot, true),
+        Duration::from_micros(925),
+        "coalesced timer must wake before the next slot"
+    );
+    assert_eq!(
+        park_with_slack(Duration::from_millis(1), true),
+        Duration::from_micros(850)
+    );
+    assert_eq!(
+        park_duration(slot),
+        Duration::from_micros(if cfg!(target_os = "macos") { 925 } else { 1850 })
+    );
 }
 
 #[test]

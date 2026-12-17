@@ -144,7 +144,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 });
                 handles.push(handle);
             }
-            wait_for_handles(handles).await?;
+            finish_reconnect(handles, deadline.into()).await?;
         }
     }
 
@@ -208,6 +208,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     }
 
     Ok(())
+}
+
+// The join budget starts after the shared workload window, including ramp.
+async fn finish_reconnect(
+    handles: Vec<tokio::task::JoinHandle<()>>,
+    deadline: tokio::time::Instant,
+) -> Result<(), String> {
+    tokio::time::sleep_until(deadline).await;
+    wait_for_handles(handles).await
 }
 
 async fn wait_for_handles(handles: Vec<tokio::task::JoinHandle<()>>) -> Result<(), String> {
