@@ -13,8 +13,11 @@ fn handshake_admission_allows_exact_limit_and_release_reopens_capacity() {
     assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 2);
 
     metrics.release_handshake();
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 1);
     assert!(metrics.try_acquire_handshake(2));
+    assert!(!metrics.try_acquire_handshake(2));
     metrics.release_handshake();
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 1);
     metrics.release_handshake();
     assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 0);
 }
@@ -23,9 +26,14 @@ fn handshake_admission_allows_exact_limit_and_release_reopens_capacity() {
 fn concurrent_handshake_admission_never_exceeds_cap() {
     let metrics = Arc::new(ServerMetrics::default());
     let mut threads = Vec::new();
+    let start = Arc::new(std::sync::Barrier::new(32));
     for _ in 0..32 {
         let metrics = Arc::clone(&metrics);
-        threads.push(thread::spawn(move || metrics.try_acquire_handshake(4)));
+        let start = Arc::clone(&start);
+        threads.push(thread::spawn(move || {
+            start.wait();
+            metrics.try_acquire_handshake(4)
+        }));
     }
     let admitted = threads
         .into_iter()
@@ -44,7 +52,8 @@ fn admit_via_helper(m: &ServerMetrics, session: &AtomicU64, g: u64, s: u64) -> b
 }
 
 /// Hammers `admit` from 16 threads over `sessions` sessions; returns
-/// (admitted, peak global value, peak session value).
+/// (admitted including refill, sampled global peak, sampled session peak).
+/// Sampling after each attempt cannot rule out transient over-reservation.
 fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
     let metrics = Arc::new(ServerMetrics::default());
     let counters: Arc<Vec<AtomicU64>> =
@@ -93,17 +102,7 @@ fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
     let mut total = admitted;
     if sessions == 2 {
         assert!(admitted >= s as usize && admitted <= g as usize);
-        for counter in counters.iter() {
-            let before = counter.load(Ordering::Relaxed);
-            assert!(before <= s);
-            let room = (s - before).min(g - total as u64);
-            for _ in 0..room {
-                assert!(admit(&metrics, counter, g, s));
-                total += 1;
-            }
-            assert_eq!(counter.load(Ordering::Relaxed), before + room);
-        }
-        assert_eq!(total as u64, g);
+        total = refill_two_sessions(admit, &metrics, &counters, admitted, g, s);
         for counter in counters.iter() {
             let before = counter.load(Ordering::Relaxed);
             assert!(!admit(&metrics, counter, g, s));
@@ -117,6 +116,42 @@ fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
         peak_g.load(Ordering::Relaxed),
         peak_s.load(Ordering::Relaxed),
     )
+}
+
+fn refill_two_sessions(
+    admit: Admit,
+    metrics: &ServerMetrics,
+    counters: &[AtomicU64],
+    mut total: usize,
+    g: u64,
+    s: u64,
+) -> usize {
+    for counter in counters.iter() {
+        let before = counter.load(Ordering::Relaxed);
+        assert!(before <= s);
+        let room = (s - before).min(g - total as u64);
+        for _ in 0..room {
+            assert!(admit(metrics, counter, g, s));
+            total += 1;
+        }
+        assert_eq!(counter.load(Ordering::Relaxed), before + room);
+    }
+    assert_eq!(total as u64, g);
+    assert_eq!(metrics.streams_active.load(Ordering::Relaxed), g);
+    total
+}
+
+#[test]
+fn stream_admission_refills_available_slots_after_contention() {
+    // The concurrent hammer can finish with every slot already occupied.
+    // Force both a local and a global boundary during its refill step.
+    let metrics = ServerMetrics::default();
+    let counters = [AtomicU64::new(19), AtomicU64::new(8)];
+    metrics.streams_active.store(27, Ordering::Relaxed);
+    let total = refill_two_sessions(admit_via_helper, &metrics, &counters, 27, 30, 20);
+    assert_eq!(total, 30);
+    assert_eq!(counters[0].load(Ordering::Relaxed), 20);
+    assert_eq!(counters[1].load(Ordering::Relaxed), 10);
 }
 
 #[test]
@@ -172,13 +207,21 @@ fn stream_admission_rolls_back_global_when_session_cap_binds() {
 
 #[test]
 fn stream_admission_release_returns_capacity() {
-    let m = ServerMetrics::default();
-    let session = AtomicU64::new(0);
-    assert!(m.try_admit_stream_with_session(&session, 1, 1));
-    assert!(!m.try_admit_stream_with_session(&session, 1, 1));
-    m.streams_active.fetch_sub(1, Ordering::Relaxed);
-    session.fetch_sub(1, Ordering::Relaxed);
-    assert!(m.try_admit_stream_with_session(&session, 1, 1));
+    use crate::client_stream::StreamGuard;
+    use crate::session_registry::SessionMetrics;
+    let metrics = Arc::new(ServerMetrics::default());
+    let session = Arc::new(SessionMetrics::default());
+    let admit = || metrics.try_admit_stream_with_session(&session.streams_uni_active, 1, 1);
+    let guard = || StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), false, None);
+
+    assert!(admit());
+    let first = guard();
+    assert!(!admit());
+    drop(first);
+    assert_eq!(metrics.streams_active.load(Ordering::Acquire), 0);
+    assert_eq!(session.streams_uni_active.load(Ordering::Acquire), 0);
+    assert!(admit());
+    drop(guard());
 }
 
 #[test]
@@ -275,6 +318,42 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
 }
 
 #[test]
+fn drop_snapshot_uses_only_published_reasons_during_a_recording() {
+    use super::DatagramDropReason;
+    let metrics = ServerMetrics::default();
+    metrics.record_datagram_drop(DatagramDropReason::RateLimited);
+    for _ in 0..2 {
+        metrics.record_datagram_drop(DatagramDropReason::TooLarge);
+    }
+    for _ in 0..3 {
+        metrics.record_datagram_drop(DatagramDropReason::QueueGlobal);
+    }
+    for _ in 0..4 {
+        metrics.record_datagram_drop(DatagramDropReason::QueueSession);
+    }
+    metrics.fold_transport_buffer_drops(&AtomicU64::new(0), 5);
+    assert_drop_identity(&metrics);
+
+    // Pause a sixth transport eviction between its total and reason writes.
+    // The exported total must describe the very same five displayed fields.
+    metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
+    let snap = metrics.snapshot(None);
+    assert_eq!(snap.datagrams_dropped_rate_limited, Some(1.0));
+    assert_eq!(snap.datagrams_dropped_too_large, Some(2.0));
+    assert_eq!(snap.datagrams_dropped_queue_global, Some(3.0));
+    assert_eq!(snap.datagrams_dropped_queue_session, Some(4.0));
+    assert_eq!(snap.datagrams_dropped_transport_buffer, Some(5.0));
+    assert_eq!(snap.datagrams_dropped, 15.0);
+    metrics
+        .datagrams_dropped_transport_buffer
+        .fetch_add(1, Ordering::Relaxed);
+    let after = metrics.snapshot(None);
+    assert_eq!(after.datagrams_dropped_transport_buffer, Some(6.0));
+    assert_eq!(after.datagrams_dropped, 16.0);
+    assert_drop_identity(&metrics);
+}
+
+#[test]
 fn datagram_drop_reasons_cover_all_four_ingest_paths() {
     use super::{DatagramDropReason, ReserveQueuedBytes};
 
@@ -286,6 +365,7 @@ fn datagram_drop_reasons_cover_all_four_ingest_paths() {
         ReserveQueuedBytes::Ok
     );
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 10);
+    assert_eq!(session.load(Ordering::Relaxed), 10);
     ServerMetrics::release_session_queued_bytes(&session, &metrics, 10);
 
     metrics.record_datagram_drop(DatagramDropReason::RateLimited);
@@ -514,6 +594,15 @@ fn transport_buffer_drops_fold_only_what_is_new_since_the_last_read() {
     metrics.fold_transport_buffer_drops(&session, 879);
     // A stale read that lost a race to a newer one adds nothing either.
     metrics.fold_transport_buffer_drops(&session, 500);
+    assert_eq!(session.load(Ordering::Relaxed), 879);
+    // A stale read must not lower the watermark and re-charge the next read.
+    metrics.fold_transport_buffer_drops(&session, 879);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_transport_buffer
+            .load(Ordering::Relaxed),
+        879
+    );
     // A second session's evictions keep their own mark.
     let other = AtomicU64::new(0);
     metrics.fold_transport_buffer_drops(&other, 21);
@@ -533,11 +622,14 @@ fn transport_buffer_drops_fold_only_what_is_new_since_the_last_read() {
 fn concurrent_transport_buffer_folds_count_each_eviction_once() {
     let metrics = Arc::new(ServerMetrics::default());
     let session = Arc::new(AtomicU64::new(0));
+    let start = Arc::new(std::sync::Barrier::new(4));
     let readers: Vec<_> = (0..4)
         .map(|_| {
             let metrics = Arc::clone(&metrics);
             let session = Arc::clone(&session);
+            let start = Arc::clone(&start);
             thread::spawn(move || {
+                start.wait();
                 for evicted in 0..=1000 {
                     metrics.fold_transport_buffer_drops(&session, evicted);
                 }

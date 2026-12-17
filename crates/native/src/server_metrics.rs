@@ -51,15 +51,17 @@ until then (counted in streamsAbandoned)";
 #[derive(Default)]
 pub struct ServerMetrics {
     pub sessions_active: AtomicU64,
+    pub session_reservations: AtomicU64,
+    pub session_high_water: AtomicU64,
+    pub session_cap_refusals: AtomicU64,
     pub handshakes_in_flight: AtomicU64,
     pub streams_active: AtomicU64,
     pub session_tasks_active: AtomicU64,
     pub stream_tasks_active: AtomicU64,
     /// The endpoint accept loop, which lives as long as the server does. Kept
     /// separate so per-session drain checks are not permanently offset by it.
-    /// Diagnostic-only by design: it is read into drain-timeout error strings
-    /// but deliberately NOT exported on `MetricsSnapshot` — the idle gate is
-    /// `spawn_tracked::server_task_count`, which already counts this task.
+    /// Abort removes handles before cancellation completes. Shutdown also
+    /// waits for this private owner gauge to drop to zero.
     pub accept_tasks_active: AtomicU64,
     pub datagrams_in: AtomicU64,
     pub datagrams_out: AtomicU64,

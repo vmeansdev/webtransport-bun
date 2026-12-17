@@ -21,16 +21,19 @@
  *   they are absent in fact, not merely absent from the type.
  */
 
-import type { DatagramReflectorRule } from "../datagrams/datagram-reflector.js";
 // Type-only: erased at runtime, so no import cycle with index.ts.
 import type {
 	MetricsSnapshot,
 	WebTransportBidirectionalStream,
 } from "../../index.js";
 import type { HistogramSnapshot } from "../../shared/types.js";
+import type { DatagramReflectorRule } from "../datagrams/datagram-reflector.js";
 
 /** Campaign-only server counters, never on the public `MetricsSnapshot`. */
 export type InternalServerMetrics = {
+	sessionHighWater?: number;
+	sessionReservations?: number;
+	sessionCapRefusals?: number;
 	/** Datagrams the per-server reflector matched. */
 	datagramReflectHits?: number;
 	/** Reflected replies the transport accepted. */
@@ -96,6 +99,9 @@ export type InternalServerMetrics = {
 
 /** Every key of {@link InternalServerMetrics}; the public snapshot drops these. */
 export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [
+	"sessionHighWater",
+	"sessionReservations",
+	"sessionCapRefusals",
 	"datagramReflectHits",
 	"datagramReflectSent",
 	"datagramReflectQueueFull",

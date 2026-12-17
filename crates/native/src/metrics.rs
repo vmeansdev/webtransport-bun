@@ -24,6 +24,9 @@ pub struct ReflectSendErrorsSnapshot {
 pub struct ServerMetricsSnapshot {
     pub now_ms: f64,
     pub sessions_active: u32,
+    pub session_high_water: f64,
+    pub session_reservations: f64,
+    pub session_cap_refusals: f64,
     pub session_tasks_active: u32,
     pub stream_tasks_active: u32,
     pub handshakes_in_flight: u32,

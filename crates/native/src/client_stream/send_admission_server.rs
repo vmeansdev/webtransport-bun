@@ -279,11 +279,21 @@ fn offer_front_wakes_only_the_current_ticket() {
         "current ticket must wake the eligible front"
     );
     assert!(woken());
-    assert_eq!(line.offer_front(obsolete, &session, &server), Offer::Stale);
+    {
+        // A broadcast only wakes registered waiters and leaves no permit.
+        let mut waiting = std::pin::pin!(place.turn().notified());
+        assert!(super::poll_once(waiting.as_mut()).is_none());
+        assert_eq!(line.offer_front(obsolete, &session, &server), Offer::Stale);
+        assert!(
+            super::poll_once(waiting.as_mut()).is_none(),
+            "obsolete offer woke a registered replacement"
+        );
+    }
     assert!(!woken(), "obsolete offer must not notify a replacement");
     assert_eq!(line.inner().server_entry, Some(current));
     assert_eq!(server.len(), 1);
     assert_eq!(server.entries().front().map(|e| e.ticket), Some(current));
     drop(place);
     assert!(server.is_empty());
+    assert!(server.entries().is_empty());
 }

@@ -1,5 +1,6 @@
 //! Server latency histograms. Store disjoint bins, export cumulative Prometheus counts.
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 const NS: [u64; 22] = [
     1_000,
@@ -37,51 +38,96 @@ pub const BUCKETS: [f64; NS.len()] = {
     bounds
 };
 
-pub struct LatencyHistogram {
+// A reader must never wait for a recorder. A single bank with an odd/even
+// sequence would stall every snapshot if a writer paused mid-observation.
+// Instead publish the complete next bank, then mirror the changed fields.
+// Both banks are identical at the start of the next serialized observation.
+#[derive(Default)]
+struct Bank {
     bins: [AtomicU64; NS.len() + 1],
-    sum: AtomicU64,
+    sum_low: AtomicU64,
+    sum_high: AtomicU64,
 }
 
-impl Default for LatencyHistogram {
-    fn default() -> Self {
-        Self {
-            bins: std::array::from_fn(|_| AtomicU64::new(0)),
-            sum: AtomicU64::new(0),
-        }
+impl Bank {
+    fn sum(&self) -> u128 {
+        let low = self.sum_low.load(Ordering::Acquire);
+        let high = self.sum_high.load(Ordering::Acquire);
+        (u128::from(high) << 64) | u128::from(low)
     }
+
+    fn set(&self, bin: usize, n: u64, sum: u128) {
+        // If a reader sees even one mirrored field, the preceding publication
+        // happens before its second count load, forcing it to retry.
+        self.bins[bin].store(n, Ordering::Release);
+        self.sum_low.store(sum as u64, Ordering::Release);
+        self.sum_high.store((sum >> 64) as u64, Ordering::Release);
+    }
+}
+
+#[derive(Default)]
+pub struct LatencyHistogram {
+    writer: Mutex<()>,
+    // The total is also the generation. Its low bit selects the published bank.
+    count: AtomicU64,
+    banks: [Bank; 2],
 }
 
 impl LatencyHistogram {
     pub fn observe(&self, duration: std::time::Duration) {
         let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
         let bin = NS.partition_point(|&le| le < nanos);
-        self.sum.fetch_add(nanos, Ordering::Relaxed);
-        self.bins[bin].fetch_add(1, Ordering::Relaxed);
+        let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let count = self.count();
+        let current = (count & 1) as usize;
+        let bank = &self.banks[current];
+        let n = bank.bins[bin].load(Ordering::Relaxed) + 1;
+        let sum = bank.sum() + u128::from(nanos);
+        self.banks[1 - current].set(bin, n, sum);
+        self.count.store(count + 1, Ordering::Release);
+        bank.set(bin, n, sum);
     }
 
-    /// Read each bin once. Even during concurrent updates, the total includes
-    /// exactly the finite observations exported here plus the overflow bin.
-    pub fn snapshot_counts(&self) -> ([u64; NS.len()], u64) {
-        let mut count = 0;
-        let cumulative = std::array::from_fn(|i| {
-            count += self.bins[i].load(Ordering::Relaxed);
-            count
-        });
-        (
-            cumulative,
-            count + self.bins[NS.len()].load(Ordering::Relaxed),
-        )
+    pub fn snapshot(&self) -> ([u64; NS.len()], u64, f64) {
+        loop {
+            let count = self.count();
+            let bank = &self.banks[(count & 1) as usize];
+            let mut running = 0;
+            let cumulative = std::array::from_fn(|i| {
+                running += bank.bins[i].load(Ordering::Acquire);
+                running
+            });
+            let sum = bank.sum();
+            if self.count() == count {
+                return (cumulative, count, sum as f64 / 1e9);
+            }
+        }
     }
 
     pub fn count(&self) -> u64 {
-        self.bins.iter().map(|b| b.load(Ordering::Relaxed)).sum()
+        self.count.load(Ordering::Acquire)
     }
+}
 
-    pub fn sum_nanos(&self) -> u64 {
-        self.sum.load(Ordering::Relaxed)
-    }
-
-    pub fn sum_secs(&self) -> f64 {
-        self.sum_nanos() as f64 / 1_000_000_000.0
-    }
+#[cfg(test)]
+#[test]
+fn snapshot_does_not_wait_for_unpublished_observation() {
+    use std::time::Duration;
+    let h = LatencyHistogram::default();
+    h.observe(Duration::from_secs(1));
+    std::thread::scope(|scope| {
+        let writer = h.writer.lock().unwrap();
+        // Writer has partially populated the inactive bank before publication.
+        h.banks[0].set(0, 1, 1_000_000_123);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = &h;
+        scope.spawn(move || tx.send(reader.snapshot()).unwrap());
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(writer);
+        let (bins, n, sum) = result.expect("snapshot must not block behind a paused writer");
+        assert_eq!(bins[0], 0);
+        assert_eq!(bins[18], 1);
+        assert_eq!(n, 1);
+        assert_eq!(sum, 1.0);
+    });
 }

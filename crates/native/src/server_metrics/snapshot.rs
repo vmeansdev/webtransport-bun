@@ -14,32 +14,38 @@ impl ServerMetrics {
             unknown_sni_rejected_count: 0,
         });
         let ring_bypass = crate::datagram_reflector::ring_bypass_stats();
-        let snap = ServerMetricsSnapshot {
+        // The lifetime total and the reason are updated separately. Derive
+        // the exported total from these exact reads so a snapshot taken
+        // between the two writes still satisfies the drop identity.
+        let rate_limited = self.datagrams_dropped_rate_limited.load(Ordering::Relaxed) as f64;
+        let too_large = self.datagrams_dropped_too_large.load(Ordering::Relaxed) as f64;
+        let queue_global = self.datagrams_dropped_queue_global.load(Ordering::Relaxed) as f64;
+        let queue_session = self.datagrams_dropped_queue_session.load(Ordering::Relaxed) as f64;
+        let transport_buffer = self
+            .datagrams_dropped_transport_buffer
+            .load(Ordering::Relaxed) as f64;
+        ServerMetricsSnapshot {
             now_ms: js_sys_timestamp(),
             sessions_active: self.sessions_active.load(Ordering::Relaxed) as u32,
+            session_high_water: self.session_high_water.load(Ordering::Relaxed) as f64,
+            session_reservations: self.session_reservations.load(Ordering::Relaxed) as f64,
+            session_cap_refusals: self.session_cap_refusals.load(Ordering::Relaxed) as f64,
             session_tasks_active: self.session_tasks_active.load(Ordering::Relaxed) as u32,
             stream_tasks_active: self.stream_tasks_active.load(Ordering::Relaxed) as u32,
             handshakes_in_flight: self.handshakes_in_flight.load(Ordering::Relaxed) as u32,
             streams_active: self.streams_active.load(Ordering::Relaxed) as u32,
             datagrams_in: self.datagrams_in.load(Ordering::Relaxed) as f64,
             datagrams_out: self.datagrams_out.load(Ordering::Relaxed) as f64,
-            datagrams_dropped: self.datagrams_dropped.load(Ordering::Relaxed) as f64,
-            datagrams_dropped_rate_limited: Some(
-                self.datagrams_dropped_rate_limited.load(Ordering::Relaxed) as f64,
-            ),
-            datagrams_dropped_too_large: Some(
-                self.datagrams_dropped_too_large.load(Ordering::Relaxed) as f64,
-            ),
-            datagrams_dropped_queue_global: Some(
-                self.datagrams_dropped_queue_global.load(Ordering::Relaxed) as f64,
-            ),
-            datagrams_dropped_queue_session: Some(
-                self.datagrams_dropped_queue_session.load(Ordering::Relaxed) as f64,
-            ),
-            datagrams_dropped_transport_buffer: Some(
-                self.datagrams_dropped_transport_buffer
-                    .load(Ordering::Relaxed) as f64,
-            ),
+            datagrams_dropped: too_large
+                + queue_session
+                + queue_global
+                + rate_limited
+                + transport_buffer,
+            datagrams_dropped_rate_limited: Some(rate_limited),
+            datagrams_dropped_too_large: Some(too_large),
+            datagrams_dropped_queue_global: Some(queue_global),
+            datagrams_dropped_queue_session: Some(queue_session),
+            datagrams_dropped_transport_buffer: Some(transport_buffer),
             datagrams_skipped_queue_full: Some(
                 self.datagrams_skipped_queue_full.load(Ordering::Relaxed) as f64,
             ),
@@ -140,29 +146,17 @@ impl ServerMetrics {
             quic_datagram_frames_sent: None,
             quic_packets_sent: None,
             quic_packets_lost: None,
-        };
-        debug_assert_eq!(
-            self.datagrams_dropped.load(Ordering::Relaxed),
-            self.datagrams_dropped_rate_limited.load(Ordering::Relaxed)
-                + self.datagrams_dropped_too_large.load(Ordering::Relaxed)
-                + self.datagrams_dropped_queue_global.load(Ordering::Relaxed)
-                + self.datagrams_dropped_queue_session.load(Ordering::Relaxed)
-                + self
-                    .datagrams_dropped_transport_buffer
-                    .load(Ordering::Relaxed),
-            "native datagram drop identity: total must equal the five drop reasons",
-        );
-        snap
+        }
     }
 }
 
 pub(super) fn histogram_to_snapshot(h: &LatencyHistogram) -> HistogramSnapshot {
-    let (buckets, count) = h.snapshot_counts();
+    let (buckets, count, sum_secs) = h.snapshot();
     HistogramSnapshot {
         le: histogram::BUCKETS.to_vec(),
         cumulative_count: buckets.iter().map(|&c| c as f64).collect::<Vec<_>>(),
         count: count as f64,
-        sum_secs: h.sum_secs(),
+        sum_secs,
     }
 }
 

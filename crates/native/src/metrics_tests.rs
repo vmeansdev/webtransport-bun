@@ -82,16 +82,42 @@ fn latency_histogram_includes_each_bound_and_keeps_overflow_in_total() {
     ];
     assert_eq!(crate::histogram::BUCKETS, us.map(|n| n as f64 / 1e6));
     let h = LatencyHistogram::default();
-    assert_eq!(h.snapshot_counts(), ([0; 22], 0));
+    assert_eq!(h.snapshot(), ([0; 22], 0, 0.0));
     for bound in us {
         for ns in [bound * 1000 - 1, bound * 1000, bound * 1000 + 1] {
             h.observe(Duration::from_nanos(ns));
         }
     }
-    let expected = std::array::from_fn(|i| 3 * i as u64 + 2);
-    assert_eq!(h.snapshot_counts(), (expected, 66));
-    assert_eq!(h.count(), 66);
     let sum = us.iter().sum::<u64>() * 3000;
-    assert_eq!(h.sum_nanos(), sum);
-    assert_eq!(h.sum_secs(), sum as f64 / 1e9);
+    let expected = std::array::from_fn(|i| 3 * i as u64 + 2);
+    assert_eq!(h.snapshot(), (expected, 66, sum as f64 / 1e9));
+    assert_eq!(h.count(), 66);
+
+    assert_eq!(h.snapshot().2, sum as f64 / 1e9);
+}
+
+#[test]
+fn histogram_sum_matches_the_same_population_during_recording() {
+    let h = crate::histogram::LatencyHistogram::default();
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for _ in 0..5000 {
+                    h.observe(std::time::Duration::from_secs(1));
+                }
+            });
+        }
+        for _ in 0..5000 {
+            let (bins, n, sum) = h.snapshot();
+            assert_eq!(bins[17], 0);
+            assert_eq!(bins[18], n);
+            assert_eq!(n as f64, sum);
+        }
+    });
+    assert_eq!(h.snapshot().2, 10000.0);
+    h.observe(std::time::Duration::from_nanos(123));
+    assert_eq!(h.snapshot().2, 10000.000000123);
+    h.observe(std::time::Duration::from_nanos(u64::MAX));
+    h.observe(std::time::Duration::from_nanos(u64::MAX));
+    assert!(h.snapshot().2 > 36_000_000_000.0);
 }

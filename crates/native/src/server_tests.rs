@@ -713,7 +713,8 @@ async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
     metrics.sessions_active.store(1, Ordering::SeqCst);
     let metrics_c = Arc::clone(&metrics);
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(15)).await;
+        // Release between polls so neither timer can win a tie.
+        tokio::time::sleep(Duration::from_millis(13)).await;
         metrics_c.sessions_active.store(0, Ordering::SeqCst);
     });
     let result = wait_for_server_drain(
@@ -726,7 +727,7 @@ async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
         },
     )
     .await;
-    assert!((Duration::from_millis(15)..Duration::from_millis(200)).contains(&started.elapsed()));
+    assert_eq!(started.elapsed(), Duration::from_millis(15));
     assert!(result.is_none());
 }
 
@@ -771,6 +772,88 @@ async fn stale_gauges_without_tracked_tasks_time_out_after_abort_phase() {
     assert!(result
         .split_whitespace()
         .any(|field| field == "abortedTasks=0"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "acceptTasksActive=0"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "asyncOpsPending=0"));
+    assert!(result
+        .split_whitespace()
+        .any(|field| field == "asyncOps=[none]"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
+    // Removing the abort handle precedes cancellation completing. The task
+    // guard still owns the endpoint during this interval.
+    let metrics = ServerMetrics::default();
+    let owner = u64::MAX - 870;
+    metrics.accept_tasks_active.store(1, Ordering::SeqCst);
+    let timing = CloseDrainTiming::production();
+    let started = tokio::time::Instant::now();
+    let error = tokio::time::timeout(
+        Duration::from_secs(11),
+        wait_for_server_drain(&metrics, owner, timing),
+    )
+    .await
+    .expect("drain must finish within both phases")
+    .expect("a live accept task alone prevents shutdown");
+    assert_eq!(started.elapsed(), Duration::from_secs(10));
+    assert!(error.starts_with("E_BACKPRESSURE_TIMEOUT:"));
+    assert!(error
+        .split_whitespace()
+        .any(|field| field == "acceptTasksActive=1"));
+    assert!(error
+        .split_whitespace()
+        .any(|field| field == "trackedTasksActive=0"));
+
+    metrics.accept_tasks_active.store(0, Ordering::SeqCst);
+    assert_eq!(
+        tokio::time::timeout(
+            Duration::from_millis(1),
+            wait_for_server_drain(&metrics, owner, timing)
+        )
+        .await,
+        Ok(None)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn drain_reports_pending_operations_by_lane_until_last_guard_drops() {
+    use crate::async_ops::{owner_ops, AsyncOpGuard, AsyncOpKind};
+    let owner = u64::MAX - 871;
+    let metrics = ServerMetrics::default();
+    let ops = owner_ops(owner);
+    let datagram = AsyncOpGuard::new(&ops, AsyncOpKind::Datagram);
+    let streams = [(); 2].map(|_| AsyncOpGuard::new(&ops, AsyncOpKind::Stream));
+    let lifecycle = [(); 3].map(|_| AsyncOpGuard::new(&ops, AsyncOpKind::Lifecycle));
+    let drain = || {
+        tokio::time::timeout(
+            Duration::from_secs(11),
+            wait_for_server_drain(&metrics, owner, CloseDrainTiming::production()),
+        )
+    };
+    let error = drain()
+        .await
+        .expect("bounded drain")
+        .expect("pending promises prevent shutdown");
+    assert!(error.starts_with("E_BACKPRESSURE_TIMEOUT:"));
+    assert!(error
+        .split_whitespace()
+        .any(|field| field == "asyncOpsPending=6"));
+    assert!(error.contains("asyncOps=[datagram=1 stream=2 lifecycle=3]"));
+    drop((streams, lifecycle));
+    let remaining = drain()
+        .await
+        .expect("bounded drain")
+        .expect("one pending promise still prevents shutdown");
+    assert!(remaining
+        .split_whitespace()
+        .any(|field| field == "asyncOpsPending=1"));
+    assert!(remaining.contains("asyncOps=[datagram=1]"));
+    drop(datagram);
+    assert_eq!(drain().await, Ok(None));
 }
 
 struct SlotGuard(Arc<ServerMetrics>);
@@ -787,20 +870,26 @@ impl Drop for SlotGuard {
 async fn handshake_deadline_drops_a_stalled_step_and_its_slot() {
     let metrics = Arc::new(ServerMetrics::default());
     assert!(metrics.try_acquire_handshake(1));
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 1);
+    assert!(!metrics.try_acquire_handshake(1));
     let guard = SlotGuard(Arc::clone(&metrics));
     let deadline = HandshakeDeadline::start(500);
 
-    let result = deadline
-        .bound(async move {
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        deadline.bound(async move {
             let _guard = guard;
             std::future::pending::<()>().await
-        })
-        .await;
+        }),
+    )
+    .await
+    .expect("stalled handshake must expire within its own deadline");
 
     assert_eq!(result, Err(HandshakeTimedOut));
     assert_eq!(deadline.elapsed(), Duration::from_millis(500));
     assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 0);
     assert!(metrics.try_acquire_handshake(1));
+    metrics.release_handshake();
 }
 
 // Steps share one budget: a step after a slow one gets only the remainder,

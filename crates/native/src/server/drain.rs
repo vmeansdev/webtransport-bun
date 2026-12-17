@@ -101,13 +101,15 @@ pub(crate) async fn wait_for_server_drain(
         let sessions_active = metrics.sessions_active.load(Ordering::SeqCst);
         let tracked_tasks = crate::spawn_tracked::server_task_count(server_id);
         let pending_async_ops = crate::async_ops::owner_pending(server_id);
-        if server_runtime_is_idle(
-            session_tasks,
-            stream_tasks,
-            sessions_active,
-            tracked_tasks,
-            pending_async_ops,
-        ) {
+        if accept_tasks == 0
+            && server_runtime_is_idle(
+                session_tasks,
+                stream_tasks,
+                sessions_active,
+                tracked_tasks,
+                pending_async_ops,
+            )
+        {
             crate::async_ops::forget_owner(server_id);
             return None;
         }

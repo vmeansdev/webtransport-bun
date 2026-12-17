@@ -193,7 +193,11 @@ async fn handle_incoming_session(
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
     }
-    if ctx.metrics.sessions_active.fetch_add(1, Ordering::SeqCst) >= ctx.limits.max_sessions {
+    let previous = ctx.metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
+    if previous >= ctx.limits.max_sessions {
+        ctx.metrics
+            .session_cap_refusals
+            .fetch_add(1, Ordering::Relaxed);
         ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
         ctx.metrics
             .limit_exceeded_count
@@ -212,6 +216,12 @@ async fn handle_incoming_session(
         rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
         return;
     }
+    ctx.metrics
+        .session_high_water
+        .fetch_max(previous + 1, Ordering::Relaxed);
+    ctx.metrics
+        .session_reservations
+        .fetch_add(1, Ordering::Relaxed);
     let accept_result = match handshake.bound(session_request.accept()).await {
         Ok(r) => r,
         Err(server::HandshakeTimedOut) => {
