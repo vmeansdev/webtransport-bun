@@ -588,6 +588,7 @@ pub(crate) fn diagnostic_child(enabled: bool) -> String {
         .env("WT_TEST_DIAGNOSTIC_CHILD", flag)
         .env("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS", flag)
         .env("WEBTRANSPORT_NATIVE_STDERR_WARNINGS", flag)
+        .env("WEBTRANSPORT_VERBOSE_PANICS", flag)
         .env("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES", flag)
         .env(
             "WEBTRANSPORT_PACER_NICE",

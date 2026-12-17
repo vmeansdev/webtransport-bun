@@ -17,12 +17,10 @@ pub(crate) fn release_empty_shards() {
     crate::native_memory::release_empty_shards(&OWNER_ABORTS);
 }
 
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-static TEST_STALL_STREAM_EXIT_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-static TEST_STALL_SESSION_EXIT_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// Owners whose next finished task is held in its exit until it is aborted.
+#[cfg(test)]
+static STALL_NEXT_EXIT: std::sync::Mutex<std::collections::BTreeSet<u64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[derive(Clone, Copy)]
 pub enum TaskKind {
@@ -101,7 +99,8 @@ where
     let wrapped = async move {
         let _guard = guard;
         fut.await;
-        maybe_stall_task_exit(kind).await;
+        #[cfg(test)]
+        stall_exit_if_asked(owner_server_id).await;
     };
     let handle = tokio::task::spawn(wrapped);
     OWNER_ABORTS.insert((owner_server_id, task_id), handle.abort_handle());
@@ -166,34 +165,16 @@ pub fn server_task_count(server_id: u64) -> usize {
         .count()
 }
 
-#[cfg(any(test, feature = "webtransport_test_seams"))]
-async fn maybe_stall_task_exit(kind: TaskKind) {
-    let (env_key, claimed) = match kind {
-        TaskKind::Session => (
-            "WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT",
-            &TEST_STALL_SESSION_EXIT_ONCE,
-        ),
-        TaskKind::Stream => (
-            "WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT",
-            &TEST_STALL_STREAM_EXIT_ONCE,
-        ),
-        TaskKind::Accept => return,
-    };
-    if std::env::var(env_key).ok().as_deref() != Some("1") {
-        return;
+#[cfg(test)]
+async fn stall_exit_if_asked(owner_server_id: u64) {
+    let asked = STALL_NEXT_EXIT
+        .lock()
+        .expect("stall set")
+        .remove(&owner_server_id);
+    if asked {
+        std::future::pending::<()>().await;
     }
-    if claimed
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    // Park forever until abort; avoid long timers so current-thread tests stay deterministic.
-    std::future::pending::<()>().await;
 }
-
-#[cfg(not(any(test, feature = "webtransport_test_seams")))]
-async fn maybe_stall_task_exit(_kind: TaskKind) {}
 
 struct DropGuard {
     f: Option<Box<dyn FnOnce() + Send>>,

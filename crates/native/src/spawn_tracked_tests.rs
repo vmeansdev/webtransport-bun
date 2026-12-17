@@ -1,6 +1,5 @@
 use super::{
-    abort_server_tasks, server_task_count, spawn_tracked, DropGuard, TaskKind,
-    TEST_STALL_SESSION_EXIT_ONCE, TEST_STALL_STREAM_EXIT_ONCE,
+    abort_server_tasks, server_task_count, spawn_tracked, DropGuard, TaskKind, STALL_NEXT_EXIT,
 };
 use crate::panic_guard::PanicScope;
 use crate::server_metrics::ServerMetrics;
@@ -8,10 +7,6 @@ use std::future::pending;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
-
-/// Env-var stall/verbose seams are process-global; serialize those tests.
-static ENV_LOCK: Mutex<()> = Mutex::const_new(());
 
 async fn wait_for(predicate: impl Fn() -> bool) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
@@ -25,21 +20,6 @@ async fn wait_for(predicate: impl Fn() -> bool) {
         );
         tokio::task::yield_now().await;
     }
-}
-
-fn reset_stall_flags() {
-    TEST_STALL_SESSION_EXIT_ONCE.store(false, Ordering::SeqCst);
-    TEST_STALL_STREAM_EXIT_ONCE.store(false, Ordering::SeqCst);
-}
-
-async fn lock_env() -> tokio::sync::MutexGuard<'static, ()> {
-    ENV_LOCK.lock().await
-}
-
-fn clear_stall_env() {
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT");
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT");
-    reset_stall_flags();
 }
 
 fn tracked_idle(metrics: &ServerMetrics, owners: &[u64]) -> bool {
@@ -62,8 +42,6 @@ async fn panic_task() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn server_scoped_tasks_are_counted_under_owner_id() {
-    let _guard = lock_env().await;
-    clear_stall_env();
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
         Arc::clone(&metrics),
@@ -85,8 +63,6 @@ async fn server_scoped_tasks_are_counted_under_owner_id() {
 /// and made "all sessions drained" unobservable.
 #[tokio::test(flavor = "current_thread")]
 async fn accept_tasks_are_counted_apart_from_session_tasks() {
-    let _guard = lock_env().await;
-    clear_stall_env();
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
         Arc::clone(&metrics),
@@ -122,8 +98,6 @@ async fn accept_tasks_are_counted_apart_from_session_tasks() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn aborts_are_isolated_per_server_id() {
-    let _guard = lock_env().await;
-    clear_stall_env();
     let metrics_a = Arc::new(ServerMetrics::default());
     let metrics_b = Arc::new(ServerMetrics::default());
     spawn_tracked(
@@ -154,8 +128,6 @@ async fn aborts_are_isolated_per_server_id() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn stream_and_session_tasks_complete_and_decrement_gauges() {
-    let _guard = lock_env().await;
-    clear_stall_env();
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
         Arc::clone(&metrics),
@@ -178,9 +150,6 @@ async fn stream_and_session_tasks_complete_and_decrement_gauges() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn panicked_tasks_release_gauges_and_abort_handles() {
-    let _guard = lock_env().await;
-    clear_stall_env();
-    std::env::remove_var("WEBTRANSPORT_VERBOSE_PANICS");
     let metrics = Arc::new(ServerMetrics::default());
 
     spawn_tracked(
@@ -210,7 +179,7 @@ async fn panicked_tasks_release_gauges_and_abort_handles() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn panic_diagnostics_include_details_only_when_enabled() {
-    let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         for verbose in [false, true] {
             let stderr = crate::lib_tests::diagnostic_child(verbose);
             let reports: Vec<_> = stderr
@@ -231,9 +200,7 @@ async fn panic_diagnostics_include_details_only_when_enabled() {
             }
         }
         return;
-    };
-    clear_stall_env();
-    std::env::set_var("WEBTRANSPORT_VERBOSE_PANICS", flag);
+    }
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
         Arc::clone(&metrics),
@@ -245,13 +212,24 @@ async fn panic_diagnostics_include_details_only_when_enabled() {
     wait_for(|| tracked_idle(&metrics, &[96])).await;
 }
 
+/// Holds the next task of `owner` in its exit once its body has finished.
+async fn spawn_stalled(metrics: &Arc<ServerMetrics>, owner: u64, kind: TaskKind) {
+    STALL_NEXT_EXIT.lock().unwrap().insert(owner);
+    spawn_tracked(
+        Arc::clone(metrics),
+        owner,
+        kind,
+        PanicScope::LogOnly,
+        noop_task(),
+    );
+    wait_for(|| !STALL_NEXT_EXIT.lock().unwrap().contains(&owner)).await;
+    assert_eq!(server_task_count(owner), 1);
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn stall_exit_second_claim_returns_immediately() {
-    let _guard = lock_env().await;
-    reset_stall_flags();
+async fn a_task_stalled_in_its_exit_holds_back_only_itself() {
     let metrics = Arc::new(ServerMetrics::default());
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT");
-    std::env::set_var("WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT", "1");
+    spawn_stalled(&metrics, 97, TaskKind::Stream).await;
 
     spawn_tracked(
         Arc::clone(&metrics),
@@ -260,49 +238,21 @@ async fn stall_exit_second_claim_returns_immediately() {
         PanicScope::LogOnly,
         noop_task(),
     );
-    wait_for(|| TEST_STALL_STREAM_EXIT_ONCE.load(Ordering::SeqCst) && server_task_count(97) == 1)
-        .await;
-
-    spawn_tracked(
-        Arc::clone(&metrics),
-        1097,
-        TaskKind::Stream,
-        PanicScope::LogOnly,
-        noop_task(),
-    );
-    wait_for(|| server_task_count(1097) == 0).await;
+    assert_eq!(server_task_count(97), 2);
+    wait_for(|| server_task_count(97) == 1).await;
     assert_eq!(metrics.stream_tasks_active.load(Ordering::Relaxed), 1);
 
     assert_eq!(abort_server_tasks(97), 1);
     wait_for(|| tracked_idle(&metrics, &[97])).await;
-
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT");
-    reset_stall_flags();
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn stall_session_exit_enters_sleep_then_abort() {
-    let _guard = lock_env().await;
-    reset_stall_flags();
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_STREAM_EXIT");
+async fn a_session_task_stalled_in_its_exit_can_be_aborted() {
     let metrics = Arc::new(ServerMetrics::default());
-    std::env::set_var("WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT", "1");
-
-    spawn_tracked(
-        Arc::clone(&metrics),
-        98,
-        TaskKind::Session,
-        PanicScope::LogOnly,
-        noop_task(),
-    );
-    wait_for(|| TEST_STALL_SESSION_EXIT_ONCE.load(Ordering::SeqCst) && server_task_count(98) == 1)
-        .await;
+    spawn_stalled(&metrics, 98, TaskKind::Session).await;
 
     assert_eq!(abort_server_tasks(98), 1);
     wait_for(|| tracked_idle(&metrics, &[98])).await;
-
-    std::env::remove_var("WEBTRANSPORT_TEST_STALL_TRACKED_SESSION_EXIT");
-    reset_stall_flags();
 }
 
 #[test]
@@ -360,8 +310,6 @@ fn drop_guard_only_calls_the_installed_callback() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn panic_conn_scope_closes_connection() {
-    let _guard = lock_env().await;
-    clear_stall_env();
     use crate::client::insecure_loopback_client_config;
     use crate::limits::Limits;
     use crate::rate_limit::RateLimits;
@@ -432,8 +380,6 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
     use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
     use crate::SessionEvent;
 
-    let _guard = lock_env().await;
-    clear_stall_env();
     let bound = Duration::from_secs(5);
     for (stage, server_id) in [
         ("reserved", u64::MAX - 61),

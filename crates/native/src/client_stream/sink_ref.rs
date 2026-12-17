@@ -26,9 +26,8 @@ pub(super) type SinkBufferRef = Arc<Mutex<Option<CountedRef>>>;
 pub(super) static SINK_BUFFER_REFS_LIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// Live sink-buffer references in this process. Unconditionally compiled like
-/// the other `*_for_tests` / snapshot seams in this crate (the
-/// `webtransport_test_seams` feature is not enabled by any build the TS suites
-/// load); the cost is one atomic.
+/// the other `*_for_tests` / snapshot seams in this crate, since the TS suites
+/// load the release build; the cost is one atomic.
 #[napi]
 pub fn sink_buffer_refs_live_for_tests() -> u32 {
     SINK_BUFFER_REFS_LIVE.load(Ordering::Acquire) as u32

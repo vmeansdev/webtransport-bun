@@ -94,6 +94,11 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
         let opening = lb.client.open_bi().await.expect("open");
         let (mut send, _recv) = opening.await.expect("bidi");
         send.write_all(b"partial").await.expect("write");
+        // Before the bridge runs: its reset may overtake the stream's header, and
+        // the peer would then never see a stream at all.
+        let (_peer_send, peer_recv) = bounded("the peer sees the stream", lb.server.accept_bi())
+            .await
+            .expect("accept");
         let (guard, active) = slot(true);
         let shared = Arc::new(Mutex::new(Some(guard)));
         let state = WriteState::new(runtime);
@@ -111,9 +116,6 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
         let outcome = bounded("the finish waiter settles", done_rx).await;
         assert_eq!(outcome, Ok(Err(FAULT)), "the finish waiter hears the fault");
         assert_eq!(state.fault(), Some(FAULT));
-        let (_peer_send, peer_recv) = bounded("the peer sees the stream", lb.server.accept_bi())
-            .await
-            .expect("accept");
         read_to_end(peer_recv)
             .await
             .expect_err("a truncated stream must not end cleanly");
