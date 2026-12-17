@@ -18,6 +18,81 @@ function workflow(name: string) {
 	);
 }
 
+const NODE_PIN = "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020";
+const NODE_VERSION = "24.17.0";
+const LIFECYCLE_ENV = "WEBTRANSPORT_FIXTURE_LIFECYCLE";
+
+type ParsedSteps = Array<Record<string, unknown>>;
+
+/** The order, pin, condition and diagnostic-env contract every full-suite
+ * job must satisfy. Returns human-readable violations; empty means compliant. */
+function fullSuitePlacementFailures(
+	steps: ParsedSteps,
+	suite: string,
+	anchor?: string,
+): string[] {
+	const suiteIndex = steps.findIndex((step) => step.name === suite);
+	if (suiteIndex < 0) return [`${suite}: full suite step missing`];
+	const anchorIndex =
+		anchor === undefined
+			? suiteIndex
+			: steps.findIndex((step) => step.name === anchor);
+	if (anchorIndex < 0) return [`${suite}: anchor step ${anchor} missing`];
+	const nodeIndex = steps.findIndex((step) => step.uses === NODE_PIN);
+	const nodeStep = nodeIndex < 0 ? undefined : steps[nodeIndex];
+	if (nodeStep === undefined)
+		return [`${suite}: pinned setup-node step missing`];
+	const failures: string[] = [];
+	if (nodeStep.if !== undefined)
+		failures.push(`${suite}: setup-node must run unconditionally`);
+	const options = nodeStep.with as Record<string, unknown> | undefined;
+	if (
+		options?.["node-version"] !== NODE_VERSION ||
+		Object.keys(options ?? {}).length !== 1
+	)
+		failures.push(
+			`${suite}: setup-node must pin exactly node-version ${NODE_VERSION}`,
+		);
+	if (nodeIndex !== anchorIndex - 1)
+		failures.push(
+			`${suite}: setup-node must sit immediately before ${anchor ?? suite}`,
+		);
+	if (anchor !== undefined && suiteIndex !== anchorIndex + 1)
+		failures.push(`${suite}: suite must stay directly after ${anchor}`);
+	const suiteStep = steps[suiteIndex];
+	if (suiteStep === undefined) return [`${suite}: full suite step missing`];
+	const env = suiteStep.env as Record<string, unknown> | undefined;
+	if (env?.[LIFECYCLE_ENV] !== "1")
+		failures.push(`${suite}: ${LIFECYCLE_ENV} must be set step-locally`);
+	for (const [index, step] of steps.entries())
+		if (
+			index !== suiteIndex &&
+			(step.env as Record<string, unknown> | undefined)?.[LIFECYCLE_ENV] !==
+				undefined
+		)
+			failures.push(
+				`${suite}: ${LIFECYCLE_ENV} must stay off every other step`,
+			);
+	return failures;
+}
+
+const FULL_SUITES: Array<{
+	file: string;
+	job: string;
+	suite: string;
+	anchor?: string;
+}> = [
+	{ file: "test.yml", job: "test", suite: "Unit tests" },
+	{
+		file: "test.yml",
+		job: "wasm",
+		suite: "Full package suite on the minimum supported Bun",
+		anchor: "Set up the minimum supported Bun",
+	},
+	{ file: "coverage.yml", job: "coverage", suite: "Bun coverage" },
+	{ file: "release.yml", job: "coverage", suite: "Bun coverage" },
+];
+
 describe("CI compatibility and release gates", () => {
 	for (const [file, job, name] of [
 		["test.yml", "test", "Unit tests"],
@@ -35,6 +110,161 @@ describe("CI compatibility and release gates", () => {
 			expect(step).not.toHaveProperty("if");
 		});
 	}
+
+	for (const target of FULL_SUITES) {
+		it(`installs pinned Node ${NODE_VERSION} unconditionally before ${target.file} / ${target.job}`, () => {
+			const parsed = workflow(target.file).jobs?.[target.job];
+			expect(parsed?.env).not.toHaveProperty(LIFECYCLE_ENV);
+			expect(
+				fullSuitePlacementFailures(
+					parsed?.steps ?? [],
+					target.suite,
+					target.anchor,
+				),
+			).toEqual([]);
+		});
+	}
+
+	it("counts the fixture lifecycle diagnostic env on exactly the four full-suite steps", () => {
+		for (const [file, count] of [
+			["test.yml", 2],
+			["coverage.yml", 1],
+			["release.yml", 1],
+		] as const)
+			expect(
+				readFileSync(
+					join(PROJECT_ROOT, ".github", "workflows", file),
+					"utf8",
+				).split(LIFECYCLE_ENV).length - 1,
+				`${file} diagnostic env occurrences`,
+			).toBe(count);
+	});
+
+	it("causally rejects suite order, Node pin, conditions and missing diagnostics", () => {
+		const mutate = (
+			document: string,
+			search: string,
+			replacement: string,
+		): string => {
+			if (!document.includes(search))
+				throw new Error(`missing workflow anchor: ${search.slice(0, 60)}`);
+			return document.replace(search, replacement);
+		};
+		const nodeBlock = `      - uses: ${NODE_PIN} # v4 resolved 2026-07-22\n        with:\n          node-version: "${NODE_VERSION}"\n`;
+		const nodeBeforeUnitTests = nodeBlock + "      - name: Unit tests\n";
+		if (TEST_WORKFLOW.split(nodeBeforeUnitTests).length - 1 !== 1)
+			throw new Error(
+				"expected exactly one unconditional Node step directly before Unit tests",
+			);
+		const testSteps = (document: string): ParsedSteps =>
+			parseWorkflow(document).jobs?.test?.steps ?? [];
+		const wasmTarget = FULL_SUITES[1];
+		if (wasmTarget === undefined)
+			throw new Error("missing minimum-Bun full-suite placement target");
+		const wasmSteps = (document: string): ParsedSteps =>
+			parseWorkflow(document).jobs?.wasm?.steps ?? [];
+
+		// Causal order control: move the Node step behind the Unit tests run.
+		const suiteRunTail = "          --ignore '**/test/wasm/**'\n";
+		const reordered = mutate(
+			mutate(TEST_WORKFLOW, nodeBeforeUnitTests, "      - name: Unit tests\n"),
+			suiteRunTail,
+			suiteRunTail + nodeBlock,
+		);
+		expect(
+			fullSuitePlacementFailures(testSteps(reordered), "Unit tests"),
+		).toEqual([
+			"Unit tests: setup-node must sit immediately before Unit tests",
+		]);
+
+		// Causal version control: drift the Node pin.
+		const wrongVersion = mutate(
+			TEST_WORKFLOW,
+			nodeBeforeUnitTests,
+			nodeBlock.replace(`"${NODE_VERSION}"`, '"22.23.1"') +
+				"      - name: Unit tests\n",
+		);
+		expect(
+			fullSuitePlacementFailures(testSteps(wrongVersion), "Unit tests"),
+		).toEqual([
+			`Unit tests: setup-node must pin exactly node-version ${NODE_VERSION}`,
+		]);
+
+		// Causal action control: change the pinned commit.
+		const wrongAction = mutate(
+			TEST_WORKFLOW,
+			nodeBeforeUnitTests,
+			nodeBlock.replace(
+				NODE_PIN,
+				"actions/setup-node@0000000000000000000000000000000000000000",
+			) + "      - name: Unit tests\n",
+		);
+		expect(
+			fullSuitePlacementFailures(testSteps(wrongAction), "Unit tests"),
+		).toEqual(["Unit tests: pinned setup-node step missing"]);
+
+		// Causal condition control: re-gate the Node step to Linux.
+		const conditional = mutate(
+			TEST_WORKFLOW,
+			nodeBeforeUnitTests,
+			nodeBlock.replace(
+				"        with:",
+				"        if: runner.os == 'Linux'\n        with:",
+			) + "      - name: Unit tests\n",
+		);
+		expect(
+			fullSuitePlacementFailures(testSteps(conditional), "Unit tests"),
+		).toEqual(["Unit tests: setup-node must run unconditionally"]);
+
+		// Causal diagnostics control: drop the step-local lifecycle env.
+		const minBunSuite =
+			"      - name: Full package suite on the minimum supported Bun\n        timeout-minutes: 10\n        env:\n";
+		const noEnv = mutate(
+			TEST_WORKFLOW,
+			minBunSuite + `          ${LIFECYCLE_ENV}: "1"\n`,
+			minBunSuite,
+		);
+		expect(
+			fullSuitePlacementFailures(
+				wasmSteps(noEnv),
+				wasmTarget.suite,
+				wasmTarget.anchor,
+			),
+		).toEqual([
+			`${wasmTarget.suite}: ${LIFECYCLE_ENV} must be set step-locally`,
+		]);
+
+		// Causal adjacency control: wedge a step between the Bun floor setup and the suite.
+		const adjacented = mutate(
+			TEST_WORKFLOW,
+			"      - name: Full package suite on the minimum supported Bun\n",
+			"      - name: Adjacency probe\n        run: true\n      - name: Full package suite on the minimum supported Bun\n",
+		);
+		expect(
+			fullSuitePlacementFailures(
+				wasmSteps(adjacented),
+				wasmTarget.suite,
+				wasmTarget.anchor,
+			),
+		).toEqual([
+			`${wasmTarget.suite}: suite must stay directly after ${wasmTarget.anchor}`,
+		]);
+
+		// Causal control on the coverage lane as well.
+		const noCoverageEnv = readFileSync(
+			join(PROJECT_ROOT, ".github", "workflows", "coverage.yml"),
+			"utf8",
+		).replace(
+			`        env:\n          ${LIFECYCLE_ENV}: "1"\n`,
+			"        env:\n",
+		);
+		expect(
+			fullSuitePlacementFailures(
+				parseWorkflow(noCoverageEnv).jobs?.coverage?.steps ?? [],
+				"Bun coverage",
+			),
+		).toEqual([`Bun coverage: ${LIFECYCLE_ENV} must be set step-locally`]);
+	});
 
 	it("caps each PR runner job at ten minutes including reusable prebuilds", () => {
 		for (const file of [

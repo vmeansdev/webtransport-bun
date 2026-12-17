@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "0e9a10d3f7e0ce7d2d49d675acd185b45d720b10b4f009196c46ca07e4573fa3",
-    "reason": "Verify protocol, example and QPACK suites plus precise WASM artifact errors under CI. No change to production behavior or timeout defaults."
+    "digest": "082b5f9ae825a643acaa8066397680a168f52ec6e161e02395219adeda8ee022",
+    "reason": "Every full-suite step (`Unit tests`, the minimum-Bun full package suite, and both Bun coverage steps) installs the pinned Node 24.17.0 immediately beforehand on every OS, unconditionally, and sets `WEBTRANSPORT_FIXTURE_LIFECYCLE=1` step-locally so the package fixture lifecycle reports the resolved node/npm identity paths and the manifest-read npm version exactly once per test, including on failure."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",

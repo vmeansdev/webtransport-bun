@@ -204,6 +204,31 @@ function resolveLinuxNpmCli(npm: string | null | undefined): string {
 	return cli;
 }
 
+function resolveDarwinNpmCli(npm: string | null | undefined): string | null {
+	// Same POSIX layout as Linux, but diagnostic-only: a resolution miss falls
+	// back to the bare npm PATH and must never change the suite outcome.
+	if (!npm) return null;
+	try {
+		return resolveLinuxNpmCli(npm);
+	} catch {
+		return null;
+	}
+}
+
+function fixtureNpmVersion(npmCli: string | null | undefined): string {
+	if (!npmCli) return "unavailable";
+	try {
+		const manifest = JSON.parse(
+			readFileSync(join(dirname(dirname(npmCli)), "package.json"), "utf8"),
+		) as { name?: unknown; version?: unknown };
+		return manifest.name === "npm" && typeof manifest.version === "string"
+			? manifest.version
+			: "unknown";
+	} catch {
+		return "unknown";
+	}
+}
+
 const fixtureDiagnosticsEnabled = (): boolean =>
 	process.env.WEBTRANSPORT_FIXTURE_LIFECYCLE === "1";
 
@@ -237,6 +262,7 @@ function reportFixtureLifecycle(
 		node?: string | null;
 		npmCli?: string | null;
 		packageVersion?: string | null;
+		npmVersion?: string | null;
 	},
 	reportSink?: (detail: string, recorded: string) => void,
 ): void {
@@ -247,7 +273,9 @@ function reportFixtureLifecycle(
 		" npm-cli=" +
 		(resolved.npmCli ?? "default") +
 		" package=" +
-		(resolved.packageVersion ?? "unavailable");
+		(resolved.packageVersion ?? "unavailable") +
+		" npm-version=" +
+		(resolved.npmVersion ?? fixtureNpmVersion(resolved.npmCli));
 	(
 		reportSink ??
 		((line: string, recorded: string) => {
@@ -257,7 +285,11 @@ function reportFixtureLifecycle(
 }
 
 async function withFixtureLifecycle<T>(
-	resolved: { node?: string | null; npmCli?: string | null },
+	resolved: {
+		node?: string | null;
+		npmCli?: string | null;
+		npmVersion?: string | null;
+	},
 	run: (lifecycle: {
 		observe: (
 			phase: string,
@@ -772,51 +804,64 @@ for (const [entry, valid] of [
 				: process.platform === "linux"
 					? resolveLinuxNpmCli(Bun.which("npm"))
 					: undefined;
+		const identityNode =
+			process.platform === "win32" ? Bun.which("node.exe") : Bun.which("node");
+		const identityNpmCli =
+			process.platform === "darwin"
+				? resolveDarwinNpmCli(Bun.which("npm"))
+				: npmCli;
 		let result: Error | undefined;
-		await withFixtureLifecycle({ node, npmCli }, async (lifecycle) => {
-			await timedFixturePhase("install", () =>
-				packageArtifact.runPackageCommand(
-					node ?? "npm",
-					[
-						...(npmCli ? [npmCli] : []),
-						"install",
-						"--offline",
-						"--ignore-scripts",
-						"--no-audit",
-						"--no-fund",
-						...(npmCli
-							? ["--no-package-lock", "--no-update-notifier", "--no-progress"]
-							: []),
-						tarball,
-					],
-					{
-						...limits,
-						timeoutMs: 5_000,
-						label: "fixture install",
-						onLifecycle: lifecycle.observe("install"),
-					},
-				),
-			);
-			lifecycle.setPackageVersion(fixturePackageVersion(root));
-			const consumer = join(root, "consumer.mjs");
-			writeFileSync(
-				consumer,
-				'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
-			);
-			result = await capturedError(
-				timedFixturePhase(
-					"import",
-					() =>
-						packageArtifact.runPackageCommand(node ?? "node", [consumer], {
+		await withFixtureLifecycle(
+			{
+				node: identityNode,
+				npmCli: identityNpmCli,
+				npmVersion: fixtureNpmVersion(identityNpmCli),
+			},
+			async (lifecycle) => {
+				await timedFixturePhase("install", () =>
+					packageArtifact.runPackageCommand(
+						node ?? "npm",
+						[
+							...(npmCli ? [npmCli] : []),
+							"install",
+							"--offline",
+							"--ignore-scripts",
+							"--no-audit",
+							"--no-fund",
+							...(npmCli
+								? ["--no-package-lock", "--no-update-notifier", "--no-progress"]
+								: []),
+							tarball,
+						],
+						{
 							...limits,
-							timeoutMs: 2_000,
-							label: "fixture import",
-							onLifecycle: lifecycle.observe("import"),
-						}),
-					!valid,
-				),
-			);
-		});
+							timeoutMs: 5_000,
+							label: "fixture install",
+							onLifecycle: lifecycle.observe("install"),
+						},
+					),
+				);
+				lifecycle.setPackageVersion(fixturePackageVersion(root));
+				const consumer = join(root, "consumer.mjs");
+				writeFileSync(
+					consumer,
+					'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
+				);
+				result = await capturedError(
+					timedFixturePhase(
+						"import",
+						() =>
+							packageArtifact.runPackageCommand(node ?? "node", [consumer], {
+								...limits,
+								timeoutMs: 2_000,
+								label: "fixture import",
+								onLifecycle: lifecycle.observe("import"),
+							}),
+						!valid,
+					),
+				);
+			},
+		);
 		if (valid)
 			expect(result, "valid export must import successfully").toBeUndefined();
 		else {
@@ -869,6 +914,10 @@ test("fixture lifecycle reports exactly once through the helper and never masks 
 		).toContain(
 			"node=/injected/node npm-cli=/injected/npm-cli.js package=unavailable",
 		);
+		expect(
+			reports[0],
+			"the failure report must carry the manifest npm version",
+		).toContain("npm-version=unknown");
 		const success = await withFixtureLifecycle(
 			{ node: "/injected/node", npmCli: null },
 			async (lifecycle) => {
@@ -891,6 +940,10 @@ test("fixture lifecycle reports exactly once through the helper and never masks 
 			reports[1],
 			"the success report must record the package version and defaults",
 		).toContain("npm-cli=default package=1.0.0");
+		expect(
+			reports[1],
+			"the success report must carry the manifest npm version",
+		).toContain("npm-version=unavailable");
 		expect(
 			reports[1],
 			"the success report must label the import phase",

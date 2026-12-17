@@ -339,6 +339,9 @@ jobs:
         run: cargo build -p adversary
       # Reuse the native addon and both WASM builds from this checkout. Keep
       # release command records above on the pinned primary Bun version.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Set up the minimum supported Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -346,6 +349,7 @@ jobs:
       - name: Full package suite on the minimum supported Bun
         timeout-minutes: 10
         env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
           WEBTRANSPORT_REQUIRE_WASM: "1"
           WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
         run: |
@@ -694,8 +698,13 @@ jobs:
         run: bun run build:native
       - name: Typecheck
         run: bun run typecheck
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        with:
+          node-version: "24.17.0"
       - name: Unit tests
         timeout-minutes: 10
+        env:
+          WEBTRANSPORT_FIXTURE_LIFECYCLE: "1"
         # Wasm Bun suites are ubuntu-only (wasm job). Exclude them here so
         # existsSync(pkg) skipIf cannot false-green the OS/bun matrix.
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
@@ -719,10 +728,6 @@ jobs:
             exit 1
           fi
         timeout-minutes: 4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
-        if: runner.os == 'Linux'
-        with:
-          node-version: "24.17.0"
       - name: Node 24 stream progress controls
         if: runner.os == 'Linux'
         run: node scripts/verify-stream-progress.mjs
