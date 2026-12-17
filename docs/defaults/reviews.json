@@ -436,13 +436,13 @@
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
-    "digest": "d5673c64f4c6ec5d40e93d220ce29e395bb9239d200e11ea94088d42ff5ac176",
-    "reason": "Preserve the padding assertion and remove formatted metadata from its diagnostic. No wire or release build logic changed."
+    "digest": "340a11c4b0922f7e408878e4bf240c45926f793971f17cb4ac64071ded37cdf7",
+    "reason": "Preserve short header fields inline, defer extended header allocation until packet length validation, and bound wire lengths before narrowing. Revalidate memory and long-packet cost on both engines. No transport defaults change."
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "9976416314da8fc15ffc894dc83295ed3dc9fee17882774458fd56115edf038a",
-    "reason": "Record local MTU search termination fix, its explicit opt-in scope and rebase controls."
+    "digest": "0599bb75ce4a9433ac71fbf147918e3b09407bff3749c73400ddfe8f60497a0b",
+    "reason": "Record the compact header representation and 32-bit wire-length safeguards as fork deltas requiring handshake and memory revalidation."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",

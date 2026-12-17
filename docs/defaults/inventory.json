@@ -8748,7 +8748,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "9f1c42ca2885fcc02f4a2c5dffcf8ab3807788c9d16d6f612e7adfd4fc1a1a78"
+    "sha256": "d76671defb8be0ccd1069cc39b44cc33d5c5543e7144406d29a23dd6ccb5c9c1"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "a2af649fcc6c8672f9a483e5c054fd9df422c3c55cec376b4f3f3535c83fabf4",
@@ -9433,7 +9433,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/packet.rs": {
-    "sha256": "4992989d3bae809de3aaf5f0f7e2497d35f33cee5bf93a5eeacd4abd6b1a7ce1",
+    "sha256": "7f353a8b973dd97ec9f212599c00438bfda85408bb7835df8e59ce0eb57c9b1e",
     "candidates": [
       ".unwrap_or(dgram_len);",
       "pub(crate) const LONG_HEADER_FORM: u8 = 0x80;",
@@ -9441,7 +9441,12 @@
       "pub(crate) const SPIN_BIT: u8 = 0x20;",
       "const SHORT_RESERVED_BITS: u8 = 0x18;",
       "const LONG_RESERVED_BITS: u8 = 0x0c;",
-      "const KEY_PHASE_BIT: u8 = 0x04;"
+      "const KEY_PHASE_BIT: u8 = 0x04;",
+      "const BODY: &[u8] = b\"0123456789abcdefgh\";",
+      "const SHORT: &[u8] = &[0x64, 0xab, 0xcd, 0x13, 0x36];",
+      "const INITIAL: &[u8] = &[",
+      "const HANDSHAKE: &[u8] = &[",
+      "const ZERO_RTT: &[u8] = &["
     ]
   },
   "vendor/quinn-proto-fork/src/range_set/array_range_set.rs": {

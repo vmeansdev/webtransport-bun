@@ -10567,6 +10567,54 @@
     "scan gates release files",
     "parity path disclosure"
   ],
+  "3840": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "buf.position() + len)",
+    "buf.position() + len as u32 as u64)",
+    "quinn-proto",
+    "packet::routed_header_tests::invalid_lengths",
+    "oversized wire length"
+  ],
+  "3841": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "let token_len = buf.get_var()?;",
+    "let token_len = buf.get_var()? as u32 as u64;",
+    "quinn-proto",
+    "packet::routed_header_tests::invalid_lengths",
+    "oversized wire length"
+  ],
+  "3842": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "=> Self::Short { spin, dst_cid },",
+    "=> Self::Short { spin: !spin, dst_cid },",
+    "quinn-proto",
+    "packet::routed_header_tests::short",
+    "inline spin bit"
+  ],
+  "3843": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "=> *ty == LongType::ZeroRtt,",
+    "=> *ty != LongType::ZeroRtt,",
+    "quinn-proto",
+    "packet::routed_header_tests::zero_rtt",
+    "early data classification"
+  ],
+  "3844": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "Some(buf.get_mut().split_off(packet_len as usize))",
+    "{buf.get_mut().truncate(packet_len as usize);None}",
+    "quinn-proto",
+    "packet::routed_header_tests::handshake",
+    "coalesced tail"
+  ],
+  "3845": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "header_data.slice(token_pos.start..token_pos.end)",
+    "header_data.slice(token_pos.start+1..token_pos.end)",
+    "quinn-proto",
+    "packet::routed_header_tests::initial",
+    "Initial token offset"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
