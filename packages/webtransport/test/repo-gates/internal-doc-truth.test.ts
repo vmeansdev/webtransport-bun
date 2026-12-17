@@ -76,44 +76,56 @@ describe("documentation truth policy", () => {
 		expect(result.stderr).toContain("wasm-renamed is not a pinned claim");
 	});
 
-	it("requires every machine claim's producer to be a reviewed workflow job that uploads its artifact", () => {
-		const missing = runPolicy((fixture) => {
-			delete getAt(fixture.registry.claims, 0).producers;
+	describe("requires every machine claim's producer to be a reviewed workflow job that uploads its artifact", () => {
+		it("rejects a missing producer", () => {
+			const missing = runPolicy((fixture) => {
+				delete getAt(fixture.registry.claims, 0).producers;
+			});
+			expect(missing.status).toBe(1);
+			expect(missing.stderr).toContain("must name its CI producer");
 		});
-		expect(missing.status).toBe(1);
-		expect(missing.stderr).toContain("must name its CI producer");
-		const unknown = runPolicy((fixture) => {
-			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
-			policy.workflow = ".github/workflows/scratch.yml";
-		});
-		expect(unknown.status).toBe(1);
-		expect(unknown.stderr).toContain(
-			"workflow .github/workflows/scratch.yml does not exist",
-		);
-		const stale = runPolicy((_fixture, root) => {
-			writeFileSync(
-				join(root, ".github", "workflows", "test.yml"),
-				`${WORKFLOWS["test.yml"]}# edited\n`,
+		it("rejects a unknown workflow", () => {
+			const unknown = runPolicy((fixture) => {
+				const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
+				policy.workflow = ".github/workflows/scratch.yml";
+			});
+			expect(unknown.status).toBe(1);
+			expect(unknown.stderr).toContain(
+				"workflow .github/workflows/scratch.yml does not exist",
 			);
 		});
-		expect(stale.status).toBe(1);
-		expect(stale.stderr).toContain(
-			".github/workflows/test.yml changed since it was registered",
-		);
-		const job = runPolicy((fixture) => {
-			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
-			policy.jobs = ["lint"];
+		it("rejects a stale workflow digest", () => {
+			const stale = runPolicy((_fixture, root) => {
+				writeFileSync(
+					join(root, ".github", "workflows", "test.yml"),
+					`${WORKFLOWS["test.yml"]}# edited\n`,
+				);
+			});
+			expect(stale.status).toBe(1);
+			expect(stale.stderr).toContain(
+				".github/workflows/test.yml changed since it was registered",
+			);
 		});
-		expect(job.status).toBe(1);
-		expect(job.stderr).toContain(".github/workflows/test.yml has no job lint");
-		const artifact = runPolicy((fixture) => {
-			const policy = getAt(fixture.registry.claims, 1).producers?.[0] ?? {};
-			policy.artifact = "iwa-other-*";
+		it("rejects a wrong job", () => {
+			const job = runPolicy((fixture) => {
+				const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
+				policy.jobs = ["lint"];
+			});
+			expect(job.status).toBe(1);
+			expect(job.stderr).toContain(
+				".github/workflows/test.yml has no job lint",
+			);
 		});
-		expect(artifact.status).toBe(1);
-		expect(artifact.stderr).toContain(
-			"no iwa-interop job in .github/workflows/iwa.yml uploads an artifact named like iwa-other-*",
-		);
+		it("rejects a wrong artifact name", () => {
+			const artifact = runPolicy((fixture) => {
+				const policy = getAt(fixture.registry.claims, 1).producers?.[0] ?? {};
+				policy.artifact = "iwa-other-*";
+			});
+			expect(artifact.status).toBe(1);
+			expect(artifact.stderr).toContain(
+				"no iwa-interop job in .github/workflows/iwa.yml uploads an artifact named like iwa-other-*",
+			);
+		});
 	});
 
 	it("ties readiness to the manifest promotion lock", () => {

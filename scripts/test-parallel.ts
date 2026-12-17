@@ -195,10 +195,18 @@ const group = files.filter(inGroup);
 const standalone = files.filter((file) => !inGroup(file));
 const smoke =
 	"packages/webtransport/test/repo-gates/internal-package-artifact.test.ts";
-const beforePool = standalone.includes(smoke) ? [smoke] : undefined;
+// Git Bash starts several processes even for one H7 capacity decision.
+// On Windows avoid starting it alongside a full pool of nested CLI suites.
+const isolated = new Set([smoke]);
+if (process.platform === "win32") {
+	isolated.add(
+		"packages/webtransport/test/repo-gates/internal-actions-policy-workflows.test.ts",
+	);
+}
+const beforePool = standalone.filter((f) => isolated.has(f)).map((f) => [f]);
 const queue: string[][] = [
 	...(group.length > 0 ? [group] : []),
-	...standalone.filter((f) => f !== smoke).map((f) => [f]),
+	...standalone.filter((f) => !isolated.has(f)).map((f) => [f]),
 ];
 const started = performance.now();
 const failed: string[][] = [];
@@ -219,12 +227,12 @@ async function runAndRecord(job: string[]) {
 	}
 	if (result.code !== 0) {
 		console.log(
-			`FAILED ${job === beforePool ? "before" : "in"} pool: ${file}\n${result.output}`,
+			`FAILED ${beforePool.includes(job) ? "before" : "in"} pool: ${file}\n${result.output}`,
 		);
 		failed.push(job);
 	}
 }
-if (beforePool) await runAndRecord(beforePool);
+for (const job of beforePool) await runAndRecord(job);
 await Promise.all(
 	Array.from({ length: Math.min(workers, queue.length) }, async () => {
 		for (
@@ -247,7 +255,7 @@ for (const job of failed) {
 
 	if (again.code === 0) {
 		console.log(
-			job === beforePool
+			beforePool.includes(job)
 				? `passed on retry, failed before the pool: ${name}`
 				: `passed alone, failed in the pool: ${name}`,
 		);
