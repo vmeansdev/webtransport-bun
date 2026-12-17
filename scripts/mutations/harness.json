@@ -4593,8 +4593,8 @@
   ],
   "2475": [
     "crates/wasm/src/endpoint/datagrams.rs",
-    "data: payload,",
-    "data: if payload.len() == 500 { vec![8; 500] } else { payload },",
+    "data: payload.to_vec(),",
+    "data: if payload.len() == 500 { vec![8; 500] } else { payload.to_vec() },",
     "wasm",
     "endpoint::tests::datagrams::server_drops_and_counts_an_inbound_datagram_over_max_datagram_size",
     "only the exact-limit datagram survives intact"
