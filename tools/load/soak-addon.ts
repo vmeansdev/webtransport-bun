@@ -1411,6 +1411,23 @@ function validateSegment(segment: SegmentMetadata): void {
 			`segment ${segment.segmentIndex} cleanup did not recover to baseline`,
 		);
 	}
+	const initial = sha256Hex({
+		baselineMetrics: summarizeRuntimeForHash(segment.baselineMetrics),
+	});
+	if (segment.initialStateHash !== initial)
+		throw new Error(
+			`segment ${segment.segmentIndex} initial state hash mismatch`,
+		);
+	const final = sha256Hex({
+		finalMetrics: summarizeRuntimeForHash(segment.finalMetrics),
+		mainLoad: segment.mainLoad,
+		phases: segment.phaseRecords,
+		trend: segment.trend,
+	});
+	if (segment.finalStateHash !== final)
+		throw new Error(
+			`segment ${segment.segmentIndex} final state hash mismatch`,
+		);
 }
 
 export function aggregateSegments(
@@ -3597,6 +3614,22 @@ async function main(): Promise<void> {
 			parseH7HostedArgs(rest);
 		verifyH7Hosted(aggregatePath, segmentPath, expectations);
 		console.log("soak-addon: H7 hosted PASS");
+		return;
+	}
+	if (mode === "verify-segment") {
+		const [path] = rest;
+		if (!path || rest.length !== 1)
+			throw new Error("expected a single segment file");
+		const segment = JSON.parse(readFileSync(path, "utf8")) as SegmentMetadata;
+		validateSegment(segment);
+		if (
+			segment.segmentIndex === 1
+				? segment.previousFinalHash !== null
+				: typeof segment.previousFinalHash !== "string" ||
+					!/^[0-9a-f]{64}$/.test(segment.previousFinalHash)
+		)
+			throw new Error("invalid segment predecessor");
+		console.log(segment.finalStateHash);
 		return;
 	}
 	if (mode === "aggregate") {

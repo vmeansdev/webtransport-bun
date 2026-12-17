@@ -58,6 +58,23 @@ function sha256Hex(value: unknown): string {
 }
 
 function seal(segment: SegmentArtifact): SegmentArtifact {
+	segment.initialStateHash = sha256Hex({
+		baselineMetrics: {
+			...segment.baselineMetrics,
+			peakSessions: 0,
+			peakStreams: 0,
+		},
+	});
+	segment.finalStateHash = sha256Hex({
+		finalMetrics: segment.finalMetrics,
+		mainLoad: segment.mainLoad,
+		phases: segment.phaseRecords,
+		trend: segment.trend,
+	});
+	return resealEnvelope(segment);
+}
+
+function resealEnvelope(segment: SegmentArtifact): SegmentArtifact {
 	segment.segmentHash = sha256Hex({ ...segment, segmentHash: undefined });
 	return segment;
 }
@@ -79,7 +96,7 @@ function segment(
 		candidateRef: "refs/tags/v1.0.0",
 		seed: "campaign-seed",
 		continuityTokenDigest: "b".repeat(64),
-		previousFinalHash: index === 1 ? null : "state-1",
+		previousFinalHash: index === 1 ? null : segment(1).finalStateHash,
 		startedAtMs,
 		endedAtMs: startedAtMs + 1_000,
 		durationSeconds: 21_600,
@@ -198,8 +215,8 @@ function segment(
 			queuedBytesGlobal: 0,
 		},
 		samples: [],
-		initialStateHash: `initial-${index}`,
-		finalStateHash: `state-${index}`,
+		initialStateHash: "",
+		finalStateHash: "",
 		segmentHash: "",
 		...overrides,
 	} as SegmentArtifact);
@@ -553,6 +570,33 @@ describe("soak campaign integrity", () => {
 		});
 	});
 
+	test("R5E23 verifies both state digests even when outer hash and chain agree", () => {
+		const first = segment(1);
+		const second = segment(2);
+		expect(aggregateSegments([first, second]).status).toBe("pass");
+		const badInitial = resealEnvelope({
+			...first,
+			initialStateHash: "e".repeat(64),
+		});
+		expect(() => aggregateSegments([badInitial, second])).toThrow(
+			"segment 1 initial state hash mismatch",
+		);
+		const badFinal = resealEnvelope({
+			...first,
+			finalStateHash: "f".repeat(64),
+		});
+		const linked = resealEnvelope({
+			...second,
+			previousFinalHash: badFinal.finalStateHash,
+		});
+		expect(() => aggregateSegments([badFinal, linked])).toThrow(
+			"segment 1 final state hash mismatch",
+		);
+		expect(() => aggregateSegments([first, linked])).toThrow(
+			"segment 2 previousFinalHash does not chain from segment 1",
+		);
+	});
+
 	test("aggregateSegments accepts a contiguous hash chain", () => {
 		const aggregate = aggregateSegments([segment(2), segment(1)]);
 		expect(aggregate.status).toBe("pass");
@@ -738,11 +782,15 @@ describe("soak campaign integrity", () => {
 		};
 		for (const key of Object.keys(tolerance) as (keyof typeof tolerance)[]) {
 			const limit = base.baselineMetrics[key] + tolerance[key];
-			const at = (value: number) =>
-				aggregateSegments([
-					segment(1, { finalMetrics: { ...base.finalMetrics, [key]: value } }),
-					segment(2),
+			const at = (value: number) => {
+				const first = segment(1, {
+					finalMetrics: { ...base.finalMetrics, [key]: value },
+				});
+				return aggregateSegments([
+					first,
+					segment(2, { previousFinalHash: first.finalStateHash }),
 				]);
+			};
 			expect(at(limit).status, key).toBe("pass");
 			expect(() => at(limit + 1), key).toThrow(
 				"cleanup did not recover to baseline",
@@ -953,6 +1001,89 @@ describe("hosted soak orchestration policy", () => {
 			expect(matching).toHaveLength(1);
 			expect(matching[0]?.with?.[key], action).toBe(value);
 		}
+	});
+
+	test.skipIf(
+		process.platform === "win32" || !Bun.which("jq") || !Bun.which("sha256sum"),
+	)("R5E23 runs predecessor handoff against offline segment artifacts", () => {
+		const run = named("Resolve previous segment artifact automatically").run;
+		const fixture = segment(1, {
+			segmentCount: 5,
+			durationSeconds: 17280,
+			continuityTokenDigest: createHash("sha256")
+				.update("sample")
+				.digest("hex"),
+		});
+		const replay = (record: SegmentArtifact, duplicate = false) => {
+			const root = mkdtempSync(join(tmpdir(), "handoff-"));
+			tempRoots.push(root);
+			writeFileSync(join(root, "record.json"), JSON.stringify(record));
+			const envFile = join(root, "env");
+			writeFileSync(envFile, "");
+			const result = spawnSync(
+				"bash",
+				[
+					"-c",
+					`
+   gh() {
+    if [[ "$*" == *--paginate* ]]; then
+      printf '{"artifacts":[{"id":7,"name":"soak-segment-24h-%s-seg01of05","expired":false}]}' "$CANDIDATE_COMMIT"
+    elif [[ "$*" != *artifacts/7/zip* ]]; then return 1; fi
+   }
+   unzip() {
+    cp "$RUNNER_TEMP/record.json" "$4/soak-artifacts-seg-01.json"
+    if [[ "$EXTRA" == yes ]]; then cp "$RUNNER_TEMP/record.json" "$4/soak-artifacts-seg-other.json"; fi
+   }
+   ${run}
+  `,
+				],
+				{
+					cwd: ROOT,
+					encoding: "utf8",
+					timeout: 5000,
+					env: {
+						...process.env,
+						RUNNER_TEMP: root,
+						GITHUB_REPOSITORY: "offline/test",
+						GITHUB_ENV: envFile,
+						CANDIDATE_COMMIT: fixture.candidateCommit,
+						CAMPAIGN_SEED: fixture.seed,
+						CONTINUITY_TOKEN: "sample",
+						DURATION_HOURS: "24",
+						SEGMENT_INDEX: "2",
+						SEGMENT_COUNT: "5",
+						EXTRA: duplicate ? "yes" : "no",
+					},
+				},
+			);
+			return {
+				status: result.status,
+				env: readFileSync(envFile, "utf8"),
+				log: result.stdout + result.stderr,
+			};
+		};
+		const valid = replay(fixture);
+		expect(valid.status, valid.log).toBe(0);
+		expect(valid.env).toBe(`PREVIOUS_FINAL_HASH=${fixture.finalStateHash}\n`);
+		const stale = replay(
+			resealEnvelope({ ...fixture, finalStateHash: "0".repeat(64) }),
+		);
+		expect(stale.status, "rejected unverified predecessor").toBe(1);
+		expect(stale.log).toContain("final state hash mismatch");
+		expect(stale.env).toBe("");
+		const duplicate = replay(fixture, true);
+		expect(duplicate.status, "rejected duplicate predecessor").toBe(1);
+		expect(duplicate.log).toContain("must contain exactly one segment JSON");
+		expect(duplicate.env).toBe("");
+		const unexpected = replay(
+			seal({ ...fixture, previousFinalHash: "c".repeat(64) }),
+		);
+		expect(unexpected.status, "rejected invalid first predecessor").toBe(1);
+		expect(unexpected.log).toContain("invalid segment predecessor");
+		expect(unexpected.env).toBe("");
+		const short = replay(seal({ ...fixture, durationSeconds: 60 }));
+		expect(short.status, "rejected under-duration predecessor").toBe(1);
+		expect(short.env).toBe("");
 	});
 
 	test("downloads the prior artifact chain and makes aggregation mandatory", () => {
@@ -2617,8 +2748,12 @@ describe("binds delivery evidence to main load", () => {
 		first.mainLoad.datagramsSent = Number.MAX_SAFE_INTEGER;
 		first.h7Delivery.datagramsSent = Number.MAX_SAFE_INTEGER;
 		first.h7Delivery.deliveryRatio = 10 / Number.MAX_SAFE_INTEGER;
-		expect(() => aggregateSegments([seal(first), segment(2)])).toThrow(
-			"unsafe aggregate datagram totals",
-		);
+		seal(first);
+		expect(() =>
+			aggregateSegments([
+				first,
+				segment(2, { previousFinalHash: first.finalStateHash }),
+			]),
+		).toThrow("unsafe aggregate datagram totals");
 	});
 });

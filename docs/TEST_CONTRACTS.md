@@ -640,6 +640,11 @@ initial limits fill only previously unspecified dimensions.
   of index and multiplicity. Set `count` to the sum of those multiplicities.
   `recordedTotal` is sampled separately and can lead a concurrent snapshot.
   Count negative readings in `negative` only.
+- Accept exactly one predecessor segment with the recorded index, duration
+  and count. Recompute the segment digest and both state hashes before
+  handing the final hash to the next job and during aggregation. The first
+  segment has no predecessor. Later segments carry a lowercase SHA-256
+  digest matching the preceding final state.
 - The long soak workflow must set Rust 1.95.0, Node 22.23.1 and Bun 1.4.5
   on the respective setup actions. Use one pinned setup action per tool.
   Keep these versions in sync with the release toolchain inventory.

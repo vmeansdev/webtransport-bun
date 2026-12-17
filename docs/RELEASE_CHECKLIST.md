@@ -351,7 +351,7 @@ What the long-run harness now proves per segment:
 - certificate rotation followed by fresh reconnect traffic
 - final close/drain cleanup back to queue/task baseline
 
-Attach the segment JSON, CSV, stderr/stdout logs, and aggregate JSON to the candidate pre-release with `bun scripts/release-evidence.ts fetch --run <run-id> --artifact soak-aggregate-<duration>h-<commit> --claim soak-24h` (and likewise for each segment artifact and for `soak-72h`; the default entry id includes the artifact name, so a segment and its aggregate from one run do not collide), then `upload --execute`; the manifest entry is what `release-status.json` cites.
+Retain each segment JSON, CSV and stdout/stderr log in restricted workflow storage for chain verification. Keep raw records out of candidate attachments. Fetch only the validated aggregate using `bun scripts/release-evidence.ts fetch --run <run-id> --artifact soak-aggregate-24h-<commit> --claim soak-24h`. Use the 72h artifact and `soak-72h` claim for the other run. After verification, use `upload --execute` for the allowlisted aggregates. Cite their manifest entries in `release-status.json`.
 
 ## H7 hosted closure lane
 

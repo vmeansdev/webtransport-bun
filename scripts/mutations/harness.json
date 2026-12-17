@@ -1527,6 +1527,62 @@
     "with its stream objects still referenced",
     "no retained socket after close"
   ],
+  "2028": [
+    "tools/load/soak-addon.ts",
+    "segment.initialStateHash !== initial",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 verifies both",
+    "segment 1 initial state hash mismatch"
+  ],
+  "2029": [
+    "tools/load/soak-addon.ts",
+    "segment.finalStateHash !== final",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 verifies both",
+    "segment 1 final state hash mismatch"
+  ],
+  "2030": [
+    "tools/load/soak-addon.ts",
+    "current.previousFinalHash !== previous.finalStateHash",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 verifies both",
+    "segment 2 previousFinalHash does not chain from segment 1"
+  ],
+  "2031": [
+    ".github/workflows/soak-long.yml",
+    "bun tools/load/soak-addon.ts verify-segment \"$PREVIOUS_JSON\"",
+    "jq -er '.finalStateHash' \"$PREVIOUS_JSON\"",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 runs predecessor",
+    "rejected unverified predecessor"
+  ],
+  "2032": [
+    ".github/workflows/soak-long.yml",
+    "find \"$PREVIOUS_DIR\" -type f -name 'soak-artifacts-seg-*.json' -print",
+    "find \"$PREVIOUS_DIR\" -type f -name 'soak-artifacts-seg-*.json' -print -quit",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 runs predecessor",
+    "rejected duplicate predecessor"
+  ],
+  "2033": [
+    ".github/workflows/soak-long.yml",
+    "and .durationSeconds * $count == $hours * 3600",
+    "and true",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 runs predecessor",
+    "rejected under-duration predecessor"
+  ],
+  "2034": [
+    "tools/load/soak-addon.ts",
+    "? segment.previousFinalHash !== null",
+    "? false",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 runs predecessor",
+    "rejected invalid first predecessor"
+  ],
   "2035": [
     "scripts/rollback-drill.sh",
     "if ! tags=\"$(npm_view \"$PKG\" dist-tags --json 2>/dev/null)\"",
