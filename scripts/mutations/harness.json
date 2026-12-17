@@ -8230,5 +8230,61 @@
     "packages/webtransport/test/wasm/facade/wasm-datagram-facade.test.ts",
     "byte limit independently",
     "evict on one extra byte"
+  ],
+  "3330": [
+    "crates/native/src/session_napi.rs",
+    "Ok(read_datagram_batch_for_session(&id, max)",
+    "let max=max.min(1); Ok(read_datagram_batch_for_session(&id, max)",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "read_datagram_batch: argument forwarding"
+  ],
+  "3331": [
+    "crates/native/src/client/session_handle.rs",
+    "self.read_datagram_batch_inner(env, max)",
+    "let max=max.min(1); self.read_datagram_batch_inner(env, max)",
+    "native",
+    "session_napi::tests::client_datagrams_stay_on_the_napi_runtime",
+    "read_datagram_batch: argument forwarding"
+  ],
+  "3332": [
+    "crates/native/src/client/session_ops.rs",
+    "Ok(state.read_batch(max)",
+    "let max=max.min(1); Ok(state.read_batch(max)",
+    "native",
+    "session_napi::tests::client_datagrams_stay_on_the_napi_runtime",
+    "read_datagram_batch_inner: argument forwarding"
+  ],
+  "3333": [
+    "crates/native/src/session_napi.rs",
+    "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))",
+    "create_bidi_stream_for_session(&id,false)",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "create_bidi_stream: argument forwarding"
+  ],
+  "3334": [
+    "crates/native/src/session_napi.rs",
+    "create_uni_stream_for_session(&id, already_refused.unwrap_or(false))",
+    "create_uni_stream_for_session(&id,true)",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "create_uni_stream: argument forwarding"
+  ],
+  "3335": [
+    "crates/native/src/session_napi.rs",
+    "self.send_datagram_batch_impl(env, data, elapsed_ms)",
+    "self.send_datagram_batch_impl(env, data,None)",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "send_datagram_batch: argument forwarding"
+  ],
+  "3336": [
+    "crates/native/src/session_napi/ops.rs",
+    "Ok(op(id, timeout)",
+    "Ok(op(id, None)",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "discard_count_impl: argument forwarding"
   ]
 }

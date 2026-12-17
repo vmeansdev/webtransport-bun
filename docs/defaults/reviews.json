@@ -648,5 +648,15 @@
     "decision": "no-default",
     "digest": "3c476ad9b5c5a60117a1fd94a981529edff710541a226f1b92eb95c3bda09222",
     "reason": "Match the documented exact zero opt-out for read groups. Padded zero now keeps the shipped enabled behavior."
+  },
+  "file/crates/native/src/session_napi_tests.rs": {
+    "decision": "no-default",
+    "digest": "7b1ed586aab94c2cb4dbfaf1814ac4a77d764b340a245feaa3c8fea2db1faf99",
+    "reason": "Prove route checks reject shadowed batch size, dropped elapsed time, discard timeout and retry state."
+  },
+  "file/crates/native/src/session_napi_route_tests.rs": {
+    "decision": "no-default",
+    "digest": "f8caf35598287db57c2a97103d82e5786066f58f3d533185243b2f7e0ee204d9",
+    "reason": "Inspect actual argument forwarding through each wrapper and distinguish binding shadowing from use."
   }
 }

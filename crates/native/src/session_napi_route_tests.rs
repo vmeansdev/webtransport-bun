@@ -238,7 +238,7 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
     if observed != operations {
         return Err(format!("body expected {operations:?}, got {observed:?}"));
     }
-    Ok(())
+    check_forwarding(method, name)
 }
 
 #[derive(Default)]
@@ -291,6 +291,119 @@ pub(super) fn inspect(
     }
     if seen.len() != contracts.len() {
         return Err("missing method or changed impl receiver".into());
+    }
+    Ok(())
+}
+
+// Matching the final call alone would let a local binding replace max,
+// a timeout, or the retry marker before the unchanged-looking call.
+#[derive(Default)]
+struct Forwarding {
+    invalid: bool,
+    timeout_bindings: usize,
+    elapsed_bindings: usize,
+}
+
+impl<'ast> Visit<'ast> for Forwarding {
+    fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+        match pat.ident.to_string().as_str() {
+            "max" | "already_refused" | "timeout_ms" | "elapsed_ms" => self.invalid = true,
+            "timeout" => self.timeout_bindings += 1,
+            "elapsed" => self.elapsed_bindings += 1,
+            _ => {}
+        }
+        visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if let syn::Pat::Ident(binding) = &local.pat {
+            if binding.ident == "timeout"
+                && Stmt::Local(local.clone())
+                    != parse_quote!(let timeout=timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));)
+            {
+                self.invalid = true;
+            }
+            if binding.ident == "elapsed"
+                && Stmt::Local(local.clone())
+                    != parse_quote!(let elapsed=u64::from(elapsed_ms.unwrap_or(0));)
+            {
+                self.invalid = true;
+            }
+        }
+        visit::visit_local(self, local);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref() {
+            let expected: syn::ExprCall = match path
+                .path
+                .segments
+                .last()
+                .unwrap()
+                .ident
+                .to_string()
+                .as_str()
+            {
+                "create_bidi_stream_for_session" => parse_quote!(create_bidi_stream_for_session(
+                    &id,
+                    already_refused.unwrap_or(false)
+                )),
+                "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
+                    &id,
+                    already_refused.unwrap_or(false)
+                )),
+                "discard_datagram_for_session" => {
+                    parse_quote!(discard_datagram_for_session(&id, timeout))
+                }
+                "discard_datagrams_for_session" => {
+                    parse_quote!(discard_datagrams_for_session(&id, t))
+                }
+                "discard_bidi_streams_for_session" => {
+                    parse_quote!(discard_bidi_streams_for_session(&id, t))
+                }
+                "discard_uni_streams_for_session" => {
+                    parse_quote!(discard_uni_streams_for_session(&id, t))
+                }
+                "send_datagram_batch_for_session" => parse_quote!(send_datagram_batch_for_session(
+                    &id, prepared, elapsed, place
+                )),
+                "op" => parse_quote!(op(id, timeout)),
+                _ => return visit::visit_expr_call(self, call),
+            };
+            self.invalid |= *call != expected;
+        }
+        visit::visit_expr_call(self, call)
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
+        match call.method.to_string().as_str() {
+            "send_datagram_batch_impl" => {
+                self.invalid |=
+                    call != &parse_quote!(self.send_datagram_batch_impl(env, data, elapsed_ms))
+            }
+            "discard_count_impl" => {
+                self.invalid |= call.args.get(2) != Some(&parse_quote!(timeout_ms))
+            }
+            "saturating_sub" => self.invalid |= call.args.first() != Some(&parse_quote!(elapsed)),
+            _ => {}
+        }
+        visit::visit_expr_method_call(self, call)
+    }
+}
+
+fn check_forwarding(method: &ImplItemFn, name: &str) -> Result<(), String> {
+    let mut forwarding = Forwarding::default();
+    forwarding.visit_block(&method.block);
+    let expects_timeout = matches!(name, "discard_datagram" | "discard_count_impl");
+    let expects_elapsed = matches!(
+        name,
+        "send_datagram_batch_impl" | "send_datagram_batch_inner"
+    );
+    if forwarding.invalid
+        || forwarding.timeout_bindings != usize::from(expects_timeout)
+        || forwarding.elapsed_bindings != usize::from(expects_elapsed)
+    {
+        return Err("argument forwarding".into());
     }
     Ok(())
 }

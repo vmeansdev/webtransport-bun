@@ -1592,14 +1592,18 @@
     ]
   },
   "crates/native/src/session_napi_route_tests.rs": {
-    "sha256": "6430101be64b10c804720f221eaea5252b6283e7b3fab664619b3f98d4896db4",
+    "sha256": "3081f5c96479d4016ef77a2fbcfd46087b299ec0b574c3e25f9d9e9e626561c0",
     "candidates": [
       "format!(\"{}.{}\", receiver.as_deref().unwrap_or(\"?\"), call.method)",
-      "let mut impls = Impls::default();"
+      "let mut impls = Impls::default();",
+      "!= parse_quote!(let elapsed=u64::from(elapsed_ms.unwrap_or(0));)",
+      "already_refused.unwrap_or(false)",
+      "already_refused.unwrap_or(false)",
+      "let mut forwarding = Forwarding::default();"
     ]
   },
   "crates/native/src/session_napi_tests.rs": {
-    "sha256": "ca761e35aa930e803c66d5ad293f718361fde05ebd5b984a353a557f86fae7f4",
+    "sha256": "0f3875c09df82ddbdd7db7075e8228d10a8ebb83d12745f7a0051e5b369d1628",
     "candidates": [
       "const API: &str = include_str!(\"session_napi.rs\");",
       "const OPS: &str = include_str!(\"session_napi/ops.rs\");",
@@ -1610,7 +1614,9 @@
       "const SERVER: &[Contract] = &[",
       "const HELPERS: &[Contract] = &[",
       "const CLIENT_DATAGRAMS: &[Contract] = &[",
-      "const CLIENT_HELPERS: &[Contract] = &["
+      "const CLIENT_HELPERS: &[Contract] = &[",
+      "\"create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))\",",
+      "\"create_uni_stream_for_session(&id, already_refused.unwrap_or(false))\","
     ]
   },
   "crates/native/src/session_registry.rs": {

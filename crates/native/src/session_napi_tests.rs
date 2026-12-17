@@ -298,3 +298,66 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
         assert!(reason.starts_with(diagnostic), "{before}: {reason}");
     }
 }
+
+#[test]
+fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
+    let server = changed(
+        API,
+        "Ok(read_datagram_batch_for_session(&id, max)",
+        "let max = max.min(1); Ok(read_datagram_batch_for_session(&id, max)",
+    );
+    assert_eq!(
+        routes::inspect(&server, SERVER, true, false),
+        Err("read_datagram_batch: argument forwarding".into())
+    );
+    let client = changed(
+        CLIENT,
+        "self.read_datagram_batch_inner(env, max)",
+        "let max=max.min(1);self.read_datagram_batch_inner(env,max)",
+    );
+    assert_eq!(
+        routes::inspect(&client, CLIENT_DATAGRAMS, true, true),
+        Err("read_datagram_batch: argument forwarding".into())
+    );
+    let helper = changed(
+        client_ops(),
+        "Ok(state.read_batch(max)",
+        "let max=max.min(1);Ok(state.read_batch(max)",
+    );
+    assert_eq!(
+        routes::inspect(&helper, CLIENT_HELPERS, false, true),
+        Err("read_datagram_batch_inner: argument forwarding".into())
+    );
+    let bidi = changed(
+        API,
+        "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))",
+        "create_bidi_stream_for_session(&id,false)",
+    );
+    assert_eq!(
+        routes::inspect(&bidi, SERVER, true, false),
+        Err("create_bidi_stream: argument forwarding".into())
+    );
+    let uni = changed(
+        API,
+        "create_uni_stream_for_session(&id, already_refused.unwrap_or(false))",
+        "create_uni_stream_for_session(&id,true)",
+    );
+    assert_eq!(
+        routes::inspect(&uni, SERVER, true, false),
+        Err("create_uni_stream: argument forwarding".into())
+    );
+    let batch = changed(
+        API,
+        "self.send_datagram_batch_impl(env, data, elapsed_ms)",
+        "self.send_datagram_batch_impl(env, data, None)",
+    );
+    assert_eq!(
+        routes::inspect(&batch, SERVER, true, false),
+        Err("send_datagram_batch: argument forwarding".into())
+    );
+    let timeout = changed(OPS, "Ok(op(id, timeout)", "Ok(op(id, None)");
+    assert_eq!(
+        routes::inspect(&timeout, HELPERS, false, false),
+        Err("discard_count_impl: argument forwarding".into())
+    );
+}
