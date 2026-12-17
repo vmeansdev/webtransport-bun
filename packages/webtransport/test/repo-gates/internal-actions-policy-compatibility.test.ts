@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +24,13 @@ const NODE_VERSION = "24.17.0";
 const LIFECYCLE_ENV = "WEBTRANSPORT_FIXTURE_LIFECYCLE";
 
 type ParsedSteps = Array<Record<string, unknown>>;
+
+// The shared helper's parsed-workflow type predates the global permissions
+// block; extend it properly with the optional field instead of casting at the
+// use site.
+type ParsedWorkflowDoc = ReturnType<typeof parseWorkflow> & {
+	permissions?: Record<string, unknown>;
+};
 
 /** The order, pin, condition and diagnostic-env contract every full-suite
  * job must satisfy. Returns human-readable violations; empty means compliant. */
@@ -473,5 +481,365 @@ describe("CI compatibility and release gates", () => {
 		expect(existsSync(join(PROJECT_ROOT, "tools", "iwa", "bun.lock"))).toBe(
 			true,
 		);
+	});
+});
+
+const DIAGNOSTIC_JOB = "scale-activation-diagnostics";
+const DIAGNOSTIC_IF =
+	"github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/ga-browser'";
+const DIAGNOSTIC_ENV = "LOAD_JOIN_DIAGNOSTICS";
+const CAMPAIGN_COMMAND = "bun tools/load/distributed-scale.ts";
+const DIAGNOSTIC_RUN_ENV = "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN";
+const DIAGNOSTIC_ADDON = "crates/native/webtransport-native.linux-x64-gnu.node";
+const DIAGNOSTIC_CLIENT = "target/release/load-client";
+const DIAGNOSTIC_REPORT =
+	".release-evidence/load/distributed-scale-artifact.json";
+const DIAGNOSTIC_DIR = "activation-diagnostics";
+const DIAGNOSTIC_CAMPAIGN_STEP =
+	"Distributed scale campaign (activation diagnostics)";
+const DIAGNOSTIC_IDENTITY_STEP = "Record source, binary and compiler identity";
+const DIAGNOSTIC_RECORD_STEP = "Record campaign binary and evidence copies";
+
+function toolchainSetup(job: Record<string, unknown> | undefined) {
+	const step = (job?.steps as ParsedSteps | undefined)?.find((entry) =>
+		String(entry.uses).startsWith("dtolnay/rust-toolchain@"),
+	);
+	return step === undefined ? undefined : { uses: step.uses, with: step.with };
+}
+
+/** The guard, isolation, evidence-path and setup-parity contract of the
+ * temporary scale-activation diagnostic job. Returns violations; an empty
+ * list means the parsed job is compliant. */
+function scaleActivationFailures(
+	job: Record<string, unknown> | undefined,
+	releaseScale: Record<string, unknown> | undefined,
+): string[] {
+	const failures: string[] = [];
+	const scope = "scale activation:";
+	if (job === undefined) return [`${scope} diagnostic job missing`];
+	if (job.if !== DIAGNOSTIC_IF)
+		failures.push(`${scope} exact workflow_dispatch ga-browser guard required`);
+	if (job["runs-on"] !== "ubuntu-24.04")
+		failures.push(`${scope} ubuntu-24.04 runner required`);
+	if (job["timeout-minutes"] !== 10)
+		failures.push(`${scope} ten-minute cap required`);
+	if (
+		JSON.stringify(job.permissions ?? null) !==
+		JSON.stringify({ contents: "read" })
+	)
+		failures.push(`${scope} contents read permission only`);
+	for (const key of ["needs", "outputs"])
+		if (job[key] !== undefined)
+			failures.push(`${scope} ${key} must stay absent`);
+	if (
+		JSON.stringify(job.env ?? null) !==
+		JSON.stringify({ [DIAGNOSTIC_RUN_ENV]: "1" })
+	)
+		failures.push(
+			`${scope} job env must match the release distributed-scale job`,
+		);
+	const steps = (job.steps ?? []) as ParsedSteps;
+	const checkout = steps.find((step) =>
+		String(step.uses).startsWith("actions/checkout@"),
+	);
+	if (
+		checkout === undefined ||
+		!String(checkout.uses).startsWith(
+			"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+		)
+	)
+		failures.push(`${scope} pinned checkout step missing`);
+	else if (
+		JSON.stringify(checkout.with ?? null) !==
+		JSON.stringify({ ref: gh("github.sha"), "persist-credentials": false })
+	)
+		failures.push(`${scope} checkout must pin github.sha without credentials`);
+	const toolchain = toolchainSetup(job);
+	if (
+		toolchain === undefined ||
+		JSON.stringify(toolchain) !== JSON.stringify(toolchainSetup(releaseScale))
+	)
+		failures.push(
+			`${scope} Rust toolchain setup must equal the release distributed-scale job`,
+		);
+	const campaign = steps.find((step) => step.name === DIAGNOSTIC_CAMPAIGN_STEP);
+	if (campaign === undefined) failures.push(`${scope} campaign step missing`);
+	else {
+		if (String(campaign.run).trim() !== CAMPAIGN_COMMAND)
+			failures.push(`${scope} campaign command must stay unchanged`);
+		if (
+			JSON.stringify(campaign.env ?? null) !==
+			JSON.stringify({ [DIAGNOSTIC_ENV]: "1" })
+		)
+			failures.push(
+				`${scope} ${DIAGNOSTIC_ENV} must be set only on the campaign step`,
+			);
+		if (campaign["continue-on-error"] !== undefined)
+			failures.push(`${scope} campaign failure must fail the job`);
+		if (campaign.if !== undefined)
+			failures.push(`${scope} campaign step must run unconditionally`);
+	}
+	for (const step of steps)
+		if (
+			step !== campaign &&
+			(step.env as Record<string, unknown> | undefined)?.[DIAGNOSTIC_ENV] !==
+				undefined
+		)
+			failures.push(
+				`${scope} ${DIAGNOSTIC_ENV} must stay off every other step`,
+			);
+	const identity = steps.find((step) => step.name === DIAGNOSTIC_IDENTITY_STEP);
+	if (
+		identity === undefined ||
+		!String(identity.run).includes(DIAGNOSTIC_ADDON) ||
+		!String(identity.run).includes("rustc --version")
+	)
+		failures.push(
+			`${scope} identity step must hash the real build output and record the compiler`,
+		);
+	const record = steps.find((step) => step.name === DIAGNOSTIC_RECORD_STEP);
+	if (record === undefined || record.if !== "always()")
+		failures.push(`${scope} campaign evidence copy step must run always()`);
+	else {
+		const run = String(record.run);
+		if (!run.includes(`sha256sum ${DIAGNOSTIC_CLIENT}`))
+			failures.push(`${scope} campaign binary must be hashed and required`);
+		if (
+			!run.includes(
+				`cp ${DIAGNOSTIC_REPORT} ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json`,
+			)
+		)
+			failures.push(
+				`${scope} campaign report must be copied to the visible diagnostic dir`,
+			);
+	}
+	const upload = steps.find((step) =>
+		String(step.uses).startsWith("actions/upload-artifact@"),
+	);
+	if (upload === undefined || upload.if !== "always()")
+		failures.push(`${scope} upload must run always()`);
+	else {
+		const options = upload.with as Record<string, unknown> | undefined;
+		const paths = String(options?.path ?? "")
+			.split("\n")
+			.map((entry) => entry.trim())
+			.filter((entry) => entry.length > 0);
+		if (
+			paths.length !== 3 ||
+			!paths.every(
+				(entry) =>
+					entry.startsWith(`${DIAGNOSTIC_DIR}/`) && !entry.includes("*"),
+			)
+		)
+			failures.push(
+				`${scope} upload must list explicit visible diagnostic file names`,
+			);
+		if (options?.["if-no-files-found"] !== "error")
+			failures.push(`${scope} upload must error on missing diagnostics`);
+	}
+	for (const step of steps)
+		if (String(step.run ?? "").includes("--claim"))
+			failures.push(`${scope} no release claim attachment allowed`);
+	return failures;
+}
+
+describe("temporary scale activation diagnostic job", () => {
+	const coverageText = readFileSync(
+		join(PROJECT_ROOT, ".github", "workflows", "coverage.yml"),
+		"utf8",
+	);
+	const coverage: ParsedWorkflowDoc = parseWorkflow(coverageText);
+	const releaseScale = parseWorkflow(RELEASE_WORKFLOW).jobs?.[
+		"distributed-scale"
+	] as Record<string, unknown> | undefined;
+	const diagnostic = coverage.jobs?.[DIAGNOSTIC_JOB] as
+		| Record<string, unknown>
+		| undefined;
+	const scope = "scale activation:";
+
+	it("keeps one dispatch-guarded diagnostic job outside every other trigger", () => {
+		expect(Object.keys(coverage.jobs ?? {})).toEqual([
+			"coverage",
+			DIAGNOSTIC_JOB,
+		]);
+		expect(coverage.permissions).toEqual({});
+		expect(Object.keys((coverage.on ?? {}) as object).sort()).toEqual([
+			"pull_request",
+			"push",
+			"workflow_dispatch",
+		]);
+		expect(coverageText).not.toContain("inputs:");
+		expect(scaleActivationFailures(diagnostic, releaseScale)).toEqual([]);
+		expect(
+			coverageText.split(DIAGNOSTIC_ENV).length - 1,
+			"coverage.yml diagnostic env occurrences",
+		).toBe(1);
+	});
+
+	it("pins the claims coverage producer to the current coverage workflow bytes", () => {
+		const claims = JSON.parse(
+			readFileSync(join(PROJECT_ROOT, "docs", "release-claims.json"), "utf8"),
+		) as { claims?: Array<Record<string, unknown>> };
+		const gate = (claims.claims ?? []).find(
+			(entry) => entry.id === "coverage-gates",
+		);
+		const producer = (
+			(gate?.producers ?? []) as Array<Record<string, unknown>>
+		).find((entry) => entry.workflow === ".github/workflows/coverage.yml");
+		expect(producer?.workflowSha256).toBe(
+			createHash("sha256").update(coverageText).digest("hex"),
+		);
+	});
+
+	it("causally rejects guard drift, setup divergence, env leakage, missing diagnostics and claim attachment", () => {
+		const mutate = (search: string, replacement: string) => {
+			if (coverageText.split(search).length - 1 !== 1)
+				throw new Error(`missing unique anchor: ${search.slice(0, 60)}`);
+			return parseWorkflow(coverageText.replace(search, replacement)).jobs?.[
+				DIAGNOSTIC_JOB
+			] as Record<string, unknown> | undefined;
+		};
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"github.ref == 'refs/heads/codex/ga-browser'",
+					"github.ref == 'refs/heads/main'",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} exact workflow_dispatch ga-browser guard required`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"github.event_name == 'workflow_dispatch'",
+					"github.event_name == 'push'",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} exact workflow_dispatch ga-browser guard required`]);
+		expect(
+			scaleActivationFailures(
+				mutate("persist-credentials: false", "persist-credentials: true"),
+				releaseScale,
+			),
+		).toEqual([`${scope} checkout must pin github.sha without credentials`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"persist-credentials: false\n      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21\n        with:\n          toolchain: 1.100.1\n",
+					"persist-credentials: false\n      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21\n        with:\n          toolchain: 1.100.0\n",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} Rust toolchain setup must equal the release distributed-scale job`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n",
+					"    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} ten-minute cap required`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					'    timeout-minutes: 10\n    permissions:\n      contents: read\n    env:\n      WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"\n',
+					"    timeout-minutes: 10\n    permissions:\n      contents: read\n",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} job env must match the release distributed-scale job`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"        run: bun tools/load/distributed-scale.ts",
+					"        run: LOAD_JOIN_DIAGNOSTICS=1 bun tools/load/distributed-scale.ts",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} campaign command must stay unchanged`]);
+		expect(
+			scaleActivationFailures(
+				mutate('        env:\n          LOAD_JOIN_DIAGNOSTICS: "1"\n', ""),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} ${DIAGNOSTIC_ENV} must be set only on the campaign step`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`      - name: ${DIAGNOSTIC_CAMPAIGN_STEP}\n`,
+					`      - name: ${DIAGNOSTIC_CAMPAIGN_STEP}\n        continue-on-error: true\n`,
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} campaign failure must fail the job`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`          sha256sum ${DIAGNOSTIC_CLIENT} > ${DIAGNOSTIC_DIR}/campaign-binary.txt\n`,
+					"",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} campaign binary must be hashed and required`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`          cp ${DIAGNOSTIC_REPORT} ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json\n`,
+					"",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} campaign report must be copied to the visible diagnostic dir`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"      - name: Upload scale activation diagnostics\n        if: always()\n",
+					"      - name: Upload scale activation diagnostics\n",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} upload must run always()`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`            ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json\n          if-no-files-found: error\n`,
+					`            ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json\n          if-no-files-found: ignore\n`,
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} upload must error on missing diagnostics`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					`            ${DIAGNOSTIC_DIR}/identity.txt\n`,
+					`            ${DIAGNOSTIC_DIR}/*.txt\n`,
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} upload must list explicit visible diagnostic file names`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"        run: bun tools/load/distributed-scale.ts",
+					"        run: bun tools/load/distributed-scale.ts --claim release-ga.json",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} campaign command must stay unchanged`,
+			`${scope} no release claim attachment allowed`,
+		]);
 	});
 });

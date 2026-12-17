@@ -264,7 +264,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/coverage.yml",
-					"workflowSha256": "644f324a81fb311add3340a161a84e5de25c10019e778c3fc470e352b32beaf1",
+					"workflowSha256": "e3413280d15b75485ab98cf8dc826386330759c0085f2651962784e308d71327",
 					"jobs": [
 						"coverage"
 					],
