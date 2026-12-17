@@ -286,3 +286,50 @@ fn retry_after_two_blocked_sends_and_interrupted_poll_records_one_interval() {
     let len = receiver.recv(&mut buf).unwrap();
     assert_eq!(&buf[..len], &[8]);
 }
+
+/// The kernel follows every header after all of them are built. Natively stale
+/// pointers would still read back: this test is for Miri.
+#[test]
+fn every_batched_header_still_points_at_its_own_buffers() {
+    let transmits: Vec<OwnedTransmit> = (1..=3u8)
+        .map(|n| OwnedTransmit {
+            destination: format!("127.0.0.{n}:4433").parse().unwrap(),
+            ecn: Some(EcnCodepoint::Ect0),
+            contents: vec![n; usize::from(n)],
+            segment_size: None,
+            src_ip: None,
+        })
+        .collect();
+    let batched: Vec<&OwnedTransmit> = transmits.iter().collect();
+    let names: Vec<_> = batched
+        .iter()
+        .map(|t| socket2::SockAddr::from(t.destination))
+        .collect();
+    let mut iovecs: Vec<_> = batched
+        .iter()
+        .map(|t| libc::iovec {
+            iov_base: t.contents.as_ptr() as *mut libc::c_void,
+            iov_len: t.contents.len(),
+        })
+        .collect();
+    let mut ctrls: Vec<_> = batched.iter().map(|_| Ctrl([0u8; CTRL_LEN])).collect();
+    let messages = build_messages(&batched, &names, &mut iovecs, &mut ctrls);
+    assert_eq!(messages.len(), 3);
+    for (message, transmit) in messages.iter().zip(&transmits) {
+        let hdr = &message.msg_hdr;
+        assert_eq!(hdr.msg_iovlen, 1);
+        // SAFETY: the buffers are live locals that `messages` points into.
+        unsafe {
+            let iovec = *hdr.msg_iov;
+            let payload = std::slice::from_raw_parts(iovec.iov_base.cast::<u8>(), iovec.iov_len);
+            assert_eq!(payload, transmit.contents);
+            let name = *hdr.msg_name.cast::<libc::sockaddr_in>();
+            assert_eq!(name.sin_addr.s_addr.to_ne_bytes()[3], transmit.contents[0]);
+            let cmsg = *hdr.msg_control.cast::<libc::cmsghdr>();
+            assert_eq!(
+                (cmsg.cmsg_level, cmsg.cmsg_type),
+                (libc::IPPROTO_IP, libc::IP_TOS)
+            );
+        }
+    }
+}

@@ -11,15 +11,20 @@ struct Ctrl([u8; CTRL_LEN]);
 
 /// Encode the control messages quinn-udp would encode for `transmit`:
 /// ECN as IP_TOS / IPV6_TCLASS and, for a GSO transmit, UDP_SEGMENT.
-/// Returns the number of control bytes used.
+/// Returns the number of control bytes used. `hdr` keeps a pointer into
+/// `ctrl`, so `ctrl` must stay in place until the header has been sent.
 fn encode_ctrl(transmit: &OwnedTransmit, ctrl: &mut Ctrl, hdr: &mut libc::msghdr) -> usize {
     hdr.msg_control = ctrl.0.as_mut_ptr() as *mut libc::c_void;
     hdr.msg_controllen = CTRL_LEN as _;
     let mut used = 0usize;
+    // SAFETY: `hdr` describes the whole 8-aligned control buffer set above.
     let mut cmsg = unsafe { libc::CMSG_FIRSTHDR(hdr) };
     let ecn = transmit.ecn.map_or(0, |x| x as libc::c_int);
     // ECN is always encoded, as quinn-udp does, so a batched and an
     // unbatched packet carry the same TOS bits.
+    // SAFETY: at most three entries are written (int, u16, pktinfo). They take
+    // less than `CTRL_LEN` bytes together, so `CMSG_FIRSTHDR` and `CMSG_NXTHDR`
+    // return headers inside `ctrl`, which is zeroed and exclusively borrowed.
     unsafe {
         if transmit.destination.is_ipv4() {
             (*cmsg).cmsg_level = libc::IPPROTO_IP;
@@ -97,6 +102,7 @@ pub(super) fn try_send_priority(
         iov_len: owned.contents.len(),
     };
     let mut ctrl = Ctrl([0u8; CTRL_LEN]);
+    // SAFETY: msghdr is plain C data; null pointers and zero lengths are valid.
     let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
     hdr.msg_name = name.as_ptr() as *mut libc::c_void;
     hdr.msg_namelen = name.len();
@@ -104,6 +110,8 @@ pub(super) fn try_send_priority(
     hdr.msg_iovlen = 1;
     encode_ctrl(&owned, &mut ctrl, &mut hdr);
     classify_priority_send(owned.segment_size, owned.contents.len(), || {
+        // SAFETY: `name`, `iovec`, `ctrl` and the payload outlive this call and
+        // are only read by the kernel; the borrowed socket keeps the fd open.
         let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &hdr, 0) };
         if sent < 0 {
             Err(io::Error::last_os_error())
@@ -111,6 +119,35 @@ pub(super) fn try_send_priority(
             Ok(sent as usize)
         }
     })
+}
+
+/// One kernel message per transmit. The headers point into the three slices,
+/// each into its own element: indexing the slices here would reborrow them
+/// whole and invalidate the pointers already stored.
+fn build_messages(
+    batched: &[&OwnedTransmit],
+    names: &[socket2::SockAddr],
+    iovecs: &mut [libc::iovec],
+    ctrls: &mut [Ctrl],
+) -> Vec<libc::mmsghdr> {
+    batched
+        .iter()
+        .zip(names)
+        .zip(iovecs.iter_mut().zip(ctrls))
+        .map(|((transmit, name), (iovec, ctrl))| {
+            // SAFETY: msghdr is plain C data; null pointers and zero lengths are valid.
+            let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
+            hdr.msg_name = name.as_ptr() as *mut libc::c_void;
+            hdr.msg_namelen = name.len();
+            hdr.msg_iov = iovec;
+            hdr.msg_iovlen = 1;
+            encode_ctrl(transmit, ctrl, &mut hdr);
+            libc::mmsghdr {
+                msg_hdr: hdr,
+                msg_len: 0,
+            }
+        })
+        .collect()
 }
 
 pub(super) fn flush(
@@ -136,19 +173,7 @@ pub(super) fn flush(
         })
         .collect();
     let mut ctrls: Vec<Ctrl> = (0..batched.len()).map(|_| Ctrl([0u8; CTRL_LEN])).collect();
-    let mut msgs: Vec<libc::mmsghdr> = Vec::with_capacity(batched.len());
-    for (i, transmit) in batched.iter().enumerate() {
-        let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
-        hdr.msg_name = names[i].as_ptr() as *mut libc::c_void;
-        hdr.msg_namelen = names[i].len();
-        hdr.msg_iov = &mut iovecs[i];
-        hdr.msg_iovlen = 1;
-        encode_ctrl(transmit, &mut ctrls[i], &mut hdr);
-        msgs.push(libc::mmsghdr {
-            msg_hdr: hdr,
-            msg_len: 0,
-        });
-    }
+    let mut msgs = build_messages(&batched, &names, &mut iovecs, &mut ctrls);
     let fd = socket.as_raw_fd();
     let eagain_interval = std::cell::RefCell::new(None::<Interval>);
     let outcome = drive_send_batch(
@@ -156,6 +181,8 @@ pub(super) fn flush(
         SendEagainMode::Wait,
         |offset, remaining| {
             backpressure.check()?;
+            // SAFETY: `drive_send_batch` keeps `offset + remaining` within
+            // `msgs`, and everything the headers point to outlives this call.
             let mut send = || unsafe {
                 libc::sendmmsg(
                     fd,
@@ -227,6 +254,7 @@ pub(super) fn wait_writable(
             events: libc::POLLOUT,
             revents: 0,
         };
+        // SAFETY: one live pollfd, and the borrowed socket keeps its fd open.
         let mut poll =
             || unsafe { libc::poll(&mut pfd, 1, CONTROL_POLL.as_millis() as libc::c_int) };
         #[cfg(test)]
