@@ -37,10 +37,25 @@ REPO="${GITHUB_REPOSITORY:-vmeansdev/webtransport-bun}"
 PKG="${NPM_PACKAGE:-@webtransport-bun/webtransport}"
 NETWORK_TIMEOUT="${DRILL_TIMEOUT_SECONDS:-120}"
 
-# The tag is the only operator input; refuse anything but v<X.Y.Z>[-<pre-release>].
-if ! printf '%s' "$TARGET" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
-  echo "ERROR: release tag must look like v1.2.3 or v1.2.3-rc.1, got: $TARGET" >&2
+# Validate the complete value rather than one matching line from operator input.
+valid_tag() {
+  case "$1" in *[!A-Za-z0-9.-]*) return 1 ;; esac
+  printf '%s\n' "$1" | awk '
+    !/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$/ { exit 1 }
+    sub(/^[^-]+-/, "") {
+      n=split($0, parts, "[.]")
+      for (i=1; i<=n; ++i) if (!length(parts[i]) || parts[i] ~ /^0[0-9]+$/) exit 1
+    }'
+}
+if ! valid_tag "$TARGET"; then
+  echo "ERROR: release tag must look like v1.2.3 or v1.2.3-rc.1" >&2
   exit 2
+fi
+if [ "$#" -gt 1 ]; then
+  if ! valid_tag "v$BAD_VERSION" || [ "$#" -gt 2 ] || [ "$TARGET" = "v$BAD_VERSION" ]; then
+    echo "ERROR: supply one distinct bad version" >&2
+    exit 2
+  fi
 fi
 VER_NPM="${TARGET#v}"
 
@@ -85,7 +100,9 @@ if [ "$CHECK_NPM" = 1 ]; then
     echo "       GitHub pre-releases (for example v1.0.0-rc.N) are not on npm unless they were approved there." >&2
     exit 1
   fi
-  NPM_TARBALL_INTEGRITY="$(npm_view "${PKG}@${VER_NPM}" dist.integrity 2>/dev/null || true)"
+  if ! NPM_TARBALL_INTEGRITY="$(npm_view "${PKG}@${VER_NPM}" dist.integrity 2>/dev/null)"; then
+    NPM_TARBALL_INTEGRITY=""
+  fi
   echo "  found ${VER_NPM} (integrity: ${NPM_TARBALL_INTEGRITY:-unavailable})"
   echo "  current dist-tags:"
   npm_view "$PKG" dist-tags --json 2>/dev/null | sed 's/^/    /' || echo "    (could not read dist-tags)"
@@ -100,7 +117,15 @@ if [ "$CHECK_ASSETS" = 1 ]; then
     echo "Downloading via curl (gh not found)..."
     BASE="https://github.com/${REPO}/releases/download/${TARGET}"
     for f in webtransport-native.darwin-arm64.node webtransport-native.darwin-x64.node webtransport-native.linux-x64-gnu.node webtransport-native.win32-x64-msvc.node SHA256SUMS "$TGZ"; do
-      curl -fsSL --max-time "$NETWORK_TIMEOUT" -o "$f" "${BASE}/${f}" 2>/dev/null || rm -f "$f"
+      code="$(curl -sSL --max-time "$NETWORK_TIMEOUT" -o "$f" -w '%{http_code}' "${BASE}/${f}")"
+      if [ "$code" = 404 ] && [ "$f" != SHA256SUMS ]; then
+        rm -f "$f"
+        continue
+      fi
+      if [ "$code" != 200 ]; then
+        echo "ERROR: release asset download failed for $f (HTTP $code)" >&2
+        exit 1
+      fi
     done
   fi
 
@@ -110,6 +135,18 @@ if [ "$CHECK_ASSETS" = 1 ]; then
   fi
 
   echo "Verifying checksums (SHA256SUMS covers the .node prebuilds only)..."
+  checked="$(awk '
+    length($1)!=64 || $1 !~ /^[0-9a-f]+$/ || NF!=2 || $2 !~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.node$/ || seen[$2]++ { exit 1 }
+    END { if (!NR) exit 1; print NR }' SHA256SUMS)" || { echo "ERROR: invalid prebuild checksum list" >&2; exit 1; }
+  actual=0
+  for binary in ./*.node; do
+    [ -f "$binary" ] || continue
+    actual=$((actual + 1))
+  done
+  if [ "$checked" != "$actual" ]; then
+    echo "ERROR: SHA256SUMS must cover every downloaded prebuild" >&2
+    exit 1
+  fi
   if command -v shasum >/dev/null 2>&1; then
     shasum -a 256 -c SHA256SUMS
   else
@@ -144,7 +181,12 @@ echo "  bun add ${PKG}@${VER_NPM}"
 echo ""
 echo "DRY RUN: the drill did not run any of the following. A maintainer runs them,"
 echo "in this order, for a real rollback (needs an npm login with publish rights):"
-echo "  npm dist-tag add ${PKG}@${VER_NPM} latest"
+case "$BAD_VERSION" in
+  '<bad-version>') DIST_TAG='<latest for a bad stable release, next for a bad RC>' ;;
+  *-*) DIST_TAG=next ;;
+  *) DIST_TAG=latest ;;
+esac
+echo "  npm dist-tag add ${PKG}@${VER_NPM} $DIST_TAG"
 echo "  npm deprecate \"${PKG}@${BAD_VERSION}\" \"<message: what is broken, upgrade or pin to ${VER_NPM}>\""
 echo "  then add a note to the GitHub release of ${BAD_VERSION}"
 echo ""

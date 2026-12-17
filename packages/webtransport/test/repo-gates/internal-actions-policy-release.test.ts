@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	createPolicyRunner,
@@ -1179,3 +1188,125 @@ jobs:
 		);
 	});
 });
+
+it.skipIf(process.platform === "win32")(
+	"R5E22 rollback verifies every byte before printing the appropriate dry-run tag",
+	() => {
+		const root = mkdtempSync(join(tmpdir(), "rollback-"));
+		try {
+			for (const name of [
+				"mktemp",
+				"rm",
+				"awk",
+				"shasum",
+				"sed",
+				"openssl",
+				"grep",
+				"cat",
+			]) {
+				const source = Bun.which(name);
+				if (!source) throw new Error(`missing fixture utility ${name}`);
+				symlinkSync(source, join(root, name));
+			}
+			const main = "webtransport-native.darwin-arm64.node";
+			const digest = new Bun.CryptoHasher("sha256")
+				.update("valid")
+				.digest("hex");
+			const integrity =
+				"sha512-" +
+				new Bun.CryptoHasher("sha512").update("package").digest("base64");
+			const fake = (name: string, body: string) =>
+				writeFileSync(join(root, name), "#!/bin/sh\nset -eu\n" + body + "\n", {
+					mode: 0o755,
+				});
+			fake(
+				"npm",
+				[
+					'[ "$1" = view ] || exit 78',
+					'case "$*" in',
+					'*" version") echo 1.0.0-rc.1 ;;',
+					`*" dist.integrity") echo "${integrity}"; if [ "$MODE" = registry ]; then exit 19; fi ;;`,
+					'*" dist-tags --json") echo "{}" ;;',
+					"*) exit 99 ;; esac",
+				].join("\n"),
+			);
+			fake(
+				"gh",
+				[
+					'[ "$1 $2" = "release download" ] || exit 78',
+					`printf valid > ${main}`,
+					`echo "${digest}  ${main}" > SHA256SUMS`,
+					'if [ "$MODE" = extra ]; then echo unchecked > unlisted.node; fi',
+					'if [ "$MODE" = damaged ]; then echo corrupt > webtransport-bun-webtransport-1.0.0-rc.1.tgz; else printf package > webtransport-bun-webtransport-1.0.0-rc.1.tgz; fi',
+				].join("\n"),
+			);
+			const run = (mode: string, bad = "1.0.0-rc.2", target = "v1.0.0-rc.1") =>
+				spawnSync(
+					"/bin/sh",
+					[join(PROJECT_ROOT, "scripts/rollback-drill.sh"), target, bad],
+					{
+						env: { PATH: root, TMPDIR: root, MODE: mode },
+						encoding: "utf8",
+						timeout: 3000,
+					},
+				);
+			const control = run("valid");
+			expect(control.status, control.stderr).toBe(0);
+			expect(control.stdout, "bad release candidate moves next only").toContain(
+				"@1.0.0-rc.1 next",
+			);
+			expect(control.stdout).not.toContain("@1.0.0-rc.1 latest");
+			const stable = run("valid", "1.0.0");
+			expect(stable.status, stable.stderr).toBe(0);
+			expect(stable.stdout).toContain("@1.0.0-rc.1 latest");
+			expect(
+				run("valid", "1.0.0", "v1.0.0-rc.1\ninvalid").stderr,
+				"rollback rejects multiline tag",
+			).toContain("release tag must look like");
+			expect(
+				run("valid", "1.0.0-rc.01").stderr,
+				"invalid bad version cannot enter runbook",
+			).toContain("distinct bad version");
+			const extra = run("extra");
+			expect(extra.stderr, "missing binary checksum must fail").toContain(
+				"cover every downloaded prebuild",
+			);
+			expect(extra.status).toBe(1);
+			const registry = run("registry");
+			expect(
+				registry.stderr,
+				"registry command failure invalidates integrity",
+			).toContain("no dist.integrity");
+			expect(registry.status).toBe(1);
+			const damaged = run("damaged");
+			expect(damaged.stderr, "mismatched release tarball must fail").toContain(
+				"does not match the npm tarball",
+			);
+			expect(damaged.status).toBe(1);
+			rmSync(join(root, "gh"));
+			fake(
+				"curl",
+				[
+					'while [ "$1" != -o ]; do shift; done',
+					'case "$2" in',
+					`SHA256SUMS) echo "${digest}  ${main}" > "$2"; printf 200 ;;`,
+					`${main}) printf valid > "$2"; printf 200 ;;`,
+					'*.tgz) printf "%s" "$MODE" ;;',
+					"*) printf 404 ;; esac",
+				].join("\n"),
+			);
+			const absent = run("404");
+			expect(absent.status, absent.stderr).toBe(0);
+			expect(absent.stdout).toContain("tarball integrity comparison skipped");
+			const unavailable = run("503");
+			expect(
+				unavailable.stderr,
+				"server failure is not an absent tarball",
+			).toContain("HTTP 503");
+			expect(unavailable.status).toBe(1);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	},
+	15000,
+);

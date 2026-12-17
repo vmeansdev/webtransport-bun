@@ -1527,6 +1527,62 @@
     "with its stream objects still referenced",
     "no retained socket after close"
   ],
+  "2039": [
+    "scripts/rollback-drill.sh",
+    "DIST_TAG=next",
+    "DIST_TAG=latest",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "bad release candidate moves next only"
+  ],
+  "2040": [
+    "scripts/rollback-drill.sh",
+    "if ! valid_tag \"$TARGET\"; then",
+    "if false; then",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "rollback rejects multiline tag"
+  ],
+  "2041": [
+    "scripts/rollback-drill.sh",
+    "if ! valid_tag \"v$BAD_VERSION\"",
+    "if false",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "invalid bad version cannot enter runbook"
+  ],
+  "2042": [
+    "scripts/rollback-drill.sh",
+    "if [ \"$checked\" != \"$actual\" ]; then",
+    "if false; then",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "missing binary checksum must fail"
+  ],
+  "2043": [
+    "scripts/rollback-drill.sh",
+    "    NPM_TARBALL_INTEGRITY=\"\"",
+    "    :",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "registry command failure invalidates integrity"
+  ],
+  "2044": [
+    "scripts/rollback-drill.sh",
+    "if [ \"$code\" != 200 ]; then",
+    "if false; then",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "server failure is not an absent tarball"
+  ],
+  "2045": [
+    "scripts/rollback-drill.sh",
+    "if [ \"$LOCAL_INTEGRITY\" != \"$NPM_TARBALL_INTEGRITY\" ]; then",
+    "if false; then",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "mismatched release tarball must fail"
+  ],
   "2046": [
     ".github/workflows/trivy.yml",
     "format: table\n          ignore-unfixed: false",
