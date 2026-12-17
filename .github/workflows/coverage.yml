@@ -1,6 +1,12 @@
 name: coverage
 on:
   workflow_dispatch:
+    inputs:
+      observe_scale:
+        description: "Attach the bounded procfs observer to the scale campaign (paired off/on runs)"
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main, development]
     tags: ["**"]
@@ -454,7 +460,29 @@ jobs:
       - name: Distributed scale campaign (activation diagnostics)
         env:
           LOAD_JOIN_DIAGNOSTICS: "1"
-        run: bun tools/load/distributed-scale.ts
+          OBSERVE_SCALE: ${{ inputs.observe_scale }}
+        # Temporary guarded observer: paired off/on dispatch runs execute the
+        # identical foreground campaign. The observer is timeout-bounded and
+        # stops cooperatively via a file the EXIT trap touches, so no signal
+        # ever targets a recycled pid; campaign status is preserved explicitly.
+        run: |
+          campaign_status=0
+          if [ "$OBSERVE_SCALE" = "true" ]; then
+            mkdir -p activation-diagnostics
+            observer_stop=activation-diagnostics/procfs-observer.stop
+            trap 'touch "$observer_stop"' EXIT
+            timeout --kill-after=1s 149s python3 tools/load/procfs-observer.py --out activation-diagnostics/procfs-observer.jsonl --parent-pid $$ --stop-file "$observer_stop" > activation-diagnostics/procfs-observer.log 2>&1 &
+            observer_pid=$!
+          fi
+          bun tools/load/distributed-scale.ts || campaign_status=$?
+          if [ "$OBSERVE_SCALE" = "true" ]; then
+            touch "$observer_stop"
+            for _ in 1 2 3 4 5 6 7 8; do
+              kill -0 "$observer_pid" 2>/dev/null || break
+              sleep 0.5
+            done
+          fi
+          exit "$campaign_status"
       # The campaign exit stays the primary failure; this always() step only
       # records what the campaign produced and requires the campaign binary and
       # report to exist. The report is copied out of the hidden evidence dir
@@ -482,5 +510,15 @@ jobs:
             activation-diagnostics/host-counters-before.json
             activation-diagnostics/host-counters-totals.json
             activation-diagnostics/distributed-scale-artifact.json
+            activation-diagnostics/procfs-observer.jsonl
           if-no-files-found: error
           retention-days: 90
+      # Mandatory paired-arm self-tests: both observe_scale arms re-verify the
+      # observer and host-counter parsers deterministically offline, bounded,
+      # after the campaign artifact upload, without touching campaign exit.
+      - name: Verify diagnostic observer self-tests
+        if: always()
+        timeout-minutes: 5
+        run: |
+          timeout 60 python3 tools/load/host-counters.py --self-test
+          timeout 240 python3 tools/load/procfs-observer-selftest.py

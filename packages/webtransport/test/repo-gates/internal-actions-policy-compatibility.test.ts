@@ -504,6 +504,8 @@ const HOST_COUNTERS_BEFORE_STEP = "Capture host counter baseline";
 const HOST_COUNTERS_AFTER_STEP = "Capture host counter totals";
 const HOST_COUNTERS_BEFORE_FILE = `${DIAGNOSTIC_DIR}/host-counters-before.json`;
 const HOST_COUNTERS_AFTER_FILE = `${DIAGNOSTIC_DIR}/host-counters-totals.json`;
+const PROCFS_OBSERVER_SCRIPT = "tools/load/procfs-observer.py";
+const PROCFS_OBSERVER_FILE = `${DIAGNOSTIC_DIR}/procfs-observer.jsonl`;
 
 function toolchainSetup(job: Record<string, unknown> | undefined) {
 	const step = (job?.steps as ParsedSteps | undefined)?.find((entry) =>
@@ -570,14 +572,128 @@ function scaleActivationFailures(
 	const campaign = steps.find((step) => step.name === DIAGNOSTIC_CAMPAIGN_STEP);
 	if (campaign === undefined) failures.push(`${scope} campaign step missing`);
 	else {
-		if (String(campaign.run).trim() !== CAMPAIGN_COMMAND)
+		const runLines = String(campaign.run)
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		const campaignLine = `${CAMPAIGN_COMMAND} || campaign_status=$?`;
+		if (!runLines.includes(campaignLine))
 			failures.push(`${scope} campaign command must stay unchanged`);
 		if (
+			runLines[runLines.length - 1] !== 'exit "$campaign_status"' ||
+			runLines[0] !== "campaign_status=0"
+		)
+			failures.push(
+				`${scope} campaign exit status must be preserved explicitly`,
+			);
+		const guards = runLines.filter((line) => line.includes("$OBSERVE_SCALE"));
+		if (
+			guards.length !== 2 ||
+			!guards.every(
+				(line) => line === 'if [ "$OBSERVE_SCALE" = "true" ]; then',
+			) ||
+			runLines.some((line) => line.includes("${{"))
+		)
+			failures.push(
+				`${scope} observer launch must be gated on the observe_scale input`,
+			);
+		const launches = runLines.filter((line) =>
+			line.includes(PROCFS_OBSERVER_SCRIPT),
+		);
+		const singleLaunch = launches.length === 1 ? launches[0] : undefined;
+		const launch =
+			singleLaunch !== undefined && singleLaunch.endsWith("&")
+				? singleLaunch
+				: "";
+		if (launch === "")
+			failures.push(
+				`${scope} exactly one backgrounded procfs observer launch required`,
+			);
+		else {
+			if (
+				!launch.startsWith(
+					`timeout --kill-after=1s 149s python3 ${PROCFS_OBSERVER_SCRIPT} `,
+				)
+			)
+				failures.push(
+					`${scope} observer must be bounded by an observer-only timeout`,
+				);
+			if (!launch.includes(`--out ${PROCFS_OBSERVER_FILE}`))
+				failures.push(
+					`${scope} observer output must stay in the visible diagnostic dir`,
+				);
+			if (!launch.includes("--parent-pid $$"))
+				failures.push(`${scope} observer must bind to the campaign shell pid`);
+			if (!launch.includes('--stop-file "$observer_stop"'))
+				failures.push(
+					`${scope} observer must stop cooperatively via the stop file`,
+				);
+		}
+		const campaignIndex = runLines.indexOf(campaignLine);
+		const launchIndex = runLines.indexOf(launch);
+		if (launch !== "" && campaignIndex >= 0 && launchIndex >= campaignIndex)
+			failures.push(
+				`${scope} observer must launch directly before the campaign command`,
+			);
+		const beforeCampaign = runLines.slice(0, campaignIndex);
+		if (
+			campaignIndex >= 0 &&
+			beforeCampaign.some((line) =>
+				/(^|[;&|]\s*)(wait|sleep)(\s|$|;)/.test(line),
+			)
+		)
+			failures.push(`${scope} observer must not delay the campaign start`);
+		const afterCampaign = runLines.slice(campaignIndex + 1);
+		if (
+			(campaignIndex >= 0 &&
+				!afterCampaign.includes('touch "$observer_stop"')) ||
+			!afterCampaign.includes('kill -0 "$observer_pid" 2>/dev/null || break') ||
+			!afterCampaign.includes("sleep 0.5") ||
+			!afterCampaign.some((line) => line.startsWith("for _ in 1 2 3 4 5 6 7 8"))
+		)
+			failures.push(
+				`${scope} observer cleanup must stay bounded after the campaign`,
+			);
+		const trap = runLines.find((line) => line.startsWith("trap "));
+		if (
+			trap !== undefined &&
+			(trap.includes("kill") || trap !== `trap 'touch "$observer_stop"' EXIT`)
+		)
+			failures.push(
+				`${scope} campaign exit needs an EXIT trap that only requests the observer stop`,
+			);
+		if (
 			JSON.stringify(campaign.env ?? null) !==
-			JSON.stringify({ [DIAGNOSTIC_ENV]: "1" })
+			JSON.stringify({
+				[DIAGNOSTIC_ENV]: "1",
+				OBSERVE_SCALE: "${{ inputs.observe_scale }}",
+			})
 		)
 			failures.push(
 				`${scope} ${DIAGNOSTIC_ENV} must be set only on the campaign step`,
+			);
+		const selfTests = steps.filter((step) =>
+			String(step.name ?? "").includes("observer self-tests"),
+		);
+		const uploadIndex = steps.findIndex((step) =>
+			String(step.name ?? "").includes("Upload scale activation diagnostics"),
+		);
+		const selfTest = selfTests.length === 1 ? selfTests[0] : undefined;
+		if (
+			selfTest === undefined ||
+			selfTest.if !== "always()" ||
+			selfTest["timeout-minutes"] !== 5 ||
+			steps.indexOf(selfTest) <= uploadIndex ||
+			!String(selfTest.run).startsWith("timeout 60 python3") ||
+			!String(selfTest.run).includes(
+				"python3 tools/load/host-counters.py --self-test",
+			) ||
+			!String(selfTest.run).includes(
+				"timeout 240 python3 tools/load/procfs-observer-selftest.py",
+			)
+		)
+			failures.push(
+				`${scope} observer self-tests must run bounded with always() after upload`,
 			);
 		if (campaign["continue-on-error"] !== undefined)
 			failures.push(`${scope} campaign failure must fail the job`);
@@ -685,6 +801,7 @@ function scaleActivationFailures(
 			HOST_COUNTERS_BEFORE_FILE,
 			HOST_COUNTERS_AFTER_FILE,
 			`${DIAGNOSTIC_DIR}/distributed-scale-artifact.json`,
+			PROCFS_OBSERVER_FILE,
 		];
 		if (
 			paths.length !== requiredPaths.length ||
@@ -732,7 +849,22 @@ describe("temporary scale activation diagnostic job", () => {
 			"push",
 			"workflow_dispatch",
 		]);
-		expect(coverageText).not.toContain("inputs:");
+		const dispatch = (coverage.on as Record<string, unknown> | undefined)
+			?.workflow_dispatch as Record<string, unknown> | undefined;
+		expect(Object.keys((dispatch?.inputs ?? {}) as object)).toEqual([
+			"observe_scale",
+		]);
+		expect(
+			(dispatch?.inputs as Record<string, Record<string, unknown>> | undefined)
+				?.observe_scale,
+		).toEqual({
+			description:
+				"Attach the bounded procfs observer to the scale campaign (paired off/on runs)",
+			required: false,
+			type: "boolean",
+			default: false,
+		});
+		expect(coverageText.split("\n    inputs:").length - 1).toBe(1);
 		expect(scaleActivationFailures(diagnostic, releaseScale)).toEqual([]);
 		expect(
 			coverageText.split(DIAGNOSTIC_ENV).length - 1,
@@ -821,15 +953,18 @@ describe("temporary scale activation diagnostic job", () => {
 		expect(
 			scaleActivationFailures(
 				mutate(
-					"        run: bun tools/load/distributed-scale.ts",
-					"        run: LOAD_JOIN_DIAGNOSTICS=1 bun tools/load/distributed-scale.ts",
+					"          bun tools/load/distributed-scale.ts || campaign_status=$?\n",
+					"          LOAD_JOIN_DIAGNOSTICS=1 bun tools/load/distributed-scale.ts || campaign_status=$?\n",
 				),
 				releaseScale,
 			),
 		).toEqual([`${scope} campaign command must stay unchanged`]);
 		expect(
 			scaleActivationFailures(
-				mutate('        env:\n          LOAD_JOIN_DIAGNOSTICS: "1"\n', ""),
+				mutate(
+					'          LOAD_JOIN_DIAGNOSTICS: "1"\n',
+					'          LOAD_JOIN_DIAGNOSTICS: "0"\n',
+				),
 				releaseScale,
 			),
 		).toEqual([
@@ -876,8 +1011,8 @@ describe("temporary scale activation diagnostic job", () => {
 		expect(
 			scaleActivationFailures(
 				mutate(
-					`            ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json\n          if-no-files-found: error\n`,
-					`            ${DIAGNOSTIC_DIR}/distributed-scale-artifact.json\n          if-no-files-found: ignore\n`,
+					`            ${DIAGNOSTIC_DIR}/procfs-observer.jsonl\n          if-no-files-found: error\n`,
+					`            ${DIAGNOSTIC_DIR}/procfs-observer.jsonl\n          if-no-files-found: ignore\n`,
 				),
 				releaseScale,
 			),
@@ -896,8 +1031,8 @@ describe("temporary scale activation diagnostic job", () => {
 		expect(
 			scaleActivationFailures(
 				mutate(
-					"        run: bun tools/load/distributed-scale.ts",
-					"        run: bun tools/load/distributed-scale.ts --claim release-ga.json",
+					"          bun tools/load/distributed-scale.ts || campaign_status=$?\n",
+					"          bun tools/load/distributed-scale.ts --claim release-ga.json || campaign_status=$?\n",
 				),
 				releaseScale,
 			),
@@ -905,6 +1040,101 @@ describe("temporary scale activation diagnostic job", () => {
 			`${scope} campaign command must stay unchanged`,
 			`${scope} no release claim attachment allowed`,
 		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					'if [ "$OBSERVE_SCALE" = "true" ]; then\n            mkdir -p',
+					"if true; then\n            mkdir -p",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} observer launch must be gated on the observe_scale input`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"timeout --kill-after=1s 149s python3 tools/load/procfs-observer.py",
+					"python3 tools/load/procfs-observer.py",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} observer must be bounded by an observer-only timeout`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"          bun tools/load/distributed-scale.ts || campaign_status=$?\n",
+					"          sleep 30\n          bun tools/load/distributed-scale.ts || campaign_status=$?\n",
+				),
+				releaseScale,
+			),
+		).toEqual([`${scope} observer must not delay the campaign start`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"trap 'touch \"$observer_stop\"' EXIT",
+					"trap 'kill \"$observer_pid\" 2>/dev/null || true' EXIT",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} campaign exit needs an EXIT trap that only requests the observer stop`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(' --stop-file "$observer_stop"', ""),
+				releaseScale,
+			),
+		).toEqual([`${scope} observer must stop cooperatively via the stop file`]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					"timeout 240 python3 tools/load/procfs-observer-selftest.py",
+					"timeout 240 python3 tools/load/absent-selftest.py",
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} observer self-tests must run bounded with always() after upload`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					'if [ "$OBSERVE_SCALE" = "true" ]; then\n            mkdir -p',
+					'if [ "${{ inputs.observe_scale }}" = "true" ]; then\n            mkdir -p',
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} observer launch must be gated on the observe_scale input`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate("\n          OBSERVE_SCALE: ${{ inputs.observe_scale }}", ""),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} ${DIAGNOSTIC_ENV} must be set only on the campaign step`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate(
+					'            touch "$observer_stop"\n            for _ in 1 2 3 4 5 6 7 8; do\n              kill -0 "$observer_pid" 2>/dev/null || break\n              sleep 0.5\n            done',
+					'            touch "$observer_stop"\n            wait "$observer_pid"',
+				),
+				releaseScale,
+			),
+		).toEqual([
+			`${scope} observer cleanup must stay bounded after the campaign`,
+		]);
+		expect(
+			scaleActivationFailures(
+				mutate('          exit "$campaign_status"\n', "          true\n"),
+				releaseScale,
+			),
+		).toEqual([`${scope} campaign exit status must be preserved explicitly`]);
 		const baselineStepYaml = `      - name: ${HOST_COUNTERS_BEFORE_STEP}\n        continue-on-error: true\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} ${HOST_COUNTERS_BEFORE_FILE}\n`;
 		const totalsStepYaml = `      - name: ${HOST_COUNTERS_AFTER_STEP}\n        if: always()\n        continue-on-error: true\n        run: |\n          mkdir -p activation-diagnostics\n          timeout 30 python3 ${HOST_COUNTERS_SCRIPT} --baseline ${HOST_COUNTERS_BEFORE_FILE} ${HOST_COUNTERS_AFTER_FILE}\n`;
 		expect(
@@ -935,7 +1165,7 @@ describe("temporary scale activation diagnostic job", () => {
 		]);
 		if (coverageText.split(baselineStepYaml).length - 1 !== 1)
 			throw new Error("missing unique baseline anchor");
-		const campaignRun = "        run: bun tools/load/distributed-scale.ts\n";
+		const campaignRun = '          exit "$campaign_status"\n';
 		const reordered = coverageText
 			.replace(baselineStepYaml, "")
 			.replace(campaignRun, campaignRun + baselineStepYaml);

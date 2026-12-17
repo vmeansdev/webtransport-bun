@@ -162,8 +162,8 @@ def take_sample(texts=None):
     }
 
 
-def diff_group(before, after):
-    """Per-counter delta between samples; missing/reset are explicit."""
+def diff_group(before, after, gauge=False):
+    """Per-counter delta; missing/reset explicit. Gauges get signed changes, never resets."""
     if before is None or after is None:
         return {"missing": True}
     if "missing" in before or "missing" in after:
@@ -175,6 +175,8 @@ def diff_group(before, after):
             continue
         if not isinstance(before_value, int):
             result[key] = {"missing": True}
+        elif gauge:
+            result[key] = {"gaugeDelta": after_value - before_value}
         elif after_value < before_value:
             result[key] = {"reset": True, "before": before_value}
         else:
@@ -199,7 +201,9 @@ def build_document(baseline_path, texts=None):
             ),
             "cpu": diff_group(baseline.get("cpu") if baseline else None, after["cpu"]),
             "sockstat": diff_group(
-                baseline.get("sockstat") if baseline else None, after["sockstat"]
+                baseline.get("sockstat") if baseline else None,
+                after["sockstat"],
+                gauge=True,
             ),
         }
     return document
@@ -243,6 +247,8 @@ def self_test():
 
     assert diff_group({"a": 10}, {"a": 14}) == {"a": {"delta": 4}}
     assert diff_group({"a": 10}, {"a": 4}) == {"a": {"reset": True, "before": 10}}
+    assert diff_group({"a": 10}, {"a": 4}, gauge=True) == {"a": {"gaugeDelta": -6}}
+    assert diff_group({"a": 10}, {"a": 14}, gauge=True) == {"a": {"gaugeDelta": 4}}
     assert diff_group({"a": 10}, None) == {"missing": True}
     assert diff_group(None, {"a": 4}) == {"missing": True}
 
