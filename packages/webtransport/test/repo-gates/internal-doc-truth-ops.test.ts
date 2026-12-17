@@ -7,6 +7,11 @@ import { createDocTruthRunner, PROJECT_ROOT } from "../helpers/doc-truth-setup";
 const { runPolicy, cleanup } = createDocTruthRunner();
 afterEach(cleanup);
 
+// Check rendered Markdown so inert comments and fenced examples cannot
+// stand in for live anchors, inline documentation or table rows.
+function visible(markdown: string) {
+	return Bun.markdown.html(markdown).replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+}
 describe("operational alert examples", () => {
 	it("are valid YAML and map every alert to a local runbook anchor", () => {
 		const yamlPath = join(PROJECT_ROOT, "ops", "prometheus-alerts.yml");
@@ -19,7 +24,15 @@ describe("operational alert examples", () => {
 				}>;
 			}>;
 		};
-		const runbook = readFileSync(runbookPath, "utf8");
+		const runbook = visible(readFileSync(runbookPath, "utf8"));
+		const anchors: string[] = [];
+		new HTMLRewriter()
+			.on("[id]", {
+				element(el) {
+					anchors.push(el.getAttribute("id") ?? "");
+				},
+			})
+			.transform(runbook);
 		const rules = parsed.groups?.flatMap((group) => group.rules ?? []) ?? [];
 		// Reviewed against the incident-specific procedures in ops/README.md.
 		const targets = new Map([
@@ -46,7 +59,7 @@ describe("operational alert examples", () => {
 				`https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#${anchor}`,
 			);
 			expect(
-				runbook.split(`<a id="${anchor}"></a>`).length - 1,
+				anchors.filter((id) => id === anchor).length,
 				"unique local runbook anchor",
 			).toBe(1);
 		}
@@ -85,30 +98,38 @@ describe("operational alert examples", () => {
 			join(PROJECT_ROOT, "docs", "OPERATIONS.md"),
 			"utf8",
 		);
-		const section = operations
-			.split("## Alert rules and paging thresholds")[1]
-			?.split(/\n## /)[0];
-		expect(section).toBeTruthy();
+		const section = visible(operations)
+			.split("<h2>Alert rules and paging thresholds</h2>")[1]
+			?.split("<h2>")[0];
+		expect(section ?? "", "visible alert table").toContain("<table>");
 		const doc = new Map<
 			string,
 			{ expr: string; for: string; severity: string; owner: string }
 		>();
-		for (const line of (section ?? "").split("\n")) {
-			const cells = line
-				.split(/\s\|\s/)
-				.map((c) => c.replace(/^\||\|$/g, "").trim());
-			const name = /^`(WebTransport\w+)`$/.exec(cells[0] ?? "")?.[1];
-			if (!name) continue;
+		for (const row of (section ?? "").matchAll(/<tr>(<td>[\s\S]*?)<\/tr>/g)) {
+			const cells = [...(row[1] ?? "").matchAll(/<td>([\s\S]*?)<\/td>/g)].map(
+				(match) =>
+					(match[1] ?? "")
+						.replace(/<\/?code>/g, "")
+						.replaceAll("&gt;", ">")
+						.replaceAll("&lt;", "<")
+						.replaceAll("&quot;", '"')
+						.replaceAll("&amp;", "&"),
+			);
+			expect(cells, "all alert columns").toHaveLength(5);
+			const name = cells[0] ?? "";
 			expect(doc.has(name), name).toBe(false);
 			doc.set(name, {
-				expr: squash((cells[1] ?? "").replace(/^`|`$/g, "")),
+				expr: squash(cells[1]),
 				for: cells[2] ?? "",
 				severity: cells[3] ?? "",
 				owner: cells[4] ?? "",
 			});
 		}
 
-		expect([...doc.keys()].sort()).toEqual([...yml.keys()].sort());
+		expect([...doc.keys()].sort(), "all active alert rows").toEqual(
+			[...yml.keys()].sort(),
+		);
 		for (const [name, rule] of yml) {
 			expect(doc.get(name), name).toEqual(rule);
 		}
@@ -130,16 +151,60 @@ describe("operational alert examples", () => {
 			join(PROJECT_ROOT, "docs", "METRICS.md"),
 			"utf8",
 		);
-		const used = new Set<string>();
-		for (const m of yaml.matchAll(/\b(?:by|on) \(([^)]*)\)/g)) {
-			for (const label of (m[1] ?? "").split(",")) used.add(label.trim());
+		const rules = (
+			Bun.YAML.parse(yaml) as {
+				groups: {
+					rules: {
+						alert: string;
+						expr: string;
+						labels: { metric_owner: string };
+					}[];
+				}[];
+			}
+		).groups.flatMap((group) => group.rules);
+		const owned = rules.filter(
+			(rule) => rule.labels.metric_owner === "webtransport",
+		);
+		expect(owned, "alert label inventory").toHaveLength(8);
+		for (const rule of rules) {
+			const expr = rule.expr.replace(/"(?:\\.|[^"\\])*"|#[^\n]*/g, "");
+			const groups = [...expr.matchAll(/\b(by|on)\s*\(([^)]*)\)/g)].map(
+				(match) => [
+					match[1],
+					...(match[2] ?? "").split(",").map((label) => label.trim()),
+				],
+			);
+			const expected = (() => {
+				switch (rule.alert) {
+					case "WebTransportTaskLeakSuspected":
+						return [
+							["by", "server_id"],
+							["on", "server_id"],
+							["by", "server_id"],
+						];
+					case "WebTransportHandshakeFailureRatioHigh":
+						return [
+							["by", "service"],
+							["by", "service"],
+						];
+					case "WebTransportCloseLatencyP99High":
+						return [["by", "le", "service"]];
+					case "WebTransportSocketLeakSuspected":
+					case "WebTransportEventLoopLagHigh":
+						return [["by", "service"]];
+					case "WebTransportRssGrowthSustained":
+						return [];
+					default:
+						return rule.alert.includes("LatencyP99")
+							? [["by", "le", "server_id"]]
+							: [["by", "server_id"]];
+				}
+			})();
+			expect(groups, "active group labels for " + rule.alert).toEqual(expected);
 		}
-		used.delete("le");
-		for (const label of used) {
-			if (label === "service") continue; // application-owned series
-			expect(metrics.includes(`{ ${label}: "main" }`), label).toBe(true);
-		}
-		expect(used.has("server_id"), "alert label inventory").toBe(true);
+		expect(visible(metrics), "visible server_id label example").toContain(
+			"<code>{ server_id: &quot;main&quot; }</code>",
+		);
 		const jsdoc = readFileSync(
 			join(
 				PROJECT_ROOT,
@@ -156,16 +221,43 @@ describe("operational alert examples", () => {
 			join(PROJECT_ROOT, "docs", "OPERATIONS.md"),
 			"utf8",
 		);
+		const module = ts.createSourceFile(
+			"prometheus.ts",
+			jsdoc,
+			ts.ScriptTarget.Latest,
+			true,
+		);
+		const exporter = module.statements.find(
+			(node) =>
+				ts.isFunctionDeclaration(node) &&
+				node.name?.text === "metricsToPrometheus",
+		);
+		if (!exporter) throw Error("missing Prometheus exporter");
+		const documentation = ts
+			.getJSDocCommentsAndTags(exporter)
+			.filter(ts.isJSDoc)
+			.map((node) => node.getText(module).replace(/^\s*\* ?/gm, ""))
+			.join("\n");
 		for (const [source, text] of [
-			["JSDoc", jsdoc.replace(/^\s*\* ?/gm, "")],
+			["JSDoc", documentation],
 			["operations", operations],
 		] as const) {
-			const examples = [
-				...text.matchAll(/```(?:ts|typescript)\s*\n([\s\S]*?)```/g),
-			]
-				.map((m) => m[1] ?? "")
-				.filter((code) => /\bmetricsToPrometheus\s*\(/.test(code));
-			expect(examples.length, source).toBeGreaterThan(0);
+			const examples: string[] = [];
+			Bun.markdown.render(text, {
+				code(code, metadata) {
+					const language = metadata?.language;
+					if (
+						(language === "ts" || language === "typescript") &&
+						/\bmetricsToPrometheus\s*\(/.test(code)
+					)
+						examples.push(code);
+					return code;
+				},
+			});
+			expect(
+				examples.length,
+				source + " visible exporter examples",
+			).toBeGreaterThan(0);
 			for (const code of examples) {
 				const file = ts.createSourceFile(
 					"example.ts",
@@ -189,6 +281,12 @@ describe("operational alert examples", () => {
 												ts.isIdentifier(prop.name) ||
 												ts.isStringLiteral(prop.name)
 											)
+										)
+											return "invalid";
+										if (
+											prop.name.text === "server_id" &&
+											(!ts.isStringLiteral(prop.initializer) ||
+												prop.initializer.text !== "main")
 										)
 											return "invalid";
 										return prop.name.text;

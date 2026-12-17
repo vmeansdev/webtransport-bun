@@ -24,8 +24,30 @@ afterAll(() => cert.cleanup());
 const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
 const loose = <T>(value: unknown): T => value as T;
 const relay = new InMemoryRelay();
+let binds = 0;
+let wasmReads = 0;
+async function bind() {
+	binds++;
+	return relay.a;
+}
+type Entry =
+	| typeof createServer
+	| typeof createPortableServer
+	| typeof createWasmPlugServer;
+const calls: { fn: Entry; backend: unknown; tls: Record<string, unknown> }[] =
+	[];
+function invoke<T extends Entry>(fn: T, options: Parameters<T>[0]) {
+	const actual = options as { backend?: string; tls: Record<string, unknown> };
+	calls.push({ fn, backend: actual.backend, tls: { ...actual.tls } });
+	return Reflect.apply(fn, undefined, [options]);
+}
 // Every case is refused before the module is touched.
-const noWasm = {} as WasmModule;
+const noWasm = new Proxy({} as WasmModule, {
+	get() {
+		wasmReads++;
+		return undefined;
+	},
+});
 
 const WRONG = [5, true, {}, [], () => {}, new Date(0), new ArrayBuffer(4)];
 
@@ -64,7 +86,8 @@ const ENTRY_POINTS: Record<
 	(serverTls: Record<string, unknown>) => unknown
 > = {
 	"root createServer": (serverTls) =>
-		createServer(
+		invoke(
+			createServer,
 			loose<ServerOptions>({
 				host: "127.0.0.1",
 				port: 0,
@@ -73,17 +96,19 @@ const ENTRY_POINTS: Record<
 			}),
 		),
 	"wasm createServer": (serverTls) =>
-		createWasmPlugServer(
+		invoke(
+			createWasmPlugServer,
 			loose({
 				port: 4433,
 				tls: serverTls,
 				wasm: noWasm,
-				bind: async () => relay.a,
+				bind,
 				onSession: () => {},
 			}),
 		),
 	"/portable native": (serverTls) =>
-		createPortableServer(
+		invoke(
+			createPortableServer,
 			loose({
 				backend: "native",
 				port: 0,
@@ -92,27 +117,34 @@ const ENTRY_POINTS: Record<
 			}),
 		),
 	"/portable wasm": (serverTls) =>
-		createPortableServer(
+		invoke(
+			createPortableServer,
 			loose({
 				backend: "wasm",
 				port: 4433,
 				tls: serverTls,
 				wasmModule: noWasm,
-				wasmBind: async () => relay.a,
+				wasmBind: bind,
 				onSession: () => {},
 			}),
 		),
 };
 
 describe("server PEM option types", () => {
-	for (const [entry, start] of Object.entries(ENTRY_POINTS)) {
+	const expected = [
+		["root createServer", createServer, undefined],
+		["wasm createServer", createWasmPlugServer, undefined],
+		["/portable native", createPortableServer, "native"],
+		["/portable wasm", createPortableServer, "wasm"],
+	] as const;
+	test("independent PEM route inventory", () => {
+		expect(
+			Object.keys(ENTRY_POINTS).sort(),
+			"all four PEM entry points",
+		).toEqual(expected.map(([entry]) => entry).sort());
+	});
+	for (const [entry, fn, backend] of expected) {
 		test(`${entry} refuses a wrong-typed certPem, keyPem or caPem`, async () => {
-			expect(Object.keys(ENTRY_POINTS).sort()).toEqual([
-				"/portable native",
-				"/portable wasm",
-				"root createServer",
-				"wasm createServer",
-			]);
 			expect(
 				WRONG.map((item) => Object.prototype.toString.call(item)),
 				"all invalid PEM fixtures must execute",
@@ -125,14 +157,30 @@ describe("server PEM option types", () => {
 				"[object Date]",
 				"[object ArrayBuffer]",
 			]);
+			const start = ENTRY_POINTS[entry];
+			if (!start) throw Error("missing PEM route " + entry);
 			const seen: string[] = [];
 			for (const key of ["certPem", "keyPem", "caPem"]) {
 				for (const value of WRONG) {
+					calls.length = 0;
+					const before = binds;
+					const readsBefore = wasmReads;
 					const error = await refusal(
 						() => start({ ...tls, [key]: value }),
 						entry === "root createServer",
 					);
-					seen.push(key);
+					expect(calls, "one PEM constructor call").toHaveLength(1);
+					const actual = calls[0];
+					expect(actual?.fn, "selected PEM constructor").toBe(fn);
+					expect(actual?.backend, "selected PEM backend").toBe(backend);
+					expect(actual?.tls[key], "actual rejected PEM value").toBe(value);
+					expect(binds, "invalid PEM must not reach UDP bind").toBe(before);
+					expect(wasmReads, "invalid PEM must not touch the WASM engine").toBe(
+						readsBefore,
+					);
+					seen.push(
+						key + ":" + WRONG.indexOf(actual?.tls[key] as typeof value),
+					);
 					expect(error.code).toBe(E_INVALID_ARGUMENT);
 					expect(error.message).toBe(
 						`E_INVALID_ARGUMENT: tls.${key} must be a string or Uint8Array`,
@@ -140,7 +188,9 @@ describe("server PEM option types", () => {
 				}
 			}
 			expect(seen, "all invalid PEM fixtures must execute").toEqual(
-				["certPem", "keyPem", "caPem"].flatMap((key) => Array(7).fill(key)),
+				["certPem", "keyPem", "caPem"].flatMap((key) =>
+					[0, 1, 2, 3, 4, 5, 6].map((index) => key + ":" + index),
+				),
 			);
 		});
 	}

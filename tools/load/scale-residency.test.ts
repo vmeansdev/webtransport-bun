@@ -469,6 +469,17 @@ test("scale overload requires complete independent client and server evidence", 
 		workloadFailures(a),
 		"partial shed does not cover whole cohort",
 	).toContain("overload refusal accounting mismatch");
+	for (const key of [
+		"limitExceededDelta",
+		"rateLimitedDelta",
+		"admissionShedCount",
+	] as const) {
+		const single = fixture();
+		single.summary.overloadEvidence[key]++;
+		expect(workloadFailures(single), "independent overload " + key).toContain(
+			"overload refusal accounting mismatch",
+		);
+	}
 	const crashed = a.summary.overloadClientSummaries[1];
 	if (!crashed) throw Error("missing overload fixture");
 	Object.assign(crashed, { exitCode: 101, stdout: "", stderr: "" });
@@ -519,6 +530,12 @@ test("scale accepts the configured primary stream budget only with attributable 
 		() => checkPrimary(c, shape),
 		"primary errors need matching diagnostics",
 	).toThrow("primary diagnostics mismatch");
+	for (const fatal of ["thread panicked", "incomplete tasks"]) {
+		c.stderr = "load-client: stream workload failed: " + fatal + "\n";
+		expect(() => checkPrimary(c, shape), "embedded fatal " + fatal).toThrow(
+			"primary diagnostics mismatch",
+		);
+	}
 	c.stderr = "load-client: stream probe failed: not connected\n";
 	expect(() => checkPrimary(c, shape)).toThrow("primary diagnostics mismatch");
 	c.stdout = c.stdout.replace('"uni-echo":1000', '"uni-echo":999');
@@ -611,7 +628,57 @@ test("residency rejects incomplete primary statistics even after failure labels 
 	expect(() => proposal([failed, fixture(2), fixture(3)])).toThrow(
 		"independent passing campaigns",
 	);
+	expect(
+		assess(failed).failures,
+		"assessment retains evidence failure",
+	).toContain("primary client 0 incomplete statistics");
 	expect(assess(failed).eligibleForPromotion).toBe(false);
+	for (const key of [
+		"totalOkSessions",
+		"globalSuccessRate",
+		"fairnessGap",
+	] as const) {
+		const single = fixture();
+		single.summary[key] = null;
+		expect(workloadFailures(single), "isolated unknown " + key).toContain(
+			"incomplete primary statistics",
+		);
+	}
+	for (const key of [
+		"sessionErrors",
+		"datagramsSent",
+		"datagramErrors",
+		"streamsOpened",
+		"loadStreamsOpened",
+		"streamErrors",
+		"skippedTicks",
+		"expiredTicks",
+		"lateSends",
+		"maxScheduleLagNs",
+		"maxSubmissionNs",
+	] as const) {
+		const single = fixture();
+		const row = single.summary.clientSummaries[0];
+		if (!row) throw Error("missing primary");
+		Object.assign(row, { [key]: null });
+		expect(workloadFailures(single), "isolated missing " + key).toContain(
+			"primary client 0: Error: primary transcript mismatch",
+		);
+	}
+	const missingOk = fixture();
+	const missingRate = fixture();
+	const firstOk = missingOk.summary.clientSummaries[0];
+	const firstRate = missingRate.summary.clientSummaries[0];
+	if (!firstOk || !firstRate) throw Error("missing primary client");
+	Object.assign(firstOk, { okSessions: null });
+	Object.assign(firstRate, { successRate: null });
+	expect(workloadFailures(missingOk), "isolated missing okSessions").toContain(
+		"primary client 0 incomplete statistics",
+	);
+	expect(
+		workloadFailures(missingRate),
+		"isolated missing successRate",
+	).toContain("offer");
 	const attributed = fixture();
 	attributed.summary.trafficAttribution = {
 		serverLatencyScope: "campaign-including-setup",
@@ -653,6 +720,8 @@ test("residency reconciles source, server slots, client offers and latency", () 
 	expect(workloadFailures(a), "observed prefixes must agree").toContain(
 		"profile",
 	);
+	s.sourceIdentityProof.prefixes = ["192.168.2.0/24"];
+	expect(workloadFailures(a), "LAN prefix mismatch").toEqual(["profile"]);
 	s.sourceIdentityProof.prefixes = ["192.168.1.0/24"];
 	s.serverStreamsAcceptedByPort[8000] = 19999;
 	expect(workloadFailures(a), "all four probe streams on each slot").toContain(
@@ -681,24 +750,61 @@ test("residency reconciles source, server slots, client offers and latency", () 
 	);
 	firstPort.p99Ms = 300;
 	firstPort.p999Ms = 300;
+	s.p99HandshakeMs = 250;
+	expect(workloadFailures(a), "in-budget worst port mismatch").toEqual([
+		"latency ports",
+	]);
+	s.p99HandshakeMs = 300;
 	expect(workloadFailures(a)).toEqual([]);
-	for (const client of [
-		s.clientSummaries[1],
-		s.clientSummaries[2],
-		s.overloadClientSummaries[1],
-	]) {
-		if (!client?.stdout) throw Error("missing client");
-		const port = client.serverPort === 8000 ? 8001 : 8000;
-		client.stdout = client.stdout.replace(
-			":" + client.serverPort + " ",
-			":" + port + " ",
-		);
-		client.serverPort = port;
-	}
+	// A single port metadata change must fail independently of the raw URL.
+	const second = s.overloadClientSummaries[1];
+	if (!second?.stdout) throw Error("missing second overload client");
+	second.serverPort = 8000;
+	expect(workloadFailures(a), "overload port metadata only").toContain(
+		"overload client 11 incomplete",
+	);
+	second.serverPort = 8001;
+	second.stdout = transcript(8000, true);
 	expect(
-		workloadFailures(a),
+		workloadFailures(a).some((reason) =>
+			reason.startsWith("overload client 11 transcript:"),
+		),
+		"overload URL only",
+	).toBe(true);
+	second.serverPort = 8000;
+	expect(workloadFailures(a), "overload rerouted to first port").toContain(
+		"overload client 11 incomplete",
+	);
+
+	// Force equality while preserving the alternation predicate.
+	const collapsed = fixture();
+	for (const client of collapsed.summary.clientSummaries) {
+		client.serverPort = 8000;
+		client.stdout = transcript(8000, false);
+	}
+	const collapsedOverload = collapsed.summary.overloadClientSummaries[1];
+	if (!collapsedOverload) throw Error("missing second overload slot");
+	collapsedOverload.serverPort = 8000;
+	collapsedOverload.stdout = transcript(8000, true);
+	expect(
+		workloadFailures(collapsed),
 		"two distinct overload targets required",
 	).toContain("assignment");
+	// Keep distinct targets and balanced counts. Only the later alternation is wrong.
+	const swapped = fixture();
+	for (const index of [2, 3]) {
+		const client = swapped.summary.clientSummaries[index];
+		const traffic = swapped.summary.trafficAttribution?.clientWorkload[index];
+		if (!client || !traffic) throw Error("missing primary assignment");
+		const port = index === 2 ? 8001 : 8000;
+		client.serverPort = port;
+		client.stdout = transcript(port, false);
+		traffic.port = port;
+	}
+	expect(
+		workloadFailures(swapped),
+		"primary clients alternate by index",
+	).toEqual(["assignment"]);
 });
 
 test("residency rejects inconsistent charged-memory evidence", () => {

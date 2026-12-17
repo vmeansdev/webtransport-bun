@@ -14279,6 +14279,462 @@
     "browser producer compares actual executions",
     "all WASM executions"
   ],
+  "4620": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "start({ ...tls, [key]: value })",
+    "start({ ...tls, [key]: WRONG[0] })",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "root createServer",
+    "actual rejected PEM value"
+  ],
+  "4621": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "backend: \"wasm\",",
+    "backend: \"native\",",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "/portable wasm",
+    "selected PEM backend"
+  ],
+  "4622": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "backend: \"native\",",
+    "backend: \"wasm\",",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "/portable native",
+    "selected PEM backend"
+  ],
+  "4623": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "describe(\"server PEM option types\", () => {",
+    "describe(\"server PEM option types\", () => {\nfor (const name of Object.keys(ENTRY_POINTS)) delete ENTRY_POINTS[name];",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "independent PEM route inventory",
+    "all four PEM entry points"
+  ],
+  "4624": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "for (const value of WRONG) {",
+    "for (const value of WRONG.map(()=>WRONG[0])) {",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "root createServer",
+    "all invalid PEM fixtures must execute"
+  ],
+  "4625": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "const start = ENTRY_POINTS[entry];",
+    "const start = ENTRY_POINTS[\"/portable wasm\"];",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "wasm createServer",
+    "selected PEM constructor"
+  ],
+  "4626": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertCreateServerOptions(opts);",
+    "void opts.bind?.(\"127.0.0.1\",4433); assertCreateServerOptions(opts);",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "wasm createServer",
+    "invalid PEM must not reach UDP bind"
+  ],
+  "4627": [
+    "packages/webtransport/src/wasm/server/wasm-create-server.ts",
+    "assertCreateServerOptions(opts);",
+    "void opts.wasm?.wt_new_endpoint_with_options; assertCreateServerOptions(opts);",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "wasm createServer",
+    "invalid PEM must not touch the WASM engine"
+  ],
+  "4628": [
+    "packages/webtransport/src/portable.ts",
+    "assertNoServerName(opts.tls, \"tls.\");",
+    "void opts.wasmBind?.(\"127.0.0.1\",4433); assertNoServerName(opts.tls, \"tls.\");",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "/portable wasm",
+    "invalid PEM must not reach UDP bind"
+  ],
+  "4629": [
+    "packages/webtransport/src/portable.ts",
+    "assertNoServerName(opts.tls, \"tls.\");",
+    "void opts.wasmModule?.wt_new_endpoint_with_options; assertNoServerName(opts.tls, \"tls.\");",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "/portable wasm",
+    "invalid PEM must not touch the WASM engine"
+  ],
+  "4630": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>",
+    "```html\n<a id=\"rss-trend\"></a>\n```",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "unique local runbook anchor"
+  ],
+  "4631": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>",
+    "<!-- <a id=\"rss-trend\"></a> -->",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "unique local runbook anchor"
+  ],
+  "4632": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>",
+    "`<a id=\"rss-trend\"></a>`",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "unique local runbook anchor"
+  ],
+  "4633": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>",
+    "<a id=\"rss-trend\"></a>\n<a id='rss-trend'></a>",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "unique local runbook anchor"
+  ],
+  "4634": [
+    "ops/prometheus-alerts.yml",
+    "max by (server_id) (webtransport_queued_bytes_global) > 214748365",
+    "max(webtransport_queued_bytes_global) > 214748365 # by (server_id)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportQueuePressureHigh"
+  ],
+  "4635": [
+    "ops/prometheus-alerts.yml",
+    "and on (server_id)",
+    "and ignoring (server_id)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportTaskLeakSuspected"
+  ],
+  "4636": [
+    "ops/prometheus-alerts.yml",
+    "sum by (le, server_id) (rate(webtransport_handshake",
+    "sum by (server_id) (rate(webtransport_handshake",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportHandshakeLatencyP99High"
+  ],
+  "4637": [
+    "docs/METRICS.md",
+    "`{ server_id: \"main\" }`",
+    "<!-- `{ server_id: \"main\" }` -->",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "visible server_id label example"
+  ],
+  "4638": [
+    "docs/OPERATIONS.md",
+    "{ server_id: \"main\" }",
+    "{ server_id: \"\" }",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations exporter labels"
+  ],
+  "4639": [
+    "packages/webtransport/src/native/server/prometheus.ts",
+    "{ server_id: \"main\" }",
+    "{ server_id: \"\" }",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "JSDoc exporter labels"
+  ],
+  "4640": [
+    "docs/OPERATIONS.md",
+    "## Alert rules and paging thresholds",
+    "<!-- ## Alert rules and paging thresholds -->",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "ship one alert set",
+    "visible alert table"
+  ],
+  "4641": [
+    "tools/load/scale-residency.ts",
+    "targets[0] === targets[1]",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "two distinct overload targets required"
+  ],
+  "4642": [
+    "tools/load/scale-residency.ts",
+    "clients.some((c, i) => c.serverPort !== targets[i % 2])",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "primary clients alternate by index"
+  ],
+  "4643": [
+    "tools/load/client-transcript.ts",
+    "c.serverPort !== p.serverPort",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "overload port metadata only"
+  ],
+  "4644": [
+    "tools/load/client-transcript.ts",
+    "url: p.url,",
+    "url: c.stdout.includes(\":8000 \") ? p.url.replace(\":8001\",\":8000\") : p.url,",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "overload URL only"
+  ],
+  "4645": [
+    "tools/load/scale-residency.ts",
+    "const serverPort = clientSummaries[i]?.serverPort ?? 0;",
+    "const serverPort = overloadClientSummaries[i]?.serverPort ?? 0;",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "overload port metadata only"
+  ],
+  "4646": [
+    "tools/load/scale-residency.ts",
+    "worst !== maximum",
+    "worst > 300",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "in-budget worst port mismatch"
+  ],
+  "4647": [
+    "tools/load/scale-residency.ts",
+    "evaluateSourceIdentityProof(proof, 2).length === 0",
+    "proof.prefixes[0]?.startsWith(\"192.168.\")",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "LAN prefix mismatch"
+  ],
+  "4648": [
+    "tools/load/client-transcript.ts",
+    "limit !== e.limitExceededDelta",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "independent overload limitExceededDelta"
+  ],
+  "4649": [
+    "tools/load/client-transcript.ts",
+    "rate !== e.rateLimitedDelta",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "independent overload rateLimitedDelta"
+  ],
+  "4650": [
+    "tools/load/client-transcript.ts",
+    "limit + rate !== e.admissionShedCount",
+    "false",
+    "tools/load/scale-residency.test.ts",
+    "scale overload requires complete",
+    "independent overload admissionShedCount"
+  ],
+  "4651": [
+    "tools/load/client-transcript.ts",
+    "!/panic|incomplete tasks/i.test(s)",
+    "!/incomplete tasks/i.test(s)",
+    "tools/load/scale-residency.test.ts",
+    "scale accepts the configured",
+    "embedded fatal thread panicked"
+  ],
+  "4652": [
+    "tools/load/client-transcript.ts",
+    "!/panic|incomplete tasks/i.test(s)",
+    "!/panic/i.test(s)",
+    "tools/load/scale-residency.test.ts",
+    "scale accepts the configured",
+    "embedded fatal incomplete tasks"
+  ],
+  "4653": [
+    "tools/load/scale-residency.ts",
+    "s.totalOkSessions === null ||",
+    "false ||",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated unknown totalOkSessions"
+  ],
+  "4654": [
+    "tools/load/scale-residency.ts",
+    "s.globalSuccessRate === null ||",
+    "false ||",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated unknown globalSuccessRate"
+  ],
+  "4655": [
+    "tools/load/scale-residency.ts",
+    "s.fairnessGap === null ||",
+    "false ||",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated unknown fairnessGap"
+  ],
+  "4656": [
+    "tools/load/client-transcript.ts",
+    "t.err === c.sessionErrors",
+    "(c.sessionErrors === null || t.err === c.sessionErrors)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing sessionErrors"
+  ],
+  "4657": [
+    "tools/load/client-transcript.ts",
+    "t.sent === c.datagramsSent",
+    "(c.datagramsSent === null || t.sent === c.datagramsSent)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing datagramsSent"
+  ],
+  "4658": [
+    "tools/load/client-transcript.ts",
+    "c.datagramErrors === 0",
+    "(c.datagramErrors === null || c.datagramErrors === 0)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing datagramErrors"
+  ],
+  "4659": [
+    "tools/load/client-transcript.ts",
+    "t.opened === c.streamsOpened",
+    "(c.streamsOpened === null || t.opened === c.streamsOpened)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing streamsOpened"
+  ],
+  "4660": [
+    "tools/load/client-transcript.ts",
+    "t.load === c.loadStreamsOpened",
+    "(c.loadStreamsOpened === null || t.load === c.loadStreamsOpened)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing loadStreamsOpened"
+  ],
+  "4661": [
+    "tools/load/client-transcript.ts",
+    "t.errors === c.streamErrors",
+    "(c.streamErrors === null || t.errors === c.streamErrors)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing streamErrors"
+  ],
+  "4662": [
+    "tools/load/client-transcript.ts",
+    "t.skipped === c.skippedTicks",
+    "(c.skippedTicks === null || t.skipped === c.skippedTicks)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing skippedTicks"
+  ],
+  "4663": [
+    "tools/load/client-transcript.ts",
+    "t.expired === c.expiredTicks",
+    "(c.expiredTicks === null || t.expired === c.expiredTicks)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing expiredTicks"
+  ],
+  "4664": [
+    "tools/load/client-transcript.ts",
+    "t.late === c.lateSends",
+    "(c.lateSends === null || t.late === c.lateSends)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing lateSends"
+  ],
+  "4665": [
+    "tools/load/client-transcript.ts",
+    "t.lag === c.maxScheduleLagNs",
+    "(c.maxScheduleLagNs === null || t.lag === c.maxScheduleLagNs)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing maxScheduleLagNs"
+  ],
+  "4666": [
+    "tools/load/client-transcript.ts",
+    "t.submit === c.maxSubmissionNs",
+    "(c.maxSubmissionNs === null || t.submit === c.maxSubmissionNs)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing maxSubmissionNs"
+  ],
+  "4667": [
+    "tools/load/scale-residency-report.ts",
+    "legacyFailures: s.failures,\n\t\tfailures,",
+    "legacyFailures: s.failures,\n\t\tfailures: failures.filter(reason=>reason!==\"primary client 0 incomplete statistics\"),",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "assessment retains evidence failure"
+  ],
+  "4668": [
+    "tools/load/scale-residency.ts",
+    "c.okSessions === null || c.evidenceError !== undefined",
+    "(c.okSessions === null && c.sessionErrors === null) || c.evidenceError !== undefined",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing okSessions"
+  ],
+  "4669": [
+    "tools/load/scale-residency.ts",
+    "c.successRate !== 1",
+    "(c.successRate !== null && c.successRate !== 1)",
+    "tools/load/scale-residency.test.ts",
+    "residency rejects incomplete primary statistics",
+    "isolated missing successRate"
+  ],
+  "4670": [
+    "docs/OPERATIONS.md",
+    "| `WebTransportRssGrowthSustained` | `deriv(process_resident_memory_bytes{service=~\"webtransport.*\"}[30m]) > 87381` | 30m | ticket | host |",
+    "<!--\n| `WebTransportRssGrowthSustained` | `deriv(process_resident_memory_bytes{service=~\"webtransport.*\"}[30m]) > 87381` | 30m | ticket | host |\n-->",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "ship one alert set",
+    "all active alert rows"
+  ],
+  "4671": [
+    "docs/OPERATIONS.md",
+    "```ts\nimport { createServer, metricsToPrometheus }",
+    "<!--\n```ts\nimport { createServer, metricsToPrometheus }",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations visible exporter examples"
+  ],
+  "4672": [
+    "packages/webtransport/src/native/server/prometheus.ts",
+    "/**\n * Convert MetricsSnapshot",
+    "/*\n * Convert MetricsSnapshot",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "JSDoc visible exporter examples"
+  ],
+  "4673": [
+    "tools/load/scale-residency.ts",
+    "const serverPort = clientSummaries[i]?.serverPort ?? 0;",
+    "const serverPort = overloadClientSummaries[i]?.stdout?.includes(\":\"+overloadClientSummaries[i]?.serverPort+\" \") ? overloadClientSummaries[i]?.serverPort ?? 0 : clientSummaries[i]?.serverPort ?? 0;",
+    "tools/load/scale-residency.test.ts",
+    "residency reconciles source",
+    "overload rerouted to first port"
+  ],
+  "4674": [
+    "ops/prometheus-alerts.yml",
+    "max by (service) (webtransport_host_event_loop_lag_seconds) > 0.1",
+    "max(webtransport_host_event_loop_lag_seconds) > 0.1 # by (service)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportEventLoopLagHigh"
+  ],
+  "4675": [
+    "ops/prometheus-alerts.yml",
+    "sum by (le, service)",
+    "sum by (service)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportCloseLatencyP99High"
+  ],
+  "4676": [
+    "ops/prometheus-alerts.yml",
+    "sum by (service) (rate(webtransport_service_handshake_attempts_total",
+    "sum(rate(webtransport_service_handshake_attempts_total",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "active group labels for WebTransportHandshakeFailureRatioHigh"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
