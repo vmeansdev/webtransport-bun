@@ -205,22 +205,22 @@ pub(super) async fn drive_accepted_session(
     }
 
     if is_0rtt {
-        let confirmed_flag = session_registry::zero_rtt_state(&id).map(|(_, flag)| flag);
+        let zero_rtt = session_registry::zero_rtt_state(&id);
         if allow_early_session {
-            if let Some(flag) = confirmed_flag {
+            if let Some(zero_rtt) = zero_rtt {
                 let conn_confirm = connection.clone();
                 panic_guard::spawn_quic_task_scoped(
                     panic_guard::PanicScope::Session(id.clone()),
                     async move {
                         let _ = conn_confirm.handshake_confirmed().await;
-                        flag.store(true, Ordering::Release);
+                        zero_rtt.confirm();
                     },
                 );
             }
         } else {
             let _ = connection.handshake_confirmed().await;
-            if let Some(flag) = confirmed_flag {
-                flag.store(true, Ordering::Release);
+            if let Some(zero_rtt) = zero_rtt {
+                zero_rtt.confirm();
             }
         }
     }

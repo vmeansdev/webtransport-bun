@@ -242,12 +242,52 @@ struct SessionState {
     pub uni_discard: StreamDiscardState,
     /// Effective limits for this session (captured from owning server).
     pub limits: crate::limits::Limits,
-    /// Whether the session request arrived as 0-RTT early data (replayable).
-    pub is_0rtt: bool,
-    /// Whether the TLS handshake has completed. Initialized true for non-0-RTT
-    /// sessions (accept resolves post-handshake); for 0-RTT sessions the
-    /// accept-loop watcher flips it at handshake completion.
-    pub handshake_confirmed: Arc<AtomicBool>,
+    /// Whether the request arrived as 0-RTT early data (replayable) and, if
+    /// so, whether the accept-loop watcher has seen the handshake confirm.
+    pub zero_rtt: ZeroRttState,
+}
+
+/// Whether a session arrived as 0-RTT early data, and whether its handshake
+/// has confirmed since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZeroRtt {
+    Off,
+    Early,
+    Confirmed,
+}
+
+/// A session's [`ZeroRtt`], shared with the task that confirms the handshake
+/// and with the JS handle, which outlives the registry entry.
+#[derive(Clone)]
+pub struct ZeroRttState(Arc<std::sync::atomic::AtomicU8>);
+
+impl ZeroRttState {
+    const OFF: u8 = 0;
+    const EARLY: u8 = 1;
+    const CONFIRMED: u8 = 2;
+
+    pub(crate) fn new(is_0rtt: bool) -> Self {
+        let state = if is_0rtt { Self::EARLY } else { Self::OFF };
+        Self(Arc::new(std::sync::atomic::AtomicU8::new(state)))
+    }
+
+    pub fn get(&self) -> ZeroRtt {
+        match self.0.load(Ordering::Acquire) {
+            Self::EARLY => ZeroRtt::Early,
+            Self::CONFIRMED => ZeroRtt::Confirmed,
+            _ => ZeroRtt::Off,
+        }
+    }
+
+    /// The handshake confirmed: `Early` becomes `Confirmed`, `Off` stays.
+    pub(crate) fn confirm(&self) {
+        let _ = self.0.compare_exchange(
+            Self::EARLY,
+            Self::CONFIRMED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
 }
 
 static REGISTRY: Lazy<DashMap<String, SessionEntry>> = Lazy::new(DashMap::new);

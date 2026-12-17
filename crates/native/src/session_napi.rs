@@ -29,10 +29,10 @@ pub struct SessionHandle {
     /// This session's metrics block, resolved once at construction so the
     /// counters outlive the registry entry. It holds the atomics only.
     pub(super) metrics: Option<std::sync::Arc<session_registry::SessionMetrics>>,
-    /// Whether the session was accepted in 0-RTT and its handshake-confirmed
-    /// flag, resolved once at construction so both outlive the registry
-    /// entry. `None` when no entry existed: no 0-RTT, handshake confirmed.
-    zero_rtt: Option<(bool, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// The session's 0-RTT state, resolved once at construction so it
+    /// outlives the registry entry. `None` when no entry existed, read as
+    /// [`ZeroRtt::Off`](session_registry::ZeroRtt::Off).
+    zero_rtt: Option<session_registry::ZeroRttState>,
 }
 
 #[napi]
@@ -72,7 +72,9 @@ impl SessionHandle {
 
     #[napi(getter, js_name = "has0Rtt")]
     pub fn has_0rtt(&self) -> bool {
-        self.zero_rtt.as_ref().is_some_and(|(is_0rtt, _)| *is_0rtt)
+        self.zero_rtt
+            .as_ref()
+            .is_some_and(|state| state.get() != session_registry::ZeroRtt::Off)
     }
 
     #[napi(getter, js_name = "accepted0Rtt")]
@@ -84,7 +86,7 @@ impl SessionHandle {
     pub fn handshake_confirmed(&self) -> bool {
         self.zero_rtt
             .as_ref()
-            .is_none_or(|(_, confirmed)| confirmed.load(std::sync::atomic::Ordering::Acquire))
+            .is_none_or(|state| state.get() != session_registry::ZeroRtt::Early)
     }
 
     #[napi]

@@ -90,8 +90,7 @@ pub fn insert(
         bidi_discard,
         uni_discard,
         limits,
-        is_0rtt,
-        handshake_confirmed: Arc::new(AtomicBool::new(!is_0rtt)),
+        zero_rtt: ZeroRttState::new(is_0rtt),
     };
     REGISTRY.insert(
         session_id,
@@ -112,11 +111,8 @@ pub fn insert(
     }
 }
 
-/// 0-RTT status of a session: (is_0rtt, handshake_confirmed flag).
-pub fn zero_rtt_state(session_id: &str) -> Option<(bool, Arc<AtomicBool>)> {
-    with_live(session_id, |_, entry| {
-        (entry.is_0rtt, Arc::clone(&entry.handshake_confirmed))
-    })
+pub fn zero_rtt_state(session_id: &str) -> Option<ZeroRttState> {
+    with_live(session_id, |_, entry| entry.zero_rtt.clone())
 }
 
 pub fn get_stream_capacity_notify(session_id: &str) -> Option<Arc<Notify>> {

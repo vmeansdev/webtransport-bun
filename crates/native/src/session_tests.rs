@@ -1623,8 +1623,10 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let early = SessionHandle::new(early_id.clone(), "127.0.0.1".into(), 1);
     assert!(early.has_0rtt());
     assert!(!early.handshake_confirmed());
-    let (_, confirmed) = session_registry::zero_rtt_state(&early_id).expect("entry");
-    confirmed.store(true, Ordering::Release);
+    let zero_rtt = session_registry::zero_rtt_state(&early_id).expect("entry");
+    assert_eq!(zero_rtt.get(), session_registry::ZeroRtt::Early);
+    zero_rtt.confirm();
+    assert_eq!(zero_rtt.get(), session_registry::ZeroRtt::Confirmed);
     session_registry::remove(&early_id);
     assert!(session_registry::zero_rtt_state(&early_id).is_none());
     assert!(early.has_0rtt());
