@@ -452,9 +452,290 @@ jobs:
       - name: Install 32-bit C toolchain
         # gcc-multilib comes from Ubuntu. Keep unrelated third-party feeds
         # on the runner out of this install while retaining signature checks.
+        # The runner pins APT to mirror+file:/etc/apt/apt-mirrors.txt, which
+        # rotates Azure-hosted mirrors; a sed on stanza URIs never sees those
+        # hosts, so the update still went out over Azure HTTP. Parse the
+        # Deb822 config, allow-list exact known Ubuntu URIs (no arbitrary
+        # mirror expansion), split mixed-suite stanzas per suite (security
+        # suites to the security archive, everything else to the HTTPS
+        # archive) and hand apt only a temporary copy; the system config is
+        # never edited. The parser must pass its self-test controls before
+        # apt runs at all.
         run: |
+          set -euo pipefail
           sources="$RUNNER_TEMP/ubuntu.sources"
-          sed -E 's#https?://azure.archive.ubuntu.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources > "$sources"
+          parser="$RUNNER_TEMP/ubuntu-sources-allowlist.py"
+          cat > "$parser" <<'PY'
+          import re
+          import sys
+
+          ALLOWED_URIS = {
+              "mirror+file:/etc/apt/apt-mirrors.txt",
+              "http://archive.ubuntu.com/ubuntu",
+              "https://archive.ubuntu.com/ubuntu",
+              "http://security.ubuntu.com/ubuntu",
+              "https://security.ubuntu.com/ubuntu",
+              "http://azure.archive.ubuntu.com/ubuntu",
+              "https://azure.archive.ubuntu.com/ubuntu",
+          }
+          ARCHIVE_URI = "https://archive.ubuntu.com/ubuntu"
+          SECURITY_URI = "https://security.ubuntu.com/ubuntu"
+          REQUIRED_FIELDS = ("Types", "URIs", "Suites", "Components")
+          FIELD = re.compile(r"^([A-Za-z][A-Za-z0-9-]*):([ \t].*)?$")
+
+
+          class SourcesError(Exception):
+              pass
+
+
+          def parse(text):
+              stanzas = []
+              current = []
+              for line in text.splitlines():
+                  if not line.strip():
+                      if current:
+                          stanzas.append(current)
+                          current = []
+                      continue
+                  if line[:1] in (" ", "\t"):
+                      if not current:
+                          raise SourcesError("continuation line outside a stanza")
+                      current.append(line)
+                      continue
+                  if line.startswith("#"):
+                      current.append(line)
+                      continue
+                  if not FIELD.match(line):
+                      raise SourcesError("malformed line: %r" % line)
+                  current.append(line)
+              if current:
+                  stanzas.append(current)
+              if not stanzas:
+                  raise SourcesError("no stanzas found")
+              return stanzas
+
+
+          def split_fields(lines):
+              entries = []
+              names = []
+              for line in lines:
+                  if line.startswith("#"):
+                      entries.append(("comment", None, [line]))
+                      continue
+                  if line[:1] in (" ", "\t"):
+                      if not entries or entries[-1][0] != "field":
+                          raise SourcesError("continuation line without a field")
+                      entries[-1][2].append(line)
+                      continue
+                  match = FIELD.match(line)
+                  if not match:
+                      raise SourcesError("malformed line: %r" % line)
+                  entries.append(("field", match.group(1), [line]))
+                  names.append(match.group(1))
+              folded = [name.lower() for name in names]
+              for name in folded:
+                  if folded.count(name) > 1:
+                      raise SourcesError("duplicate field %s" % name)
+              for required in REQUIRED_FIELDS:
+                  if required.lower() not in folded:
+                      raise SourcesError("missing field %s" % required)
+              return entries
+
+
+          def field_value(entries, name):
+              for kind, key, lines in entries:
+                  if kind == "field" and key.lower() == name.lower():
+                      value = lines[0].split(":", 1)[1].strip()
+                      for extra in lines[1:]:
+                          value = (value + " " + extra.strip()).strip()
+                      return value
+              return None
+
+
+          def rewrite(text):
+              stanzas = []
+              log = []
+              for lines in parse(text):
+                  if all(line.startswith("#") for line in lines):
+                      stanzas.append("\n".join(lines))
+                      continue
+                  entries = split_fields(lines)
+                  types = (field_value(entries, "Types") or "").split()
+                  uris = (field_value(entries, "URIs") or "").split()
+                  suites = (field_value(entries, "Suites") or "").split()
+                  components = (field_value(entries, "Components") or "").split()
+                  if not types:
+                      raise SourcesError("empty Types")
+                  if not uris:
+                      raise SourcesError("empty URIs")
+                  if not suites:
+                      raise SourcesError("empty Suites")
+                  if not components:
+                      raise SourcesError("empty Components")
+                  for uri in uris:
+                      if uri not in ALLOWED_URIS:
+                          raise SourcesError("unknown URI %s" % uri)
+                  groups = {}
+                  order = []
+                  for suite in suites:
+                      if suite == "security" or suite.endswith("-security"):
+                          target = SECURITY_URI
+                      else:
+                          target = ARCHIVE_URI
+                      if target not in groups:
+                          groups[target] = []
+                          order.append(target)
+                      groups[target].append(suite)
+                  for target in order:
+                      out = [
+                          line
+                          for kind, _, lines2 in entries
+                          if kind == "comment"
+                          for line in lines2
+                      ]
+                      for kind, key, lines2 in entries:
+                          if kind != "field":
+                              continue
+                          if key.lower() == "uris":
+                              out.append("URIs: %s" % target)
+                          elif key.lower() == "suites":
+                              out.append("Suites: %s" % " ".join(groups[target]))
+                          else:
+                              out.extend(lines2)
+                      stanzas.append("\n".join(out))
+                      for suite in groups[target]:
+                          log.append("%s -> %s" % (suite, target))
+              return "\n\n".join(stanzas) + "\n", log
+
+
+          def self_test():
+              direct = (
+                  "Types: deb\n"
+                  "URIs: https://archive.ubuntu.com/ubuntu\n"
+                  "Suites: noble noble-updates\n"
+                  "Components: main\n"
+                  "Signed-By: builtin-trusted\n"
+              )
+              text, log = rewrite(direct)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "Suites: noble noble-updates" in text, text
+              assert text.count("Signed-By: builtin-trusted") == 1, text
+              assert log == [
+                  "noble -> https://archive.ubuntu.com/ubuntu",
+                  "noble-updates -> https://archive.ubuntu.com/ubuntu",
+              ], log
+              mirror = (
+                  "# See: https://aka.ms/AbandonedUbuntuApt\n"
+                  "Types: deb\n"
+                  "# http://archive.ubuntu.com/ubuntu\n"
+                  "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "Suites: noble-updates noble-backports\n"
+                  "Components: main restricted universe multiverse\n"
+                  "Architectures: amd64\n"
+                  "Signed-By:\n"
+                  " /etc/apt/trusted.gpg.d/cdrom.gpg\n"
+              )
+              text, log = rewrite(mirror)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "URIs: mirror+file:/etc/apt/apt-mirrors.txt" not in text, text
+              assert text.count("# See: https://aka.ms/AbandonedUbuntuApt") == 1, text
+              assert text.count(" /etc/apt/trusted.gpg.d/cdrom.gpg") == 1, text
+              assert text.count("Architectures: amd64") == 1, text
+              assert "Components: main restricted universe multiverse" in text, text
+              mixed = (
+                  "Types: deb\n"
+                  "URIs: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "Suites: noble noble-security\n"
+                  "Components: main\n"
+                  "Signed-By: builtin-trusted\n"
+              )
+              text, log = rewrite(mixed)
+              assert "Suites: noble\n" in text and "Suites: noble-security" in text, text
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert text.count("URIs: https://security.ubuntu.com/ubuntu") == 1, text
+              assert text.count("Signed-By: builtin-trusted") == 2, text
+              assert log == [
+                  "noble -> https://archive.ubuntu.com/ubuntu",
+                  "noble-security -> https://security.ubuntu.com/ubuntu",
+              ], log
+              comments_only = (
+                  "# Managed by the image; stanza follows.\n"
+                  "# Keep this paragraph intact.\n\n"
+                  "Types: deb\n"
+                  "URIs: http://archive.ubuntu.com/ubuntu\n"
+                  "Suites: noble\n"
+                  "Components: main\n"
+              )
+              text, log = rewrite(comments_only)
+              assert text.count("# Managed by the image; stanza follows.") == 1, text
+              assert text.count("# Keep this paragraph intact.") == 1, text
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              lower = (
+                  "types: deb\n"
+                  "uris: mirror+file:/etc/apt/apt-mirrors.txt\n"
+                  "suites: noble\n"
+                  "components: main universe\n"
+              )
+              text, log = rewrite(lower)
+              assert text.count("URIs: https://archive.ubuntu.com/ubuntu") == 1, text
+              assert "uris:" not in text, text
+              assert log == ["noble -> https://archive.ubuntu.com/ubuntu"], log
+              negatives = [
+                  ("missing Components", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\n"),
+                  ("duplicate URIs", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n"),
+                  ("malformed line", "Types: deb\nnot-a-field-line\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("substring suffix URI", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu.evil/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("substring prefix URI", "Types: deb\nURIs: https://evil-archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("unknown mirror file", "Types: deb\nURIs: mirror+file:/etc/apt/other-mirrors.txt\nSuites: noble\nComponents: main\n"),
+                  ("continuation outside stanza", " /etc/apt/trusted.gpg.d/cdrom.gpg\n"),
+                  ("empty Suites value", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites:\nComponents: main\n"),
+                  ("mixed-case duplicate uris", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nuris: https://apt.evil.example/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("mixed-case duplicate Types", "Types: deb\ntypes: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("missing Types", "URIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("empty Types value", "Types:\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents: main\n"),
+                  ("empty Components value", "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu\nSuites: noble\nComponents:\n"),
+              ]
+              for label, bad in negatives:
+                  try:
+                      rewrite(bad)
+                  except SourcesError:
+                      continue
+                  raise AssertionError("negative control %s was accepted" % label)
+              print(
+                  "ubuntu-sources parser self-test ok: 5 positive, %d negative controls"
+                  % len(negatives)
+              )
+
+
+          def main(argv):
+              usage = "usage: ubuntu-sources-allowlist.py self-test | rewrite SRC DST"
+              if len(argv) == 2 and argv[1] == "self-test":
+                  self_test()
+                  return 0
+              if len(argv) == 4 and argv[1] == "rewrite":
+                  with open(argv[2], "r", encoding="utf-8") as handle:
+                      text = handle.read()
+                  out, log = rewrite(text)
+                  with open(argv[3], "w", encoding="utf-8") as handle:
+                      handle.write(out)
+                  for line in log:
+                      print("ubuntu-sources: %s" % line)
+                  chosen = sorted({line.split(" -> ")[1] for line in log})
+                  print("ubuntu-sources: chosen URIs: %s" % " ".join(chosen))
+                  return 0
+              raise SourcesError(usage)
+
+
+          if __name__ == "__main__":
+              try:
+                  sys.exit(main(sys.argv))
+              except SourcesError as error:
+                  print("ubuntu-sources: error: %s" % error, file=sys.stderr)
+                  sys.exit(1)
+          PY
+          python3 "$parser" self-test
+          python3 "$parser" rewrite /etc/apt/sources.list.d/ubuntu.sources "$sources"
+          grep -E '^URIs: ' "$sources"
           ubuntu=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=2 -o Acquire::https::Timeout=15)
           sudo timeout 90 apt-get "${ubuntu[@]}" update --error-on=any
           sudo timeout 210 apt-get "${ubuntu[@]}" install -y gcc-multilib
