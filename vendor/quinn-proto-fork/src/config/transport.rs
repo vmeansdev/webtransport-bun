@@ -511,8 +511,9 @@ impl AckFrequencyConfig {
     /// This parameter represents the maximum amount of time that an endpoint waits before sending
     /// an ACK when the ack-eliciting threshold hasn't been reached.
     ///
-    /// The effective `max_ack_delay` will be clamped to be at least the peer's `min_ack_delay`
-    /// transport parameter, and at most the greater of the current path RTT or 25ms.
+    /// The requested delay is capped at the greater of the current path RTT or 25ms,
+    /// then raised to the peer's `min_ack_delay` if necessary. The peer's minimum
+    /// takes precedence even when it exceeds that cap.
     ///
     /// Defaults to `None`, in which case the peer's original `max_ack_delay` will be used, as
     /// obtained from its transport parameters.

@@ -24,23 +24,23 @@ async fn a_closed_request_fails_the_clients_connect_with_its_code() -> Result<()
         .build();
     let server = Endpoint::server(config)?;
     let port = server.local_addr()?.port();
-    let refuse = tokio::spawn(async move {
+    let refuse = async {
         let request = server.accept().await.await.expect("incoming");
         request.close(VarInt::from_u32(3992), b"E_LIMIT_EXCEEDED");
-        server
-    });
+    };
 
     let client = client_endpoint()?;
     let connect = client.connect(format!("https://localhost:{port}"));
-    let result = tokio::time::timeout(Duration::from_secs(5), connect)
-        .await
-        .expect("the refusal must reach the client");
-    let _server = refuse.await?;
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(connect, refuse)
+    })
+    .await
+    .expect("both refusal and client connect must finish within five seconds");
 
     match result {
         Err(ConnectingError::ConnectionError(ConnectionError::ApplicationClosed(close))) => {
-            assert_eq!(close.code().into_inner(), 3992);
-            assert_eq!(close.reason(), b"E_LIMIT_EXCEEDED");
+            assert_eq!(close.code().into_inner(), 3992, "refusal code");
+            assert_eq!(close.reason(), b"E_LIMIT_EXCEEDED", "refusal reason");
         }
         Err(other) => panic!("expected an application close, got {other:?}"),
         Ok(_) => panic!("a refused request must not connect"),

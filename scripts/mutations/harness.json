@@ -12207,6 +12207,158 @@
     "tests::version_negotiate_server",
     "missing advertised version"
   ],
+  "4140": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "Duration::from_micros(peer_params.min_ack_delay.map_or(0, |x| x.into()))",
+    "Duration::from_millis(u64::from(peer_params.min_ack_delay.unwrap()) / 1000)",
+    "quinn-proto",
+    "connection::ack_frequency::tests::configured_delay_respects_peer_floor_and_automatic_cap",
+    "precise peer minimum"
+  ],
+  "4141": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "config.max_ack_delay.unwrap_or(self.peer_max_ack_delay)",
+    "config.max_ack_delay.unwrap_or(self.peer_max_ack_delay).min(Duration::from_millis(17))",
+    "quinn-proto",
+    "connection::ack_frequency::tests::configured_delay_respects_peer_floor_and_automatic_cap",
+    "explicit delay is honored"
+  ],
+  "4142": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "Ord::max(rtt, MIN_AUTOMATIC_ACK_DELAY)",
+    "Ord::max(rtt, MIN_AUTOMATIC_ACK_DELAY + Duration::from_micros(1))",
+    "quinn-proto",
+    "connection::ack_frequency::tests::configured_delay_respects_peer_floor_and_automatic_cap",
+    "automatic cap on a fast path"
+  ],
+  "4143": [
+    "vendor/quinn-proto-fork/src/token_memory_cache.rs",
+    "if self.lru.len() >= self.max_server_names",
+    "if self.lru.len() > self.max_server_names",
+    "quinn-proto",
+    "token_memory_cache::tests::server_eviction_tracks_store_and_partial_take",
+    "refreshing a must evict b"
+  ],
+  "4144": [
+    "vendor/quinn-proto-fork/src/token_memory_cache.rs",
+    "self.lru.get_mut(*hmap_entry.get())",
+    "self.lru.peek_mut(*hmap_entry.get())",
+    "quinn-proto",
+    "token_memory_cache::tests::server_eviction_tracks_store_and_partial_take",
+    "refreshing a must evict b"
+  ],
+  "4145": [
+    "vendor/quinn-proto-fork/src/token_memory_cache.rs",
+    "self.lru.get_mut(slab_key)",
+    "self.lru.peek_mut(slab_key)",
+    "quinn-proto",
+    "token_memory_cache::tests::server_eviction_tracks_store_and_partial_take",
+    "partial take must refresh a"
+  ],
+  "4146": [
+    "vendor/quinn-proto-fork/src/token_memory_cache.rs",
+    "entry.tokens.pop_front().unwrap()",
+    "entry.tokens.pop_back().unwrap()",
+    "quinn-proto",
+    "token_memory_cache::tests::server_eviction_tracks_store_and_partial_take",
+    "oldest token survives refresh"
+  ],
+  "4147": [
+    "vendor/quinn-proto-fork/src/token_memory_cache.rs",
+    "self.lookup.remove(server_name);",
+    "let _ = server_name;",
+    "quinn-proto",
+    "token_memory_cache::tests::server_eviction_tracks_store_and_partial_take",
+    "no dangling server lookup"
+  ],
+  "4148": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    ".configure(peer_max_table_capacity, MAX_QPACK_TABLE_CAPACITY);",
+    ".configure(peer_max_table_capacity.min(1024), MAX_QPACK_TABLE_CAPACITY);",
+    "wtransport-qpack",
+    "wire_capacity_matches_the_peer_offer",
+    "peer capacity instruction"
+  ],
+  "4149": [
+    "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs",
+    "send.write_all(message).await?;",
+    "let mut bad = message.to_vec(); bad[0] ^= 1; send.write_all(&bad).await?;",
+    "wtransport-qpack",
+    "a_session_works_with_a_dynamic_table_on_both_sides",
+    "QPACK request bytes"
+  ],
+  "4150": [
+    "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs",
+    "send.write_all(message).await?;",
+    "send.write_all(message).await?; send.write_all(&[1]).await?;",
+    "wtransport-qpack",
+    "a_session_works_with_a_dynamic_table_on_both_sides",
+    "QPACK request FIN"
+  ],
+  "4151": [
+    "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs",
+    "peer_send.write_all(&buffer).await?;",
+    "peer_send.write_all(&buffer).await?; peer_send.write_all(&[1]).await?;",
+    "wtransport-qpack",
+    "a_session_works_with_a_dynamic_table_on_both_sides",
+    "QPACK response FIN"
+  ],
+  "4152": [
+    "vendor/wtransport-fork/wtransport/tests/session_refuse.rs",
+    "VarInt::from_u32(3992)",
+    "VarInt::from_u32(3991)",
+    "wtransport-refuse",
+    "a_closed_request_fails_the_clients_connect_with_its_code",
+    "refusal code"
+  ],
+  "4153": [
+    "vendor/wtransport-fork/wtransport/tests/session_refuse.rs",
+    "3992), b\"E_LIMIT_EXCEEDED\"",
+    "3992), b\"E_LIMIT\"",
+    "wtransport-refuse",
+    "a_closed_request_fails_the_clients_connect_with_its_code",
+    "refusal reason"
+  ],
+  "4154": [
+    "vendor/wtransport-fork/wtransport/tests/session_refuse.rs",
+    "request.close(VarInt::from_u32(3992), b\"E_LIMIT_EXCEEDED\");",
+    "request.close(VarInt::from_u32(3992), b\"E_LIMIT_EXCEEDED\"); std::future::pending::<()>().await;",
+    "wtransport-refuse",
+    "a_closed_request_fails_the_clients_connect_with_its_code",
+    "both refusal and client connect must finish within five seconds"
+  ],
+  "4155": [
+    "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs",
+    "server.accept().await.await?.accept().await",
+    "std::future::pending::<()>().await; server.accept().await.await?.accept().await",
+    "wtransport-qpack",
+    "a_session_works_with_a_dynamic_table_on_both_sides",
+    "both QPACK endpoints must establish within five seconds"
+  ],
+  "4156": [
+    "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs",
+    "send.finish().await?;\n\n        let (mut peer_send",
+    "std::future::pending::<()>().await; send.finish().await?;\n\n        let (mut peer_send",
+    "wtransport-qpack",
+    "a_session_works_with_a_dynamic_table_on_both_sides",
+    "QPACK echo must finish within five seconds"
+  ],
+  "4157": [
+    "vendor/wtransport-fork/wtransport/src/driver/qpack.rs",
+    "self.send(Encoder::encode_insert_count_increment(increment));",
+    "self.send(Encoder::encode_insert_count_increment(increment + 1));",
+    "wtransport-qpack",
+    "wire_capacity_matches_the_peer_offer",
+    "feedback for one QPACK insertion"
+  ],
+  "4158": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    ".configure(peer_max_table_capacity, MAX_QPACK_TABLE_CAPACITY);",
+    ".configure(peer_max_table_capacity.min(4096), MAX_QPACK_TABLE_CAPACITY);",
+    "wtransport-qpack",
+    "wire_capacity_matches_the_peer_offer",
+    "peer capacity instruction"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

@@ -526,8 +526,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
     "decision": "no-default",
-    "digest": "7b9ab9b3aa63361f6cdcd932c5aa28c2427f441fcf05a13d525102d0abd192a3",
-    "reason": "Vary ACK limits independently to expose min and max confusion in the fork tests."
+    "digest": "f56a80fe05e512fdcbd6055accbb49aaf53bc3347fdabab8a895e31c7aac514e",
+    "reason": "Verify maximum requested ACK delay against peer minimum and RTT-derived cap with independent boundary examples."
   },
   "file/vendor/quinn-proto-fork/src/congestion/cubic.rs": {
     "decision": "no-default",
@@ -636,8 +636,8 @@
   },
   "file/vendor/quinn-proto-fork/src/config/transport.rs": {
     "decision": "no-default",
-    "digest": "52bd9904b71b1bdefb1764da32fd6232e849211a38f4d5d6af4a4d2502e4fa7a",
-    "reason": "Normalize a zero discovery step to one byte without changing the shipped 20-byte default."
+    "digest": "bb4d98330705c030b3e49a72efc6f9b7aaf11f5b5f358f597db7b3e40a2f918a",
+    "reason": "Document precedence when a peer minimum exceeds the local ACK delay cap without changing defaults."
   },
   "file/vendor/quinn-proto-fork/src/connection/mtud.rs": {
     "decision": "no-default",
@@ -893,5 +893,20 @@
     "decision": "no-default",
     "digest": "c633fed0f204ca05eb571236ee1d486e96fb1f22ee33569cffdd7b922c318553",
     "reason": "Drain the entire token bucket to exercise reverse-clock accounting and check forward recovery without changing packet pacing."
+  },
+  "file/vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs": {
+    "decision": "no-default",
+    "digest": "6913a8d33b3af08dd8b9961dcbca0d05d42d07147145827bcb37aa5555a7a07a",
+    "reason": "Distinguish encoder capacity from decoder settings by inspecting independent wire encodings. Require exact payloads, bounded FIN and insert feedback."
+  },
+  "file/vendor/wtransport-fork/wtransport/tests/session_refuse.rs": {
+    "decision": "no-default",
+    "digest": "af61fc83a3e0e3d2b54f8ead43d427981086673a13c1ab940b83412903046d35",
+    "reason": "Bound refusal tests on both ends and observe the expected refusal rather than accepting a blocked handshake."
+  },
+  "file/vendor/quinn-proto-fork/src/token_memory_cache.rs": {
+    "decision": "no-default",
+    "digest": "c49c8849cade663d731bb81543f1fdbd0e1be57f76aeb06e4fa52f5c63c4dc6e",
+    "reason": "Exceed token origin cardinality and verify refresh of recently used entries under real eviction pressure."
   }
 }

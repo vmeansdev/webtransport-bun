@@ -8817,7 +8817,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/config/transport.rs": {
-    "sha256": "9feda9eedc0422273b8741e83319e0a42471a3da0518231787b290b95fe125ca",
+    "sha256": "0d6be16db4e0b1d5728c42a537275a55f9a02d1b2a46a441dbb159505e055384",
     "candidates": [
       "fn default() -> Self {",
       "const EXPECTED_RTT: u32 = 100; // ms",
@@ -8933,11 +8933,14 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
-    "sha256": "67ff643eb0cff93dd3ff02764889cff1acf333cf51752818ec81096b14ff3aa2",
+    "sha256": "c8b920063fc5a46a39acd746fbce45514705a570d383088b2780556cb5170dbf",
     "candidates": [
       "let candidate = config.max_ack_delay.unwrap_or(self.peer_max_ack_delay);",
       "const MAX_RTT_ERROR: f32 = 0.2;",
       "const MIN_AUTOMATIC_ACK_DELAY: Duration = Duration::from_millis(25);",
+      "max_ack_delay: 100u32.into(),",
+      "..TransportParameters::default()",
+      "let mut config = AckFrequencyConfig::default();",
       "max_ack_delay: 100u32.into(),",
       "..TransportParameters::default()",
       "&AckFrequencyConfig::default(),",
@@ -9765,7 +9768,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/token_memory_cache.rs": {
-    "sha256": "79d40926f4707fd65b7c497fbde62f1cf40df29af5b5b4c49e840abd669ea03d",
+    "sha256": "6d039dffdd06321d319f238ef687b47bf59a18617faf7f2433d4a9f1a9fd8e5d",
     "candidates": [
       "fn default() -> Self {",
       "lru: LruSlab::default(),",
@@ -10317,11 +10320,7 @@
     "sha256": "981019c40b72ac80bcc1628b39db63aef4ec5e93f8638c95bc92faec5a3ac841"
   },
   "vendor/wtransport-fork/wtransport/tests/qpack_dynamic.rs": {
-    "sha256": "a8249e2c6b682cf737bcf4661b47c54df2b211a23d4e09d8a557ac8f69bf6a16",
-    "candidates": [
-      "let read = peer_recv.read(&mut buffer).await?.unwrap_or(0);",
-      "let read = recv.read(&mut echoed).await?.unwrap_or(0);"
-    ]
+    "sha256": "2c6aca9f2ea7d9ddac0f989d018291469f4205fe9e79d715137916b46b0a31f0"
   },
   "vendor/wtransport-fork/wtransport/tests/session_close.rs": {
     "sha256": "22ca8a303ecc063cf343267b1cf56c781d43a7ee4e371ea9a59d7e3d35a41073",
@@ -10336,7 +10335,7 @@
     "sha256": "517806a2d02c430a8265a44fb9d4d267f9b7a0e1b1f045b953336a333d92da5d"
   },
   "vendor/wtransport-fork/wtransport/tests/session_refuse.rs": {
-    "sha256": "3e825fc9bc5c9493075f340f755279ccaa38f3bcdaa737e36ac738621bfeb20f"
+    "sha256": "df33d49ab4efb6bc0210fd1accc37731b5731fcb023a5ee05ae82a6a99418019"
   },
   "vendor/wtransport-fork/wtransport/tests/session_server/mod.rs": {
     "sha256": "2f5ec82f9237b76d5d79280d60c9450b9f2b0c38b453728e8c64eb92dc7c3be9"
