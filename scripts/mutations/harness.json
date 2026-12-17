@@ -11319,6 +11319,166 @@
     "mocked win32 tree cleanup bounds",
     "taskkill deadline not early"
   ],
+  "3990": [
+    "scripts/checks/structure/ts-imports.ts",
+    "ts.isImportEqualsDeclaration(node) &&",
+    "false && ts.isImportEqualsDeclaration(node) &&",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects static import equals",
+    "static import alias"
+  ],
+  "3991": [
+    "scripts/checks/structure/ts-imports.ts",
+    "`${base}.ts`, resolve",
+    "resolve",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects extensionless namespace",
+    "namespace facade edge"
+  ],
+  "3992": [
+    "scripts/checks/structure/ts-imports.ts",
+    ", resolve(base, \"index.ts\")",
+    "",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects a directory index",
+    "directory facade edge"
+  ],
+  "3993": [
+    "scripts/checks/structure/ts-imports.ts",
+    "`${base}.ts`, resolve(base, \"index.ts\")",
+    "resolve(base, \"index.ts\"), `${base}.ts`",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "prefers an extensionless sibling",
+    "sibling precedes directory"
+  ],
+  "3994": [
+    "scripts/checks/structure/ts-cycles.ts",
+    "if (known.has(target))",
+    "if (known.has(target) && !target.endsWith(\"index.ts\"))",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "detects directory cycles",
+    "resolved directory cycle"
+  ],
+  "3995": [
+    "scripts/checks/structure/ts-layering.ts",
+    "relFromSrc.startsWith(WASM_TS_DIR)",
+    "(relFromSrc.startsWith(WASM_TS_DIR) && !relFromSrc.endsWith(\"/index.ts\"))",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "classifies nested index",
+    "nested index isolation"
+  ],
+  "3996": [
+    "scripts/checks/structure/rust-imports.ts",
+    "path === \"napi::Env\"",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects grouped Env",
+    "floor violation grouped Env alias"
+  ],
+  "3997": [
+    "scripts/checks/structure/rust-imports.ts",
+    "path === \"napi\" ||",
+    "false ||",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects namespace Env",
+    "floor violation namespace Env alias"
+  ],
+  "3998": [
+    "scripts/checks/structure/rust-imports.ts",
+    "path === \"napi_derive::napi\"",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects macro alias",
+    "floor violation macro alias"
+  ],
+  "3999": [
+    "scripts/checks/structure/rust-imports.ts",
+    "/\\b\\w+\\s*:\\s*",
+    "/\\benv\\s*:\\s*",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects renamed Env",
+    "floor violation renamed Env parameter"
+  ],
+  "4000": [
+    "scripts/checks/structure/rust-imports.ts",
+    "(?:napi_derive\\s*::\\s*)?",
+    "",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects qualified macro",
+    "floor violation qualified macro"
+  ],
+  "4001": [
+    "scripts/checks/structure/rust-imports.ts",
+    "!/\\b(?:struct|enum|type|trait)\\s+Env\\b/.test(code)",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "allows locally declared Env",
+    "local Env exemption"
+  ],
+  "4002": [
+    "scripts/checks/structure/rust-boundaries.ts",
+    "/^(?:napi|tokio|wtransport)$/",
+    "/^(?:napi|wtransport)$/",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects WASM namespace import",
+    "forbidden WASM namespace import"
+  ],
+  "4003": [
+    "scripts/checks/structure/rust-imports.ts",
+    "(?:use|extern\\s+crate)",
+    "use",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects WASM extern crate",
+    "forbidden WASM extern crate"
+  ],
+  "4004": [
+    "scripts/checks/structure/rust-boundaries.ts",
+    "/^(?:napi|tokio|wtransport)$/",
+    "/^(?:tokio|wtransport)$/",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects WASM group import",
+    "forbidden WASM group import"
+  ],
+  "4005": [
+    "scripts/checks/structure/rust-boundaries.ts",
+    "(napi|tokio|wtransport)\\s*::",
+    "(napi|tokio|wtransport)::",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects WASM spaced path",
+    "forbidden WASM spaced path"
+  ],
+  "4006": [
+    "scripts/checks/structure/line-cap.ts",
+    "has ${lineCount} lines",
+    "has ${lineCount+1} lines",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "rejects new production files",
+    "new source diagnostic"
+  ],
+  "4007": [
+    "scripts/checks/structure/line-cap.ts",
+    "max ${DEFAULT_MAX_LINES})",
+    "max ${DEFAULT_MAX_LINES}0)",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "ceiling uniformly",
+    "legacy source diagnostic"
+  ],
+  "4008": [
+    "scripts/checks/structure/line-cap.ts",
+    "\n\t\t\t\t\trelPosix,",
+    "\n\t\t\t\t\trelPosix.replace(\"crates/wasm/\",\"crates/native/\"),",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "does not exempt a directory whose",
+    "near suffix diagnostic"
+  ],
+  "4009": [
+    "scripts/checks/structure/ts-cycles.ts",
+    "members.join(\", \")",
+    "members.slice(1).join(\", \")",
+    "packages/webtransport/test/repo-gates/internal-structure.test.ts",
+    "treats namespace import as a runtime",
+    "cycle participants"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
