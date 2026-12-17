@@ -1053,5 +1053,10 @@
     "decision": "no-default",
     "digest": "31044ca3c6d5ac0c2bf4bdab3fd1345471b431a65d1f5865dadabaa3a7c29ff3",
     "reason": "The renamed ownership update still preserves the consumed state using AcqRel and Acquire ordering."
+  },
+  "file/crates/wasm/build-wasm.sh": {
+    "decision": "no-default",
+    "digest": "45a4490b0489cea48884bb6355b826ca41adc5604531d3aa9b9ab350e17d7af5",
+    "reason": "Both tool paths enforced: rustup branch resolves rustc/cargo/rustdoc absolutely via rustup which --toolchain VERSION and require_exact_tool (nonempty, executable, absolute path, token-prefixed exact version) before any cargo metadata/clean/build, exports RUSTC/RUSTDOC and prepends the resolved bin dir to PATH; non-rustup fallback additionally enforces an exact absolute rustdoc (previously unchecked) and proves the wasm32 target with a real tiny rlib metadata compile. Targets, wasm-bindgen checks, CC/AR detection, flags, cleanup/import checks and policy handling unchanged."
   }
 }

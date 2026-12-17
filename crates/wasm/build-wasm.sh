@@ -21,9 +21,71 @@ if [[ ! "$RELEASE_RUST_TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ 
   exit 1
 fi
 export RUSTUP_TOOLCHAIN="$RELEASE_RUST_TOOLCHAIN"
-CARGO=(cargo)
+
+# A Homebrew rustc ahead of rustup on PATH selected the wrong rustc/sysroot
+# even via `rustup run VERSION cargo`. Resolve absolute rustc/cargo/rustdoc
+# for the pinned toolchain, verify every version with token-exact matching
+# before any cargo metadata/clean/build below, and bind PATH plus explicit
+# RUSTC/RUSTDOC for every scoped subprocess; wrappers like sccache are kept
+# and receive the selected compiler.
+require_exact_tool() { # <path> <name>
+  local tool_path="$1" tool_name="$2" tool_version_line
+  if [ -z "$tool_path" ] || [ ! -x "$tool_path" ]; then
+    echo "build-wasm: $tool_name for Rust $RELEASE_RUST_TOOLCHAIN not found; install it" >&2
+    return 1
+  fi
+  case "$tool_path" in
+    /*) ;;
+    *)
+      echo "build-wasm: $tool_name path must be absolute, got $tool_path" >&2
+      return 1 ;;
+  esac
+  tool_version_line="$("$tool_path" --version 2>/dev/null | head -n 1)"
+  case "$tool_version_line" in
+    "$tool_name $RELEASE_RUST_TOOLCHAIN "*) return 0 ;;
+    *)
+      echo "build-wasm: $tool_name version mismatch: expected $RELEASE_RUST_TOOLCHAIN, got ${tool_version_line:-unknown}" >&2
+      return 1 ;;
+  esac
+}
 if command -v rustup >/dev/null 2>&1; then
-  CARGO=(rustup run "$RELEASE_RUST_TOOLCHAIN" cargo)
+  RUSTUP_BIN="$(command -v rustup)"
+  RUSTUP_VERSION_LINE="$("$RUSTUP_BIN" --version 2>/dev/null | head -n 1)"
+  case "$RUSTUP_VERSION_LINE" in
+    rustup\ [0-9]*.[0-9]*.[0-9]*) ;;
+    *)
+      echo "build-wasm: rustup at $RUSTUP_BIN is not usable (rustup --version did not report a rustup version)" >&2
+      exit 1 ;;
+  esac
+  RUSTC_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc 2>/dev/null)" || RUSTC_ABS=""
+  CARGO_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" cargo 2>/dev/null)" || CARGO_ABS=""
+  RUSTDOC_ABS="$("$RUSTUP_BIN" which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustdoc 2>/dev/null)" || RUSTDOC_ABS=""
+  require_exact_tool "$RUSTC_ABS" rustc || exit 1
+  require_exact_tool "$CARGO_ABS" cargo || exit 1
+  require_exact_tool "$RUSTDOC_ABS" rustdoc || exit 1
+  export RUSTC="$RUSTC_ABS" RUSTDOC="$RUSTDOC_ABS"
+  PATH="$(dirname "$CARGO_ABS"):$PATH"
+  export PATH
+  CARGO=("$CARGO_ABS")
+else
+  # Non-rustup WASM builds must carry absolute, exact-version rustc, cargo
+  # and rustdoc, and prove the wasm32 target really compiles; there is no
+  # rustup target list to trust.
+  RUSTC_ABS="$(command -v rustc || true)"
+  CARGO_ABS="$(command -v cargo || true)"
+  RUSTDOC_ABS="$(command -v rustdoc || true)"
+  require_exact_tool "$RUSTC_ABS" rustc || exit 1
+  require_exact_tool "$CARGO_ABS" cargo || exit 1
+  require_exact_tool "$RUSTDOC_ABS" rustdoc || exit 1
+  export RUSTC="$RUSTC_ABS" RUSTDOC="$RUSTDOC_ABS"
+  WASM_PROBE_DIR="$(mktemp -d)"
+  trap 'rm -rf "$WASM_PROBE_DIR"' EXIT
+  printf 'pub fn probe() {}\n' > "$WASM_PROBE_DIR/probe.rs"
+  if ! "$RUSTC_ABS" --edition 2021 --crate-type rlib --target wasm32-unknown-unknown --emit=metadata --out-dir "$WASM_PROBE_DIR" "$WASM_PROBE_DIR/probe.rs" >/dev/null 2>&1; then
+    echo "build-wasm: rustc $RELEASE_RUST_TOOLCHAIN cannot compile a probe for wasm32-unknown-unknown; install the wasm32-unknown-unknown target" >&2
+    exit 1
+  fi
+  CARGO=("$CARGO_ABS")
 fi
 
 # wasm32 C deps (ring) need a clang that can target wasm32 and an llvm-ar:

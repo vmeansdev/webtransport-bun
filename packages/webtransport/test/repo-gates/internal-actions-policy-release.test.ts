@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -10,7 +11,12 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import {
+	bindReleaseToolchain,
+	canonicalPathKey,
+	normalizePathEnv,
+} from "../../../../scripts/rust-toolchain-bind.ts";
 import {
 	createPolicyRunner,
 	LOCAL_CI_SCRIPT,
@@ -698,6 +704,328 @@ describe("GitHub Actions release policy", () => {
 			'const child = Bun.spawn( [ "rustup", "run", rustToolchain, "bun", resolve(napiCliDir, napiCliBin), "build",',
 		);
 		expect(source).not.toMatch(/"bun",\s*"x",\s*"@napi-rs\/cli"/);
+	});
+
+	it("binds rustup-resolved toolchains before cargo work in both entrypoints", () => {
+		const source = NATIVE_BUILD_SCRIPT.replace(/\/\/[^\n]*/g, "").replace(
+			/\s+/g,
+			" ",
+		);
+		for (const snippet of [
+			'import { bindReleaseToolchain } from "./rust-toolchain-bind.ts";',
+			"const bind = bindReleaseToolchain({ version: rustToolchain, env: process.env, cwd: root, });",
+			"const cargo = [bind.cargo];",
+			'[bind.rustc, "-vV"]',
+			'"metadata", "--format-version", "1", "--no-deps"',
+			'"--cwd", "crates/native", "--platform", "--profile", profile,',
+		]) {
+			expect(source).toContain(snippet);
+		}
+		expect(source.match(/env: bind\.env/g)?.length ?? 0).toBeGreaterThanOrEqual(
+			4,
+		);
+		expect(source.indexOf("bindReleaseToolchain(")).toBeLessThan(
+			source.indexOf('"metadata"'),
+		);
+		const wasm = readFileSync(
+			join(PROJECT_ROOT, "crates", "wasm", "build-wasm.sh"),
+			"utf8",
+		);
+		for (const snippet of [
+			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustc',
+			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" cargo',
+			'which --toolchain "$RELEASE_RUST_TOOLCHAIN" rustdoc',
+			'export RUSTC="$RUSTC_ABS" RUSTDOC="$RUSTDOC_ABS"',
+			'PATH="$(dirname "$CARGO_ABS"):$PATH"',
+			"path must be absolute",
+			"--target wasm32-unknown-unknown --emit=metadata",
+			"cannot compile a probe for wasm32-unknown-unknown",
+		]) {
+			expect(wasm).toContain(snippet);
+		}
+		expect(
+			wasm.match(/require_exact_tool "\$RUSTDOC_ABS" rustdoc/g)?.length ?? 0,
+		).toBeGreaterThanOrEqual(2);
+		expect(wasm.indexOf('require_exact_tool "$CARGO_ABS" cargo')).toBeLessThan(
+			wasm.indexOf("metadata --format-version"),
+		);
+		expect(wasm.indexOf('export RUSTC="$RUSTC_ABS"')).toBeLessThan(
+			wasm.indexOf("metadata --format-version"),
+		);
+	});
+
+	it.skipIf(process.platform === "win32")(
+		"binds through POSIX shims: hostile PATH, spaces, stale or missing tools, wrapper runs the selected compiler",
+		() => {
+			const version = RELEASE_TOOLCHAIN.rust[0];
+			if (!version) {
+				throw new Error("release toolchain policy has no Rust version");
+			}
+			const root = mkdtempSync(join(tmpdir(), "bind100-"));
+			try {
+				const brew = join(root, "opt homebrew bin");
+				const rustupBin = join(root, "rustup bin");
+				const distroBin = join(root, "distro bin");
+				const noRustdocBin = join(root, "no rustdoc bin");
+				const toolchain = join(root, "My Tools", "toolchains", version);
+				for (const dir of [
+					brew,
+					rustupBin,
+					distroBin,
+					noRustdocBin,
+					toolchain,
+				]) {
+					mkdirSync(dir, { recursive: true });
+				}
+				const fake = (file: string, body: string) =>
+					writeFileSync(file, "#!/bin/sh\nset -eu\n" + body + "\n", {
+						mode: 0o755,
+					});
+				fake(join(brew, "rustc"), 'echo "rustc 1.94.0 (brew)"');
+				fake(
+					join(rustupBin, "rustup"),
+					[
+						'if [ "$1" = --version ]; then echo "rustup 1.28.2 (shim)"; exit 0; fi',
+						'if [ "$1" = which ] && [ "$2" = --toolchain ]; then',
+						`if [ "$3" != "${version}" ]; then exit 3; fi`,
+						'case "$4" in',
+						'rustc) echo "$TOOLCHAIN_DIR/rustc" ;;',
+						'cargo) echo "$TOOLCHAIN_DIR/cargo" ;;',
+						'rustdoc) echo "$TOOLCHAIN_DIR/rustdoc" ;;',
+						"*) exit 4 ;;",
+						"esac",
+						"exit 0",
+						"fi",
+						"exit 5",
+					].join("\n"),
+				);
+				for (const tool of ["rustc", "cargo", "rustdoc"]) {
+					fake(join(toolchain, tool), `echo "${tool} $TOOL_VERSION (shim)"`);
+				}
+				fake(
+					join(rustupBin, "sccache"),
+					['echo "wrapper $1" >> "$WRAPPER_LOG"', 'exec "$@"'].join("\n"),
+				);
+				fake(
+					join(distroBin, "rustc"),
+					[
+						'case "$*" in',
+						'*"--target wasm32-unknown-unknown"*) exit 7 ;;',
+						'*) echo "rustc $TOOL_VERSION (distro)" ;;',
+						"esac",
+					].join("\n"),
+				);
+				const distroUtils = [
+					"bash",
+					"mktemp",
+					"head",
+					"dirname",
+					"sort",
+					"ls",
+					"cat",
+					"rm",
+				];
+				for (const dir of [rustupBin, distroBin, noRustdocBin]) {
+					symlinkSync(Bun.which("bun") ?? "bun", join(dir, "bun"));
+					for (const util of distroUtils) {
+						const utilPath = Bun.which(util);
+						if (utilPath) {
+							symlinkSync(utilPath, join(dir, util));
+						}
+					}
+				}
+				fake(join(distroBin, "cargo"), 'echo "cargo $TOOL_VERSION (distro)"');
+				fake(
+					join(distroBin, "rustdoc"),
+					'echo "rustdoc $TOOL_VERSION (distro)"',
+				);
+				for (const tool of ["rustc", "cargo"]) {
+					fake(
+						join(noRustdocBin, tool),
+						`echo "${tool} $TOOL_VERSION (distro)"`,
+					);
+				}
+				const baseEnv = {
+					PATH: `${brew}${delimiter}${rustupBin}`,
+					TMPDIR: root,
+					TOOLCHAIN_DIR: toolchain,
+					TOOL_VERSION: version,
+					RUSTC: join(brew, "rustc"),
+					RUSTC_WRAPPER: "sccache",
+					WRAPPER_LOG: join(root, "wrapper-log.txt"),
+				};
+				const bound = bindReleaseToolchain({
+					version,
+					env: baseEnv,
+					cwd: root,
+				});
+				expect(
+					bound.rustc,
+					"rustup-resolved tools win over Homebrew PATH",
+				).toBe(join(toolchain, "rustc"));
+				expect(bound.cargo).toBe(join(toolchain, "cargo"));
+				expect(bound.rustdoc).toBe(join(toolchain, "rustdoc"));
+				expect(bound.env.RUSTC, "stale RUSTC is replaced").toBe(
+					join(toolchain, "rustc"),
+				);
+				expect(bound.env.RUSTDOC).toBe(join(toolchain, "rustdoc"));
+				expect(bound.env.RUSTC_WRAPPER, "sccache wrapper survives").toBe(
+					"sccache",
+				);
+				expect(bound.env.RUSTUP_TOOLCHAIN).toBe(version);
+				expect(
+					Object.keys(bound.env).filter((k) => k.toLowerCase() === "path"),
+				).toEqual(["PATH"]);
+				expect(
+					(bound.env.PATH ?? "").startsWith(`${toolchain}${delimiter}`),
+					"selected toolchain bin dir is prepended",
+				).toBe(true);
+				expect(bound.wrapper).toBe(join(rustupBin, "sccache"));
+				expect(
+					readFileSync(join(root, "wrapper-log.txt"), "utf8"),
+					"wrapper was executed with the absolute selected rustc",
+				).toContain(`wrapper ${join(toolchain, "rustc")}`);
+				for (const stale of ["1.100.10", "1.100.1-nightly", "1.95.0"]) {
+					expect(() =>
+						bindReleaseToolchain({
+							version,
+							env: { ...baseEnv, TOOL_VERSION: stale },
+							cwd: root,
+						}),
+					).toThrow(/version mismatch: expected/);
+				}
+				expect(() =>
+					bindReleaseToolchain({
+						version,
+						env: { ...baseEnv, TOOLCHAIN_DIR: join(root, "absent") },
+						cwd: root,
+					}),
+				).toThrow(/did not resolve to an installed path/);
+				expect(() =>
+					bindReleaseToolchain({
+						version,
+						env: { ...baseEnv, PATH: brew },
+						cwd: root,
+					}),
+				).toThrow(/rustup is required to pin Rust/);
+				expect(() =>
+					bindReleaseToolchain({
+						version,
+						env: { ...baseEnv, RUSTC_WRAPPER: "no-such-ccache" },
+						cwd: root,
+					}),
+				).toThrow(/not resolvable on the bound PATH/);
+				expect(() =>
+					bindReleaseToolchain({ version: "", env: {}, cwd: root }),
+				).toThrow(/version is empty/);
+				expect(
+					bindReleaseToolchain({
+						version,
+						env: {
+							...baseEnv,
+							RUSTC_WRAPPER: undefined,
+							Rustc_WRAPPER: "sccache",
+						},
+						cwd: root,
+					}).wrapper,
+					"POSIX reads only the exact RUSTC_WRAPPER key",
+				).toBeNull();
+
+				const nativeRun = (path: string, extra: Record<string, string>) =>
+					spawnSync(
+						process.execPath,
+						[join(PROJECT_ROOT, "scripts/build-native.ts")],
+						{
+							cwd: PROJECT_ROOT,
+							encoding: "utf8",
+							timeout: 5000,
+							env: { PATH: path, TMPDIR: root, ...extra },
+						},
+					);
+				const hostileNative = nativeRun(brew, {});
+				expect(hostileNative.status).not.toBe(0);
+				expect(
+					hostileNative.stderr,
+					"missing rustup fails the pinned native build before cargo or napi work",
+				).toContain("rustup is required to pin Rust");
+				const staleNative = nativeRun(`${rustupBin}${delimiter}${brew}`, {
+					TOOLCHAIN_DIR: toolchain,
+					TOOL_VERSION: "1.95.0",
+				});
+				expect(staleNative.status).not.toBe(0);
+				expect(
+					staleNative.stderr,
+					"stale rustc under the pinned toolchain name fails before metadata",
+				).toContain("rustc version mismatch: expected");
+				const wrapperLog = join(root, "wrapper-log-e2e.txt");
+				const wrapperNative = nativeRun(`${rustupBin}${delimiter}${brew}`, {
+					TOOLCHAIN_DIR: toolchain,
+					TOOL_VERSION: version,
+					RUSTC_WRAPPER: "sccache",
+					WRAPPER_LOG: wrapperLog,
+				});
+				expect(wrapperNative.status).not.toBe(0);
+				expect(
+					readFileSync(wrapperLog, "utf8"),
+					"the real build-native run verified RUSTC_WRAPPER against the absolute selected compiler",
+				).toContain(`wrapper ${join(toolchain, "rustc")}`);
+
+				const wasmRun = (path: string, extra: Record<string, string>) =>
+					spawnSync(
+						join(PROJECT_ROOT, "crates", "wasm", "build-wasm.sh"),
+						["pkg"],
+						{
+							encoding: "utf8",
+							timeout: 5000,
+							env: { PATH: path, TMPDIR: root, ...extra },
+						},
+					);
+				const staleWasm = wasmRun(`${rustupBin}${delimiter}${brew}`, {
+					TOOLCHAIN_DIR: toolchain,
+					TOOL_VERSION: "1.95.0",
+				});
+				expect(staleWasm.status, staleWasm.stderr).not.toBe(0);
+				expect(
+					staleWasm.stderr,
+					"rustup WASM path verifies exact tool versions before cargo metadata",
+				).toContain("rustc version mismatch: expected");
+				const brokenProbeWasm = wasmRun(`${distroBin}${delimiter}${brew}`, {
+					TOOL_VERSION: version,
+				});
+				expect(brokenProbeWasm.status, brokenProbeWasm.stderr).not.toBe(0);
+				expect(
+					brokenProbeWasm.stderr,
+					"non-rustup WASM requires a real wasm32 target compile",
+				).toContain("cannot compile a probe for wasm32-unknown-unknown");
+				const noRustdocWasm = wasmRun(`${noRustdocBin}${delimiter}${brew}`, {
+					TOOL_VERSION: version,
+				});
+				expect(noRustdocWasm.status, noRustdocWasm.stderr).not.toBe(0);
+				expect(
+					noRustdocWasm.stderr,
+					"non-rustup WASM also enforces an exact rustdoc",
+				).toContain(`rustdoc for Rust ${version} not found`);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
+	it("normalizes Windows PATH keys and keeps POSIX environment exact", () => {
+		expect(canonicalPathKey("win32")).toBe("Path");
+		expect(canonicalPathKey("linux")).toBe("PATH");
+		expect(() => normalizePathEnv({ Path: "a", PATH: "b" }, "win32")).toThrow(
+			/conflicting PATH-like environment keys/,
+		);
+		const winEnv: Record<string, string> = { PATH: "C:\\z", Path: "C:\\z" };
+		expect(normalizePathEnv(winEnv, "win32")).toBe("C:\\z");
+		expect(winEnv).toEqual({ Path: "C:\\z" });
+		const nixEnv: Record<string, string> = {
+			Path: "/untouched",
+			PATH: "/real",
+		};
+		expect(normalizePathEnv(nixEnv, "linux")).toBe("/real");
+		expect(nixEnv).toEqual({ Path: "/untouched", PATH: "/real" });
 	});
 
 	it("pins rust-toolchain.toml to the release Rust toolchain", () => {

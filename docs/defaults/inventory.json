@@ -3130,7 +3130,7 @@
     "sha256": "4d6eddf35c7255cb3023f9bd6d4159b2ce4cc0e3245987de0c086b5784f9e436"
   },
   "crates/wasm/build-wasm.sh": {
-    "sha256": "3ce29f060634dca2b5dce0df3dafa4e57bf26b88f745c4dbc23c95a847b40bdc"
+    "sha256": "dca8aa214a81bbf041eb795f80f72eddf86ecdcf4af10dc9dcc1cf12ae12f3b0"
   },
   "crates/wasm/src/bridge.rs": {
     "sha256": "ad655b873d6a4367cb3173ed6292f555c75aa26652cb2a6f61ae35e64fa763d0",
