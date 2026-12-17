@@ -11282,7 +11282,7 @@
   "3966": [
     "scripts/checks/bounded-waits/sync-next.ts",
     "case ts.SyntaxKind.BarBarToken:",
-    "case ts.SyntaxKind.BarBarToken: return false;",
+    "",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
     "missing wait choice"
@@ -11298,7 +11298,7 @@
   "3968": [
     "scripts/checks/bounded-waits/sync-next.ts",
     "case ts.SyntaxKind.CommaToken:",
-    "case ts.SyntaxKind.CommaToken: return false;",
+    "",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
     "missing wait sequence"
