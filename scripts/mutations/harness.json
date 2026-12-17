@@ -15519,6 +15519,14 @@
     "registers every reaction at submission",
     "register before settlement 41"
   ],
+  "4910": [
+    "tools/interop/installed-browser-proof.ts",
+    "item.want === 25165824",
+    "true",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed browser fixture refuses",
+    "bulk request is exact independently of received bytes"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

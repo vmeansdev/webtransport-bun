@@ -22,6 +22,13 @@ test("installed browser fixture refuses shortened workloads and aborted transfer
 	expect(
 		validInstalledOutcome("chrome", "serverPush", {
 			ok: true,
+			got: { ...push.got, want: push.got.want - 1 },
+		}),
+		"bulk request is exact independently of received bytes",
+	).toBe(false);
+	expect(
+		validInstalledOutcome("chrome", "serverPush", {
+			ok: true,
 			got: { ...push.got, note: "Error: reset" },
 		}),
 		"bulk FIN is required",
