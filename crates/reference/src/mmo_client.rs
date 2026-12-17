@@ -29,11 +29,16 @@
 // Shared with the other load binaries so both ends of a stamp are one
 // implementation. This binary writes v3 upstream and reads v3 downstream, so
 // unlike `scale_client` it uses both halves.
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "each binary compiles this shared module and uses a different subset of it"
+)]
 mod g6_protocol;
-#[allow(dead_code)]
 mod g6_sharding;
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "each binary compiles this shared module and uses a different subset of it"
+)]
 mod latency_probe;
 mod receiver_diagnostic;
 

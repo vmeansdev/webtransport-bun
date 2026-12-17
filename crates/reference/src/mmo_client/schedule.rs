@@ -78,7 +78,10 @@ fn registered_window_duration(kind: SendWindowKind, options: &Options) -> Durati
 /// that demand covers but the ticker never presented before close are booked
 /// to the separate unpresented counter, measured here against the session's
 /// own processed ledger rather than inferred later from the global counters.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "window accounting needs the session window state plus this window's timing and counts"
+)]
 fn account_window_ticks(
     shared: &Shared,
     shard: Option<&ShardStats>,
@@ -149,7 +152,10 @@ fn open_send_window(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "window accounting needs the session window state plus this window's timing and counts"
+)]
 pub(super) fn sync_send_window(
     shared: &Shared,
     shard: Option<&ShardStats>,

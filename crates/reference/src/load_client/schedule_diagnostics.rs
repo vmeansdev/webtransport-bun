@@ -61,7 +61,10 @@ impl Diagnostics {
                 == c.streams_err.load(Ordering::Acquire)
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mirrors the CLI workload options the diagnostic applies to"
+)]
 pub(super) fn validate(
     mode: ClientMode,
     arrival: ArrivalProfile,
@@ -110,7 +113,10 @@ pub(super) struct SessionDiagnostic<'a> {
     report: Option<Report>,
 }
 impl<'a> SessionDiagnostic<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the CLI workload options the diagnostic applies to"
+    )]
     pub(super) fn new(
         store: Option<&'a Diagnostics>,
         index: usize,

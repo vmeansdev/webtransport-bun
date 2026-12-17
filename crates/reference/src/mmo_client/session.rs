@@ -39,7 +39,10 @@ pub(super) struct Session<'a> {
     pub(super) spent_window: Option<SendWindowKind>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the session task owns its connection, endpoint and permits and borrows the run state; grouping them would only rename the spawn site"
+)]
 pub(super) async fn hold_session(
     index: usize,
     conn: wtransport::Connection,

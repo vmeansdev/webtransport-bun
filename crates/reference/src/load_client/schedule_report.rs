@@ -53,7 +53,10 @@ fn exclusive_index(anchor: Instant, period_ns: u64, end: Instant) -> u64 {
         .min(u64::MAX as u128) as u64
 }
 impl Report {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the DatagramSchedule fields and per-session counts the report records"
+    )]
     pub(super) fn new(
         index: usize,
         schedule: DatagramSchedule,

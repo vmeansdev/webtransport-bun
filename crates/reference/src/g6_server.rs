@@ -3,7 +3,10 @@ mod admission;
 #[path = "g6_server/emitter.rs"]
 mod emitter;
 mod g6_protocol;
-#[allow(dead_code)]
+#[allow(
+    dead_code,
+    reason = "each binary compiles this shared module and uses a different subset of it"
+)]
 mod latency_probe;
 #[path = "g6_server/options.rs"]
 mod options;

@@ -3,7 +3,10 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "per-datagram accounting across the session's receive counters, kept as borrows on the hot path"
+)]
 pub(super) fn account(
     datagram: &[u8],
     reader: Option<&String>,

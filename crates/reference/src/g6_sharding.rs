@@ -223,7 +223,9 @@ pub fn provider(plan: DcidPlan, rng: Arc<DcidRng>, clock: fn() -> u64) -> DcidPr
 /// `processes` generator processes. Global index `g = local * processes +
 /// index`; the cohort is `g < cohort`. The share is therefore exactly
 /// `evenShare` (`tools/load/g6-client-merge.ts`), and the severed sessions of
-/// process `index` are its first `share` local indices.
+/// process `index` are its first `share` local indices. Only the tests use
+/// it, to pin that rule against the TypeScript merge.
+#[cfg(test)]
 pub fn cohort_share(cohort: usize, processes: usize, index: usize) -> usize {
     if processes == 0 || index >= processes {
         return 0;
