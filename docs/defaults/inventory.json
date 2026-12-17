@@ -8502,7 +8502,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "57a84c2f79ffa532c96a34ae42fa1d95366d4d02938418391046b61f9da637d4",
+    "sha256": "695f4638c48150c9997feadb4bdeda69b981bf348edd945c2945546ff8cbc052",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -9441,7 +9441,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "77c56c0a071091198699f983f5d06ba695f8ab3916363d3e5526ae6ac9267e09",
+    "sha256": "ccc208d5406625d86bfa716be73e459ae980b98624de58c0919ee7304587b0a1",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",
@@ -9660,8 +9660,7 @@
       "let mut pair = Pair::default();",
       "const LEN_1: usize = 800;",
       "const LEN_2: usize = 600;",
-      "let mut pair = Pair::default();",
-      "let mut pair = Pair::default();",
+      "let mut endpoint = EndpointConfig::default();",
       "const COUNT: usize = 256;",
       "let mut pair = Pair::default();",
       "let mut pair = Pair::default();",

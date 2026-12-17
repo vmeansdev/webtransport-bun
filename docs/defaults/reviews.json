@@ -241,8 +241,8 @@
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "e3ce69a4af99c07904eb8c578418bb9dfdb36e6e4d198de8bb064156d51e621c",
-    "reason": "Require reconciled operation attempts and terminal counts alongside existing SLOs in live and replayed soak data."
+    "digest": "c588252ed42d1eb9771899816b78610913dbf69dc194aecde590407e405b13e4",
+    "reason": "Explain the profile-dependent stream offer and existing phase-specific error limits without changing them."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "967799af81cce0e12ec9bb6b82e0ffe5acc2d4125a20d6172b540c6ad0ebf7a4",
-    "reason": "Check each advertised slot and actual stop event stream identity, keeping five rotations on bounded simulated time."
+    "digest": "ea3e8308771f74e88c39fefeb95da6d9962fe203ada990d74cf3ac7a4f4a1134",
+    "reason": "Decode peer packets in ACK packing tests and require exact payloads and sender notifications without changing transport defaults."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
