@@ -837,7 +837,8 @@ jobs:
 		expect(runH7SoakInputValidation({ HEAP_DEBUG: "0" }).status).toBe(0);
 	});
 
-	it("executes the H7 capacity decision at the physical runner boundaries", () => {
+	// Eight Windows bash startups can exceed one test timeout.
+	describe("executes the H7 capacity decision at the physical runner boundaries", () => {
 		const script = parseWorkflow(SOAK_WORKFLOW).jobs?.soak?.steps?.find(
 			(step) => step.name === "Profile runner capacity",
 		)?.run;
@@ -874,11 +875,13 @@ jobs:
 							CPU_FIXTURE: cpu,
 							MEM_FIXTURE: mem,
 						},
-						cwd: dir,
+
 						encoding: "utf8",
 						timeout: 5000,
 					},
 				);
+				if (result.error) throw result.error;
+				expect(result.signal).toBeNull();
 				return {
 					status: result.status,
 					stderr: result.stderr,
@@ -891,19 +894,26 @@ jobs:
 					),
 				};
 			} finally {
-				rmSync(dir, { recursive: true, force: true });
+				rmSync(dir, {
+					recursive: true,
+					force: true,
+					maxRetries: 4,
+					retryDelay: 50,
+				});
 			}
 		};
-		const ok = run("5", "8388608");
-		expect(ok.status, ok.stderr).toBe(0);
-		expect(ok.values).toMatchObject({
-			SOAK_PROFILE: "h7-fixed-large",
-			SOAK_SESSIONS: "500",
-			SOAK_DATAGRAMS_PER_SEC: "500",
-			SOAK_STREAMS_PER_SEC: "5",
-			RUNNER_CPUS: "5",
-			RUNNER_MEM_MB: "8192",
-		});
+		it("accepts the exact minimum", () => {
+			const ok = run("5", "8388608");
+			expect(ok.status, ok.stderr).toBe(0);
+			expect(ok.values).toMatchObject({
+				SOAK_PROFILE: "h7-fixed-large",
+				SOAK_SESSIONS: "500",
+				SOAK_DATAGRAMS_PER_SEC: "500",
+				SOAK_STREAMS_PER_SEC: "5",
+				RUNNER_CPUS: "5",
+				RUNNER_MEM_MB: "8192",
+			});
+		}, 7000);
 		for (const [cpu, mem] of [
 			["4", "8388608"],
 			["5", "8388607"],
@@ -912,17 +922,21 @@ jobs:
 			["bogus", "8388608"],
 			["5", "malformed"],
 		] as const) {
-			const denied = run(cpu, mem);
-			expect(denied.status, `cpu=${cpu},mem=${mem}`).toBe(1);
-			expect(denied.values).toEqual({});
+			it(`rejects cpu=${cpu}, mem=${mem}`, () => {
+				const denied = run(cpu, mem);
+				expect(denied.status, `cpu=${cpu},mem=${mem}`).toBe(1);
+				expect(denied.values).toEqual({});
+			}, 7000);
 		}
-		const shared = run("4", "8388608", false);
-		expect(shared.status, shared.stderr).toBe(0);
-		expect(shared.values).toMatchObject({
-			SOAK_PROFILE: "medium",
-			SOAK_SESSIONS: "150",
-			SOAK_DATAGRAMS_PER_SEC: "150",
-			SOAK_STREAMS_PER_SEC: "2",
-		});
+		it("retains the shared profile", () => {
+			const shared = run("4", "8388608", false);
+			expect(shared.status, shared.stderr).toBe(0);
+			expect(shared.values).toMatchObject({
+				SOAK_PROFILE: "medium",
+				SOAK_SESSIONS: "150",
+				SOAK_DATAGRAMS_PER_SEC: "150",
+				SOAK_STREAMS_PER_SEC: "2",
+			});
+		}, 7000);
 	});
 });
