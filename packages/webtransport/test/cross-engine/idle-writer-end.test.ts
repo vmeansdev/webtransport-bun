@@ -203,22 +203,26 @@ for (const engine of ["native", "wasm"] as const) {
 
 test("the original closed promise keeps an idle native stream alive", async () => {
 	await withRig("native", {}, async (rig) => {
-		const client = await rig.open();
-		const open = async () => {
-			const writer = (await client.createUnidirectionalStream()).getWriter();
-			await withTimeout(writer.write(Uint8Array.of(9)), WAIT_MS, "prime");
-			const promise = writer.closed;
-			expect(writer.closed).toBe(promise);
-			return { promise, ref: new WeakRef(writer) };
-		};
-		const { promise, ref } = await open();
-		for (let i = 0; i < 4; i++) {
-			await Bun.sleep(20);
+		const { client, cut } = await rig.openCuttable();
+		let writer: WritableStreamDefaultWriter<Uint8Array> | undefined = (
+			await client.createUnidirectionalStream()
+		).getWriter();
+		const ref = new WeakRef(writer);
+		const promise = writer.closed;
+		const observed = result(promise);
+		await withTimeout(writer.write(Uint8Array.of(9)), WAIT_MS, "prime");
+		writer = undefined;
+		cut();
+		for (let i = 0; i < 5; i++) {
+			await Bun.sleep(50);
 			Bun.gc(true);
 		}
 		expect(ref.deref(), "retain observed writer").toBeDefined();
-		client.close();
-		await ended(result(promise), "original promise on session end");
+		expect(ref.deref()?.closed).toBe(promise);
+		expect(
+			await withTimeout(client.closed, WAIT_MS, "session lost"),
+		).toMatchObject({ reason: "E_SESSION_IDLE_TIMEOUT" });
+		await ended(observed, "original promise on session end");
 	});
 }, 15000);
 
