@@ -162,6 +162,10 @@ test("A10 example command is a blocking job step", () => {
 		{ if: false },
 		{ "continue-on-error": true },
 		{ run: "bun test examples/stream-limit.test.ts || true" },
+		{ run: "exit 0\nbun test examples/stream-limit.test.ts" },
+		{ run: "if false; then\nbun test examples/stream-limit.test.ts\nfi" },
+		{ run: "cat <<EOF\nbun test examples/stream-limit.test.ts\nEOF" },
+		{ shell: "echo {0}" },
 	]) {
 		const step = {
 			if: "runner.os == 'Linux'",
@@ -244,4 +248,21 @@ test("blocked writer registrations retain both server filters", () => {
 			),
 		),
 	).toThrow("Missing native generator for helpers/blocked-write-cases.ts");
+});
+
+test("A10 multi-command steps cannot hide an early exit", () => {
+	const path = "scripts/install-wasm-ubuntu.test.sh";
+	const rules = targets.filter((t) => t.match.test(path));
+	const suite = new Map([[path, path]]);
+	expect(executionManifest(suite, rules).has(path)).toBe(true);
+	expect(() =>
+		executionManifest(suite, rules, (file) =>
+			readFileSync(resolve(import.meta.dir, "..", file), "utf8").replace(
+				"bash scripts/install-wasm-ubuntu.test.sh",
+				"exit 0\n          bash scripts/install-wasm-ubuntu.test.sh",
+			),
+		),
+	).toThrow(
+		"Missing blocking execution in test/wasm: bash scripts/install-wasm-ubuntu.test.sh",
+	);
 });

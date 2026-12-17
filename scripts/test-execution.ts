@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import ts from "typescript";
+
+export { generatedEntrypoints } from "./test-generators.ts";
 
 // A suite may be assigned to several mandatory jobs. These are execution
 // requirements, never proof that every generated case actually ran.
@@ -10,6 +12,7 @@ export type Target = {
 	job: string;
 	condition?: string;
 	workflow?: string;
+	body?: string;
 };
 const runner = `\${{ runner.os }}`;
 const linux = "runner.os == 'Linux'";
@@ -24,6 +27,7 @@ export const targets: Target[] = [
 		match: /^tools\/interop\/installed-browser-wasm\.ts$/,
 		job: "wasm-installed-browsers",
 		command: 'bun run "test:wasm-server:$BROWSER"',
+		body: "23fc4a4d5c43dd455c5dda79b98296418a95c38608a16e6864eda3b02c79cbd6",
 	},
 	{
 		match: /^crates\/wasm\//,
@@ -50,12 +54,14 @@ export const targets: Target[] = [
 		job: "test",
 		condition: linux,
 		command: "python3 scripts/check-defaults.test.py",
+		body: "fb96b4fb8dd610c48fd9fa482e0778315f2f3687bced8a0bdf4d94afc002e6e8",
 	},
 	{
 		match: /^scripts\/check-codeql-results\.test\.py$/,
 		job: "analyze",
 		workflow: "codeql",
 		command: "python3 -B scripts/check-codeql-results.test.py",
+		body: "67498dfde8c884e121b9598ac3ea0a5e98da8521d9d8c9eb3b08de95c2b8a127",
 	},
 	{
 		match: /^scripts\/test-codeql-transfer\.sh$/,
@@ -67,11 +73,13 @@ export const targets: Target[] = [
 		match: /^scripts\/install-wasm-ubuntu\.test\.sh$/,
 		job: "wasm",
 		command: "bash scripts/install-wasm-ubuntu.test.sh",
+		body: "90e9976f65277a925ae9cc4199e44168e7f43fe3cba4481c16bea34d478bd791",
 	},
 	{
 		match: /^scripts\/verify-firefox-ubuntu\.test\.sh$/,
 		job: "wasm",
 		command: "bash ../../scripts/verify-firefox-ubuntu.test.sh",
+		body: "105620868b7c271f2b96e3a97f089d617dd4b33a03c3cc390dba9cacff483ce2",
 	},
 	{
 		match: /^scripts\/verify-stream-progress\.mjs$/,
@@ -120,6 +128,7 @@ export const targets: Target[] = [
 		match: /^packages\/webtransport\/test\/(?:.+\.test|helpers\/.+)\.ts$/,
 		job: "wasm",
 		command: "bun scripts/test-parallel.ts packages",
+		body: "a04ace509ae5a9b9b8556a7e147ebaca24d40909bb42be9548b61587577215a2",
 	},
 	{
 		match: /^tools\/interop\/tests\/.+\.pw\.ts$/,
@@ -145,31 +154,42 @@ export const targets: Target[] = [
 		job: "wasm",
 		command:
 			"INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts",
+		body: "2322660b92a3c53ff8633f140117881a87749241a8850f3f113b5e6a11396fec",
 	},
 	{
 		match: /^tools\/interop\/tests-wasm\/.+\.spec\.ts$/,
 		job: "wasm",
 		command:
 			"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
+		body: "105620868b7c271f2b96e3a97f089d617dd4b33a03c3cc390dba9cacff483ce2",
 	},
 	{
 		match: /^tools\/interop\/tests-wasm\/.+\.spec\.ts$/,
 		job: "wasm-webkit",
 		command:
 			"WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts",
+		body: "8ced5f281d24626b03a0ff0029a4633e5263a564ff5aebd57666654e61a473f4",
 	},
 ];
-type Job = {
-	if?: unknown;
-	"continue-on-error"?: unknown;
-	steps?: { if?: unknown; run?: string; "continue-on-error"?: unknown }[];
-};
+// Single-command targets require the entire run block. For composite steps
+// also bind the reviewed Bash context so a heredoc or early exit fails.
+function executes(raw: string | undefined, target: Omit<Target, "match">) {
+	const run = raw?.trim();
+	if (!run) return false;
+	return target.body
+		? run.split("\n").includes(target.command) &&
+				createHash("sha256").update(run).digest("hex") === target.body
+		: run === target.command;
+}
+type Gate = { if?: unknown; "continue-on-error"?: unknown };
+type Job = Gate & { steps?: (Gate & { run?: string; shell?: string })[] };
 type Workflow = { jobs: Record<string, Job> };
+const readSource = (path: string) =>
+	readFileSync(resolve(import.meta.dir, "..", path), "utf8");
 export function executionManifest(
 	suites: Map<string, string>,
 	rules = targets,
-	read = (path: string) =>
-		readFileSync(resolve(import.meta.dir, "..", path), "utf8"),
+	read = readSource,
 ) {
 	const plans = new Map<string, Omit<Target, "match">[]>();
 	const workflows = new Map<string, Workflow>();
@@ -190,7 +210,8 @@ export function executionManifest(
 				(step) =>
 					!step["continue-on-error"] &&
 					step.if === binding.condition &&
-					step.run?.split("\n").some((line) => line.trim() === binding.command),
+					!step.shell &&
+					executes(step.run, binding),
 			)
 		)
 			throw Error(
@@ -205,89 +226,4 @@ export function executionManifest(
 	for (const alias of suites.keys())
 		if (!plans.has(alias)) throw Error(`No execution target for ${alias}`);
 	return plans;
-}
-
-// Helpers are not matched by Bun's test-file glob. Require their actual
-// registration sites for each server instead of treating the helper as a test.
-export function generatedEntrypoints(
-	suites: Map<string, string>,
-	read = (path: string) =>
-		readFileSync(resolve(import.meta.dir, "..", path), "utf8"),
-) {
-	const files = new Map<string, string[]>();
-	for (const [alias, path] of suites) {
-		if (!alias.startsWith("helpers/")) continue;
-		const name = alias.slice("helpers/".length, -3);
-		const calls: string[] = [];
-		for (const [key, file] of suites) {
-			if (
-				!file.endsWith(".test.ts") ||
-				!file.startsWith("packages/webtransport/test/")
-			)
-				continue;
-			const src = read(file);
-			if (!src.includes(name)) continue;
-			const ast = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
-			const imported = ast.statements.some(
-				(statement) =>
-					ts.isImportDeclaration(statement) &&
-					ts.isStringLiteral(statement.moduleSpecifier) &&
-					[`../helpers/${name}.js`, `../helpers/${name}.ts`].includes(
-						statement.moduleSpecifier.text,
-					) &&
-					!statement.importClause?.isTypeOnly,
-			);
-			if (!imported) continue;
-			if (name === "fin-ack-suite" || name === "blocked-write-cases") {
-				const server = key.endsWith("-native-server")
-					? "native"
-					: key.endsWith("-wasm-server")
-						? "wasm"
-						: undefined;
-				if (!server) continue;
-				let invoked = false;
-				let filtered = name !== "blocked-write-cases";
-				function visit(node: ts.Node) {
-					if (
-						ts.isBinaryExpression(node) &&
-						node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-						node.left.getText(ast) === "c.server" &&
-						ts.isStringLiteral(node.right) &&
-						node.right.text === server
-					)
-						filtered = true;
-					if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-						const arg = node.arguments[0];
-						if (
-							name === "fin-ack-suite" &&
-							node.expression.text === "describeCloseWaitsForFinAck" &&
-							arg &&
-							ts.isStringLiteral(arg) &&
-							arg.text === server
-						)
-							invoked = true;
-						if (
-							name === "blocked-write-cases" &&
-							node.expression.text === "runCase" &&
-							arg &&
-							ts.isIdentifier(arg) &&
-							arg.text === "c"
-						)
-							invoked = true;
-					}
-					ts.forEachChild(node, visit);
-				}
-				visit(ast);
-				if (!invoked || !filtered) continue;
-			}
-			calls.push(file);
-		}
-		if (!calls.length) throw Error(`No registered consumer of ${path}`);
-		if (name === "fin-ack-suite" || name === "blocked-write-cases")
-			for (const engine of ["native", "wasm"])
-				if (!calls.some((file) => file.endsWith(`-${engine}-server.test.ts`)))
-					throw Error(`Missing ${engine} generator for ${alias}`);
-		files.set(alias, calls);
-	}
-	return files;
 }
