@@ -564,7 +564,7 @@ even when its value is `undefined`.
 - `tls.keyPem` accepts unencrypted PKCS#8 (`BEGIN PRIVATE KEY`), SEC1 ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`) PEM. Encrypted keys are not supported. A key that does not match the leaf certificate's public key fails server construction.
 - `tls.sni` adds hostname-specific certificates chosen from the client SNI value.
 - Server names are normalized identically on native and wasm: surrounding whitespace and trailing dots are dropped, then IDNA (punycode, lowercase) is applied, so Unicode, mixed-case and already-punycode spellings of one name are the same entry. The normalized name is what is stored, matched at handshake time, matched by `removeSniCert()` / `sniRemove`, reported by `tlsSnapshot().sniServerNames` (sorted) and echoed in an unknown-name refusal. Two entries of one `sni` or `sniUpsert` batch (or `replaceSniCerts()`/`createServer`) that normalize to the same name are refused with `E_INVALID_ARGUMENT` (`duplicate serverName entry after normalization: "<later>" conflicts with "<earlier>" as "<normalized>"`), and nothing is applied. Both engines run the cases in `crates/conformance/sni-server-names.json`. Names that could never match a real handshake are refused with `E_INVALID_ARGUMENT` on both engines: a label over 63 octets or a name over 253 octets (after IDNA; a wildcard counts its `*.`), an empty label, a label with a leading or trailing hyphen (hyphens in other positions, as in `r3---sn-abc.example.com`, are accepted), and an IPv4-literal-shaped name whose last label is all digits (`serverName must be a DNS name, not an IP address: <name>`). Underscores are accepted. A client SNI that does not normalize matches no entry, so it is an unknown name and follows `unknownSniPolicy` like any other (counted in `unknownSniRejectedCount` under `"reject"`).
-- Wildcards are supported only in the left-most label, for example `*.example.com`.
+- A wildcard must occupy the entire left-most label and have at least two labels after `*.`. For example, `*.example.com` is valid and `*.com` is refused with `E_INVALID_ARGUMENT`.
 - Wildcards match exactly one label: `*.example.com` matches `api.example.com`, but not `example.com` or `a.b.example.com`.
 - Exact hostname entries take precedence over wildcard entries.
 - If `tls.sni` is empty, the server always serves the default certificate.
@@ -917,11 +917,15 @@ observes session closure, a write still waiting for capacity fails with
 
 Native stream writes are admitted in steps. A write's bytes enter the
 stream's queue ahead of QUIC in pieces charged to the byte budgets; a write
-that has to wait for budget takes a piece of at least 16 KiB (or the rest of
-the write) each time its turn comes. A native stream write fails with
-`E_BACKPRESSURE_TIMEOUT` only after `backpressureTimeoutMs` with no progress,
-progress being a step of at least 16 KiB or the write's remainder admitted;
-there is no cap on the whole write's time (a wasm write fails after
+that has to wait for budget takes at least one step each time its turn
+comes. A step is the smallest of 16 KiB, the remaining write length and
+the largest reservation allowed by the stream cap and the session and
+global send halves. Each send half is half its configured byte cap rounded
+down, with a minimum of one byte. For example, a 4 KiB stream cap limits
+the step to 4 KiB even for a 256 KiB write. Temporary occupancy does not
+shrink the step. A native stream write fails with `E_BACKPRESSURE_TIMEOUT`
+only after `backpressureTimeoutMs` with no progress. Admitting at least one
+such step counts as progress. There is no cap on the whole write's time (a wasm write fails after
 `backpressureTimeoutMs` with no byte accepted by QUIC; `docs/PARITY_MATRIX.md`).
 While one of a session's writes waits, later writes of that session wait
 behind it, in the order their write promises were first polled (not call

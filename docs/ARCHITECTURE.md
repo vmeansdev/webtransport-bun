@@ -206,8 +206,10 @@ directly. A write that cannot joins the session's
 admission line (`client_stream/send_admission.rs`, held in the session's
 metrics on both client and server): places in join order, at most one per
 stream, because each stream's write gate lets one write at a time through.
-Only the first place whose own stream has room for one step (16 KiB or the
-rest of the write) may reserve; it asks for one step while another ready
+A step is the minimum of 16 KiB, the remaining bytes and the largest
+reservation allowed by the stream cap and the session and global send
+halves. Only the first place whose own stream has room for one step may
+reserve. It asks for one step while another ready
 place exists, else for all the room there is. Every join, every leave (for
 any reason: admitted, timed out, dropped, stream or session ended) and
 every send release wakes that first ready place, and a woken place that is

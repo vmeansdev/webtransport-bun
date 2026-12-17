@@ -41,7 +41,7 @@ fn resolver_serves_default_when_no_sni_configured() {
         independent_leaf_digest(default.cert[0].as_ref())
     );
     assert_eq!(
-        served_leaf(&tls, "unmapped.test"),
+        served_leaf(&tls, &resolver, "unmapped.test"),
         Some(default.cert[0].as_ref().to_vec())
     );
     assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
@@ -57,7 +57,7 @@ fn resolver_selects_sni_entry_by_exact_name_case_insensitively() {
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["sniServerNames"], serde_json::json!(["sni.test"]));
     assert_eq!(
-        served_leaf(&tls, "SnI.TeSt"),
+        served_leaf(&tls, &resolver, "SnI.TeSt"),
         Some(sni_key.cert[0].as_ref().to_vec())
     );
 }
@@ -71,10 +71,10 @@ fn unknown_sni_reject_policy_rejects_and_default_policy_falls_back() {
     resolver.set_sni(vec![("known.test".to_string(), sni_key)]);
     assert_eq!(resolver.default_cert_hash_base64(), default_hash);
 
-    assert_eq!(served_leaf(&tls, "other.test"), None);
+    assert_eq!(served_leaf(&tls, &resolver, "other.test"), None);
     resolver.set_unknown_policy(UnknownSniPolicy::Default);
     assert_eq!(
-        served_leaf(&tls, "other.test"),
+        served_leaf(&tls, &resolver, "other.test"),
         Some(default.cert[0].as_ref().to_vec())
     );
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
@@ -95,7 +95,7 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
     assert_eq!(
-        served_leaf(&tls, "one.test"),
+        served_leaf(&tls, &resolver, "one.test"),
         Some(first.cert[0].as_ref().to_vec())
     );
     // Replacing an existing name does not duplicate it.
@@ -109,11 +109,11 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
     assert_eq!(
-        served_leaf(&tls, "one.test"),
+        served_leaf(&tls, &resolver, "one.test"),
         Some(replacement.cert[0].as_ref().to_vec())
     );
     assert_eq!(resolver.remove_sni("One.Test"), Ok(true));
-    assert_eq!(served_leaf(&tls, "one.test"), None);
+    assert_eq!(served_leaf(&tls, &resolver, "one.test"), None);
     assert_eq!(resolver.remove_sni("One.Test"), Ok(false));
     assert_eq!(resolver.sni_names(), vec!["two.test"]);
 
@@ -294,7 +294,21 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
 
 /// Runs an in-memory TLS 1.3 handshake as a client sending `hello` and
 /// returns the leaf DER the server presented, or `None` when it refused.
-fn served_leaf(config: &ServerConfig, hello: &str) -> Option<Vec<u8>> {
+fn served_leaf(
+    config: &ServerConfig,
+    resolver: &LiveServerCertResolver,
+    hello: &str,
+) -> Option<Vec<u8>> {
+    let selections = || {
+        let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
+        [
+            "unknownSniRejectedCount",
+            "defaultCertSelections",
+            "sniCertSelections",
+        ]
+        .map(|name| snapshot[name].as_u64().unwrap())
+    };
+    let [rejected, defaults, matched] = selections();
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut client_config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -313,7 +327,12 @@ fn served_leaf(config: &ServerConfig, hello: &str) -> Option<Vec<u8>> {
         }
         if !buf.is_empty() {
             server.read_tls(&mut buf.as_slice()).expect("server read");
-            if server.process_new_packets().is_err() {
+            if let Err(error) = server.process_new_packets() {
+                assert_eq!(
+                    selections(),
+                    [rejected + 1, defaults, matched],
+                    "TLS failure without exactly one unknown-SNI rejection for {hello}: {error}"
+                );
                 return None;
             }
         }
@@ -323,17 +342,24 @@ fn served_leaf(config: &ServerConfig, hello: &str) -> Option<Vec<u8>> {
         }
         if !buf.is_empty() {
             client.read_tls(&mut buf.as_slice()).expect("client read");
-            if client.process_new_packets().is_err() {
-                return None;
-            }
+            client
+                .process_new_packets()
+                .expect("unexpected client TLS failure");
         }
-        if !client.is_handshaking() {
-            break;
+        if !client.is_handshaking() && !server.is_handshaking() {
+            assert_eq!(
+                selections()[0],
+                rejected,
+                "successful TLS counted as a rejection"
+            );
+            let leaf = client
+                .peer_certificates()
+                .and_then(|certs| certs.first())
+                .expect("successful TLS with no leaf");
+            return Some(leaf.as_ref().to_vec());
         }
     }
-    client
-        .peer_certificates()
-        .and_then(|certs| certs.first().map(|c| c.as_ref().to_vec()))
+    panic!("TLS did not complete within 16 rounds for {hello}")
 }
 
 #[test]
@@ -362,7 +388,11 @@ fn sni_rules_handshakes_match_the_shared_fixture() {
             serde_json::Value::String(s) if s == "rejected" => None,
             other => panic!("bad serves: {other}"),
         };
-        assert_eq!(served_leaf(&tls, hello), want, "{names:?} hello {hello:?}");
+        assert_eq!(
+            served_leaf(&tls, &resolver, hello),
+            want,
+            "{names:?} hello {hello:?}"
+        );
     }
 }
 
@@ -395,7 +425,7 @@ fn unnormalizable_hello_handshake(
         })
         .collect();
     resolver.set_sni(entries);
-    let leaf = served_leaf(&tls, UNNORMALIZABLE_HELLO);
+    let leaf = served_leaf(&tls, &resolver, UNNORMALIZABLE_HELLO);
     let snapshot = serde_json::from_str(&resolver.snapshot_json()).expect("snapshot");
     (leaf, snapshot, default_key.cert[0].as_ref().to_vec())
 }
@@ -425,4 +455,39 @@ fn unnormalizable_client_name_gets_the_default_cert_when_no_sni_entries_exist() 
     assert_eq!(leaf, Some(default_leaf));
     assert_eq!(metrics["defaultCertSelections"], 1);
     assert_eq!(metrics["unknownSniRejectedCount"], 0);
+}
+
+#[test]
+fn wildcard_suffix_requires_two_labels_and_matches_only_one_more() {
+    let (tls, resolver) =
+        server_config_with_live_resolver_key(generated_certified_key("default.test")).unwrap();
+    let wildcard = generated_certified_key("wildcard.test");
+    let refusal = resolver.upsert_sni("*.test.", Arc::clone(&wildcard));
+    assert_eq!(
+        refusal,
+        Err("wildcard serverName must include at least two labels after \"*.\"".to_string()),
+        "single-label wildcard suffix must be refused"
+    );
+    assert!(
+        resolver.sni_names().is_empty(),
+        "invalid wildcard changed the map"
+    );
+    resolver
+        .upsert_sni("*.a.test", Arc::clone(&wildcard))
+        .unwrap();
+    assert_eq!(
+        served_leaf(&tls, &resolver, "b.a.test"),
+        Some(wildcard.cert[0].as_ref().to_vec()),
+        "single additional label must match"
+    );
+    assert_eq!(
+        served_leaf(&tls, &resolver, "a.test"),
+        None,
+        "wildcard matched apex"
+    );
+    assert_eq!(
+        served_leaf(&tls, &resolver, "c.b.a.test"),
+        None,
+        "wildcard matched two labels"
+    );
 }

@@ -318,7 +318,7 @@ datagram sends only; stream writes have their own counters, below.
 writes that could not be taken at once and had to wait, once per write;
 `webtransport_stream_write_timeout_total` (`streamWriteTimeoutCount`) counts
 stream writes that failed with `E_BACKPRESSURE_TIMEOUT` because a peer took
-none of their bytes (native: no 16 KiB step) for `backpressureTimeoutMs`.
+none of their bytes (native: no admission step) for `backpressureTimeoutMs`.
 Both engines count them the same way (docs/METRICS.md, "Stream write waits
 and timeouts"). The shipped rules file does not alert on them yet; these are
 the expressions to start from:
@@ -426,7 +426,7 @@ what the host's handshake memory actually tolerates.
 - `idleTimeoutMs` (default 60s): connection closed if no activity for this duration.
 - Activity: any data sent or received (handshake, datagrams, stream data). QUIC keepalives may extend the window.
 - When idle timeout fires: session closes with appropriate code; `closed` promise resolves.
-- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (on native a step is 16 KiB or the rest of the write; see "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, but progress reaches a native writer in jumps, not at the reader's rate: the reader's QUIC stack announces more stream credit only once an eighth of its stream window (`streamReceiveWindow`, by default `maxQueuedBytesPerStream`, 256 KiB) has been read, and a step is admitted only when 16 KiB of the write has been taken by the transport, so a jump a little short of a step can leave the next step waiting for a second one. A reader keeps a native writer alive if it drains at least the larger of 32 KiB and an eighth of its stream window within every `backpressureTimeoutMs`: 6.4 KiB/s at the defaults. Measured (one native writer, one 1 MiB write, the reader pacing itself per chunk, defaults on both sides): 4 and 6 KiB/s fail with `E_BACKPRESSURE_TIMEOUT` 5 s after the reader's buffers fill, 7 KiB/s ran 120 s without failing, 8, 9, 10 and 16 KiB/s complete; with the reader's `maxQueuedBytesPerStream` at 16 KiB (a 2 KiB window update), 3.4, 4 and 5 KiB/s still fail and 6 KiB/s completes, so do not size the reader below the 32 KiB floor. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
+- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (see the native step size under "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, but progress reaches a native writer in jumps, not at the reader's rate: the reader's QUIC stack announces more stream credit only once an eighth of its stream window (`streamReceiveWindow`, by default `maxQueuedBytesPerStream`, 256 KiB) has been read, and at default limits a full step needs 16 KiB of available capacity, so a jump a little short of a step can leave the next step waiting for a second one. A reader keeps a native writer alive if it drains at least the larger of 32 KiB and an eighth of its stream window within every `backpressureTimeoutMs`: 6.4 KiB/s at the defaults. Measured (one native writer, one 1 MiB write, the reader pacing itself per chunk, defaults on both sides): 4 and 6 KiB/s fail with `E_BACKPRESSURE_TIMEOUT` 5 s after the reader's buffers fill, 7 KiB/s ran 120 s without failing, 8, 9, 10 and 16 KiB/s complete; with the reader's `maxQueuedBytesPerStream` at 16 KiB (a 2 KiB window update), 3.4, 4 and 5 KiB/s still fail and 6 KiB/s completes, so do not size the reader below the 32 KiB floor. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
 
 ## Runbook: handshake p99 high
 
@@ -803,7 +803,7 @@ thing on both engines: writes complete until those bounds are full, then a
 write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
 `backpressureTimeoutMs`; native accepts about one stream budget more before
 it waits. `backpressureTimeoutMs` bounds how long one write goes without progress (a
-byte accepted on wasm, a 16 KiB step admitted on native), not how long the
+byte accepted on wasm, an admission step on native), not how long the
 connection goes without progress, so
 concurrent writes on one connection depend on how freed send capacity is
 shared out:
@@ -853,10 +853,13 @@ shared out:
   a line in the order they started to wait (the first poll of the write,
   not the call): later writes join its back even if they would fit, freed
   bytes go to the first waiting write whose own stream has room for one
-  step (16 KiB, or the rest of the write), and that write takes one step
-  while another waiting write could also go, else all the room there is.
+  step. The step is the minimum of 16 KiB, the remaining write length,
+  the stream byte cap and the session and global send halves. Temporary
+  occupancy does not change it. The writer takes one step while another
+  waiting write could also go, else all the room there is.
   A queued piece's bytes are given back as QUIC accepts them, in steps of
-  at least 16 KiB, so `queuedBytes` falls while the piece drains.
+  at least 16 KiB or the remaining piece, so `queuedBytes` falls while
+  the piece drains.
   `backpressureTimeoutMs` bounds each step, not the write: a write fails
   only after that long with none of its bytes admitted. Writes on one
   stream go in one at a time, whole and in order; a write that fails after

@@ -149,6 +149,7 @@ fn only_the_front_session_may_take_global_bytes_s3() {
     let pb = join(&b, server);
     assert_eq!(refused(attempt(&pa, &global)), Some(Tier::Global));
     global.free(CAP);
+    drain(&pa);
     let mut asked = false;
     let turn = pb.try_turn(
         || global.room(),
@@ -161,9 +162,19 @@ fn only_the_front_session_may_take_global_bytes_s3() {
     assert!(!asked, "b never attempted behind a");
     assert!(woken(&pa), "b's join woke the front");
     assert_eq!(server.len(), 2);
-    assert!(granted(attempt(&pa, &global)).is_some());
+    drain(&pb);
+    assert_eq!(
+        granted(attempt(&pa, &global)),
+        Some(STEP),
+        "contended front takes exactly one step"
+    );
     assert!(woken(&pb), "a leaving the server line woke b");
-    assert!(granted(attempt(&pb, &global)).is_some());
+    assert_eq!(
+        granted(attempt(&pb, &global)),
+        Some(CAP - STEP),
+        "sole successor takes all remaining credit"
+    );
+    assert_eq!(global.room(), 0);
     assert_eq!(server.len(), 0);
 }
 
@@ -227,7 +238,11 @@ fn a_release_between_the_refused_attempt_and_the_join_is_not_lost_s4() {
         },
     );
     assert_eq!(attempts, 2, "joined as the front, it tried once more");
-    assert!(granted(turn).is_some());
+    assert_eq!(
+        granted(turn),
+        Some(CAP),
+        "retry uses all newly released credit"
+    );
     assert_eq!(server.len(), 0);
 }
 
@@ -680,24 +695,43 @@ async fn a_front_session_whose_half_fills_with_a_stalled_bridge_delays_nobody() 
     let (_holder, _h, mut held) = rig.filled().await;
     let f = rig.session(STEP);
     let mut hf = f.half(LONG_MS);
-    let wf = hf.write(2 * STEP);
-    rig.wait_len(1).await;
+    let writer = Arc::clone(&hf.handle);
+    let mut wf = Box::pin(writer.write_bytes(vec![7; (2 * STEP) as usize]));
+    assert!(poll_once(&mut wf).is_none());
+    assert!(f.entry(), "an exact local step can wait for global credit");
     let b = rig.session(MIB);
     let hb = b.half(LONG_MS);
     let wb = hb.write(STEP);
     rig.wait_len(2).await;
     held.release_part(STEP as usize);
-    let stalled = hf.next_chunk().await;
+    assert!(poll_once(&mut wf).is_none());
+    let stalled = hf.chunk();
     assert_eq!(stalled.as_bytes().len() as u64, STEP, "f's step");
-    until(|| f.places() == 1 && !f.entry(), "f's next piece parked").await;
+    assert_eq!(f.places(), 1);
+    assert!(!f.entry());
+    assert!(b.entry());
     assert_eq!(rig.line().len(), 1, "b alone holds an entry");
     held.release_part(STEP as usize);
     quickly(wb, "b").await.expect("b is admitted");
-    assert!(pending(&wf).await, "f waits on its own half");
+    // Give the server one whole step of spare credit. Only F's session
+    // half is full. Poll F directly so scheduler delay cannot hide a grant.
+    drop(held);
+    assert_eq!(rig.global_queued(), 2 * STEP);
+    assert_eq!(rig.global_half - rig.global_queued(), STEP);
+    f.session.stream_send_line.wake();
+    assert!(
+        poll_once(&mut wf).is_none(),
+        "full session cannot take spare global credit"
+    );
+    assert!(hf.rx.is_empty());
+    assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), STEP);
     drop(stalled);
-    settled(wf)
-        .await
-        .expect("f finishes once its bridge drains");
+    assert!(poll_once(&mut wf)
+        .expect("F wakes on local release")
+        .is_ok());
+    assert_eq!(hf.chunk().as_bytes().len() as u64, STEP);
+    assert_eq!(f.places(), 0);
+    assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), 0);
 }
 
 /// (d) A release lands between a refused attempt and the entry it creates:

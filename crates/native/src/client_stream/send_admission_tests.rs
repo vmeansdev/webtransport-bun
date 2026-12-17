@@ -389,6 +389,50 @@ async fn parked_writes_are_admitted_in_the_order_they_parked() {
     assert_eq!(s.queued(), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn sub_step_stream_cap_makes_progress_and_restarts_the_deadline() {
+    const SMALL: usize = 4096;
+    let s = Session::new();
+    let mut half = s.half_with(StreamBudget {
+        max_stream: SMALL as u64,
+        ..s.budget(100)
+    });
+    let writer = Arc::clone(&half.handle);
+    let mut write = Box::pin(writer.write_bytes(vec![7; 4 * SMALL]));
+    assert!(poll_once(&mut write).is_none());
+    let mut held = half.chunk();
+    assert_eq!(held.as_bytes().len(), SMALL);
+    tokio::time::advance(Duration::from_millis(99)).await;
+    held.release_part(SMALL - 1);
+    assert!(poll_once(&mut write).is_none());
+    assert!(half.rx.is_empty(), "temporary room must not shrink a step");
+    drop(held);
+    assert!(poll_once(&mut write).is_none());
+    assert!(
+        !half.rx.is_empty(),
+        "one full configured step must progress"
+    );
+    let second = half.chunk();
+    assert_eq!(second.as_bytes().len(), SMALL);
+    tokio::time::advance(Duration::from_millis(99)).await;
+    assert!(
+        poll_once(&mut write).is_none(),
+        "progress restarts patience"
+    );
+    drop(second);
+    assert!(poll_once(&mut write).is_none());
+    let third = half.chunk();
+    assert_eq!(third.as_bytes().len(), SMALL);
+    tokio::time::advance(Duration::from_millis(100)).await;
+    let err = poll_once(&mut write)
+        .expect("stalled final step must settle")
+        .unwrap_err();
+    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    drop(third);
+    assert_eq!(s.queued(), 0);
+    assert!(s.line().is_empty());
+}
+
 /// R1: while anyone waits, a fresh write that would fit joins the back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fresh_write_that_would_fit_joins_the_back_while_anyone_waits_r1() {
@@ -454,35 +498,46 @@ async fn freed_bytes_short_of_the_first_places_step_do_not_go_to_a_place_behind_
 /// A place that leaves without being admitted gives the turn on, so the next
 /// ready place takes bytes that were already free, long before its own
 /// deadline and with no further release.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test(start_paused = true)]
 async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
     for dropped in [false, true] {
         let s = Session::new();
         let mut holder = s.half(LONG_MS);
         settled(holder.write(HALF)).await.expect("admitted");
-        let leaver = s.half(if dropped { LONG_MS } else { 300 });
-        let leaving = park(&s, &leaver, HALF).await;
+        let leaver = s.half(300);
+        let mut leaving = Box::pin(leaver.handle.write_bytes(vec![1; HALF as usize]));
+        assert!(poll_once(&mut leaving).is_none());
         let next = s.half(LONG_MS);
-        let next_write = park(&s, &next, STEP / 2).await;
+        let mut next_write = Box::pin(next.handle.write_bytes(vec![2; (STEP / 2) as usize]));
+        assert!(poll_once(&mut next_write).is_none());
+        assert_eq!(s.line().len(), 2);
         let mut held = holder.chunk();
         held.release_part((STEP / 2) as usize);
-        assert!(pending(&next_write).await, "the leaver is still first");
-        let left = tokio::time::Instant::now();
+        tokio::time::advance(Duration::from_millis(299)).await;
+        assert!(poll_once(&mut leaving).is_none(), "must not expire early");
+        assert!(
+            poll_once(&mut next_write).is_none(),
+            "the leaver is still first"
+        );
         if dropped {
-            leaving.abort();
+            drop(leaving);
         } else {
-            let timed_out = settled(leaving).await;
-            assert!(
-                timed_out.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
-                "the leaver times out"
+            tokio::time::advance(Duration::from_millis(1)).await;
+            let err = poll_once(&mut leaving)
+                .expect("expires at 300ms")
+                .unwrap_err();
+            assert_eq!(
+                err.reason, "E_BACKPRESSURE_TIMEOUT",
+                "exact parked write timeout"
             );
         }
-        settled(next_write)
-            .await
-            .expect("the next place is admitted");
-        assert!(left.elapsed() < Duration::from_secs(1), "dropped={dropped}");
-        drop(held);
+        assert_eq!(s.line().len(), 1);
+        assert!(poll_once(&mut next_write)
+            .expect("departure must transfer the available credit immediately")
+            .is_ok());
+        assert_eq!(s.queued(), HALF);
         assert_eq!(s.line().len(), 0);
+        drop(held);
     }
 }
 
@@ -684,13 +739,19 @@ async fn a_place_short_of_room_on_its_own_stream_does_not_hold_back_the_line_r3(
         .expect("fills its stream");
     let blocked = park(&s, &full, HALF).await;
     let mut held = full.chunk();
-    // More than a step, less than the parked piece.
-    held.release_part(20 * 1024);
+    // One byte short of a step. Releasing more would let the first
+    // writer make partial progress and rejoin behind the other writer.
+    held.release_part((STEP - 1) as usize);
     let other = s.half_with(roomy());
     settled(other.write(1024))
         .await
         .expect("admitted past the blocked place");
-    assert!(pending(&blocked).await);
+    assert!(!blocked.is_finished());
+    assert!(
+        full.rx.is_empty(),
+        "a stream short of a step admitted no prefix"
+    );
+    assert_eq!(s.line().len(), 1);
     drop(held);
     settled(blocked)
         .await
