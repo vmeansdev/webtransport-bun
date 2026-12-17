@@ -427,7 +427,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 156 probes from the
+The manifest in `scripts/mutations/targets.py` selects 196 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -447,6 +447,12 @@ failure fails the suite.
 | 1820–1832, 1851–1858 | Verify deadline accounting, timer phases, G6 wire clocks, admission and outcome attribution, including zero dwell. |
 | 1840–1845 | Observe real WASM abuse protections, peer isolation and diagnostic redaction. |
 | 1878–1884 | Check error event types, missing pacer methods, the expiry boundary, immediate batch credit, parked zero-byte sends and agreement between H7 and main-load counters. |
+| 1901–1905 | Require real positive WASM stream handles, independent receive pressure and stable resource accounting on repeated close. |
+| 1906–1910 | Check exact SNI rejection attribution, fallback and wildcard label boundaries. |
+| 1911–1916 | Distinguish shared admission contention from stream-local caps and verify deadline renewal at sub-step limits. |
+| 1917–1924 | Detect miscounted admissions, incorrect session and echo outcomes and loss of WASM loader diagnostics. |
+| 1925–1932 | Require attributable handshake and idle failures, timely readmission and direct write error codes. |
+| 1933–1940 | Isolate histogram structure from sum feasibility and require termination when child exit events are absent. |
 | 1893–1895 | Bound unrelayed WASM writes and reject false blocking or progress beyond the configured send window. |
 | 1885–1892 | Reject empty or failed WASM links, incorrect archives, failed browser dependency checks and contradictory H7 delivery totals. |
 | 1876–1877 | A zero IP or prefix limit must refuse without retaining an empty key. |
@@ -502,13 +508,13 @@ This focused suite supplements the broader audit inventory.
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 154 IDs, including 389,
-390 and 535. macOS covers 151. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 194 IDs, including 389,
+390 and 535. macOS covers 191. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
 
-Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures` on downloaded artifacts.
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures evidence/probes-Linux-rust-fixtures evidence/probes-Linux-rust-wasm evidence/probes-Linux-rust-admission` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
 host, source, test, containment and structural flags, three phase outcomes and verdict.

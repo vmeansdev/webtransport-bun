@@ -55,7 +55,7 @@ TLS = "native/tls/tls.test.ts"
 UNTRUSTED = ["WebTransportError: E_TLS: TLS handshake failed", "invalid peer certificate: UnknownIssuer"]
 RESUMPTION = ("native/client/native-0rtt.test.ts",
               "resumed dispatch while handshake replies are held (allowEarlySession=false)",
-              ["expect(early).toBe(allowEarlySession)", "Expected: false", "Received: true"])
+              ["error: resumed dispatch before peer confirmation", "Expected: false", "Received: true"])
 DELIVERY = ("native/internals/native-fallback-contracts.test.ts",
             "dedicated receive runtime delivers stream responses and session events without spurious failures")
 

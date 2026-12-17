@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import sys
+import subprocess
+from unittest.mock import Mock, patch
 import tempfile
 import unittest
 
@@ -92,3 +94,70 @@ raise SystemExit(101)
         self.assertEqual(check(ok + fail, True), "unexpected-exit")
         self.assertEqual(check(fail * 3, True), "test-missing")
         self.assertEqual(evaluate(0, ok * 3, "252 true true", 252, "probe", True, ["refusal"]), "pass")
+
+    def test_addon_requires_emitted_failure_and_one_matching_result(self):
+        def classify(text):
+            return evaluate(1, text, "12 true true", 12, "selected", True, ["intended", "Received: 4"])
+
+        report = "(fail) suite > selected [1.50ms]\n 0 pass\n 1 fail\n"
+        diagnostic = "error: intended\nExpected: 2\nReceived: 4\n"
+        self.assertEqual(classify(diagnostic + report), "detected")
+        self.assertEqual(classify("3 | // intended\nerror: unrelated\nReceived: 4\n" + report),
+                         "wrong-failure")
+        self.assertEqual(classify("error: unrelated\nReceived: 4\n    at intended\n" + report),
+                         "wrong-failure")
+        self.assertEqual(classify("error: intended\nerror: unrelated\nReceived: 4\n" + report),
+                         "wrong-failure")
+        self.assertEqual(classify("error: unrelated\nReceived: 4\n" + report + "error: intended\n"),
+                         "wrong-failure")
+        self.assertEqual(classify(diagnostic + report.replace("selected", "unselected")), "test-missing")
+        self.assertEqual(classify(diagnostic + "  at worker\nerror: unrelated\n" + report), "wrong-failure")
+        self.assertEqual(classify(diagnostic + report * 2), "test-missing")
+        self.assertEqual(classify(diagnostic + report + " 1 pass\n"), "unexpected-exit")
+        self.assertEqual(classify(diagnostic + report.replace("(fail)", "(pass)")), "unexpected-exit")
+
+    def test_timeout_always_bounds_reaping_and_fails_unconfirmed_cleanup(self):
+        process = Mock(pid=1234)
+        process.wait.side_effect = [subprocess.TimeoutExpired("probe", 1),
+                                    subprocess.TimeoutExpired("probe", 5)]
+        with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.Popen", return_value=process), \
+                patch("build.sys.platform", "linux"), patch("build.os.killpg", create=True), \
+                patch("build.signal.SIGKILL", 9, create=True):
+            with self.assertRaisesRegex(RuntimeError, "could not reap"):
+                run(["probe"], tmp, {}, Path(tmp) / "log", 1)
+        self.assertEqual(process.wait.call_count, 2)
+        self.assertEqual(process.wait.call_args.kwargs["timeout"], 5)
+
+    def test_windows_failed_tree_kill_still_kills_and_reaps_direct_child(self):
+        for failure in [subprocess.TimeoutExpired("taskkill", 15),
+                        subprocess.CalledProcessError(1, "taskkill"), FileNotFoundError("taskkill")]:
+            process = Mock(pid=1234)
+            process.wait.side_effect = [subprocess.TimeoutExpired("probe", 1), 1]
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp, \
+                    patch("build.subprocess.Popen", return_value=process), \
+                    patch("build.sys.platform", "win32"), \
+                    patch("build.subprocess.run", side_effect=failure) as kill_tree:
+                with self.assertRaisesRegex(RuntimeError, "tree cleanup unconfirmed"):
+                    run(["probe"], tmp, {}, Path(tmp) / "log", 1)
+                kill_tree.assert_called_once_with(["taskkill", "/F", "/T", "/PID", "1234"],
+                                                  timeout=15, check=True)
+                process.kill.assert_called_once_with()
+                process.wait.assert_called_with(timeout=5)
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX process groups")
+    def test_hung_child_returns_timeout_only_after_reaping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            children = []
+            popen = subprocess.Popen
+
+            def launch(*args, **kwargs):
+                children.append(popen(*args, **kwargs))
+                return children[-1]
+
+            with patch("build.subprocess.Popen", side_effect=launch):
+                result = run([sys.executable, "-c", "import time; time.sleep(60)"],
+                             tmp, os.environ.copy(), Path(tmp) / "hang", 0.1)
+            self.assertIsNone(result)
+            self.assertLess(children[0].returncode, 0)
+            with self.assertRaises(ProcessLookupError):
+                os.killpg(children[0].pid, 0)

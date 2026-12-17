@@ -17,6 +17,36 @@ import source_cases
 PHASES = ("original", "inverted", "restored")
 
 
+def addon_report(text, name):
+    """Use one exact Bun result and its emitted failure, never source, title or stack."""
+    results = list(re.finditer(r"^\((pass|fail)\) (.+)$", text, re.M))
+    if len(results) != 1:
+        return None
+    result = results[0]
+    label = re.sub(r" \[[\d.]+(?:ms|s)\]$", "", result[2])
+    if label != name and not label.endswith(" > " + name):
+        return None
+    counts = re.findall(r"^ (\d+) (pass|fail)$", text, re.M)
+    passed = result[1] == "pass" and counts == [("1", "pass"), ("0", "fail")]
+    failed = result[1] == "fail" and counts == [("0", "pass"), ("1", "fail")]
+    # A nested Bun process can include its own frame in the outer error.
+    # Require all fragments in the same final emitted diagnostic block.
+    block = []
+    active = False
+    for line in text[:result.start()].splitlines():
+        if re.match(r"^(?:error|\w*Error):", line):
+            block = [line]
+            active = True
+        elif re.match(r"^\s*\d+ \|", line):
+            block = []
+            active = False
+        elif re.match(r"^\s+at ", line):
+            active = False
+        elif active:
+            block.append(line)
+    return passed, failed, "\n".join(block)
+
+
 def evaluate(code, text, trace, number, name, inverted, fragments, diagnostics=""):
     # Rust libtest writes its report to stdout. Concurrent tasks may emit
     # diagnostics between any two writes, even in the middle of the summary.
@@ -31,10 +61,11 @@ def evaluate(code, text, trace, number, name, inverted, fragments, diagnostics="
         return "activation-missing"
     addon = number in ADDON
     if addon:
-        passed = re.search(r"^ 1 pass$", text, re.M) and re.search(r"^ 0 fail$", text, re.M)
-        failed = re.search(r"^ 1 fail$", text, re.M) and re.search(r"^ 0 pass$", text, re.M)
-        found = any(line.startswith(("(pass)", "(fail)")) and name in line
-                    for line in text.splitlines())
+        report = addon_report(text, name)
+        if report is None:
+            return "test-missing"
+        passed, failed, evidence = report
+        found = True
     else:
         lines = text.splitlines()
         results = [line for line in lines if line.startswith("test result:")]
@@ -69,7 +100,11 @@ def disposition(number, results):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
-        if suite in ("native", "wasm"):
+        if suite == "wasm":
+            return "rust-wasm"
+        if suite == "native" and number >= 1901:
+            return "rust-admission"
+        if suite == "native":
             return "rust-fixtures"
         if "/wasm/" in suite or "/cross-engine/" in suite:
             return "wasm-fixtures"
@@ -110,7 +145,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures"])
+    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -152,7 +187,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures"):
+            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
@@ -169,7 +204,7 @@ def main():
                     settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"
                     if run(["bun", "run", "build:wasm"], work, settings, output / "fixtures.log", 480) != 0:
                         raise RuntimeError("wasm fixture build failed")
-                elif group != "rust-fixtures":
+                elif not group.startswith("rust-"):
                     instrument(work, selected)
                     binary = compile_target(work, group, output, settings)
                 for number in selected:

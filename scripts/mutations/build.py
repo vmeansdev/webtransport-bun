@@ -41,6 +41,33 @@ fn mutation_probe(id: u32, value: bool) -> bool {
 """
 
 
+def stop_and_reap(process):
+    """Report unconfirmed tree shutdown even when the direct child is reaped."""
+    tree_error = None
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                           timeout=15, check=True)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # The group may already have exited between timeout and kill.
+    except (OSError, subprocess.SubprocessError) as exc:
+        tree_error = exc
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+    except OSError as exc:
+        tree_error = tree_error or exc
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"could not reap mutation process {process.pid} after kill") from exc
+    if tree_error is not None:
+        raise RuntimeError(f"mutation process {process.pid}: tree cleanup unconfirmed") from tree_error
+
+
 def run(command, cwd, env, log, timeout, *, diagnostics=None):
     errors = diagnostics.open("wb") if diagnostics else nullcontext(subprocess.STDOUT)
     with errors as stderr, log.open("wb") as stream:
@@ -49,16 +76,7 @@ def run(command, cwd, env, log, timeout, *, diagnostics=None):
         try:
             return process.wait(timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            try:
-                if sys.platform == "win32":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                                   timeout=15, check=False)
-                    process.kill()
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            stop_and_reap(process)
             if isinstance(exc, KeyboardInterrupt):
                 raise
             return None

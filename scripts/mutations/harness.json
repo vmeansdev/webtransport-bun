@@ -492,7 +492,7 @@
     "const onSession = (s: ServerSession) => s.close({ ...CLOSE });",
     "const onSession = (s: ServerSession) => ((input: typeof CLOSE) => { input.code = 402; s.close(input); })({ ...CLOSE });",
     "packages/webtransport/test/cross-engine/connect-time-close.test.ts",
-    "native client \u2192 native server: connect",
+    "native client → native server: connect",
     "\"code\": 402"
   ],
   "1870": [
@@ -702,5 +702,325 @@
     "wasm",
     "endpoint::tests::shutdown_close::close_all_sends_the_connection_close_while_stream_data_waits_on_congestion",
     "unacknowledged writes exceeded send window"
+  ],
+  "1901": [
+    "packages/webtransport/src/wasm/session/stream.ts",
+    "this.mgr.endpoint.streamStop(this.handle, 0);",
+    "void this.handle;",
+    "packages/webtransport/test/wasm/limits/wasm-limits-host-tokens.test.ts",
+    "failed stream host adoption",
+    "inbound pressure stops only the receive half"
+  ],
+  "1902": [
+    "packages/webtransport/src/wasm/session/stream.ts",
+    "this.mgr.endpoint.streamStop(this.handle, 0);",
+    "this.mgr.endpoint.streamStop(this.handle, 0); this.mgr.endpoint.streamReset(this.handle, 0);",
+    "packages/webtransport/test/wasm/limits/wasm-limits-host-tokens.test.ts",
+    "failed stream host adoption",
+    "inbound pressure stops only the receive half"
+  ],
+  "1903": [
+    "packages/webtransport/src/wasm/manager/manager-events.ts",
+    "if (target) target._pushData(data, fin, reservation);",
+    "if (target && stream === 0) target._pushData(data, fin, reservation);",
+    "packages/webtransport/test/wasm/limits/wasm-limits-host-tokens.test.ts",
+    "failed host adoption",
+    "live stream accepts pre-pressure payload"
+  ],
+  "1904": [
+    "packages/webtransport/src/wasm/manager/manager-events.ts",
+    "session._pushDatagram(data, reservation);",
+    "reservation.release();",
+    "packages/webtransport/test/wasm/limits/wasm-limits-host-tokens.test.ts",
+    "failed host adoption",
+    "datagram delivery recovers after release"
+  ],
+  "1905": [
+    "packages/webtransport/src/wasm/manager/manager-lifecycle.ts",
+    "if (this.closePromise) return this.closePromise;",
+    "if (this.closePromise) { const book = this.host.reservations; if (book.closeResourceSnapshot) Object.assign(book.closeResourceSnapshot, book._currentResourceSnapshot()); return this.closePromise; }",
+    "packages/webtransport/test/wasm/limits/wasm-limits-host-tokens.test.ts",
+    "a second close",
+    "second close preserves captured balances"
+  ],
+  "1906": [
+    "crates/wasm/src/server_tls.rs",
+    "guard.unknown_rejected = guard.unknown_rejected.saturating_add(1);",
+    "guard.unknown_rejected = guard.unknown_rejected.saturating_add(0);",
+    "wasm",
+    "server_tls::tests::wildcard_suffix_requires_two_labels_and_matches_only_one_more",
+    "TLS failure without exactly one unknown-SNI rejection"
+  ],
+  "1907": [
+    "crates/wasm/src/server_tls/sni_config.rs",
+    "if !suffix.contains('.') {\n        return Err(",
+    "if false {\n        return Err(",
+    "wasm",
+    "server_tls::tests::wildcard_suffix_requires_two_labels_and_matches_only_one_more",
+    "single-label wildcard suffix must be refused"
+  ],
+  "1908": [
+    "crates/wasm/src/server_tls.rs",
+    "guard.sni_selections = guard.sni_selections.saturating_add(1);",
+    "guard.sni_selections = guard.sni_selections.saturating_add(1); guard.unknown_rejected += 1;",
+    "wasm",
+    "server_tls::tests::wildcard_suffix_requires_two_labels_and_matches_only_one_more",
+    "successful TLS counted as a rejection"
+  ],
+  "1909": [
+    "crates/wasm/src/server_tls/sni_config.rs",
+    "let (_, suffix) = server_name.split_once('.')?;",
+    "let (_, suffix) = server_name.split_once('.')?; let suffix = suffix.rmatch_indices('.').nth(1).map_or(suffix, |(idx,_)| &suffix[idx+1..]);",
+    "wasm",
+    "server_tls::tests::wildcard_suffix_requires_two_labels_and_matches_only_one_more",
+    "wildcard matched two labels"
+  ],
+  "1910": [
+    "crates/wasm/src/server_tls/sni_config.rs",
+    "let (_, suffix) = server_name.split_once('.')?;",
+    "let (_, suffix) = server_name.split_once('.')?; let suffix = if suffix.contains('.') { suffix } else { server_name };",
+    "wasm",
+    "server_tls::tests::wildcard_suffix_requires_two_labels_and_matches_only_one_more",
+    "wildcard matched apex"
+  ],
+  "1911": [
+    "crates/native/src/client_stream/send_admission_server.rs",
+    "let contended = others || another_ready(&inner.places, at);",
+    "let contended = another_ready(&inner.places, at);",
+    "native",
+    "client_stream::send_admission_server_tests::only_the_front_session_may_take_global_bytes_s3",
+    "contended front takes exactly one step"
+  ],
+  "1912": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "if contended {",
+    "if contended || shared_room < max_reservation {",
+    "native",
+    "client_stream::send_admission_server_tests::only_the_front_session_may_take_global_bytes_s3",
+    "sole successor takes all remaining credit"
+  ],
+  "1913": [
+    "crates/native/src/client_stream/send_admission_server.rs",
+    "            reserve(inner.places[at].ask(shared_room(), contended))",
+    "            reserve(inner.places[at].ask(shared_room(), true))",
+    "native",
+    "client_stream::send_admission_server_tests::a_release_between_the_refused_attempt_and_the_join_is_not_lost_s4",
+    "retry uses all newly released credit"
+  ],
+  "1914": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "remaining.min(SEND_STEP_BYTES as u64).min(max_reservation)",
+    "remaining.min(SEND_STEP_BYTES as u64)",
+    "native",
+    "client_stream::send_admission_tests::sub_step_stream_cap_makes_progress_and_restarts_the_deadline",
+    "one full configured step must progress"
+  ],
+  "1915": [
+    "crates/native/src/client_stream/send_admission_server.rs",
+    ">= first.floor()",
+    "> first.floor()",
+    "native",
+    "client_stream::send_admission_server_tests::a_front_session_whose_half_fills_with_a_stalled_bridge_delays_nobody",
+    "an exact local step can wait for global credit"
+  ],
+  "1916": [
+    "crates/native/src/client_stream/send_budget.rs",
+    "self.session_counter().fetch_sub(n, Ordering::SeqCst);",
+    "",
+    "native",
+    "client_stream::send_admission_server_tests::a_front_session_whose_half_fills_with_a_stalled_bridge_delays_nobody",
+    "F wakes on local release"
+  ],
+  "1917": [
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "m.limitExceededCount, \"one count per burst refusal\"",
+    "m.limitExceededCount + 1, \"one count per burst refusal\"",
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "excess concurrent handshakes",
+    "one count per burst refusal"
+  ],
+  "1918": [
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "refusals++;",
+    "refusals += 2;",
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "fully establishes under jittered retry",
+    "one count per retried refusal"
+  ],
+  "1919": [
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "for (let attempt = 1; attempt <= attempts; attempt += 1) {\n\t\t\t\ttry {",
+    "for (let attempt = 1; attempt <= attempts; attempt += 1) {\n\t\t\t\ttry { if (attempt === 1) throw new Error(\"unexpected nonadmission dial failure\");",
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "fully establishes under jittered retry",
+    "unexpected nonadmission dial failure"
+  ],
+  "1920": [
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "m.limitExceededCount - beforeRefusal,",
+    "m.limitExceededCount + 1 - beforeRefusal,",
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "maxSessions: exactly limit",
+    "single excess admission count"
+  ],
+  "1921": [
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "await serverA.close();\n\t\t\texpect(",
+    "await serverA.close(); await serverB.close();\n\t\t\texpect(",
+    "packages/webtransport/test/native/session/boundary-limits.test.ts",
+    "server.close only closes sessions",
+    "other server retains its session"
+  ],
+  "1922": [
+    "packages/webtransport/test/native/session/session-accept.test.ts",
+    "const info = await withTimeout(closedPromise, 5000, \"default peer close\");",
+    "const info = {...await withTimeout(closedPromise, 5000, \"default peer close\"), reason:\"spurious\"};",
+    "packages/webtransport/test/native/session/session-accept.test.ts",
+    "closed promise settles when session ends",
+    "omitted close info uses the default pair"
+  ],
+  "1923": [
+    "packages/webtransport/test/native/session/session-accept.test.ts",
+    "await withTimeout(writer.close(), 5000, \"server echo FIN\");",
+    "await writer.write(new Uint8Array([5])); await withTimeout(writer.close(), 5000, \"server echo FIN\");",
+    "packages/webtransport/test/native/session/session-accept.test.ts",
+    "writer.close before read",
+    "echo must not contain trailing bytes"
+  ],
+  "1924": [
+    "packages/webtransport/src/wasm.ts",
+    "typeof message === \"string\" ? message : String(cause)",
+    "String(cause)",
+    "packages/webtransport/test/unit/load-wasm-module-error.test.ts",
+    "loadWasmModule retains",
+    "injected loader failure"
+  ],
+  "1925": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "await dialed,",
+    "(await dialed, {error:{code:null}}),",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "handshakeTimeoutMs counts",
+    "stalled client must hit its own handshake deadline"
+  ],
+  "1926": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "await withTimeout(session.closed, WAIT_MS, \"idle close\"),",
+    "{...await withTimeout(session.closed, WAIT_MS, \"idle close\"),code:0},",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "events after an idle timeout",
+    "idle log requires actual timeout closure"
+  ],
+  "1927": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "performance.now(),\n\t\t\t\t\"admission must finish within two seconds\"",
+    "performance.now()+2100,\n\t\t\t\t\"admission must finish within two seconds\"",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "slot back at once",
+    "admission must finish within two seconds"
+  ],
+  "1928": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "withTimeout(open(), remaining, \"slot readmission deadline\")",
+    "Promise.reject(Object.assign(new Error(\"not capacity\"),{code:\"E_INTERNAL\"}))",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "slot back at once",
+    "only capacity refusals are retryable"
+  ],
+  "1929": [
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "handshakesPerSec: 0.05,",
+    "handshakesPerSec: 10000,",
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "handshake rate limit rejects",
+    "dial must be refused with a typed error"
+  ],
+  "1930": [
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "after.rateLimitedCount - baseline.rateLimitedCount,",
+    "after.rateLimitedCount + 1 - baseline.rateLimitedCount,",
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "handshake rate limit rejects",
+    "two separately counted handshake refusals"
+  ],
+  "1931": [
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "stream.write(Buffer.from(\"x\"), (error) => resolve(error));",
+    "stream.write(Buffer.from(\"x\"), () => resolve(undefined));",
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "E_STOP_SENDING: write",
+    "first write must fail independently of the error event"
+  ],
+  "1932": [
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "expect(eventError, \"error event carries peer STOP_SENDING\")",
+    "expect({...eventError as object, streamErrorCode:42}, \"error event carries peer STOP_SENDING\")",
+    "packages/webtransport/test/native/session/error-codes.test.ts",
+    "E_STOP_SENDING: write",
+    "error event carries peer STOP_SENDING"
+  ],
+  "1933": [
+    "tools/load/scale-latency.ts",
+    "le.length !== cumulativeCount.length",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "extra count"
+  ],
+  "1934": [
+    "tools/load/scale-latency.ts",
+    "edge <= bound",
+    "edge < bound",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "duplicate edge"
+  ],
+  "1935": [
+    "tools/load/scale-latency.ts",
+    "edge <= bound",
+    "edge === bound",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "decreasing edge"
+  ],
+  "1936": [
+    "tools/load/scale-latency.ts",
+    "n < previous",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "decreasing count"
+  ],
+  "1937": [
+    "tools/load/scale-latency.ts",
+    "n > count",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "cumulative count exceeds total"
+  ],
+  "1938": [
+    "tools/load/scale-latency.ts",
+    "ns / 1e9 !== edge",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "fractional ns edge"
+  ],
+  "1939": [
+    "tools/load/scale-latency.ts",
+    "!Number.isFinite(sumSecs)",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "independently of sum bounds",
+    "unknown sum"
+  ],
+  "1940": [
+    "scripts/run-cold-loop.ts",
+    "child.kill(\"SIGKILL\");",
+    "void child;",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "missing child exit event",
+    "fallback termination attempted"
   ]
 }

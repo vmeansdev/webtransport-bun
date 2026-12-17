@@ -329,7 +329,9 @@ describe("native 0-RTT", () => {
 						);
 						expect(second.accepted0Rtt).toBe(true);
 						expect(replies.length).toBeGreaterThan(0);
-						expect(early).toBe(allowEarlySession);
+						expect(early, "resumed dispatch before peer confirmation").toBe(
+							allowEarlySession,
+						);
 						expect(
 							await waitUntil(() => confirmations.length === 2, 3000),
 						).toBe(true);
