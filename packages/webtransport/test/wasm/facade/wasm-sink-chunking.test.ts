@@ -5,6 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as writers from "../../../src/shared/session-writable.js";
 import type {
 	StreamSinkHandle,
 	StreamSinkOptions,
@@ -714,17 +715,24 @@ for (const bidi of [false, true])
 						expect(releases[2]).toBe(1);
 						await reader.cancel();
 					} else if (mode === "writable") {
-						const original = globalThis.WritableStream;
+						const construct = spyOn(
+							writers,
+							"sessionWritable",
+						).mockImplementationOnce(() => {
+							throw Error("writable construction");
+						});
 						try {
-							globalThis.WritableStream = class extends original {
-								constructor() {
-									super();
-									throw Error("writable construction");
-								}
-							} as typeof WritableStream;
 							push(good as never);
+							expect(
+								construct,
+								"inject one writable construction failure",
+							).toHaveBeenCalledTimes(1);
+							expect(
+								construct.mock.calls[0]?.[0],
+								"construct the accepted stream",
+							).toBe(good);
 						} finally {
-							globalThis.WritableStream = original;
+							construct.mockRestore();
 						}
 						await reader.cancel();
 					} else push(good as never);

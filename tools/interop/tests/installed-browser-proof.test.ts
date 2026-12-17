@@ -603,6 +603,17 @@ test("installed page limits retries to stalled Firefox credit", async () => {
 	).toBe(false);
 	const chrome = await pageProof("retry", false);
 	expect(chrome.opens, "non Firefox deadline never retried").toBe(1);
+	expect(
+		chrome.clientStreamsPastWindow.ok,
+		"Chrome deadline fails credit",
+	).toBe(false);
+	expect(chrome.clientStreamsPastWindow.got).toEqual({
+		opened: 0,
+		want: 450,
+		reopened: 0,
+		note: "Error: uni open 1 timeout",
+	});
+	expect([chrome.writes, chrome.closes]).toEqual([0, 0]);
 	const exhausted = await pageProof("exhaust", true);
 	expect(exhausted.opens, "three total attempts per stream").toBe(3);
 	expect(

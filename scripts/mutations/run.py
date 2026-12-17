@@ -147,7 +147,7 @@ def kind(number):
             return "rust-packet-1"
         if suite in ('quinn-proto',) and 4100 <= number <= 4107:
             return "rust-packet-0"
-        if suite == "load-client" and 4080 <= number <= 4083:
+        if suite == "load-client" and (4080 <= number <= 4083 or 4362 <= number <= 4364):
             return "rust-load-open"
         if suite == "quinn-proto" and 4060 <= number <= 4063:
             return "rust-token-log"

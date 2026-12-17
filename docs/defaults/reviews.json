@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "be92b211f4ce7a63ab10bb7dbb7c08211534ec8c1b905449ae1c8c30213c1a17",
-    "reason": "Restrict synthetic terminal controls to outcomes and verify datagram counters populated by the real record path."
+    "digest": "558e7f1acac835125341daf2524895245b99925c2ea0039746a620d4fa02edf1",
+    "reason": "Distinguish successful and failed datagram sizes in terminal accounting tests without changing scheduling or traffic."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",

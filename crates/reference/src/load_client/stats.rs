@@ -173,8 +173,17 @@ mod tests {
         };
         let stats = counters.soak.as_ref().unwrap();
         let mut sent = 0;
-        record_datagram(&counters, &mut sent, 0, true);
-        record_datagram(&counters, &mut sent, 0, false);
+        record_datagram(&counters, &mut sent, 17, true);
+        assert_eq!(sent, 1, "success advances local count");
+        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
+        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 0);
+        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=1/1/0 streams=0/0/0", "success terminal accounting");
+        record_datagram(&counters, &mut sent, 31, false);
+        assert_eq!(
+            counters.datagram_bytes_sent.load(Ordering::Relaxed),
+            17,
+            "count only accepted bytes"
+        );
         for finished in [true, false, false] {
             stats.streams.begin();
             stats.streams.finish(finished);

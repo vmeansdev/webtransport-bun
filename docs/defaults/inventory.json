@@ -2674,7 +2674,7 @@
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "755b12a0ed1d3d03ae225cc431611e0d892eed8a318e8e091db5a4a402796283",
+    "sha256": "c02e9ccf9ee755cb7ecff249c05db1d9029cede63fc42b16529141e0e1057d1d",
     "candidates": [
       "..Default::default()",
       "soak: Some(SoakStats::default()),",

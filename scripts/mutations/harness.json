@@ -13375,6 +13375,46 @@
     "installed page limits retries to stalled Firefox credit",
     "finished all writable streams"
   ],
+  "4360": [
+    "packages/webtransport/src/wasm/facade/wt-writable.ts",
+    "sessionWritable(\n\t\tstream,",
+    "sessionWritable(\n\t\t{},",
+    "packages/webtransport/test/wasm/facade/wasm-sink-chunking.test.ts",
+    "incoming bidi recovers after conversion failure .*writable",
+    "construct the accepted stream"
+  ],
+  "4361": [
+    "tools/interop/installed-browser-wasm.ts",
+    "ok: opened === want && (reopened === 0 || allowCreditRetry),",
+    "ok: !allowCreditRetry || (opened === want && (reopened === 0 || allowCreditRetry)),",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page limits retries",
+    "Chrome deadline fails credit"
+  ],
+  "4362": [
+    "crates/reference/src/load_client/stats.rs",
+    "if success {\n        *sent",
+    "if !success {\n        *sent",
+    "load-client",
+    "soak_outcomes_count_terminal_status_once",
+    "success advances local count"
+  ],
+  "4363": [
+    "crates/reference/src/load_client/stats.rs",
+    "stats.datagrams.finish(success);",
+    "stats.datagrams.finish(!success);",
+    "load-client",
+    "soak_outcomes_count_terminal_status_once",
+    "success terminal accounting"
+  ],
+  "4364": [
+    "crates/reference/src/load_client/stats.rs",
+    "fetch_add(payload_bytes as u64,",
+    "fetch_add(0,",
+    "load-client",
+    "soak_outcomes_count_terminal_status_once",
+    "count only accepted bytes"
+  ],
   "4400": [
     "crates/native/src/histogram.rs",
     "return (cumulative, count, sum as f64 / 1e9);",
