@@ -85,7 +85,7 @@ function faultMatrixEvidence(commit: string) {
 				burstDropped: profile.burstLoss ? 3 : 0,
 			},
 			payload: `fault-matrix-${profile.name}`,
-			durationMs: 2345.5,
+			durationMs: 2345,
 		})),
 	};
 }
@@ -305,6 +305,50 @@ describe("fault-matrix proof", () => {
 		expect(trial(20, 4)).toContain(
 			"burst-loss: inconsistent packet accounting",
 		);
+	});
+
+	it("R5E16 fault proof requires complete consistent evidence over the actual outage", () => {
+		const matrix = faultMatrixEvidence(commit);
+		expect(check(matrix)).toBe("");
+		expect(
+			check({ ...matrix, error: "cleanup failed" }),
+			"failure cannot accompany passed fault evidence",
+		).toContain("passed fault matrix records an error");
+		expect(check({ ...matrix, schemaVersion: 2 })).toContain(
+			"unexpected fault matrix schema",
+		);
+		expect(
+			check({ ...matrix, finishedAt: undefined }),
+			"fault evidence must finish",
+		).toContain("valid completion interval");
+		expect(check({ ...matrix, finishedAt: matrix.startedAt })).toContain(
+			"valid completion interval",
+		);
+		expect(
+			check({ ...matrix, finishedAt: "2026-10-30T09:59:59.999Z" }),
+		).toContain("valid completion interval");
+		expect(
+			check({ ...matrix, finishedAt: "2026-10-30T10:00:15.000Z" }),
+			"fault scenarios cannot overlap",
+		).toContain("scenarios exceed the reported interval");
+		expect(direct({ ...matrix, startedAt: "2026" })).toContain(
+			"fault matrix missing a valid completion interval",
+		);
+		expect(direct({ ...matrix, finishedAt: [matrix.finishedAt] })).toContain(
+			"fault matrix missing a valid completion interval",
+		);
+		const outage = scenarioAt(matrix, 6);
+		outage.durationMs = 0;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = -10;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = 1579.5;
+		expect(check(matrix)).toContain("invalid scenario duration");
+		outage.durationMs = 1249;
+		expect(
+			check(matrix),
+			"outage must complete before successful recovery",
+		).toContain("scenario stopped before black-hole recovery");
 	});
 
 	it("R5E8 fault proof conserves packets and binds the fault project", () => {

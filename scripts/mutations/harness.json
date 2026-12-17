@@ -1871,6 +1871,38 @@
     "R5E15",
     "burst loss cannot precede its start packet"
   ],
+  "2097": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "record.error !== undefined",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E16",
+    "failure cannot accompany passed fault evidence"
+  ],
+  "2098": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "!Number.isFinite(interval) || interval <= 0",
+    "interval <= 0",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E16",
+    "fault evidence must finish"
+  ],
+  "2099": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "elapsed > interval",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E16",
+    "fault scenarios cannot overlap"
+  ],
+  "2100": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "duration < profile.blackHole.startMs + profile.blackHole.durationMs",
+    "duration<profile.blackHole.startMs",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E16",
+    "outage must complete before successful recovery"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",

@@ -234,6 +234,21 @@ export function faultMatrix(
 	);
 	const problems = report.map((problem) => `report: ${problem}`);
 	const record = records[0]?.doc as Record<string, unknown>;
+	if (record.schemaVersion !== 1)
+		problems.push("unexpected fault matrix schema");
+	if (record.error !== undefined)
+		problems.push("passed fault matrix records an error");
+	const timestamp = (value: unknown) => {
+		if (typeof value !== "string") return Number.NaN;
+		const ms = Date.parse(value);
+		return Number.isFinite(ms) && new Date(ms).toISOString() === value
+			? ms
+			: Number.NaN;
+	};
+	const interval = timestamp(record.finishedAt) - timestamp(record.startedAt);
+	if (!Number.isFinite(interval) || interval <= 0)
+		problems.push("fault matrix missing a valid completion interval");
+	let elapsed = 0;
 	if (record.status !== "passed")
 		problems.push("fault matrix status is not passed");
 	if (record.sourceCommit !== ctx.commit)
@@ -261,6 +276,21 @@ export function faultMatrix(
 				`${name}: fault profile does not match the registered configuration`,
 			);
 		if (!profile) continue;
+		const duration = scenario.durationMs;
+		if (
+			typeof duration !== "number" ||
+			!Number.isSafeInteger(duration) ||
+			duration <= 0
+		)
+			problems.push(`${name}: invalid scenario duration`);
+		else {
+			elapsed += duration;
+			if (
+				profile.blackHole &&
+				duration < profile.blackHole.startMs + profile.blackHole.durationMs
+			)
+				problems.push(`${name}: scenario stopped before black-hole recovery`);
+		}
 		const stats = isObject(scenario.stats) ? scenario.stats : {};
 		if (!consistentPackets(profile, stats))
 			problems.push(`${name}: inconsistent packet accounting`);
@@ -281,5 +311,7 @@ export function faultMatrix(
 			problems.push(`${name}: no black hole injected`);
 		if (!injected("forwarded")) problems.push(`${name}: nothing was forwarded`);
 	}
+	if (elapsed > interval)
+		problems.push("fault matrix scenarios exceed the reported interval");
 	return problems;
 }
