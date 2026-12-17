@@ -185,6 +185,15 @@ export function checkHostedH7Contract(): void {
 				);
 			}
 		}
+		const plain = checklist.replaceAll("`", "").replace(/\s+/g, " ");
+		for (const [hours, count] of [
+			[24, 5],
+			[72, 15],
+		] as const) {
+			const pair = `segment_count=${count} for ${hours}h`;
+			if (!new RegExp(`\\b${pair}\\b`).test(plain))
+				report(location, `must associate GitHub-hosted ${pair}`);
+		}
 	}
 
 	const loadReadme = readText(LOAD_README_PATH);

@@ -59,6 +59,19 @@ describe("hosted H7 operator documentation policy", () => {
 		});
 	}
 
+	it("binds each hosted segment count to its duration", () => {
+		const result = runPolicy((_, root) => {
+			rewriteDoc(root, "docs/RELEASE_CHECKLIST.md", (text) =>
+				text
+					.replace("segment_count=5 for 24h", "segment_count=15 for 24h")
+					.replace("segment_count=15 for 72h", "segment_count=5 for 72h"),
+			);
+		});
+		expect(result.status, "reversed hosted durations").toBe(1);
+		expect(result.stderr).toContain("segment_count=5 for 24h");
+		expect(result.stderr).toContain("segment_count=15 for 72h");
+	});
+
 	it("rejects a release checklist that drops the H7 non-substitution sentence", () => {
 		const result = runPolicy((_fixture, root) => {
 			rewriteDoc(root, "docs/RELEASE_CHECKLIST.md", (text) =>
@@ -128,7 +141,9 @@ describe("hosted H7 operator documentation policy", () => {
 		expect(result.stderr).toContain(
 			'docs/RELEASE_CHECKLIST.md: contradicts the workflow-enforced self-hosted segmentation: "segment_count=4"',
 		);
-		expect(result.stderr).toContain('segmentation: "segment_count=12"');
+		expect(result.stderr, "stale self-hosted twelve segments").toContain(
+			'segmentation: "segment_count=12"',
+		);
 		expect(result.stderr).toContain(
 			"docs/RELEASE_CHECKLIST.md: must state that self-hosted 24h and 72h campaigns use segment_count=1",
 		);
@@ -147,7 +162,9 @@ describe("hosted H7 operator documentation policy", () => {
 		expect(result.stderr).toContain(
 			'docs/RELEASE_CHECKLIST.md: contradicts the workflow-enforced self-hosted segmentation: "4x6h"',
 		);
-		expect(result.stderr).toContain('segmentation: "12x6h"');
+		expect(result.stderr, "stale twelve by six hours contradiction").toContain(
+			'segmentation: "12x6h"',
+		);
 	});
 
 	// Presence of the right token does not exclude the wrong one sitting beside
@@ -178,7 +195,10 @@ describe("hosted H7 operator documentation policy", () => {
 							`${text}\nOperators may instead set \`${parameter}=${contradiction}\`.\n`,
 					);
 				});
-				expect(result.status).toBe(1);
+				expect(
+					result.status,
+					`contradictory H7 ${parameter} beside the required value`,
+				).toBe(1);
 				expect(result.stderr).toContain(
 					`${doc}: contradicts the pinned H7 dispatch value ${parameter}=${pinned}: found ${parameter}=${contradiction}`,
 				);
@@ -226,11 +246,11 @@ describe("hosted H7 operator documentation policy", () => {
 					text.replace(token, `${token}9`),
 				);
 			});
-			expect(result.status).toBe(1);
+			expect(result.status, `prefix rejection ${token}`).toBe(1);
 			const reason = token.startsWith("segment_count")
 				? "must retain the GitHub-hosted segmentation value"
 				: "H7 hosted closure lane contract is missing required text:";
-			expect(result.stderr).toContain(
+			expect(result.stderr, `prefix diagnostic ${token}`).toContain(
 				`docs/RELEASE_CHECKLIST.md: ${reason} ${token}`,
 			);
 		});
@@ -244,7 +264,10 @@ describe("hosted H7 operator documentation policy", () => {
 				(text) => `${text}\nH7 replaces the 24h/72h release soak.\n`,
 			),
 		);
-		expect(result.status).toBe(1);
+		expect(
+			result.status,
+			"conflicting H7 substitution alongside mandatory sentence",
+		).toBe(1);
 		expect(result.stderr).toContain(
 			"docs/CI.md: H7 must not be offered as a replacement",
 		);
@@ -260,7 +283,7 @@ describe("hosted H7 operator documentation policy", () => {
 						`${text}\n\nThe ${marker} run counts as\nsoak-long evidence.\n`,
 				),
 			);
-			expect(result.status).toBe(1);
+			expect(result.status, "wrapped local evidence claim").toBe(1);
 			expect(result.stderr).toContain(
 				"tools/load/README.md: the local soak.ts diagnostic",
 			);
@@ -291,6 +314,8 @@ describe("hosted H7 operator documentation policy", () => {
 			"committed_abort_mb=2200: found committed_abort_mb=22009",
 		);
 		expect(wrong.stderr).toContain("heap_debug=0: found heap_debug=09");
-		expect(wrong.stderr).toContain("segment_index=1: found segment_index=19");
+		expect(wrong.stderr, "preserve actual table segment index").toContain(
+			"segment_index=1: found segment_index=19",
+		);
 	});
 });

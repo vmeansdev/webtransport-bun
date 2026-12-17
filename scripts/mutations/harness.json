@@ -10981,7 +10981,7 @@
     "!text.includes",
     "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
     "rejects a longer value with the valid prefix duration_hours=2",
-    "H7 duration prefix cannot satisfy required assignment"
+    "prefix diagnostic duration_hours=2"
   ],
   "3921": [
     "scripts/checks/doc-truth/hosted-h7.ts",
@@ -10989,7 +10989,7 @@
     "text",
     "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
     "pins the checklist table",
-    "isolate H7 from routine hosted segmentation"
+    "contradicts the pinned H7 dispatch value segment_count=1: found segment_count=5"
   ],
   "3922": [
     "scripts/checks/doc-truth/hosted-h7.ts",
@@ -10997,7 +10997,7 @@
     "!checklist.includes(hosted)",
     "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
     "rejects a longer value with the valid prefix segment_count=15",
-    "exact 72h hosted segment count"
+    "prefix diagnostic segment_count=15"
   ],
   "3923": [
     "scripts/checks/doc-truth/hosted-h7.ts",
@@ -11045,7 +11045,7 @@
     "\"$1=0\"",
     "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
     "pins the checklist table",
-    "read actual committed abort ceiling in compact table"
+    "missing required text: committed_abort_mb=2200"
   ],
   "3930": [
     "scripts/release-evidence/cli/package-evidence.ts",
@@ -11157,7 +11157,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "unwrap ParenthesizedExpression around raw methods"
+    "missing wait groupedRead"
   ],
   "3951": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11165,7 +11165,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "unwrap AsExpression around raw methods"
+    "missing wait castRead"
   ],
   "3952": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11173,7 +11173,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "unwrap TypeAssertionExpression around raw methods"
+    "missing wait typeAssert"
   ],
   "3953": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11181,7 +11181,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "unwrap NonNullExpression around raw methods"
+    "missing wait assertedRead"
   ],
   "3954": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11189,7 +11189,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "unwrap SatisfiesExpression around raw methods"
+    "missing wait checkedRead"
   ],
   "3955": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11197,7 +11197,7 @@
     "if (ts.isStringLiteralLike(key) && key.text !== \"read\") return key.text;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "literal indexed read"
+    "missing wait indexedRead"
   ],
   "3956": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11205,7 +11205,7 @@
     "if (ts.isStringLiteralLike(key) && key.text !== \"next\") return key.text;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "literal indexed next"
+    "missing wait indexedNext"
   ],
   "3957": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11213,7 +11213,7 @@
     "return [...aliases.values()][0];",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "distinguish method aliases from shadow bindings"
+    "unexpected wait safe3"
   ],
   "3958": [
     "scripts/checks/bounded-waits/aliases.ts",
@@ -11221,7 +11221,7 @@
     "ts.isPropertyAccessExpression(callee) && memberName(callee) === \"bind\"",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "indexed bind"
+    "missing wait indexedBind"
   ],
   "3959": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11229,7 +11229,7 @@
     "return true;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "held next result"
+    "missing wait stored"
   ],
   "3960": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11237,7 +11237,7 @@
     "synchronous(parent)",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "assigned next result"
+    "missing wait assigned"
   ],
   "3961": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11245,7 +11245,7 @@
     "true",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "scope of held next result"
+    "unexpected wait safe0"
   ],
   "3962": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11253,7 +11253,7 @@
     "ref.pos > id.pos",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "capture declared before next"
+    "missing wait closedOver"
   ],
   "3963": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11261,7 +11261,7 @@
     "return false;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "conditional await branches"
+    "missing wait conditional"
   ],
   "3964": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11269,7 +11269,7 @@
     "return true;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "synchronous use as conditional predicate"
+    "unexpected wait safe5"
   ],
   "3965": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11277,7 +11277,7 @@
     "case ts.SyntaxKind.QuestionQuestionToken: return false;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "wait through QuestionQuestionToken"
+    "missing wait fallback"
   ],
   "3966": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11285,7 +11285,7 @@
     "case ts.SyntaxKind.BarBarToken: return false;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "wait through BarBarToken"
+    "missing wait choice"
   ],
   "3967": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11293,7 +11293,7 @@
     "case ts.SyntaxKind.AmpersandAmpersandToken: return false;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "wait through AmpersandAmpersandToken"
+    "missing wait guarded"
   ],
   "3968": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11301,7 +11301,7 @@
     "case ts.SyntaxKind.CommaToken: return false;",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "wait through CommaToken"
+    "missing wait sequence"
   ],
   "3969": [
     "scripts/checks/bounded-waits/sync-next.ts",
@@ -11309,7 +11309,7 @@
     "false",
     "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
     "tracks raw wait expressions and scoped promise uses",
-    "indexed promise chain on stored result"
+    "missing wait chain"
   ],
   "3970": [
     "scripts/release-evidence/lib/scrub.ts",
@@ -11630,6 +11630,14 @@
     "packages/webtransport/test/repo-gates/internal-structure.test.ts",
     "treats namespace import as a runtime",
     "cycle participants"
+  ],
+  "4010": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "if (!new RegExp(`\\\\b${pair}\\\\b`).test(plain))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "binds each hosted segment count",
+    "reversed hosted durations"
   ],
   "90801": [
     "tools/load/soak-addon.ts",

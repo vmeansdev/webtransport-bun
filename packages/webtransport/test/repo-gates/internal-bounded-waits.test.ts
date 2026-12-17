@@ -931,16 +931,28 @@ it("tracks raw wait expressions and scoped promise uses", () => {
 	);
 	const result = runScanner(root);
 	expect(result.status).toBe(1);
-	expect(
-		result.stderr
-			.trim()
-			.split("\n")
-			.slice(1)
-			.map((line) =>
-				line.replace(
-					/^.*raw\.test\.ts:(\d+):\d+ (?:alias for )?(next|read(?:\.bind)?)\(\) outside canonical bounded helper.*$/,
-					"$1 $2",
-				),
+	const observed = result.stderr
+		.trim()
+		.split("\n")
+		.slice(1)
+		.map((line) =>
+			line.replace(
+				/^.*raw\.test\.ts:(\d+):\d+ (?:alias for )?(next|read(?:\.bind)?)\(\) outside canonical bounded helper.*$/,
+				"$1 $2",
 			),
-	).toEqual(cases.map(([, , method], index) => `${index + 1} ${method}`));
+		);
+	for (const [index, [name, , method]] of cases.entries()) {
+		expect(observed, `missing wait ${name}`).toContain(
+			`${index + 1} ${method}`,
+		);
+	}
+	for (const [i] of safe.entries()) {
+		expect(
+			observed.some((hit) => hit.startsWith(`${cases.length + i + 1} `)),
+			`unexpected wait safe${i}`,
+		).toBe(false);
+	}
+	expect(observed).toEqual(
+		cases.map(([, , method], index) => `${index + 1} ${method}`),
+	);
 });

@@ -160,6 +160,7 @@ REQUIRED = {
     *range(3970, 3990),
     *range(3990, 4010),
     *range(3910, 3929),
+    *range(4010, 4011),
 } | LINUX | WINDOWS
 
 
