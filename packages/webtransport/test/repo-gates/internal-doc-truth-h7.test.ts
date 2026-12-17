@@ -26,7 +26,13 @@ describe("hosted H7 operator documentation policy", () => {
 	});
 
 	for (const doc of H7_DOCS) {
-		for (const token of H7_REQUIRED_TOKENS) {
+		for (const token of [
+			...H7_REQUIRED_TOKENS,
+			"segment_index=1",
+			"segment_count=1",
+			"committed_abort_mb=2200",
+			"heap_debug=0",
+		]) {
 			it(`rejects ${doc} when it drops the required H7 text: ${token}`, () => {
 				const result = runPolicy((_fixture, root) => {
 					rewriteDoc(root, doc, (text) => text.replaceAll(token, ""));
@@ -122,6 +128,7 @@ describe("hosted H7 operator documentation policy", () => {
 		expect(result.stderr).toContain(
 			'docs/RELEASE_CHECKLIST.md: contradicts the workflow-enforced self-hosted segmentation: "segment_count=4"',
 		);
+		expect(result.stderr).toContain('segmentation: "segment_count=12"');
 		expect(result.stderr).toContain(
 			"docs/RELEASE_CHECKLIST.md: must state that self-hosted 24h and 72h campaigns use segment_count=1",
 		);
@@ -140,6 +147,7 @@ describe("hosted H7 operator documentation policy", () => {
 		expect(result.stderr).toContain(
 			'docs/RELEASE_CHECKLIST.md: contradicts the workflow-enforced self-hosted segmentation: "4x6h"',
 		);
+		expect(result.stderr).toContain('segmentation: "12x6h"');
 	});
 
 	// Presence of the right token does not exclude the wrong one sitting beside
@@ -150,6 +158,16 @@ describe("hosted H7 operator documentation policy", () => {
 			["datagram_batch", "64", "32"],
 			["rss_ceiling_mb", "1750", "1024"],
 			["sessions", "500", "250"],
+			["duration_hours", "2", "29"],
+			["runner_type", "self-hosted", "self-hosted9"],
+			["runner_mode", "dedicated", "dedicated9"],
+			["segment_index", "1", "19"],
+			["segment_count", "1", "19"],
+			["committed_abort_mb", "2200", "22009"],
+			["heap_debug", "0", "09"],
+			["runner_profile", "h7-fixed-large", "h7-fixed-large9"],
+			["datagrams_per_sec", "500", "5009"],
+			["streams_per_sec", "5", "59"],
 		] as const) {
 			it(`rejects ${doc} offering ${parameter}=${contradiction} beside the required ${parameter}=${pinned}`, () => {
 				const result = runPolicy((_fixture, root) => {
@@ -190,5 +208,89 @@ describe("hosted H7 operator documentation policy", () => {
 		expect(result.stderr).toContain(
 			"docs/RELEASE_CHECKLIST.md: must retain the GitHub-hosted segmentation value segment_count=15",
 		);
+	});
+
+	for (const token of [
+		"segment_count=5",
+		"segment_count=15",
+		"duration_hours=2",
+		"runner_mode=dedicated",
+		"datagrams_per_sec=500",
+		"streams_per_sec=5",
+		"heap_debug=0",
+		"committed_abort_mb=2200",
+	]) {
+		it(`rejects a longer value with the valid prefix ${token}`, () => {
+			const result = runPolicy((_, root) => {
+				rewriteDoc(root, "docs/RELEASE_CHECKLIST.md", (text) =>
+					text.replace(token, `${token}9`),
+				);
+			});
+			expect(result.status).toBe(1);
+			const reason = token.startsWith("segment_count")
+				? "must retain the GitHub-hosted segmentation value"
+				: "H7 hosted closure lane contract is missing required text:";
+			expect(result.stderr).toContain(
+				`docs/RELEASE_CHECKLIST.md: ${reason} ${token}`,
+			);
+		});
+	}
+
+	it("rejects a competing replacement claim beside the required sentence", () => {
+		const result = runPolicy((_, root) =>
+			rewriteDoc(
+				root,
+				"docs/CI.md",
+				(text) => `${text}\nH7 replaces the 24h/72h release soak.\n`,
+			),
+		);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(
+			"docs/CI.md: H7 must not be offered as a replacement",
+		);
+	});
+
+	for (const marker of ["30-minute", "soak.ts", "30 minutes"]) {
+		it(`rejects wrapped local evidence claims for ${marker}`, () => {
+			const result = runPolicy((_, root) =>
+				rewriteDoc(
+					root,
+					"tools/load/README.md",
+					(text) =>
+						`${text}\n\nThe ${marker} run counts as\nsoak-long evidence.\n`,
+				),
+			);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain(
+				"tools/load/README.md: the local soak.ts diagnostic",
+			);
+		});
+	}
+
+	it("pins the checklist table while preserving the other segmentation lanes", () => {
+		function table(abort: string, heap: string, index: string) {
+			return runPolicy((_, root) =>
+				rewriteDoc(root, "docs/RELEASE_CHECKLIST.md", (text) =>
+					text
+						.replace(
+							"committed_abort_mb=2200, and heap_debug=0.",
+							`\n| \`committed_abort_mb\` | ${abort} |\n| \`heap_debug\` | ${heap} |\n`,
+						)
+						.replace(
+							"segment_index=1,\nsegment_count=1,",
+							`\n| \`segment_index\` / \`segment_count\` | ${index} of segment_count=1 |\n`,
+						),
+				),
+			);
+		}
+		const ok = table("2200", "0", "1");
+		expect(ok.status, ok.stderr).toBe(0);
+		const wrong = table("22009", "09", "19");
+		expect(wrong.status).toBe(1);
+		expect(wrong.stderr).toContain(
+			"committed_abort_mb=2200: found committed_abort_mb=22009",
+		);
+		expect(wrong.stderr).toContain("heap_debug=0: found heap_debug=09");
+		expect(wrong.stderr).toContain("segment_index=1: found segment_index=19");
 	});
 });

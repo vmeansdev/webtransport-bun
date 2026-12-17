@@ -10895,6 +10895,158 @@
     "rejects a matching-curve key",
     "reject unrelated key"
   ],
+  "3910": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"duration_hours\", \"2\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering duration_hours=29 beside the required duration_hours=2",
+    "contradictory H7 duration_hours beside the required value"
+  ],
+  "3911": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"runner_type\", \"self-hosted\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering runner_type=self-hosted9 beside the required runner_type=self-hosted",
+    "contradictory H7 runner_type beside the required value"
+  ],
+  "3912": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"runner_mode\", \"dedicated\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering runner_mode=dedicated9 beside the required runner_mode=dedicated",
+    "contradictory H7 runner_mode beside the required value"
+  ],
+  "3913": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"segment_index\", \"1\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering segment_index=19 beside the required segment_index=1",
+    "contradictory H7 segment_index beside the required value"
+  ],
+  "3914": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"segment_count\", \"1\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering segment_count=19 beside the required segment_count=1",
+    "contradictory H7 segment_count beside the required value"
+  ],
+  "3915": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"committed_abort_mb\", \"2200\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering committed_abort_mb=22009 beside the required committed_abort_mb=2200",
+    "contradictory H7 committed_abort_mb beside the required value"
+  ],
+  "3916": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"heap_debug\", \"0\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering heap_debug=09 beside the required heap_debug=0",
+    "contradictory H7 heap_debug beside the required value"
+  ],
+  "3917": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"runner_profile\", \"h7-fixed-large\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering runner_profile=h7-fixed-large9 beside the required runner_profile=h7-fixed-large",
+    "contradictory H7 runner_profile beside the required value"
+  ],
+  "3918": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"datagrams_per_sec\", \"500\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering datagrams_per_sec=5009 beside the required datagrams_per_sec=500",
+    "contradictory H7 datagrams_per_sec beside the required value"
+  ],
+  "3919": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "[\"streams_per_sec\", \"5\"],",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects docs/CI.md offering streams_per_sec=59 beside the required streams_per_sec=5",
+    "contradictory H7 streams_per_sec beside the required value"
+  ],
+  "3920": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "!values.has(pinned) || !text.includes",
+    "!text.includes",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects a longer value with the valid prefix duration_hours=2",
+    "H7 duration prefix cannot satisfy required assignment"
+  ],
+  "3921": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "parameter === \"segment_count\" ? lane : text",
+    "text",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "pins the checklist table",
+    "isolate H7 from routine hosted segmentation"
+  ],
+  "3922": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "!assignments(checklist, \"segment_count\").has(\n\t\t\t\t\thosted.slice(\"segment_count=\".length),\n\t\t\t\t)",
+    "!checklist.includes(hosted)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects a longer value with the valid prefix segment_count=15",
+    "exact 72h hosted segment count"
+  ],
+  "3923": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "...sentences]",
+    "]",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects wrapped local evidence claims for 30-minute",
+    "wrapped local evidence claim"
+  ],
+  "3924": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "if (/\\breplaces",
+    "if (false && /\\breplaces",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects a competing replacement claim",
+    "conflicting H7 substitution alongside mandatory sentence"
+  ],
+  "3925": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "\"12x6h\",",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects stale 4x6h/12x6h",
+    "stale twelve by six hours contradiction"
+  ],
+  "3926": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "\"segment_count=12\",",
+    "",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "rejects the stale self-hosted segment_count",
+    "stale self-hosted twelve segments"
+  ],
+  "3927": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "\"segment_index=$1 $2\"",
+    "\"segment_index=1 $2\"",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "pins the checklist table",
+    "preserve actual table segment index"
+  ],
+  "3928": [
+    "scripts/checks/doc-truth/hosted-h7.ts",
+    "\"$1=$2\"",
+    "\"$1=0\"",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-h7.test.ts",
+    "pins the checklist table",
+    "read actual committed abort ceiling in compact table"
+  ],
   "3930": [
     "scripts/release-evidence/cli/package-evidence.ts",
     "problems.push(...result.problems);",

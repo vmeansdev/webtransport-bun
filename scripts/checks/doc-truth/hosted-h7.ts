@@ -17,37 +17,49 @@ import { readText, report } from "./report.ts";
  */
 export const H7_REQUIRED_TEXT = [
 	"H7 hosted closure lane",
-	"duration_hours=2",
-	"runner_type=self-hosted",
-	"runner_mode=dedicated",
-	"datagram_batch=64",
-	"rss_ceiling_mb=1750",
 	"soak-long-<campaign_seed>",
-	"runner_profile=h7-fixed-large",
-	"sessions=500",
-	"datagrams_per_sec=500",
-	"streams_per_sec=5",
 	"at least 5 CPUs and 8 GiB",
 	"fails closed rather than downscaling",
 	"refs/tags/h7-batch-delivery-<candidate-sha>",
 	"verify-h7-hosted",
 	"does not replace the 24h/72h release soak",
 ] as const;
-/**
- * Numeric dispatch parameters whose wrong value would send an operator into a
- * rejected — or worse, an accepted-but-mislabeled — run. Requiring the right
- * token is not enough: a doc can carry `datagram_batch=64` and offer
- * `datagram_batch=32` in the next sentence. Only these three are pinned this
- * way, because only these three appear as `name=value` dispatch inputs whose
- * value is fixed for the lane; `segment_count` legitimately varies (self-hosted
- * 1 versus GitHub-hosted 5/15). Prose about the ceiling clamp mentions 1024 as
- * a bare number rather than as `rss_ceiling_mb=1024`, so it does not trip.
- */
+// Reserve explicit assignments for actual dispatch instructions. The checklist
+// also describes ordinary hosted soaks, so scope segment counts to the H7 lane.
 export const H7_PINNED_VALUES = [
+	["duration_hours", "2"],
+	["runner_type", "self-hosted"],
+	["runner_mode", "dedicated"],
+	["segment_index", "1"],
+	["segment_count", "1"],
 	["datagram_batch", "64"],
 	["rss_ceiling_mb", "1750"],
+	["committed_abort_mb", "2200"],
+	["heap_debug", "0"],
+	["runner_profile", "h7-fixed-large"],
 	["sessions", "500"],
+	["datagrams_per_sec", "500"],
+	["streams_per_sec", "5"],
 ] as const;
+
+function dispatchText(doc: string): string {
+	// Preserve values from the operator checklist's compact Markdown table.
+	return doc
+		.replace(/^\| `(heap_debug|committed_abort_mb)` \| (\S+) \|$/gm, "$1=$2")
+		.replace(
+			/^\| `segment_index` \/ `segment_count` \| (\S+) of (\S+) \|$/gm,
+			"segment_index=$1 $2",
+		);
+}
+
+function assignments(text: string, parameter: string): Set<string> {
+	const pattern = new RegExp(
+		`(?<![\\w-])${parameter}\\s*=\\s*([\\w+-]+(?:\\.[\\w+-]+)*)`,
+		"g",
+	);
+	return new Set(Array.from(text.matchAll(pattern), (match) => match[1] ?? ""));
+}
+
 /** Mode lists written before the 2-hour lane existed. */
 export const STALE_SOAK_MODE_LISTS = [
 	"1h/24h/72h",
@@ -83,6 +95,9 @@ export function checkHostedH7Contract(): void {
 		const doc = readText(path);
 		if (doc === undefined) continue;
 		const location = relative(ROOT, path);
+		const text = dispatchText(doc);
+		const lane =
+			text.split(/^#+ H7 hosted closure lane\s*$/m)[1]?.split(/^#+ /m)[0] ?? "";
 		for (const required of H7_REQUIRED_TEXT) {
 			if (!doc.includes(required)) {
 				report(
@@ -91,18 +106,25 @@ export function checkHostedH7Contract(): void {
 				);
 			}
 		}
+		if (/\breplaces the 24h\/72h release soak\b/i.test(doc)) {
+			report(
+				location,
+				"H7 must not be offered as a replacement for the release soak",
+			);
+		}
 		for (const [parameter, pinned] of H7_PINNED_VALUES) {
-			// The leading boundary keeps `sessions=` from matching a longer
-			// parameter such as `max_sessions=`, and only digit values are read so
-			// placeholder text stays out of it.
-			const dispatched = new RegExp(`(?<![\\w-])${parameter}=(\\d+)`, "g");
-			const reported = new Set<string>();
-			for (const match of doc.matchAll(dispatched)) {
-				const found = match[1];
-				if (found === undefined || found === pinned || reported.has(found)) {
-					continue;
-				}
-				reported.add(found);
+			const values = assignments(
+				parameter === "segment_count" ? lane : text,
+				parameter,
+			);
+			if (!values.has(pinned) || !text.includes(`${parameter}=${pinned}`)) {
+				report(
+					location,
+					`H7 hosted closure lane contract is missing required text: ${parameter}=${pinned}`,
+				);
+			}
+			for (const found of values) {
+				if (found === pinned) continue;
 				// The rule is deliberately blunt, so the message has to carry the
 				// way out. Someone describing another lane or a past configuration
 				// trips this honestly, and without a stated remedy the tempting fix
@@ -142,8 +164,8 @@ export function checkHostedH7Contract(): void {
 		// wrap or start a sentence in prose.
 		const normalized = checklist.toLowerCase().replaceAll(/\s+/g, " ");
 		if (
-			!normalized.includes(
-				"self-hosted 24h and 72h campaigns use segment_count=1",
+			!/self-hosted 24h and 72h campaigns use segment_count=1(?![\w-]|\.\d)/.test(
+				normalized,
 			)
 		) {
 			report(
@@ -152,7 +174,11 @@ export function checkHostedH7Contract(): void {
 			);
 		}
 		for (const hosted of ["segment_count=5", "segment_count=15"]) {
-			if (!checklist.includes(hosted)) {
+			if (
+				!assignments(checklist, "segment_count").has(
+					hosted.slice("segment_count=".length),
+				)
+			) {
 				report(
 					location,
 					`must retain the GitHub-hosted segmentation value ${hosted}`,
@@ -170,7 +196,12 @@ export function checkHostedH7Contract(): void {
 				"must label the 30-minute soak.ts path a legacy local diagnostic",
 			);
 		}
-		for (const line of loadReadme.split("\n")) {
+		const sentences = loadReadme
+			.split(/\n\s*\n/)
+			.flatMap((paragraph) =>
+				paragraph.replaceAll(/\s+/g, " ").split(/(?<=[.!?]) /),
+			);
+		for (const line of [...loadReadme.split("\n"), ...sentences]) {
 			const isLocalDiagnostic = LOCAL_DIAGNOSTIC_MARKERS.some((marker) =>
 				line.includes(marker),
 			);
