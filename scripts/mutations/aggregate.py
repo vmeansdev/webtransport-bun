@@ -206,6 +206,7 @@ REQUIRED = {
     *range(5170, 5172),
     *range(5180, 5190),
     *range(5190, 5194),
+    *range(5200, 5204),
 } | LINUX | WINDOWS
 
 

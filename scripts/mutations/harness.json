@@ -16695,6 +16695,38 @@
     "metrics::tests::latency_histogram_includes_each_bound_and_keeps_overflow_in_total",
     "exact nanoseconds across all histogram bounds"
   ],
+  "5200": [
+    "packages/webtransport/src/native/facade/webtransport-facade.ts",
+    "strictW3CErrors: this.#settings.strictW3CErrors,\n\t\t});\n\t}\n\n\tasync getStats",
+    "strictW3CErrors: this.#settings.strictW3CErrors,\n\t\t}).catch(e => { if (e.code === \"E_LIMIT_EXCEEDED\") return new WritableStream() as never; throw e; });\n\t}\n\n\tasync getStats",
+    "packages/webtransport/test/cross-engine/engine-parity-options.test.ts",
+    "every facade failure.*strictW3CErrors off,",
+    "\"uniOverOwnCap\": \"no error\""
+  ],
+  "5201": [
+    "packages/webtransport/src/native/facade/webtransport-facade.ts",
+    "strictW3CErrors: this.#settings.strictW3CErrors,\n\t\t});\n\t}\n\n\tasync getStats",
+    "strictW3CErrors: this.#settings.strictW3CErrors,\n\t\t}).catch(e => { if (e.code === \"E_LIMIT_EXCEEDED\") return new WritableStream() as never; throw e; });\n\t}\n\n\tasync getStats",
+    "packages/webtransport/test/cross-engine/engine-parity-options.test.ts",
+    "every facade failure.*strictW3CErrors on,",
+    "\"uniOverOwnCap\": \"no error\""
+  ],
+  "5202": [
+    "packages/webtransport/src/wasm/facade/wasm-webtransport.ts",
+    "throw this.#mapError(error);\n\t\t});\n\t\treturn streamWritable(",
+    "const mapped = this.#mapError(error); if (mapped.code === \"E_LIMIT_EXCEEDED\") throw Object.assign(new Error(), {code:\"E_MUTANT_UNI_CAP\"}); throw mapped;\n\t\t});\n\t\treturn streamWritable(",
+    "packages/webtransport/test/cross-engine/engine-parity-options.test.ts",
+    "every facade failure.*strictW3CErrors off,",
+    "\"code\": \"E_MUTANT_UNI_CAP\""
+  ],
+  "5203": [
+    "packages/webtransport/src/wasm/facade/wasm-webtransport.ts",
+    "throw this.#mapError(error);\n\t\t});\n\t\treturn streamWritable(",
+    "const mapped = this.#mapError(error); if (mapped.code === \"E_LIMIT_EXCEEDED\") throw Object.assign(new Error(), {code:\"E_MUTANT_UNI_CAP\"}); throw mapped;\n\t\t});\n\t\treturn streamWritable(",
+    "packages/webtransport/test/cross-engine/engine-parity-options.test.ts",
+    "every facade failure.*strictW3CErrors on,",
+    "\"code\": \"E_MUTANT_UNI_CAP\""
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
