@@ -350,6 +350,17 @@ describe("operational alert examples", () => {
 				expect(calls, source).toBeGreaterThan(0);
 			}
 		}
+		// A correct example can coexist with contradictory guidance. The
+		// exporter preserves camelCase, so those series lose the alert key.
+		expect(metrics, "metrics guide must not recommend serverId").not.toContain(
+			"serverId",
+		);
+		// OPERATIONS also documents the unrelated quicLb.serverId option.
+		// Check inline and non-TypeScript exporter examples without banning it.
+		expect(
+			operations,
+			"operations exporter examples must not use serverId",
+		).not.toMatch(/\bmetricsToPrometheus\s*\([^)]*\bserverId\b/);
 	});
 
 	it("rejects broken relative cross-links in AGENTS.md and docs/", () => {

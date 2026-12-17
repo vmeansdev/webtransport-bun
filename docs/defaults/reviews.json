@@ -11,8 +11,8 @@
   },
   "file/crates/native/src/histogram.rs": {
     "decision": "no-default",
-    "digest": "d44a7e985d2861167fadee704be4e75c57c54c17288c3f9c48fb99384bc81016",
-    "reason": "Verify precision gaps and carried nanosecond totals using fixed independent binary64 vectors in tests."
+    "digest": "55f9c413b41287616075db11c3bdf7204fe1ec028d87f689e9882f96dbfdb71d",
+    "reason": "Expose quiescent integer sums to Rust tests only for exact nanosecond carry checks in both banks."
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",
@@ -21,8 +21,8 @@
   },
   "file/crates/native/src/metrics_tests.rs": {
     "decision": "no-default",
-    "digest": "a2634f13315d1ec2eb5b5a74955981c03bafbb6dcb9b41166a2ed00d3517a927",
-    "reason": "Exclude nonfinite metric values while checking existing bounds. Preserve the observed timing and measurement units."
+    "digest": "8cea868f5fac198346fa9d6b88efccab87c3b918c06d63ab08e5e43d02e32839",
+    "reason": "Check both raw banks after the boundary corpus before accepting rounded exporter output."
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "no-default",
@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "7d8fd1a7062e7f23cb07929889ff486fa7f34f3f11844cd17e811da1e62f61e6",
-    "reason": "Reseal matching invalid versions in both segments to isolate the runtime validator from toolchain drift checks."
+    "digest": "6eba8ca1274ce153911e2ba2a0a9669be031242b956ed9acc1d4c0c63730a6b4",
+    "reason": "Retain four-reconnect parser coverage alongside one and three reconnect fixtures."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",

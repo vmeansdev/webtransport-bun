@@ -104,6 +104,12 @@ impl LatencyHistogram {
         }
     }
 
+    /// Compare both copies only after all recorders have returned.
+    #[cfg(test)]
+    pub(crate) fn quiescent_sums_ns(&self) -> [u128; 2] {
+        [self.banks[0].sum(), self.banks[1].sum()]
+    }
+
     pub fn count(&self) -> u64 {
         self.count.load(Ordering::Acquire)
     }
@@ -174,5 +180,28 @@ fn native_seconds_match_integer_nanosecond_vectors() {
         h.snapshot().2.to_bits(),
         0x4211_2e0b_e826_d696,
         "carry survives conversion"
+    );
+}
+
+#[test]
+fn raw_sum_preserves_single_nanoseconds_across_carry() {
+    use std::time::Duration;
+    let h = LatencyHistogram::default();
+    // METRICS.md caps each observation, then accumulates in u128. At this
+    // magnitude binary64 seconds cannot distinguish these adjacent totals.
+    h.observe(Duration::from_nanos(u64::MAX) + Duration::from_nanos(1));
+    let cap = u128::from(u64::MAX);
+    assert_eq!(h.quiescent_sums_ns(), [cap; 2], "per-observation cap");
+    h.observe(Duration::from_nanos(1));
+    assert_eq!(
+        h.quiescent_sums_ns(),
+        [cap + 1; 2],
+        "exact nanosecond carry"
+    );
+    h.observe(Duration::from_nanos(1));
+    assert_eq!(
+        h.quiescent_sums_ns(),
+        [cap + 2; 2],
+        "single nanosecond above carry"
     );
 }

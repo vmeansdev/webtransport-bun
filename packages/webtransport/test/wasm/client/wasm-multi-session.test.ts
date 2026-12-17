@@ -153,15 +153,16 @@ describe("wasm multi-session product surface", () => {
 			);
 			try {
 				await withTimeout(primary.ready, 3000, "primary ready");
-				const refusal = await withTimeout(
+				const refusal = withTimeout(
 					clientMgr.openSession(primary.conn),
 					3000,
 					"second refused",
-				).catch((e: unknown) => e);
-				expect(refusal, "session refusal preserves class").toBeInstanceOf(
-					WebTransportError,
 				);
-				expect(refusal).toMatchObject({
+				await expect(
+					refusal,
+					"session refusal preserves class",
+				).rejects.toBeInstanceOf(WebTransportError);
+				await expect(refusal).rejects.toMatchObject({
 					code: E_LIMIT_EXCEEDED,
 					message: expect.stringContaining(E_LIMIT_EXCEEDED),
 				});

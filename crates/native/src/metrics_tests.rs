@@ -94,6 +94,11 @@ fn latency_histogram_includes_each_bound_and_keeps_overflow_in_total() {
     assert_eq!(h.count(), 66);
 
     assert_eq!(h.snapshot().2, sum as f64 / 1e9);
+    assert_eq!(
+        h.quiescent_sums_ns(),
+        [u128::from(sum); 2],
+        "exact nanoseconds across all histogram bounds"
+    );
 }
 
 #[test]

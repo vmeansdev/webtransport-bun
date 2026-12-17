@@ -16551,6 +16551,150 @@
     "histogram::native_seconds_match_integer_nanosecond_vectors",
     "upper gap neighbor"
   ],
+  "5160": [
+    "docs/METRICS.md",
+    "## Prometheus export",
+    "## Prometheus export\n\nUse this label for operational alerts: `{ serverId: \"main\" }`.",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "metrics guide must not recommend serverId"
+  ],
+  "5161": [
+    "docs/OPERATIONS.md",
+    "## Dashboards (P3.1)",
+    "Use `metricsToPrometheus(snapshot, { serverId: \"main\" })`.\n\n## Dashboards (P3.1)",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations exporter examples must not use serverId"
+  ],
+  "5170": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "\"open_session\", err);\n\t\tthrow err;",
+    "\"open_session\", err);\n\t\treturn err as unknown as WasmSession;",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "openSession fails",
+    "Received promise that resolved"
+  ],
+  "5171": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "JSON.stringify(scrubbed, null, 2)",
+    "JSON.stringify(scrubbed, null, 2).replace(\"{\", '{\"cwd\":\"/opt/hostedtoolcache/bun/bin\",')",
+    "packages/webtransport/test/repo-gates/internal-release-evidence.test.ts",
+    "redacts foreign host paths",
+    "no host path in raw evidence"
+  ],
+  "5180": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "this.assertOpen(\"send a datagram\");",
+    "",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "local close wins over queue pressure"
+  ],
+  "5181": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "this.closeRequested = true;",
+    "this.closeRequested = true;\n\t\tqueueMicrotask(() => { this.createBidirectionalStream = () => this._idle.open(true, false); });",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "bidi after closed write"
+  ],
+  "5182": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "this.closeRequested = true;",
+    "this.closeRequested = true;\n\t\tqueueMicrotask(() => { this.createUnidirectionalStream = () => this._idle.open(false, false); });",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "uni after closed write"
+  ],
+  "5183": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(data).catch(() => {});",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "open session reports queue pressure"
+  ],
+  "5184": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(data).catch(error => { this.close = () => {}; throw error; });",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "bidi after queue refusal and close"
+  ],
+  "5185": [
+    "tools/load/soak-addon.ts",
+    "\n\t\tobservedOperationCounts,\n\t\tobservedReconnects,\n\t\taccounting,",
+    "\n\t\tobservedOperationCounts,\n\t\tobservedReconnects: Math.min(3, observedReconnects),\n\t\taccounting,",
+    "tools/load/soak-addon.test.ts",
+    "runLoadClient parses structured reconnect evidence",
+    "preserve the fourth reconnect"
+  ],
+  "5186": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(data).catch(error => { this.createUnidirectionalStream = () => this._idle.open(false, false); throw error; });",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "uni after queue refusal and close"
+  ],
+  "5187": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "this.assertOpen(\"send a datagram\");",
+    "if (this.closeRequested) { try { this.datagrams.trySend(data) } catch {} }\n\t\tthis.assertOpen(\"send a datagram\");",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "only the pre-close write reaches the backend"
+  ],
+  "5188": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "if (this.isClosed || this.closeRequested) return;",
+    "if (this.isClosed || this.closeRequested) { throw new Error(\"repeat\"); return; }",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "repeated public close stays harmless"
+  ],
+  "5189": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "if (this.isClosed || this.closeRequested) return;",
+    "if (this.isClosed || this.closeRequested) { this.mgr.closeSession(this, info); return; }",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM sequential opens after a rejected write",
+    "no duplicate close dispatch"
+  ],
+  "5190": [
+    "crates/native/src/histogram.rs",
+    "self.banks[1 - current].set(bin, n, sum);",
+    "self.banks[1 - current].set(bin, n, sum + u128::from(sum > u128::from(u64::MAX)));",
+    "native",
+    "histogram::raw_sum_preserves_single_nanoseconds_across_carry",
+    "exact nanosecond carry"
+  ],
+  "5191": [
+    "crates/native/src/histogram.rs",
+    "bank.set(bin, n, sum);",
+    "bank.set(bin, n, if sum > u128::from(u64::MAX) { sum & !1 } else { sum });",
+    "native",
+    "histogram::raw_sum_preserves_single_nanoseconds_across_carry",
+    "single nanosecond above carry"
+  ],
+  "5192": [
+    "crates/native/src/histogram.rs",
+    "duration.as_nanos().min(u64::MAX as u128) as u64",
+    "duration.as_nanos() as u64",
+    "native",
+    "histogram::raw_sum_preserves_single_nanoseconds_across_carry",
+    "per-observation cap"
+  ],
+  "5193": [
+    "crates/native/src/histogram.rs",
+    "bank.set(bin, n, sum);",
+    "bank.set(bin, n, sum - u128::from(bin == NS.len()));",
+    "native",
+    "metrics::tests::latency_histogram_includes_each_bound_and_keeps_overflow_in_total",
+    "exact nanoseconds across all histogram bounds"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

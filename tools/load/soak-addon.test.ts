@@ -743,6 +743,14 @@ describe("soak campaign integrity", () => {
 			more.observedOperationCounts[key] += 2;
 		const repeated = await printed(recordChild(more).stdout);
 		expect(repeated.observedReconnects, "count repeated reconnects").toBe(3);
+		more.observedReconnects = 4;
+		more.sessionsOk++;
+		more.datagramsSent++;
+		more.streamsOpened += 4;
+		for (const key of more.requiredOperationClasses)
+			more.observedOperationCounts[key]++;
+		const fourth = await printed(recordChild(more).stdout);
+		expect(fourth.observedReconnects, "preserve the fourth reconnect").toBe(4);
 	});
 
 	test("soak rejects absent, aliased or contradictory child evidence", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_QUEUE_FULL,
@@ -192,6 +192,80 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		} finally {
 			await manager.close();
 		}
+	});
+
+	test("WASM sequential opens after a rejected write and local close stay closed", async () => {
+		// Fake module covers wrapper ordering, without a network handshake.
+		for (const repeat of [false, true])
+			for (const closeFirst of [true, false]) {
+				const module = fakeOperationModule({
+					lastError: "E_QUEUE_FULL: datagram send queue blocked",
+				});
+				const sent: string[] = [];
+				module.wt_send_datagram = () => {
+					sent.push("send");
+					return false;
+				};
+				module.wt_open_stream = (_, __, ___, bidi) => {
+					sent.push(bidi ? "bidi" : "uni");
+					return 17;
+				};
+				const manager = operationManager(module);
+				const close = spyOn(manager, "closeSession");
+				const facade = new WasmWebTransport(manager.connectClient("localhost"));
+				try {
+					if (closeFirst) facade.close();
+					const write = facade.datagrams.writable
+						.getWriter()
+						.write(new Uint8Array([1]));
+					await expect(
+						withTimeout(write, 500, "sequential write"),
+						closeFirst
+							? "local close wins over queue pressure"
+							: "open session reports queue pressure",
+					).rejects.toMatchObject({
+						code: closeFirst ? E_SESSION_CLOSED : E_QUEUE_FULL,
+					});
+					if (!closeFirst) facade.close();
+					expect(close, "first close dispatches once").toHaveBeenCalledTimes(1);
+					if (repeat) {
+						expect(
+							() => facade.close(),
+							"repeated public close stays harmless",
+						).not.toThrow();
+						expect(close, "no duplicate close dispatch").toHaveBeenCalledTimes(
+							1,
+						);
+					}
+					// Yield through each rejection before attempting the next operation.
+					await expect(
+						withTimeout(
+							facade.createBidirectionalStream(),
+							500,
+							"sequential bidi",
+						),
+						closeFirst
+							? "bidi after closed write"
+							: "bidi after queue refusal and close",
+					).rejects.toMatchObject({ code: E_SESSION_CLOSED });
+					await expect(
+						withTimeout(
+							facade.createUnidirectionalStream(),
+							500,
+							"sequential uni",
+						),
+						closeFirst
+							? "uni after closed write"
+							: "uni after queue refusal and close",
+					).rejects.toMatchObject({ code: E_SESSION_CLOSED });
+					expect(sent, "only the pre-close write reaches the backend").toEqual(
+						closeFirst ? [] : ["send"],
+					);
+				} finally {
+					close.mockRestore();
+					await manager.close();
+				}
+			}
 	});
 
 	test("WASM manager preserves stable openStream and connectClient error codes", async () => {

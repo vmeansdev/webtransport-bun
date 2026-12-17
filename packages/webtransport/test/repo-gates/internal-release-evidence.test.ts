@@ -328,11 +328,17 @@ describe("release evidence privacy scrubbing", () => {
 			redact,
 		);
 		expect(json.ok).toBe(true);
-		if (json.ok)
-			expect(
-				JSON.parse(new TextDecoder().decode(json.data)),
-				"redaction preserves structure",
-			).toEqual({ cwd: "[redacted-host-path]", ok: true });
+		if (json.ok) {
+			// Parsing alone would hide a leaked path under a duplicate key.
+			const raw = new TextDecoder().decode(json.data);
+			expect(raw, "no host path in raw evidence").not.toContain(
+				"hostedtoolcache",
+			);
+			expect(JSON.parse(raw), "redaction preserves structure").toEqual({
+				cwd: "[redacted-host-path]",
+				ok: true,
+			});
+		}
 	});
 
 	it("refuses binary files it cannot scan", () => {

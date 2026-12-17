@@ -933,13 +933,14 @@
     ]
   },
   "crates/native/src/histogram.rs": {
-    "sha256": "f038d664cd262107488b779ebed3ee6d80da7f9bc7d9a8841022aa99c77dcd6b",
+    "sha256": "2876bf625d417499782689dc7e5f1f7ac21a4f61b36cc20b9e059870f959d34a",
     "candidates": [
       "const NS: [u64; 22] = [",
       "pub const BUCKETS: [f64; NS.len()] = {",
       "let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());",
       "let h = LatencyHistogram::default();",
       "let (tx, rx) = std::sync::mpsc::channel();",
+      "let h = LatencyHistogram::default();",
       "let h = LatencyHistogram::default();",
       "let h = LatencyHistogram::default();"
     ]
@@ -1014,7 +1015,7 @@
     "sha256": "203401fff5fcefba7e1d38fd18308cf06c3c94f184a8af207a5f189619d5b12e"
   },
   "crates/native/src/metrics_tests.rs": {
-    "sha256": "5a6f621f8aad7f16ff5cf839bdce6f2bb343b5c623c8d784d14d87d7e577c1a8",
+    "sha256": "374b4e1f489e9f00ba12b82cb405b1cc1d1eeb9eb56ff2f09aced117f31d2926",
     "candidates": [
       "let mut raw = wtransport::quinn::ConnectionStats::default();",
       "let mut a = wtransport::quinn::ConnectionStats::default();",
@@ -8045,7 +8046,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "aab84193e44a9810e1dbed8805281e2842bb335bd5a5c0792f5c4bdd804f97a5",
+    "sha256": "76e4f1b19243f85132e747c2c8dc61b8d50563415d1c87dd856589e949b7b9d4",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
