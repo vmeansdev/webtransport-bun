@@ -1290,6 +1290,11 @@ it.skipIf(process.platform === "win32")(
 			const ambiguous = run("ambiguous");
 			expect(ambiguous.status).toBe(1);
 			expect(ambiguous.stderr).toContain("ambiguous rollback tarball set");
+			const damaged = run("damaged");
+			expect(damaged.stderr, "mismatched release tarball must fail").toContain(
+				"does not match the npm tarball",
+			);
+			expect(damaged.status).toBe(1);
 			const foreign = run("foreign");
 			expect(
 				foreign.stderr,
@@ -1310,11 +1315,6 @@ it.skipIf(process.platform === "win32")(
 				"registry command failure invalidates integrity",
 			).toContain("no dist.integrity");
 			expect(registry.status).toBe(1);
-			const damaged = run("damaged");
-			expect(damaged.stderr, "mismatched release tarball must fail").toContain(
-				"does not match the npm tarball",
-			);
-			expect(damaged.status).toBe(1);
 			rmSync(join(root, "gh"));
 			fake(
 				"curl",
