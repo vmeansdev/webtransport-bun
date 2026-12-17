@@ -204,6 +204,7 @@ async fn connect_pooled(
 
 pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<RunConnectResult> {
     let o = parse_connect_options(&opts_json)?;
+    super::tls::preload_platform_roots(o.insecure_skip_verify).await?;
     let ca_pem = o.ca_pem.as_deref();
     let server_name = o.server_name.as_deref();
 

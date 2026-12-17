@@ -2495,3 +2495,40 @@ async fn a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_ou
         2
     );
 }
+
+/// Two first connects at once read the trust store once, and the client
+/// runtime's one worker keeps running while they wait for it.
+#[tokio::test(flavor = "current_thread")]
+async fn the_first_trust_store_read_leaves_the_client_worker_running() {
+    use std::sync::atomic::AtomicUsize;
+    static ROOTS: std::sync::OnceLock<super::tls::Roots> = std::sync::OnceLock::new();
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+    fn slow_load() -> super::tls::Roots {
+        LOADS.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        Vec::new()
+    }
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let ticker = tokio::spawn({
+        let ticks = Arc::clone(&ticks);
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                ticks.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let (a, b) = tokio::join!(
+        super::tls::preload_roots(&ROOTS, slow_load),
+        super::tls::preload_roots(&ROOTS, slow_load)
+    );
+    a.and(b).expect("loaded");
+    ticker.abort();
+    assert_eq!(
+        LOADS.load(Ordering::SeqCst),
+        1,
+        "one read for both connects"
+    );
+    let ticks = ticks.load(Ordering::SeqCst);
+    assert!(ticks >= 10, "the worker stalled: {ticks} ticks in 300 ms");
+}

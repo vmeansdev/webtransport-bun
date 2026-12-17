@@ -2,10 +2,46 @@
 
 use super::tls_pinning::PinnedCertVerifier;
 
+pub(super) type Roots = Vec<rustls::pki_types::CertificateDer<'static>>;
+
+static PLATFORM_ROOTS: std::sync::OnceLock<Roots> = std::sync::OnceLock::new();
+
+fn load_platform_roots() -> Roots {
+    rustls_native_certs::load_native_certs().certs
+}
+
 pub(super) fn platform_root_certs() -> &'static [rustls::pki_types::CertificateDer<'static>] {
-    static PLATFORM_ROOTS: std::sync::OnceLock<Vec<rustls::pki_types::CertificateDer<'static>>> =
-        std::sync::OnceLock::new();
-    PLATFORM_ROOTS.get_or_init(|| rustls_native_certs::load_native_certs().certs)
+    PLATFORM_ROOTS.get_or_init(load_platform_roots)
+}
+
+/// Reads the OS trust store before a secure connect builds its TLS config.
+/// The first read walks the whole store (half a second on a macOS Keychain);
+/// done inside the build it would stall the client runtime's one worker, and
+/// with it every other session's timers, while holding the pool or 0-RTT
+/// cache lock. Insecure connects never use the store.
+pub(super) async fn preload_platform_roots(insecure_skip_verify: bool) -> std::io::Result<()> {
+    if insecure_skip_verify {
+        return Ok(());
+    }
+    preload_roots(&PLATFORM_ROOTS, load_platform_roots).await
+}
+
+pub(super) async fn preload_roots(
+    cell: &'static std::sync::OnceLock<Roots>,
+    load: fn() -> Roots,
+) -> std::io::Result<()> {
+    if cell.get().is_some() {
+        return Ok(());
+    }
+    tokio::task::spawn_blocking(move || {
+        cell.get_or_init(load);
+    })
+    .await
+    .map_err(|error| {
+        std::io::Error::other(format!(
+            "E_INTERNAL: reading the platform root certificates failed: {error}"
+        ))
+    })
 }
 
 /// Build a RootCertStore from native certs plus optional caPem.
