@@ -267,9 +267,17 @@ test.skipIf(!wasmAvailable)(
 	() => {
 		jest.useFakeTimers();
 		let rotator: WasmCertRotator | undefined;
+		const originalNow = Date.now;
 		try {
 			const now = Date.UTC(2026, 2, 1, 0, 0, 0, 321);
-			jest.setSystemTime(new Date(now));
+			// Bun 1.3.14 loses the fake epoch inside timer callbacks. Advance
+			// wall time explicitly at each deadline edge, before firing the timer.
+			let wall = now;
+			Date.now = () => wall;
+			const advance = (ms: number) => {
+				wall += ms;
+				jest.advanceTimersByTime(ms);
+			};
 			const delivered: string[] = [];
 			rotator = new WasmCertRotator(wasm, "localhost", 14, (cert) =>
 				delivered.push(cert.hashBase64),
@@ -282,9 +290,9 @@ test.skipIf(!wasmAvailable)(
 			).toBe(now - 3600321);
 			const margin = 48 * 3600000;
 			const first = Date.parse(leaf.validTo) - margin;
-			jest.advanceTimersByTime(first - Date.now() - 1);
+			advance(first - Date.now() - 1);
 			expect(delivered).toHaveLength(0);
-			jest.advanceTimersByTime(1);
+			advance(1);
 			expect(delivered, "real first expiry deadline").toHaveLength(1);
 			expect(delivered[0]).not.toBe(initial.hashBase64);
 			expect(delivered[0]).toBe(rotator.currentCert.hashBase64);
@@ -294,14 +302,15 @@ test.skipIf(!wasmAvailable)(
 				"new certificate start follows the firing instant",
 			).toBe(first - 3600000);
 			const second = Date.parse(replacement.validTo) - margin;
-			jest.advanceTimersByTime(second - Date.now() - 1);
+			advance(second - Date.now() - 1);
 			expect(delivered).toHaveLength(1);
-			jest.advanceTimersByTime(1);
+			advance(1);
 			expect(delivered, "real replacement expiry deadline").toHaveLength(2);
 			expect(delivered[1]).not.toBe(delivered[0]);
 			expect(delivered[1]).toBe(rotator.currentCert.hashBase64);
 		} finally {
 			rotator?.stop();
+			Date.now = originalNow;
 			jest.useRealTimers();
 		}
 	},

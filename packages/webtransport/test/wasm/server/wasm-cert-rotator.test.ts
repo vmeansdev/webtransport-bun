@@ -264,10 +264,16 @@ describe("WasmCertRotator failures and stop", () => {
 	}, 5000);
 });
 
+// Bun 1.3.14 loses the fake epoch during callbacks. Track simulated timer
+// advances and synchronous work on a single wall clock at each deadline edge.
 test("recalculate each deadline after generation and callback work", () => {
 	useClock();
-	const start = Date.now;
+	const originalNow = Date.now;
 	let elapsed = 0;
+	const advance = (ms: number) => {
+		elapsed += ms;
+		jest.advanceTimersByTime(ms);
+	};
 	const module = fakeWasm();
 	const generate = module.wt_generate_cert;
 	module.wt_generate_cert = (...args) => {
@@ -276,43 +282,47 @@ test("recalculate each deadline after generation and callback work", () => {
 	};
 	let rotations = 0;
 	try {
-		Date.now = () => start() + elapsed;
+		Date.now = () => CLOCK_START + elapsed;
 		make(module, 1, () => {
 			rotations++;
 			elapsed += 4000;
 		});
-		jest.advanceTimersByTime(17 * HOUR_MS - 321 - 3000 - 1);
+		advance(17 * HOUR_MS - 321 - 3000 - 1);
 		expect(rotations, "generation does not advance expiry").toBe(0);
-		jest.advanceTimersByTime(1);
+		advance(1);
 		expect(rotations, "generation time is charged").toBe(1);
-		jest.advanceTimersByTime(17 * HOUR_MS - 7000 - 1);
+		advance(17 * HOUR_MS - 7000 - 1);
 		expect(rotations, "replacement waits for its own margin").toBe(1);
-		jest.advanceTimersByTime(1);
+		advance(1);
 		expect(rotations, "rotation work is charged").toBe(2);
 	} finally {
-		Date.now = start;
+		Date.now = originalNow;
 	}
 });
 
 test("an overdue one-day replacement keeps the minimum timer delay", () => {
 	useClock();
-	const start = Date.now;
+	const originalNow = Date.now;
 	let elapsed = 0;
+	const advance = (ms: number) => {
+		elapsed += ms;
+		jest.advanceTimersByTime(ms);
+	};
 	let rotations = 0;
 	try {
-		Date.now = () => start() + elapsed;
+		Date.now = () => CLOCK_START + elapsed;
 		make(fakeWasm(), 0.25, () => {
 			rotations++;
 			if (rotations === 1) elapsed += 18 * HOUR_MS;
 		});
-		jest.advanceTimersByTime(17 * HOUR_MS - 321);
+		advance(17 * HOUR_MS - 321);
 		expect(rotations).toBe(1);
-		jest.advanceTimersByTime(999);
+		advance(999);
 		expect(rotations, "overdue timer must not spin").toBe(1);
-		jest.advanceTimersByTime(1);
+		advance(1);
 		expect(rotations, "overdue timer resumes at one second").toBe(2);
 	} finally {
-		Date.now = start;
+		Date.now = originalNow;
 	}
 });
 
