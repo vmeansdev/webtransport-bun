@@ -14,6 +14,7 @@ for (const route of ["a to b", "b to a", "addressed"] as const) {
 				address: "127.0.0.1",
 				port: route === "a to b" ? 4433 : route === "b to a" ? 5544 : 81,
 			};
+			const expectedSource = { ...source };
 			const dest = { address: "127.0.0.1", port: 82 };
 			const [sender, receiver] =
 				route === "addressed"
@@ -44,7 +45,7 @@ for (const route of ["a to b", "b to a", "addressed"] as const) {
 				"packet delivery",
 			);
 			expect(Array.from(data)).toEqual([1, 2]);
-			expect(from).toEqual(source);
+			expect(from, "original relay source").toEqual(expectedSource);
 			data[1] = 43;
 			expect(Array.from(storage)).toEqual([99, 42, 2, 98]);
 		});
@@ -72,12 +73,15 @@ for (const shape of ["fixed pair", "addressed endpoints"] as const) {
 		const bAddr = { address: "127.0.0.1", port: 2 };
 		let packets = 0;
 		const roundTrip = Promise.withResolvers<void>();
+		const resumed = Promise.withResolvers<void>();
+		let timerFired = false;
 		// Even a microtask-only mutant must terminate without running a timer.
 		const maxPackets = 100_000;
 		let stop = false;
 		a.onPacket((data) => {
 			packets++;
 			if (packets === 2) roundTrip.resolve();
+			if (timerFired) resumed.resolve();
 			if (!stop && packets < maxPackets) a.send(data, bAddr);
 		});
 		b.onPacket((data) => {
@@ -87,11 +91,25 @@ for (const shape of ["fixed pair", "addressed endpoints"] as const) {
 		a.send(Uint8Array.of(1), bAddr);
 		try {
 			await withTimeout(roundTrip.promise, 1000, "first packet exchange");
+			// The reply to packet two was enqueued before this turn.
+			await withTimeout(
+				new Promise<void>((resolve) => setImmediate(resolve)),
+				500,
+				"relay turn",
+			);
+			expect(packets, "exchange continues beyond first return").toBeGreaterThan(
+				2,
+			);
 			await Bun.sleep(10);
+			expect(packets).toBeLessThan(maxPackets);
+			const atTimer = packets;
+			timerFired = true;
+			await withTimeout(resumed.promise, 500, "relay continues after timer");
+			expect(packets).toBeGreaterThan(atTimer);
 		} finally {
 			stop = true;
 		}
 		expect(packets).toBeLessThan(maxPackets);
-		expect(packets).toBeGreaterThan(1);
+		expect(packets).toBeGreaterThan(2);
 	}, 2_000);
 }

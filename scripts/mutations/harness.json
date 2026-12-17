@@ -2238,5 +2238,133 @@
     "native",
     "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
     "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte"
+  ],
+  "2301": [
+    "packages/webtransport/src/wasm/session/stream.ts",
+    "this.send.acked();",
+    "this.send.acked(); this.recvDone = true;",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-finish-ack.test.ts",
+    "client-opened bidi: finish",
+    "ack preserves independent bidi receiver"
+  ],
+  "2302": [
+    "packages/webtransport/src/wasm/session/stream-send-half.ts",
+    "if (this.finishing) return this.finishing;",
+    "if (this.finishing) { sendFin(); return this.finishing; }",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-finish-ack.test.ts",
+    "client-opened bidi: finish",
+    "one FIN submission per stream"
+  ],
+  "2303": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "case \"stream-data\": {",
+    "case \"stream-data\": { if (decoded.payload.length > 10) decoded.payload[4] ^= 1;",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-finish-overlap.test.ts",
+    "the FIN follows",
+    "all received bytes match"
+  ],
+  "2304": [
+    "packages/webtransport/src/wasm/session/stream-send-half.ts",
+    "if (this.writeError) return this.writeError;",
+    "if (this.writeError) return Object.assign(new Error(\"other cause\"),{code:\"E_BACKPRESSURE_TIMEOUT\"});",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-finish-overlap.test.ts",
+    "a write that fails rejects",
+    "same write failure"
+  ],
+  "2305": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==112?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/endpoint/wasm-datagram-echo.test.ts",
+    "establishes a session and echoes",
+    "exact ping bytes"
+  ],
+  "2306": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==117?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/endpoint/wasm-bun-udp.test.ts",
+    "wasm server .* wasm client over localhost",
+    "exact UDP echo bytes"
+  ],
+  "2307": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==97?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/endpoint/wasm-bun-udp.test.ts",
+    "two clients .* one server over localhost",
+    "exact alpha bytes"
+  ],
+  "2308": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==98?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/endpoint/wasm-bun-udp.test.ts",
+    "two clients .* one server over localhost",
+    "exact bravo bytes"
+  ],
+  "2309": [
+    "packages/webtransport/src/wasm/transport/wasm-relay.ts",
+    "const deliverLater: (fn: () => void) => void =",
+    "let count=0; const deliverLater = (fn:()=>void) => {if(count++<2) schedule(fn);}; const schedule: (fn: () => void) => void =",
+    "packages/webtransport/test/wasm/endpoint/wasm-relay.test.ts",
+    "fixed pair: a sustained",
+    "exchange continues beyond first return"
+  ],
+  "2310": [
+    "packages/webtransport/src/wasm/transport/wasm-relay.ts",
+    "const deliverLater: (fn: () => void) => void =",
+    "let count=0; const deliverLater = (fn:()=>void) => {if(count++<2) schedule(fn);}; const schedule: (fn: () => void) => void =",
+    "packages/webtransport/test/wasm/endpoint/wasm-relay.test.ts",
+    "addressed endpoints: a sustained",
+    "exchange continues beyond first return"
+  ],
+  "2311": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "params.reportResourceError(error);\n\t\treturn false;",
+    "params.reportResourceError(new Error((error as Error).message));\n\t\treturn false;",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-collaborators.test.ts",
+    "whose take rejects",
+    "same retrieval failure"
+  ],
+  "2312": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.pumper.releaseHostReservation(token);",
+    "return true;",
+    "packages/webtransport/test/wasm/endpoint/wasm-datagram-echo.test.ts",
+    "establishes a session and echoes",
+    "datagram host reservations released"
+  ],
+  "2313": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.pumper.releaseHostReservation(token);",
+    "return true;",
+    "packages/webtransport/test/wasm/endpoint/wasm-datagram-echo.test.ts",
+    "routes two clients",
+    "datagram host reservations released"
+  ],
+  "2314": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.pumper.releaseHostReservation(token);",
+    "return true;",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-echo.test.ts",
+    "bidi stream echo",
+    "stream host reservations released"
+  ],
+  "2315": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.pumper.releaseHostReservation(token);",
+    "return true;",
+    "packages/webtransport/test/wasm/endpoint/wasm-stream-echo.test.ts",
+    "uni stream one-way",
+    "stream host reservations released"
+  ],
+  "2316": [
+    "packages/webtransport/src/wasm/transport/wasm-relay.ts",
+    "deliverLater(() => cb(copy, { ...addr }));",
+    "addr.port=82; deliverLater(() => cb(copy, { ...addr }));",
+    "packages/webtransport/test/wasm/endpoint/wasm-relay.test.ts",
+    "addressed: relay owns the offset Buffer",
+    "original relay source"
   ]
 }

@@ -216,7 +216,8 @@ describe("wasm manager TLS helpers", () => {
 		expect(log.logged).toEqual([
 			{ type: "ticket_hydrate_failed", fields: { authority: "localhost:443" } },
 		]);
-		expect(reported).toEqual([failure]);
+		expect(reported).toHaveLength(1);
+		expect(reported[0], "same retrieval failure").toBe(failure);
 	});
 
 	test("endpoint teardown runs every step even when a step and the error reporter both throw", async () => {
@@ -378,8 +379,12 @@ test("one retry pass preserves FIFO and the remaining session-byte charge", asyn
 });
 
 test("relay falls back to a timer macrotask when setImmediate is absent", async () => {
-	const relay = new URL("../../../src/wasm/transport/wasm-relay.ts", import.meta.url);
-	const child = await runChild(`
+	const relay = new URL(
+		"../../../src/wasm/transport/wasm-relay.ts",
+		import.meta.url,
+	);
+	const child = await runChild(
+		`
 		Reflect.deleteProperty(globalThis, "setImmediate");
 		const { InMemoryRelay } = await import(${JSON.stringify(relay.href)});
 		const { a, b } = new InMemoryRelay();
@@ -391,6 +396,9 @@ test("relay falls back to a timer macrotask when setImmediate is absent", async 
 		await Promise.resolve();
 		const early = received.length;
 		setTimeout(() => report({early, received}), 10);
-	`, {}, 3000);
+	`,
+		{},
+		3000,
+	);
 	expect(childResult(child)).toEqual({ early: 0, received: [37] });
 });

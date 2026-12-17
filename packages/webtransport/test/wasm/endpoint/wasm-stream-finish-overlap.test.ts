@@ -24,15 +24,10 @@ import {
 
 const WAIT_MS = 6000;
 const BIG = 4 * 1024 * 1024;
-
-async function outcome(p: Promise<unknown>, ms = WAIT_MS) {
-	return Promise.race([
-		p.then(
-			() => "resolved",
-			(e: { code?: string }) => e.code ?? String(e),
-		),
-		Bun.sleep(ms).then(() => "pending"),
-	]);
+function payload() {
+	const bytes = new Uint8Array(BIG);
+	for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+	return bytes;
 }
 
 async function pairWith(backpressureTimeoutMs: number) {
@@ -70,16 +65,30 @@ async function pairWith(backpressureTimeoutMs: number) {
 		incoming.push(s);
 	});
 	const stream = clientSession.createUnidirectionalStream();
-	await stream.writeAll(Uint8Array.of(1));
+	await withTimeout(stream.writeAll(Uint8Array.of(1)), WAIT_MS, "opening byte");
 	await waitFor(
 		() => incoming.length,
 		(n) => n === 1,
 		WAIT_MS,
 	);
 	const [peerStream] = incoming as [WasmStream];
-	const peer = { got: 0, fin: false, reset: null as number | null };
+	const peer = {
+		got: 0,
+		fin: false,
+		reset: null as number | null,
+		finOffsets: [] as number[],
+		corruptAt: null as number | null,
+	};
 	peerStream.onData((d: Uint8Array, fin: boolean) => {
+		for (let j = 0; j < d.length; j++) {
+			const offset = peer.got + j;
+			if (d[j] !== (offset === 0 ? 1 : (offset - 1) % 251)) {
+				peer.corruptAt ??= offset;
+				break;
+			}
+		}
 		peer.got += d.length;
+		if (fin) peer.finOffsets.push(peer.got);
 		peer.fin ||= fin;
 	});
 	peerStream.onReset((code: number) => {
@@ -89,10 +98,12 @@ async function pairWith(backpressureTimeoutMs: number) {
 		net,
 		stream,
 		peer,
-		close: () => {
-			client.close().catch(() => {});
-			server.close().catch(() => {});
-		},
+		close: () =>
+			withTimeout(
+				Promise.all([client.close(), server.close()]),
+				WAIT_MS,
+				"manager cleanup",
+			),
 	};
 }
 
@@ -103,20 +114,39 @@ describe.skipIf(!wasmAvailable)(
 			const { net, stream, peer, close } = await pairWith(5000);
 			try {
 				net.setDrop(true);
-				const written = stream.writeAll(new Uint8Array(BIG));
+				const written = stream.writeAll(payload());
+				let settled = false;
+				written.then(
+					() => {
+						settled = true;
+					},
+					() => {
+						settled = true;
+					},
+				);
 				await Bun.sleep(100);
+				expect(settled, "write still blocked when finish is requested").toBe(
+					false,
+				);
 				const finished = stream.finish();
 				net.setDrop(false);
-				expect(await outcome(written)).toBe("resolved");
-				expect(await outcome(finished)).toBe("resolved");
+				await withTimeout(written, WAIT_MS, "blocked write recovery");
+				await withTimeout(finished, WAIT_MS, "FIN after recovered write");
 				await waitFor(
 					() => peer.fin,
 					(fin) => fin,
 					WAIT_MS,
 				);
-				expect(peer).toEqual({ got: BIG + 1, fin: true, reset: null });
+				expect(peer.corruptAt, "all received bytes match").toBeNull();
+				expect(peer).toEqual({
+					got: BIG + 1,
+					fin: true,
+					reset: null,
+					finOffsets: [BIG + 1],
+					corruptAt: null,
+				});
 			} finally {
-				close();
+				await close();
 			}
 		}, 20_000);
 
@@ -124,14 +154,42 @@ describe.skipIf(!wasmAvailable)(
 			const { net, stream, peer, close } = await pairWith(300);
 			try {
 				net.setDrop(true);
-				const written = stream.writeAll(new Uint8Array(BIG));
+				const written = stream.writeAll(payload());
+				let settled = false;
+				written.then(
+					() => {
+						settled = true;
+					},
+					() => {
+						settled = true;
+					},
+				);
 				await Bun.sleep(100);
+				expect(settled, "write still blocked when finish is requested").toBe(
+					false,
+				);
 				const finished = stream.finish();
-				const ends = [await outcome(written), await outcome(finished)];
-				expect(ends).toEqual([
-					"E_BACKPRESSURE_TIMEOUT",
-					"E_BACKPRESSURE_TIMEOUT",
-				]);
+				const [writeResult, finishResult] = await withTimeout(
+					Promise.allSettled([written, finished]),
+					WAIT_MS,
+					"write and FIN rejection",
+				);
+				expect(writeResult).toMatchObject({
+					status: "rejected",
+					reason: { code: "E_BACKPRESSURE_TIMEOUT" },
+				});
+				expect(finishResult).toMatchObject({
+					status: "rejected",
+					reason: { code: "E_BACKPRESSURE_TIMEOUT" },
+				});
+				if (
+					writeResult.status !== "rejected" ||
+					finishResult.status !== "rejected"
+				)
+					throw new Error("expected both operations to reject");
+				expect(finishResult.reason, "same write failure").toBe(
+					writeResult.reason,
+				);
 				net.setDrop(false);
 				await waitFor(
 					() => peer.reset,
@@ -141,7 +199,7 @@ describe.skipIf(!wasmAvailable)(
 				expect(peer.reset).toBe(0);
 				expect(peer.fin).toBe(false);
 			} finally {
-				close();
+				await close();
 			}
 		}, 20_000);
 	},

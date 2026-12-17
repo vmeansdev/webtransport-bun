@@ -12,6 +12,13 @@ const wasm = wasmAvailable
 	? await loadWasmModule()
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
+function assertReleased(endpoint: WasmEndpoint) {
+	expect(
+		JSON.parse(endpoint.governorSnapshot()),
+		"datagram host reservations released",
+	).toMatchObject({ hostTokensActive: 0, queuedBytesGlobal: 0 });
+}
+
 describe("wasm WebTransport backend (P1)", () => {
 	test.skipIf(!wasmAvailable)(
 		"establishes a session and echoes a datagram",
@@ -29,13 +36,14 @@ describe("wasm WebTransport backend (P1)", () => {
 					onEstablished: () => {
 						serverEstablished = true;
 					},
-					onDatagram: (conn, sessionId, data) => {
-						server.sendDatagram(conn, sessionId, data); // echo
+					onDatagram: (conn, sessionId, data, token) => {
+						server.sendDatagram(conn, sessionId, data);
+						if (token) server.releaseHostReservation(token);
 					},
 				},
 			);
 
-			let received: Uint8Array | null = null;
+			const received: Uint8Array[] = [];
 			let clientEstablished = false;
 			let clientSessionId = 0n;
 			const client = WasmEndpoint.create(
@@ -49,41 +57,45 @@ describe("wasm WebTransport backend (P1)", () => {
 						clientEstablished = true;
 						clientSessionId = sessionId;
 					},
-					onDatagram: (_conn, _sessionId, data) => {
-						received = data.slice();
+					onDatagram: (_conn, _sessionId, data, token) => {
+						received.push(data.slice());
+						if (token) client.releaseHostReservation(token);
 					},
 				},
 			);
 
-			const conn = client.connect("localhost");
+			try {
+				const conn = client.connect("localhost");
 
-			const deadline = Date.now() + 3000;
-			while (
-				!(serverEstablished && clientEstablished) &&
-				Date.now() < deadline
-			) {
-				await Bun.sleep(5);
+				const deadline = Date.now() + 3000;
+				while (
+					!(serverEstablished && clientEstablished) &&
+					Date.now() < deadline
+				) {
+					await Bun.sleep(5);
+				}
+				expect(serverEstablished).toBe(true);
+				expect(clientEstablished).toBe(true);
+
+				client.sendDatagram(
+					conn,
+					clientSessionId,
+					new TextEncoder().encode("ping"),
+				);
+
+				const echoDeadline = Date.now() + 3000;
+				while (!received.length && Date.now() < echoDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(received, "exact ping bytes").toEqual([
+					new TextEncoder().encode("ping"),
+				]);
+				assertReleased(server);
+				assertReleased(client);
+			} finally {
+				client.close();
+				server.close();
 			}
-			expect(serverEstablished).toBe(true);
-			expect(clientEstablished).toBe(true);
-
-			client.sendDatagram(
-				conn,
-				clientSessionId,
-				new TextEncoder().encode("ping"),
-			);
-
-			const echoDeadline = Date.now() + 3000;
-			while (received === null && Date.now() < echoDeadline) {
-				await Bun.sleep(5);
-			}
-			expect(received).not.toBeNull();
-			expect(new TextDecoder().decode(received as unknown as Uint8Array)).toBe(
-				"ping",
-			);
-
-			client.close();
-			server.close();
 		},
 	);
 
@@ -102,8 +114,9 @@ describe("wasm WebTransport backend (P1)", () => {
 				"127.0.0.1:443",
 				"127.0.0.1:1001",
 				{
-					onDatagram: (conn, sessionId, data) => {
-						server.sendDatagram(conn, sessionId, data); // echo back to origin conn
+					onDatagram: (conn, sessionId, data, token) => {
+						server.sendDatagram(conn, sessionId, data);
+						if (token) server.releaseHostReservation(token);
 					},
 				},
 			);
@@ -125,8 +138,9 @@ describe("wasm WebTransport backend (P1)", () => {
 						aEst = true;
 						aSessionId = sessionId;
 					},
-					onDatagram: (_c, _sid, d) => {
+					onDatagram: (_c, _sid, d, token) => {
 						aEcho.push(d.slice());
+						if (token) clientA.releaseHostReservation(token);
 					},
 				},
 			);
@@ -141,42 +155,49 @@ describe("wasm WebTransport backend (P1)", () => {
 						bEst = true;
 						bSessionId = sessionId;
 					},
-					onDatagram: (_c, _sid, d) => {
+					onDatagram: (_c, _sid, d, token) => {
 						bEcho.push(d.slice());
+						if (token) clientB.releaseHostReservation(token);
 					},
 				},
 			);
 
-			const connA = clientA.connect("localhost");
-			const connB = clientB.connect("localhost");
+			try {
+				const connA = clientA.connect("localhost");
+				const connB = clientB.connect("localhost");
 
-			let dl = Date.now() + 3000;
-			while (!(aEst && bEst) && Date.now() < dl) await Bun.sleep(5);
-			expect(aEst).toBe(true);
-			expect(bEst).toBe(true);
+				let dl = Date.now() + 3000;
+				while (!(aEst && bEst) && Date.now() < dl) await Bun.sleep(5);
+				expect(aEst).toBe(true);
+				expect(bEst).toBe(true);
 
-			clientA.sendDatagram(
-				connA,
-				aSessionId,
-				new TextEncoder().encode("alpha-payload"),
-			);
-			clientB.sendDatagram(
-				connB,
-				bSessionId,
-				new TextEncoder().encode("bravo-payload"),
-			);
+				clientA.sendDatagram(
+					connA,
+					aSessionId,
+					new TextEncoder().encode("alpha-payload"),
+				);
+				clientB.sendDatagram(
+					connB,
+					bSessionId,
+					new TextEncoder().encode("bravo-payload"),
+				);
 
-			dl = Date.now() + 3000;
-			while ((aEcho.length === 0 || bEcho.length === 0) && Date.now() < dl)
-				await Bun.sleep(5);
+				dl = Date.now() + 3000;
+				while ((aEcho.length === 0 || bEcho.length === 0) && Date.now() < dl)
+					await Bun.sleep(5);
 
-			// Keep every delivery so a correctly routed echo cannot mask a leak.
-			expect(aEcho).toEqual([new TextEncoder().encode("alpha-payload")]);
-			expect(bEcho).toEqual([new TextEncoder().encode("bravo-payload")]);
+				// Keep every delivery so a correctly routed echo cannot mask a leak.
+				expect(aEcho).toEqual([new TextEncoder().encode("alpha-payload")]);
+				expect(bEcho).toEqual([new TextEncoder().encode("bravo-payload")]);
 
-			clientA.close();
-			clientB.close();
-			server.close();
+				assertReleased(server);
+				assertReleased(clientA);
+				assertReleased(clientB);
+			} finally {
+				clientA.close();
+				clientB.close();
+				server.close();
+			}
 		},
 	);
 });
