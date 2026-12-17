@@ -1316,7 +1316,7 @@
     ]
   },
   "crates/native/src/server_accept/stream_create.rs": {
-    "sha256": "fe9f9f9c2ad7c2270fbef1b9a5831f5b403cf1d822def0dc1c81e5a486032584"
+    "sha256": "d08e9345395cd2c8e15c8f5481001cc815971c98d0f294a7959f1b9fb1f28269"
   },
   "crates/native/src/server_metrics.rs": {
     "sha256": "915958be659b1b5090eca241ef8f7ed4fcc49a2afc5e1bbe3edb189ef2d360ad",
@@ -1571,14 +1571,18 @@
     ]
   },
   "crates/native/src/session/streams.rs": {
-    "sha256": "198c3056468a5e78f28733fc5daec1ca71787882b5bd3ffca4eac2f43bf2524f",
+    "sha256": "729b4c4192eebdad2c3f7c6b720d40e785fb9e9f4d84f0fea61da70d9eaef30c",
     "candidates": [
       "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();",
       "let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();"
     ]
   },
   "crates/native/src/session_napi.rs": {
-    "sha256": "9a3e9c19e8255dee1d5ed099f4b721998a4c1c8b59aea42a230168442a6496be"
+    "sha256": "cb3397ccc5dea38c38abd7fda74b6d63ecd9d2b49f693c0375b6d220483e99ac",
+    "candidates": [
+      "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false)).await",
+      "create_uni_stream_for_session(&id, already_refused.unwrap_or(false)).await"
+    ]
   },
   "crates/native/src/session_napi/ops.rs": {
     "sha256": "64cab7841b2fd9eb58dec7baaf070c52a9cf89bee9bc5a34572b910b7ed0512d",
@@ -1611,7 +1615,7 @@
     ]
   },
   "crates/native/src/session_registry.rs": {
-    "sha256": "6e4f51b83559c9493f559d85cdeb1bd242985d9ae015d43a6909c7ece63c4ce6",
+    "sha256": "41167370da056717f3fe3d7de25b93b778bceef25acd6c8614afef63032448e2",
     "candidates": [
       "pub(crate) const DGRAM_CHANNEL_CAPACITY: usize = 2048;",
       "const STREAM_ACCEPT_CAPACITY: usize = 256;"
@@ -1727,7 +1731,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "627c76b5909dec509b7f4b80f9cbebcc22afa20eda971af48e5944adc5c413e8",
+    "sha256": "29f851ba92c175ffa7922cd23eee328315dff90c3bbf7d4ec2aef811cd2c835c",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1832,7 +1836,9 @@
       "let (tx, _rx) = tokio::sync::mpsc::channel(1);",
       "..Default::default()",
       "let (tx, rx) = tokio::sync::oneshot::channel();",
+      "already_refused: false,",
       "let (tx, rx) = tokio::sync::oneshot::channel();",
+      "already_refused: false,",
       "let (tx, mut rx) = tokio::sync::mpsc::channel(2);",
       "let sink = FakeDiscardSink::default();",
       "let mut outcome = StreamDiscardOutcome::default();",
@@ -1848,7 +1854,10 @@
       "max_streams_per_session_uni: 1,",
       "max_streams_per_session_bidi: 1,",
       "..Default::default()",
-      "let metrics = crate::server_metrics::ServerMetrics::default();"
+      "let metrics = crate::server_metrics::ServerMetrics::default();",
+      "max_streams_per_session_bidi: 0,",
+      "max_streams_per_session_uni: 0,",
+      "..Default::default()"
     ]
   },
   "crates/native/src/spawn_tracked.rs": {
@@ -4676,7 +4685,7 @@
     "sha256": "1312678349407b9850de5cee13869861ff158f4bb5a8094a69fc1fd5e8d3ead1"
   },
   "packages/webtransport/src/native/addon-types.ts": {
-    "sha256": "9432987faadff577c9132b52c447d4463bada8ebe21a18e8ebe4c07dd5d18cee"
+    "sha256": "81e8e4eb4df50c156b9452042f63ebf8d18b5074957a96bb35d4790453c90881"
   },
   "packages/webtransport/src/native/addon.ts": {
     "sha256": "4fd6e1c37638a90234281b7e8448c73778c7b4a3d9fec1cbe2b4886a8bfb634a",
@@ -5050,7 +5059,7 @@
     ]
   },
   "packages/webtransport/src/native/session/server-session-streams.ts": {
-    "sha256": "c59b32dd36a92256af4cc9615751313bc5f37f751b552a671e7046a6b20265d0"
+    "sha256": "6f8a97ee57897ee35baa5d7c58b4d7dc8226e16ec2c595b92e869e03c50ce8e3"
   },
   "packages/webtransport/src/native/session/server-session.ts": {
     "sha256": "54fb7a1af2288dc1fc01a6e156468681dfa63297cf4d7534adb6dc33970f36c2",

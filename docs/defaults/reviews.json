@@ -216,8 +216,8 @@
   },
   "file/crates/native/src/session_registry.rs": {
     "decision": "no-default",
-    "digest": "772c49fd83fc5edafcaeec0ed2bb10c7be59cad1f0671c72fec503cbca9e752d",
-    "reason": "Apply the absolute deadline before a retry can reserve late credit. Immediate nonwaiting capacity remains usable."
+    "digest": "1b5136d39d09f3c46ae265cdf0693909a18a6c2cdc39975d4768af24cd6f7181",
+    "reason": "Bundle retry accounting with the bounded stream response request."
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "e4fb884f1a3e2799a6eab73ec23bd38a609eeb3ae938e4f14aa327b6bc24ca2b",
-    "reason": "Test cancellation and budget recovery when a real parked reader holds the datagram lock."
+    "digest": "792c6384ca7b6a0304c5f025d85dc75a168e73929b8bc129e6ed4174979bdc81",
+    "reason": "Verify each local cap refusal is counted once for one waiting caller even after repeated admission checks."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -546,8 +546,8 @@
   },
   "file/crates/native/src/session/streams.rs": {
     "decision": "no-default",
-    "digest": "24eff966dc0ff482445677118707dbd58da8e01f6b76c3bf5f7be44370d241aa",
-    "reason": "Carry the owning server capacity notifier across the wait boundary."
+    "digest": "2a2a211e07762e1d121499000ccc9dcb0709ad27c4b63981745865df1dfb028f",
+    "reason": "Carry per-open refusal state without modifying the server stream limits."
   },
   "file/crates/native/src/server_metrics/counters.rs": {
     "decision": "no-default",
@@ -578,5 +578,25 @@
     "decision": "no-default",
     "digest": "e59f9bfb06a4ae61f7bd6ba99ace70c1dac5990d93f0d42d71d32db479e1e250",
     "reason": "Decode actual close packet padding, ACK and reason bytes in the vendored tests."
+  },
+  "file/crates/native/src/server_accept/stream_create.rs": {
+    "decision": "no-default",
+    "digest": "5c3bd6ca9909151bb45d295fb4cca798303757dce525c846c6ad4f91d7819d4a",
+    "reason": "Suppress only repeated counter increments while retaining slot checks for every open."
+  },
+  "file/crates/native/src/session_napi.rs": {
+    "decision": "no-default",
+    "digest": "46f7ff4331aa02685601ad9bf4594743974b9e7f1124eb64742929515a891303",
+    "reason": "Pass optional retry accounting through the internal session binding without adding public options."
+  },
+  "file/packages/webtransport/src/native/addon-types.ts": {
+    "decision": "no-default",
+    "digest": "210e1c3883cd7695d950a42ccb90879a1bb0c702eb10eac352c9e88817800627",
+    "reason": "Expose the internal retry accounting bit only to the native adapter."
+  },
+  "file/packages/webtransport/src/native/session/server-session-streams.ts": {
+    "decision": "no-default",
+    "digest": "1ad583a6578ca3d8fe61b6d6588411c0856c00c0295e8b8268db661641499be6",
+    "reason": "Track one local refusal across retries without counting a peer-credit failure as a local refusal."
   }
 }

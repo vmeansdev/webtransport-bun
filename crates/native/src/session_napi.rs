@@ -206,10 +206,10 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientBidiStreamHandle>")]
-    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
+    pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(&id).await
+            create_bidi_stream_for_session(&id, already_refused.unwrap_or(false)).await
         })
     }
 
@@ -238,10 +238,10 @@ impl SessionHandle {
     }
 
     #[napi(ts_return_type = "Promise<ClientUniSendHandle>")]
-    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
+    pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(&id).await
+            create_uni_stream_for_session(&id, already_refused.unwrap_or(false)).await
         })
     }
 

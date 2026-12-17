@@ -15,11 +15,7 @@ pub(super) fn spawn_create_bidi_loop(
     sm_create_bi: Arc<session_registry::SessionMetrics>,
     lim_create_bi: limits::Limits,
     stream_capacity_notify_create_bi: Option<Arc<tokio::sync::Notify>>,
-    mut rx: tokio::sync::mpsc::Receiver<
-        tokio::sync::oneshot::Sender<
-            std::result::Result<client_stream::ClientBidiStreamHandle, String>,
-        >,
-    >,
+    mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateBiReq>,
 ) {
     spawn_tracked::spawn_tracked(
         m_create_bi.clone(),
@@ -27,15 +23,21 @@ pub(super) fn spawn_create_bidi_loop(
         spawn_tracked::TaskKind::Stream,
         panic_guard::PanicScope::Session(id),
         async move {
-            while let Some(resp_tx) = rx.recv().await {
+            while let Some(session_registry::CreateRequest {
+                reply: resp_tx,
+                already_refused,
+            }) = rx.recv().await
+            {
                 if !m_create_bi.try_admit_stream_with_session(
                     &sm_create_bi.streams_bidi_active,
                     lim_create_bi.max_streams_global,
                     lim_create_bi.max_streams_per_session_bidi,
                 ) {
-                    m_create_bi
-                        .limit_exceeded_count
-                        .fetch_add(1, Ordering::Relaxed);
+                    if !already_refused {
+                        m_create_bi
+                            .limit_exceeded_count
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
                     if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                         report_channel_failure("create_bidi response");
                     }
@@ -94,11 +96,7 @@ pub(super) fn spawn_create_uni_loop(
     sm_create_uni: Arc<session_registry::SessionMetrics>,
     lim_create_uni: limits::Limits,
     stream_capacity_notify_create_uni: Option<Arc<tokio::sync::Notify>>,
-    mut rx: tokio::sync::mpsc::Receiver<
-        tokio::sync::oneshot::Sender<
-            std::result::Result<client_stream::ClientUniSendHandle, String>,
-        >,
-    >,
+    mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateUniReq>,
 ) {
     spawn_tracked::spawn_tracked(
         m_create_uni.clone(),
@@ -106,15 +104,21 @@ pub(super) fn spawn_create_uni_loop(
         spawn_tracked::TaskKind::Stream,
         panic_guard::PanicScope::Session(id),
         async move {
-            while let Some(resp_tx) = rx.recv().await {
+            while let Some(session_registry::CreateRequest {
+                reply: resp_tx,
+                already_refused,
+            }) = rx.recv().await
+            {
                 if !m_create_uni.try_admit_stream_with_session(
                     &sm_create_uni.streams_uni_active,
                     lim_create_uni.max_streams_global,
                     lim_create_uni.max_streams_per_session_uni,
                 ) {
-                    m_create_uni
-                        .limit_exceeded_count
-                        .fetch_add(1, Ordering::Relaxed);
+                    if !already_refused {
+                        m_create_uni
+                            .limit_exceeded_count
+                            .fetch_add(1, Ordering::Relaxed);
+                    }
                     if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                         report_channel_failure("create_uni response");
                     }

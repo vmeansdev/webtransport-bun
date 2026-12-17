@@ -2,14 +2,20 @@
 
 use super::*;
 
-pub(crate) async fn create_bidi_stream_for_session(id: &str) -> Result<ClientBidiStreamHandle> {
+pub(crate) async fn create_bidi_stream_for_session(
+    id: &str,
+    already_refused: bool,
+) -> Result<ClientBidiStreamHandle> {
     let Some((_, _, metrics, _, _, create_bi_tx, _)) = session_registry::get(id) else {
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
     let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
     create_bi_tx
-        .send(resp_tx)
+        .send(session_registry::CreateRequest {
+            reply: resp_tx,
+            already_refused,
+        })
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
     let result = resp_rx
@@ -61,14 +67,20 @@ pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> Result<bool> {
     Ok(true)
 }
 
-pub(crate) async fn create_uni_stream_for_session(id: &str) -> Result<ClientUniSendHandle> {
+pub(crate) async fn create_uni_stream_for_session(
+    id: &str,
+    already_refused: bool,
+) -> Result<ClientUniSendHandle> {
     let Some((_, _, metrics, _, _, _, create_uni_tx)) = session_registry::get(id) else {
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
     let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
     create_uni_tx
-        .send(resp_tx)
+        .send(session_registry::CreateRequest {
+            reply: resp_tx,
+            already_refused,
+        })
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
     let result = resp_rx
@@ -116,7 +128,7 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> Result<u32> {
     };
     let payload = stream.read_native_probe().await?;
     let result = if payload.starts_with(b"probe:uni-echo:") {
-        let send = create_uni_stream_for_session(id).await?;
+        let send = create_uni_stream_for_session(id, false).await?;
         send.write_bytes(payload).await?;
         send.finish_wait_inner().await?;
         let _ = send.dispose();

@@ -183,10 +183,14 @@ pub async fn reserve_datagram_capacity(
 pub(crate) const DGRAM_CHANNEL_CAPACITY: usize = 2048;
 const STREAM_ACCEPT_CAPACITY: usize = 256;
 
-/// Request to create a bidi stream. Response via oneshot.
-pub type CreateBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
-/// Request to create a uni stream. Response via oneshot.
-pub type CreateUniReq = oneshot::Sender<std::result::Result<ClientUniSendHandle, String>>;
+/// Retries still pass through admission. Only a repeated local cap refusal
+/// for the same caller-visible open is omitted from limitExceededCount.
+pub struct CreateRequest<T> {
+    pub reply: oneshot::Sender<std::result::Result<T, String>>,
+    pub already_refused: bool,
+}
+pub type CreateBiReq = CreateRequest<ClientBidiStreamHandle>;
+pub type CreateUniReq = CreateRequest<ClientUniSendHandle>;
 
 /// Ownership lasts until transport cleanup. A locally closed session retains only
 /// its connection while the WebTransport driver flushes the close capsule.

@@ -6759,6 +6759,54 @@
     "session::tests::loopback_datagram_discard_and_dead_connection_sends",
     "single discard retained session charge"
   ],
+  "2874": [
+    "crates/native/src/server_accept/stream_create.rs",
+    "if !already_refused {\n                        m_create_bi\n",
+    "if true {\n                        m_create_bi\n",
+    "native",
+    "session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
+    "bidi refusal accounting"
+  ],
+  "2875": [
+    "crates/native/src/server_accept/stream_create.rs",
+    "if !already_refused {\n                        m_create_uni\n",
+    "if true {\n                        m_create_uni\n",
+    "native",
+    "session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
+    "uni refusal accounting"
+  ],
+  "2876": [
+    "packages/webtransport/src/native/session/server-session-streams.ts",
+    "alreadyRefused = true;",
+    "alreadyRefused = false;",
+    "packages/webtransport/test/unit/coverage-boundaries.test.ts",
+    "native bidi retries account",
+    "record only the first local stream cap refusal"
+  ],
+  "2877": [
+    "packages/webtransport/src/native/session/server-session-streams.ts",
+    "err.message === E_LIMIT_EXCEEDED",
+    "err.message.startsWith(E_LIMIT_EXCEEDED)",
+    "packages/webtransport/test/unit/coverage-boundaries.test.ts",
+    "native uni retries account",
+    "record only the first local stream cap refusal"
+  ],
+  "2878": [
+    "packages/webtransport/src/native/session/server-session-streams.ts",
+    "this.nativeHandle.createBidiStream(alreadyRefused)",
+    "this.nativeHandle.createBidiStream(false)",
+    "packages/webtransport/test/native/internals/internal-wait-until-available.test.ts",
+    "native server bidi contention counts",
+    "one refusal per waiting server open"
+  ],
+  "2879": [
+    "packages/webtransport/src/native/session/server-session-streams.ts",
+    "this.nativeHandle.createUniStream(alreadyRefused)",
+    "this.nativeHandle.createUniStream(false)",
+    "packages/webtransport/test/native/internals/internal-wait-until-available.test.ts",
+    "native server uni contention counts",
+    "one refusal per waiting server open"
+  ],
   "2881": [
     "packages/webtransport/test/native/hardening/abuse.test.ts",
     "const attempts = 15;",

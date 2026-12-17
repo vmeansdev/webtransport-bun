@@ -100,8 +100,12 @@ export interface NativeSessionHandle {
 	discardUniStreams?: (timeoutMs?: number) => Promise<number | null>;
 	enableBidiDiscard?: () => void;
 	enableUniDiscard?: () => void;
-	createBidiStream(): Promise<NativeBidiStreamHandle | string>;
-	createUniStream(): Promise<NativeSendStreamHandle | string>;
+	createBidiStream(
+		alreadyRefused?: boolean,
+	): Promise<NativeBidiStreamHandle | string>;
+	createUniStream(
+		alreadyRefused?: boolean,
+	): Promise<NativeSendStreamHandle | string>;
 	waitBidiCapacity?: (remainingMs: number) => Promise<void>;
 	waitUniCapacity?: (remainingMs: number) => Promise<void>;
 	acceptBidiStream(): Promise<NativeBidiStreamHandle | null>;

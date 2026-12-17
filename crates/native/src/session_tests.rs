@@ -1261,10 +1261,10 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .await
         .expect("uni capacity");
 
-    let _bidi = create_bidi_stream_for_session(&id)
+    let _bidi = create_bidi_stream_for_session(&id, false)
         .await
         .expect("create bidi");
-    let _uni = create_uni_stream_for_session(&id)
+    let _uni = create_uni_stream_for_session(&id, false)
         .await
         .expect("create uni");
 
@@ -1331,7 +1331,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     drop(create_uni_rx);
     for target in [client_id.as_str(), "missing-create"] {
         assert_eq!(
-            create_bidi_stream_for_session(target)
+            create_bidi_stream_for_session(target, false)
                 .await
                 .err()
                 .expect("no bidi handler")
@@ -1339,7 +1339,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             "E_SESSION_CLOSED"
         );
         assert_eq!(
-            create_uni_stream_for_session(target)
+            create_uni_stream_for_session(target, false)
                 .await
                 .err()
                 .expect("no uni handler")
@@ -2164,10 +2164,18 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
         let before = crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
         drop(rx);
-        bidi.try_send(tx).expect("bidi request");
+        bidi.try_send(session_registry::CreateRequest {
+            reply: tx,
+            already_refused: false,
+        })
+        .expect("bidi request");
         let (tx, rx) = tokio::sync::oneshot::channel();
         drop(rx);
-        uni.try_send(tx).expect("uni request");
+        uni.try_send(session_registry::CreateRequest {
+            reply: tx,
+            already_refused: false,
+        })
+        .expect("uni request");
         tokio::time::timeout(Duration::from_secs(3), async {
             while crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed) < before + 2 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -2417,9 +2425,9 @@ async fn another_session_releases_the_global_stream_slot() {
             panic!("second accept")
         };
         assert_ne!(a.id, b.id);
-        let first = create_uni_stream_for_session(&a.id).await.unwrap();
+        let first = create_uni_stream_for_session(&a.id, false).await.unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
-        let refused = create_bidi_stream_for_session(&b.id)
+        let refused = create_bidi_stream_for_session(&b.id, false)
             .await
             .err()
             .expect("global cap must refuse second stream");
@@ -2445,7 +2453,7 @@ async fn another_session_releases_the_global_stream_slot() {
             result.is_ok(),
             "other session freed the global slot: {result:?}"
         );
-        let second = create_bidi_stream_for_session(&b.id).await.unwrap();
+        let second = create_bidi_stream_for_session(&b.id, false).await.unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
         second.dispose().unwrap();
         drop(second);
@@ -2574,4 +2582,44 @@ async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
         (Duration::from_millis(30)..=Duration::from_millis(31)).contains(&bulk_elapsed),
         "bulk discard restarted its deadline"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let limits = crate::limits::Limits {
+            max_streams_per_session_bidi: 0,
+            max_streams_per_session_uni: 0,
+            ..Default::default()
+        };
+        let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
+        for (retry, expected) in [(false, 1), (true, 1), (true, 1), (false, 2)] {
+            let error = create_bidi_stream_for_session(&session.id, retry)
+                .await
+                .err()
+                .expect("bidi cap remains enforced");
+            assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
+            assert_eq!(
+                session.metrics.limit_exceeded_count.load(Ordering::Acquire),
+                expected,
+                "bidi refusal accounting"
+            );
+        }
+        for (retry, expected) in [(false, 3), (true, 3), (true, 3), (false, 4)] {
+            let error = create_uni_stream_for_session(&session.id, retry)
+                .await
+                .err()
+                .expect("uni cap remains enforced");
+            assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
+            assert_eq!(
+                session.metrics.limit_exceeded_count.load(Ordering::Acquire),
+                expected,
+                "uni refusal accounting"
+            );
+        }
+        assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
+        session_registry::close_session(&session.id, 0, "done");
+    })
+    .await
+    .expect("bounded retry accounting");
 }
