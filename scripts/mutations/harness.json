@@ -6294,5 +6294,165 @@
     "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
     "native node client → native server, uni:",
     "expected intact abandoned stream"
+  ],
+  "2851": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (executionIdentity !== \"wasm-under-bun\")",
+    "if (false)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed WASM health proves",
+    "different engine"
+  ],
+  "2852": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (instance !== runId)",
+    "if (false)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed WASM health proves",
+    "stale ready server"
+  ],
+  "2853": [
+    "tools/interop/installed-browser-proof.ts",
+    "decoded.length !== 32 ||",
+    "false ||",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed WASM health proves",
+    "wrong digest width"
+  ],
+  "2854": [
+    "tools/interop/installed-browser-proof.ts",
+    "decoded.toString(\"base64\") !== hashBase64",
+    "false",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed WASM health proves",
+    "noncanonical pin"
+  ],
+  "2855": [
+    "tools/interop/installed-browser-proof.ts",
+    "child.send(\"stop-installed-wasm\");",
+    "child.kill(\"SIGTERM\");",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "graceful server stop"
+  ],
+  "2856": [
+    "tools/interop/installed-browser-proof.ts",
+    "child.exitCode !== null || child.signalCode !== null)\n\t\t\tthrow Error(role",
+    "child.signalCode !== null)\n\t\t\tthrow Error(role",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "server already gone"
+  ],
+  "2857": [
+    "tools/interop/installed-browser-proof.ts",
+    "child.exitCode !== null || child.signalCode !== null)\n\t\t\tthrow Error(role",
+    "child.exitCode !== null)\n\t\t\tthrow Error(role",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "browser terminated early"
+  ],
+  "2858": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (role !== \"browser\" && status !== 0)",
+    "if (role === \"open\" && status !== 0)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "server teardown failure"
+  ],
+  "2859": [
+    "tools/interop/installed-browser-proof.ts",
+    "throw Error(role + \" exit timed out\");",
+    "return;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "timeout remains failure after reaping"
+  ],
+  "2860": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (final === null) throw Error(role + \" did not exit after force kill\");",
+    "if (final === null) return;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "force kill requires reaping"
+  ],
+  "2861": [
+    "tools/interop/installed-browser-proof.ts",
+    "platform === \"win32\" ? undefined : \"SIGKILL\"",
+    "platform === \"win32\" || role===\"browser\" ? undefined : \"SIGKILL\"",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "bounded escalation"
+  ],
+  "2862": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (failures.length) throw Error(failures.join(\", \"));",
+    "void failures;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "cleanup errors cannot pass"
+  ],
+  "2863": [
+    "tools/interop/installed-browser-proof.ts",
+    "actions.map((action) => Promise.resolve().then(action)),",
+    "actions.slice(0,1).map((action) => Promise.resolve().then(action)),",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed fixture lifecycle rejects",
+    "remaining fixture cleanup"
+  ],
+  "2864": [
+    "tools/interop/installed-browser-proof.ts",
+    "await remove();\n\t\tthrow error;",
+    "throw error;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed launch always",
+    "synchronous failure removes directory"
+  ],
+  "2865": [
+    "tools/interop/installed-browser-proof.ts",
+    "await remove();\n\t\tthrow error;",
+    "await import(\"node:fs/promises\").then(fs=>fs.rmdir(profile)).catch(()=>undefined);\n\t\tthrow error;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed launch always",
+    "async setup failure removes profile"
+  ],
+  "2866": [
+    "tools/interop/installed-browser-proof.ts",
+    "return async () => {\n\t\ttry {\n\t\t\tawait finishFixture",
+    "await remove(); return async () => {\n\t\ttry {\n\t\t\tawait finishFixture",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed launch always",
+    "live profile survives launch"
+  ],
+  "2867": [
+    "tools/interop/installed-browser-proof.ts",
+    "child.exitCode !== null || child.signalCode !== null) await remove();",
+    "child.signalCode !== null) await remove();",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed launch always",
+    "confirmed exit removes profile"
+  ],
+  "2868": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (failed) throw Error(role + \" shutdown request failed\");",
+    "void failed;",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed Windows shutdown",
+    "broken IPC cannot pass"
+  ],
+  "2869": [
+    "tools/interop/installed-browser-proof.ts",
+    "platform === \"win32\" ? undefined : \"SIGKILL\"",
+    "\"SIGKILL\"",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed Windows shutdown",
+    "Windows fallback uses Bun process termination"
+  ],
+  "2870": [
+    "tools/interop/installed-browser-proof.ts",
+    "if (role === \"server\") child.send",
+    "if (role === \"server\" && platform!==\"win32\") child.send",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed Windows shutdown",
+    "Windows shutdown uses IPC"
   ]
 }

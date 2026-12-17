@@ -478,7 +478,7 @@ describe("GitHub Actions release policy", () => {
 			'Bun.spawn( [ firefoxBin, "-headless", "-no-remote", "-new-instance", "-profile", profile, url, ]',
 		);
 		expect(launch).toContain(
-			'if (browser === "chrome") { const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-")); const chrome = Bun.spawn( [ chromeBin, "--headless=new", `--user-data-dir=$' +
+			'if (browser === "chrome") { const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-")); return launchProfile(profile, () => { const chrome = Bun.spawn( [ chromeBin, "--headless=new", `--user-data-dir=$' +
 				"{profile}`",
 		);
 		expect(runner).not.toContain("ignore-certificate-errors");

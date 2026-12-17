@@ -18,10 +18,14 @@
  */
 
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	cleanupFixtures,
+	finishFixture,
+	installedCertHash,
+	launchProfile,
 	matchesInstalledBrowser,
 	validInstalledOutcome,
 } from "./installed-browser-proof.ts";
@@ -442,67 +446,69 @@ async function openBrowser(url: string): Promise<() => Promise<void>> {
 			stdout: "inherit",
 			stderr: "inherit",
 		});
-		if ((await opened.exited) !== 0) throw new Error("could not open Safari");
+		await finishFixture(opened, "open");
 		// The tab stays: closing it would need an automation permission.
 		return async () => {};
 	}
 	if (browser === "chrome") {
 		const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-"));
-		// No flag relaxes certificate checks: the page pins the server's
-		// certificate with serverCertificateHashes, as a real application would.
-		const chrome = Bun.spawn(
+		return launchProfile(profile, () => {
+			// No flag relaxes certificate checks: the page pins the server's
+			// certificate with serverCertificateHashes, as a real application would.
+			const chrome = Bun.spawn(
+				[
+					chromeBin,
+					"--headless=new",
+					`--user-data-dir=${profile}`,
+					"--no-first-run",
+					"--no-default-browser-check",
+					"--disable-background-networking",
+					url,
+				],
+				{ stdout: "ignore", stderr: "ignore" },
+			);
+			return chrome;
+		});
+	}
+	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
+	return launchProfile(profile, async () => {
+		// A first run otherwise opens welcome pages and asks to be the default.
+		await writeFile(
+			join(profile, "user.js"),
 			[
-				chromeBin,
-				"--headless=new",
-				`--user-data-dir=${profile}`,
-				"--no-first-run",
-				"--no-default-browser-check",
-				"--disable-background-networking",
+				'user_pref("browser.shell.checkDefaultBrowser", false);',
+				'user_pref("browser.aboutwelcome.enabled", false);',
+				'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+				'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
+				'user_pref("app.update.enabled", false);',
+				"",
+			].join("\n"),
+		);
+		const firefox = Bun.spawn(
+			[
+				firefoxBin,
+				"-headless",
+				"-no-remote",
+				"-new-instance",
+				"-profile",
+				profile,
 				url,
 			],
 			{ stdout: "ignore", stderr: "ignore" },
 		);
-		return async () => {
-			chrome.kill();
-			await Promise.race([chrome.exited, Bun.sleep(5_000)]);
-			await rm(profile, { recursive: true, force: true });
-		};
-	}
-	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
-	// A first run otherwise opens welcome pages and asks to be the default.
-	await writeFile(
-		join(profile, "user.js"),
-		[
-			'user_pref("browser.shell.checkDefaultBrowser", false);',
-			'user_pref("browser.aboutwelcome.enabled", false);',
-			'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
-			'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
-			'user_pref("app.update.enabled", false);',
-			"",
-		].join("\n"),
-	);
-	const firefox = Bun.spawn(
-		[
-			firefoxBin,
-			"-headless",
-			"-no-remote",
-			"-new-instance",
-			"-profile",
-			profile,
-			url,
-		],
-		{ stdout: "ignore", stderr: "ignore" },
-	);
-	return async () => {
-		firefox.kill();
-		await Promise.race([firefox.exited, Bun.sleep(5_000)]);
-		await rm(profile, { recursive: true, force: true });
-	};
+		return firefox;
+	});
 }
 
-const server = Bun.spawn(["bun", "run", "wasm-server.ts"], {
+const runId = crypto.randomUUID();
+const server = Bun.spawn([process.execPath, "run", "wasm-server.ts"], {
+	ipc() {},
 	cwd: import.meta.dir,
-	env: { ...process.env, WT_IDLE_TIMEOUT_MS: "60000" },
+	env: {
+		...process.env,
+		WT_IDLE_TIMEOUT_MS: "60000",
+		WT_INSTALLED_BROWSER_INSTANCE: runId,
+	},
 	stdout: "inherit",
 	stderr: "inherit",
 });
@@ -514,19 +520,14 @@ try {
 	let hashBase64: string | undefined;
 	const startDeadline = Date.now() + SERVER_START_MS;
 	while (!hashBase64 && Date.now() < startDeadline) {
+		if (server.exitCode !== null || server.signalCode !== null)
+			throw Error("WASM server exited during startup");
 		try {
 			const res = await fetch(`${HEALTH_URL}/cert-hash`, {
 				signal: AbortSignal.timeout(1_000),
 			});
 			if (!res.ok) throw Error("failed WASM health request");
-			const body = (await res.json()) as {
-				hashBase64?: string;
-				executionIdentity?: string;
-			};
-			if (body.executionIdentity !== "wasm-under-bun") {
-				throw new Error(`wrong execution identity: ${body.executionIdentity}`);
-			}
-			hashBase64 = body.hashBase64;
+			hashBase64 = installedCertHash(await res.json(), runId);
 		} catch {
 			await Bun.sleep(200);
 		}
@@ -598,8 +599,12 @@ try {
 } catch (e) {
 	console.error(`${tag}: ${(e as Error).message}`);
 } finally {
-	await closeBrowser();
-	page?.stop(true);
-	server.kill();
+	await cleanupFixtures([
+		closeBrowser,
+		async () => {
+			await page?.stop(true);
+		},
+		() => finishFixture(server, "server"),
+	]);
 }
 process.exit(exitCode);
