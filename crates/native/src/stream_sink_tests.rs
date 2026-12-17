@@ -360,7 +360,6 @@ fn ring_base_allows_writes_through_the_view() {
     let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, OverflowMode::Block).unwrap() };
     let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]).unwrap();
     assert_eq!(outcome, PushOutcome::Written);
-    drop(ring);
     assert_eq!(
         words[(DATA_OFFSET + RECORD_HEADER_BYTES) / 8],
         u64::from_ne_bytes([7; 8])
