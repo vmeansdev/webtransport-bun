@@ -7830,5 +7830,37 @@
     "native",
     "session::tests::loopback_covers_datagram_stream_and_stats_paths",
     "a send with no budget must decline"
+  ],
+  "3172": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "if Instant::now() >= deadline {",
+    "if Instant::now() > deadline {",
+    "native",
+    "session::tests::late_datagrams_stay_queued_after_discard_deadline",
+    "late datagram consumed bulk=true elapsed=30"
+  ],
+  "3173": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "discard_ready(&dgram_rx, &lifecycle_closed, 1)",
+    "discard_ready(&dgram_rx, &lifecycle_closed, 2)",
+    "native",
+    "session::tests::zero_discard_polls_ready_items_without_waiting",
+    "zero single consumed wrong count"
+  ],
+  "3174": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "before_deadline(\n                    deadline,\n                    recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),\n                )",
+    "recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify)",
+    "native",
+    "session::tests::late_datagrams_stay_queued_after_discard_deadline",
+    "late datagram consumed bulk=false elapsed=30"
+  ],
+  "3175": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "before_deadline(\n                        deadline,\n                        recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),\n                    )",
+    "recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify)",
+    "native",
+    "session::tests::late_datagrams_stay_queued_after_discard_deadline",
+    "late datagram consumed bulk=true elapsed=30"
   ]
 }

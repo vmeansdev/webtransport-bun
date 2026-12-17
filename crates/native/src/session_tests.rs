@@ -2777,3 +2777,171 @@ async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
     .await
     .expect("bounded paired accept closure");
 }
+
+#[tokio::test]
+async fn late_datagrams_stay_queued_after_discard_deadline() {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+    let server_id = unique_registry_owner();
+    let session = tokio::time::timeout(Duration::from_secs(8), start_loopback_session(server_id))
+        .await
+        .expect("loopback setup");
+    tokio::time::pause();
+    let mut cx = Context::from_waker(Waker::noop());
+    for (bulk, elapsed) in [
+        (true, 29),
+        (false, 29),
+        (true, 30),
+        (false, 30),
+        (true, 31),
+        (false, 31),
+    ] {
+        let id = format!("{}-late-{bulk}-{elapsed}", session.id);
+        let (tx, _, _, _, _, sm, notify) = session_registry::insert(
+            id.clone(),
+            server_id,
+            session.conn.clone(),
+            Arc::clone(&session.metrics),
+            crate::limits::Limits::default(),
+            false,
+        );
+        let enqueue = |tag: u8| {
+            assert!(session
+                .metrics
+                .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
+                .is_ok());
+            tx.try_send(session_registry::DatagramSlot::new(
+                vec![tag],
+                Arc::clone(&sm),
+                Arc::clone(&session.metrics),
+                Arc::clone(&notify),
+                1,
+            ))
+            .unwrap()
+        };
+        let limit = Some(Duration::from_millis(30));
+        if bulk {
+            enqueue(1);
+        }
+        let mut drain = std::pin::pin!(async {
+            if bulk {
+                discard_datagrams_for_session(&id, limit).await.unwrap()
+            } else {
+                discard_datagram_for_session(&id, limit)
+                    .await
+                    .unwrap()
+                    .map(u64::from)
+            }
+        });
+        assert!(drain.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 0);
+        tokio::time::advance(Duration::from_millis(elapsed)).await;
+        enqueue(2);
+        let mut actual = drain.as_mut().poll(&mut cx);
+        let expired = elapsed >= 30;
+        assert_eq!(
+            sm.queued_bytes.load(Ordering::Acquire),
+            u64::from(expired),
+            "late datagram consumed bulk={bulk} elapsed={elapsed}"
+        );
+        if let Poll::Pending = actual {
+            // Tokio may round expiry to the next tick after loopback setup.
+            tokio::time::advance(Duration::from_millis(2)).await;
+            actual = drain.as_mut().poll(&mut cx);
+        }
+        assert_eq!(
+            actual,
+            Poll::Ready(Some(u64::from(bulk) + u64::from(!expired)))
+        );
+        assert_eq!(
+            session.metrics.queued_bytes_global.load(Ordering::Acquire),
+            u64::from(expired)
+        );
+        if expired {
+            let item = tokio::time::timeout(Duration::from_secs(1), read_datagram_for_session(&id))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(item.as_ref(), &[2]);
+        }
+        assert_eq!(
+            session.metrics.queued_bytes_global.load(Ordering::Acquire),
+            0
+        );
+        session_registry::remove(&id);
+    }
+    session_registry::close_session(&session.id, 0, "done");
+}
+
+#[tokio::test]
+async fn zero_discard_polls_ready_items_without_waiting() {
+    let server_id = unique_registry_owner();
+    let session = tokio::time::timeout(Duration::from_secs(8), start_loopback_session(server_id))
+        .await
+        .expect("loopback setup");
+    let id = format!("{}-zero", session.id);
+    let (tx, _, _, _, _, sm, notify) = session_registry::insert(
+        id.clone(),
+        server_id,
+        session.conn.clone(),
+        Arc::clone(&session.metrics),
+        crate::limits::Limits::default(),
+        false,
+    );
+    let (rx, closed, _) = session_registry::get_datagram_read_state(&id).unwrap();
+    tokio::time::pause();
+    let start = Instant::now();
+    let limit = Some(Duration::ZERO);
+    let single = || {
+        tokio::time::timeout(
+            Duration::from_millis(30),
+            discard_datagram_for_session(&id, limit),
+        )
+    };
+    let bulk = || {
+        tokio::time::timeout(
+            Duration::from_millis(30),
+            discard_datagrams_for_session(&id, limit),
+        )
+    };
+    assert_eq!(single().await.unwrap().unwrap(), Some(false));
+    assert_eq!(bulk().await.unwrap().unwrap(), Some(0));
+    let held = rx.try_lock().unwrap();
+    for tag in 1..=3 {
+        assert!(session
+            .metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
+            .is_ok());
+        tx.try_send(session_registry::DatagramSlot::new(
+            vec![tag],
+            Arc::clone(&sm),
+            Arc::clone(&session.metrics),
+            Arc::clone(&notify),
+            1,
+        ))
+        .unwrap();
+    }
+    assert_eq!(bulk().await.unwrap().unwrap(), Some(0));
+    drop(held);
+    assert_eq!(single().await.unwrap().unwrap(), Some(true));
+    assert_eq!(
+        sm.queued_bytes.load(Ordering::Acquire),
+        2,
+        "zero single consumed wrong count"
+    );
+    assert_eq!(bulk().await.unwrap().unwrap(), Some(2));
+    assert_eq!(
+        session.metrics.queued_bytes_global.load(Ordering::Acquire),
+        0
+    );
+    drop(tx);
+    assert_eq!(single().await.unwrap().unwrap(), None);
+    closed.store(true, Ordering::Release);
+    assert_eq!(bulk().await.unwrap().unwrap(), None);
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    session_registry::remove(&id);
+    session_registry::close_session(&session.id, 0, "done");
+}

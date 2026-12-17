@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "b9c493d054e14a716f037761e4f860108640a0238402d3581405623d877232f8",
-    "reason": "Separate send and receive accounting, assert asymmetric stream caps and exact timeout diagnostics."
+    "digest": "cacf9c80b29a2eea10d7cf139c68758c19e86691c17cf860213cd9057db2d9e7",
+    "reason": "Control the exact instant of datagram arrival relative to the deadline and verify retained charges."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -561,8 +561,8 @@
   },
   "file/crates/native/src/session/datagrams_recv.rs": {
     "decision": "no-default",
-    "digest": "b3302029deb60321e61fd5509d830623694aecc83aba1058127bce88c74a588e",
-    "reason": "Start the existing single and bulk discard deadlines before queue acquisition to bound lock waits."
+    "digest": "f52988092c018543978beca9956849315fad18b6ffa5cbef5cd9316feaaa68c5",
+    "reason": "Check the absolute deadline before each receive poll and bound zero-timeout discard to available slots."
   },
   "file/vendor/quinn-proto-fork/src/connection/assembler.rs": {
     "decision": "no-default",
