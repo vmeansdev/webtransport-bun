@@ -3,7 +3,7 @@ use super::{ArrivalProfile, ClientMode, Counters, DatagramSchedule};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(super) struct Diagnostics {
@@ -17,15 +17,21 @@ impl Diagnostics {
             reports: Mutex::new(Vec::new()),
         })
     }
+    /// `record` runs in `SessionDiagnostic::drop`, so a panic here during
+    /// unwinding would abort. A push leaves the Vec consistent, and `write`
+    /// rejects a missing or duplicate report, so recovering hides nothing.
+    fn reports(&self) -> MutexGuard<'_, Vec<Report>> {
+        self.reports.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     fn record(&self, report: Report) {
-        self.reports.lock().unwrap().push(report);
+        self.reports().push(report);
     }
     pub(super) fn write(
         &self,
         expected: usize,
         counters: &Counters,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut reports = self.reports.lock().unwrap();
+        let mut reports = self.reports();
         reports.sort_by_key(|r| r.index);
         if reports.len() != expected || reports.iter().enumerate().any(|(i, r)| i != r.index) {
             return Err("missing or duplicate schedule diagnostics".into());

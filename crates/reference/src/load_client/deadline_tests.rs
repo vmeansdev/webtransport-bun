@@ -408,3 +408,22 @@ fn phased_clock_stops_at_assigned_slots_even_after_a_failed_submission() {
         );
     }
 }
+
+#[test]
+fn a_poisoned_lane_still_stops_and_charges_its_tail() {
+    let counters = Arc::new(Counters::default());
+    let reg = Registration(Default::default(), counters.clone());
+    lock(&reg.0).outstanding = 3;
+    let lane = reg.0.clone();
+    let _ = thread::spawn(move || {
+        let _held = lane.lock().unwrap();
+        panic!("poison the lane as a panicking clock thread would");
+    })
+    .join();
+    assert!(reg.0.is_poisoned());
+    // Dropping, not completing: this is the path that runs during unwinding,
+    // and the first lock after the poison, so a panic here fails, not aborts.
+    drop(reg);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 3);
+    assert_eq!(counters.expired.load(Ordering::Relaxed), 3);
+}
