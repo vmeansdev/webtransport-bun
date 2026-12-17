@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { forEachWithTimeout } from "../../helpers/harness.js";
+import { forEachWithTimeout, withTimeout } from "../../helpers/harness.js";
 
 const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
 
@@ -17,6 +17,8 @@ describe("native client datagram sends", () => {
 	it("leave in call order when they go through the parking path", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		const received: number[] = [];
+		let invalid = 0;
+		let receiveError: unknown;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
@@ -27,9 +29,19 @@ describe("native client datagram sends", () => {
 					30_000,
 					"client-datagram-order server receive",
 					(d) => {
-						received.push(new DataView(d.buffer, d.byteOffset).getUint32(0));
+						if (d.byteLength !== 8) {
+							invalid++;
+							return;
+						}
+						if (d.subarray(4).some((b) => b !== 0))
+							throw new Error("each payload must retain zero padding");
+						received.push(
+							new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(0),
+						);
 					},
-				).catch(() => {});
+				).catch((error) => {
+					receiveError = error;
+				});
 			},
 		});
 		const dir = mkdtempSync(join(tmpdir(), "wt-client-dgram-order-"));
@@ -39,17 +51,22 @@ describe("native client datagram sends", () => {
 				script,
 				`import { connect } from ${JSON.stringify(INDEX)};
 const s = await connect("https://127.0.0.1:${server.address.port}/", { tls: { insecureSkipVerify: true } });
+const {__TESTING__}=await import(${JSON.stringify(resolve(import.meta.dir, "../../../src/internal.ts"))});
+const proto=__TESTING__.nativeAddonForTests.ClientSessionHandle.prototype;
+const park=proto.sendDatagram;
+let parked=0;
+proto.sendDatagram=function(...args){parked++;return park.apply(this,args);};
 const sends = [];
 for (let i = 0; i < 3000; i++) {
 	const b = new Uint8Array(8);
 	new DataView(b.buffer).setUint32(0, i);
 	sends.push(s.sendDatagram(b).then(() => "ok", (e) => e?.code ?? "error"));
 }
-const outcomes = await Promise.race([Promise.all(sends), Bun.sleep(10000).then(() => null)]);
+const {withTimeout}=await import(${JSON.stringify(resolve(import.meta.dir, "../../helpers/harness.ts"))});const outcomes=await withTimeout(Promise.all(sends),10000,"all 3000 calls must settle");
 await Bun.sleep(300);
-console.log(JSON.stringify({ failed: outcomes ? outcomes.filter((o) => o !== "ok").length : -1 }));
+console.log(JSON.stringify({parked,count:outcomes?.length,failed: outcomes ? outcomes.filter((o) => o !== "ok").length : -1 }));
 s.close();
-process.exit(0);
+await s.closed;
 `,
 			);
 			const child = Bun.spawn([process.execPath, script], {
@@ -61,14 +78,28 @@ process.exit(0);
 				stdout: "pipe",
 				stderr: "pipe",
 			});
-			const exited = await Promise.race([child.exited, Bun.sleep(30_000)]);
-			if (exited === undefined) child.kill();
-			expect(exited).toBe(0);
-			const line = (await new Response(child.stdout).text())
-				.trim()
-				.split("\n")
-				.at(-1);
-			expect(JSON.parse(line ?? "{}")).toEqual({ failed: 0 });
+			const [exited, stdout, stderr] = await withTimeout(
+				Promise.all([
+					child.exited,
+					new Response(child.stdout).text(),
+					new Response(child.stderr).text(),
+				]),
+				30000,
+				"parking sends and both pipes",
+			).catch(async (error) => {
+				child.kill("SIGKILL");
+				await withTimeout(child.exited, 2000, "child reaped");
+				throw error;
+			});
+			expect(exited, stderr).toBe(0);
+			const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}");
+			expect(result.count, "all 3000 calls must settle").toBe(3000);
+			expect(result.parked, "every datagram must take the parking path").toBe(
+				3000,
+			);
+			expect(result.failed).toBe(0);
+			expect(invalid, "each payload must be eight bytes").toBe(0);
+			if (receiveError) throw receiveError;
 			const outOfOrder = received.filter(
 				(tag, i) => i > 0 && tag <= (received[i - 1] as number),
 			).length;

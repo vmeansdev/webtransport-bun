@@ -152,16 +152,23 @@ async function startPair(
 		client,
 		session,
 		async close() {
+			const errors: unknown[] = [];
 			for (const c of cleanups.reverse()) {
-				await withTimeout(Promise.resolve(c()), WAIT_MS, "cleanup").catch(
-					() => {},
-				);
+				try {
+					await withTimeout(Promise.resolve(c()), WAIT_MS, "cleanup");
+				} catch (e) {
+					errors.push(e);
+				}
 			}
+			if (errors.length)
+				throw new Error("all fairness resources must close", {
+					cause: new AggregateError(errors),
+				});
 		},
 	};
 }
 
-type Transfer = { tag: number; bytes: number };
+type Transfer = { tag: number; bytes: number; writes?: number };
 type Outcome = { sent: Transfer[]; received: Transfer[] };
 type Send = (shapes: number[][], until?: number) => Promise<Transfer[]>;
 
@@ -172,6 +179,8 @@ async function pacedReader(
 	count: number,
 ) {
 	let free = 0;
+	let delayed = 0;
+	const start = performance.now();
 	const readOne = async (readable: ReadableStream<Uint8Array>) => {
 		const reader = readable.getReader();
 		let bytes = 0;
@@ -189,7 +198,10 @@ async function pacedReader(
 				bytes += chunk.value.length;
 				const now = performance.now();
 				free = Math.max(free, now) + (chunk.value.length / rate) * 1000;
-				if (free - now >= 1) await sleep(free - now);
+				if (free - now >= 1) {
+					await sleep(free - now);
+					delayed++;
+				}
 			}
 		} finally {
 			reader.releaseLock();
@@ -199,13 +211,20 @@ async function pacedReader(
 	try {
 		// Register all accepts before sending. A snapshot of currently active
 		// readers could otherwise succeed before the final stream arrived.
-		return await Promise.all(
+		const result = await Promise.all(
 			Array.from({ length: count }, async () => {
 				const next = await readWithTimeout(incoming, SETTLE_MS, "accept");
 				if (next.done) throw new Error("incoming streams ended early");
 				return readOne(next.value.readable);
 			}),
 		);
+		expect(delayed, "shared pacer must actually delay").toBeGreaterThan(0);
+		const volume = result.reduce((sum, t) => sum + t.bytes, 0);
+		expect(
+			performance.now() - start,
+			"shared pacer must actually delay",
+		).toBeGreaterThanOrEqual((volume / rate) * 1000 - 5);
+		return result;
 	} finally {
 		incoming.releaseLock();
 	}
@@ -225,6 +244,7 @@ function streamSender(client: Client): Send {
 				const writer = stream.writable.getWriter();
 				writer.closed.catch(() => {});
 				let bytes = 0;
+				let writes = 0;
 				for (const size of sizes) {
 					if (until !== undefined && performance.now() > until) break;
 					await withTimeout(
@@ -233,9 +253,10 @@ function streamSender(client: Client): Send {
 						"write",
 					);
 					bytes += size;
+					writes++;
 				}
 				await withTimeout(writer.close(), SETTLE_MS, "close");
-				return { tag, bytes };
+				return { tag, bytes, writes };
 			}),
 		);
 }
@@ -268,6 +289,9 @@ const times = (n: number, size: number) => new Array<number>(n).fill(size);
 
 type Case = {
 	name: string;
+	count: number;
+	writes: number;
+	suppliers?: number;
 	run(engine: Engine): Promise<Outcome>;
 };
 
@@ -276,16 +300,23 @@ const each = (streams: number, sizes: number[]) =>
 
 const CASES: Case[] = [
 	{
+		count: 16,
+		writes: 1,
 		name: "16 streams write one 128 KiB write each",
 		run: (engine) =>
 			paced(engine, RATE, 16, (send) => send(each(16, [128 * KiB]))),
 	},
 	{
+		count: 16,
+		writes: 8,
 		name: "16 streams write the same bytes as eight 16 KiB writes each",
 		run: (engine) =>
 			paced(engine, RATE, 16, (send) => send(each(16, times(8, 16 * KiB)))),
 	},
 	{
+		count: 12,
+		writes: 1,
+		suppliers: 8,
 		name: "4 parked 128 KiB writes complete while 8 streams keep writing 16 KiB",
 		run: (engine) =>
 			paced(engine, RATE, 12, async (send) => {
@@ -298,16 +329,22 @@ const CASES: Case[] = [
 			}),
 	},
 	{
+		count: 1,
+		writes: 2,
 		name: "a lone writer's two back-to-back 128 KiB writes at 64 KiB/s",
 		run: (engine) =>
 			paced(engine, 64 * KiB, 1, (send) => send([times(2, 128 * KiB)])),
 	},
 	{
+		count: 16,
+		writes: 2,
 		name: "16 streams write two back-to-back 128 KiB writes each",
 		run: (engine) =>
 			paced(engine, RATE, 16, (send) => send(each(16, times(2, 128 * KiB)))),
 	},
 	{
+		count: 16,
+		writes: 1,
 		name: "a paced receiver stops none of 16 inbound streams",
 		run: (engine) =>
 			paced(engine, RATE, 16, (send) => send(each(16, [128 * KiB])), {
@@ -326,7 +363,25 @@ describe.skipIf(!wasmAvailable)(
 				const name = `${engine}: ${c.name}`;
 				const fn = async () => {
 					const { sent, received } = await c.run(engine);
-					expect(received).toEqual(sent);
+					expect(
+						sent.map((t) => t.tag),
+						"stream tags unique and complete",
+					).toEqual(Array.from({ length: c.count }, (_, i) => i + 1));
+					for (const item of sent) {
+						if (item.tag <= (c.suppliers ?? 0)) {
+							expect(item.writes).toBeGreaterThan(0);
+							expect(item.bytes).toBe((item.writes ?? 0) * 16384);
+						} else {
+							expect(item.writes).toBe(c.writes);
+							expect(
+								item.bytes,
+								"every stream must receive one 128 KiB write or its scheduled equivalent",
+							).toBe(c.writes === 2 ? 262144 : 131072);
+						}
+					}
+					expect(received).toEqual(
+						sent.map(({ tag, bytes }) => ({ tag, bytes })),
+					);
 				};
 				test(name, fn, 30_000);
 			}

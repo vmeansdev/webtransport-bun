@@ -4351,6 +4351,78 @@
     "h3::tests::an_acknowledgement_precedes_a_following_increment_in_the_same_read",
     "ICI must leave stream four tracked"
   ],
+  "2512": [
+    "packages/webtransport/src/wasm/client/connect.ts",
+    "created.ownTransport(udp);",
+    "if (!opts.ticketStore) created.ownTransport(udp);",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "resolves only after ticket persistence",
+    "dialed transport closes immediately"
+  ],
+  "2513": [
+    "packages/webtransport/src/wasm/client/connect.ts",
+    "created.ownTransport(udp);",
+    "if (!opts.ticketStore) created.ownTransport(udp);",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "failed persistence releases dialed transport"
+  ],
+  "2514": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (!this.hostReservations.delete(reservation)) return false;",
+    "if (this.host.options.enable0Rtt || !this.hostReservations.delete(reservation)) return false;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "resolves only after ticket persistence",
+    "release before ticket persistence"
+  ],
+  "2515": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (!this.hostReservations.delete(reservation)) return false;",
+    "if (this.host.options.enable0Rtt || !this.hostReservations.delete(reservation)) return false;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "release before ticket persistence"
+  ],
+  "2516": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "params.reportResourceError(error);\n\t\t\tthrow error;",
+    "params.reportResourceError(new Error((error as Error).message));\n\t\t\tthrow error;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "reported original put failure"
+  ],
+  "2517": [
+    "packages/webtransport/src/wasm/manager/manager-lifecycle.ts",
+    "throw tickets.reason;",
+    "throw new Error(tickets.reason.message);",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "rejected original put failure"
+  ],
+  "2518": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "this.hostResourceError = \"\";",
+    "this.hostResourceError = error;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "resource failure consumed"
+  ],
+  "2519": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "params.ticketStore.put(params.authority, blob)",
+    "params.ticketStore.put(params.authority, new Uint8Array([0]))",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "resolves only after ticket persistence",
+    "persisted ticket supports resumption"
+  ],
+  "2520": [
+    "packages/webtransport/src/wasm/manager/manager.ts",
+    "return this.lifecycle.dumpTickets(authority);",
+    "return true;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "pinned client .*MemoryTicketStoreHost hydrate",
+    "explicit dump visible before close"
+  ],
   "2551": [
     "packages/webtransport/test/cross-engine/null-options.test.ts",
     "const error = await refusal(() => call(server()));",
@@ -4894,5 +4966,205 @@
     "tools/load/distributed-scale.test.ts",
     "histogram totals must round-trip",
     "reject half a nanosecond"
+  ],
+  "2651": [
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "(err: unknown) => err ?? \"rejected\",",
+    "(err: unknown) => ({code:err.code,source:err.source,streamErrorCode:err.streamErrorCode}),",
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "write rejection",
+    "application must receive WebTransportError"
+  ],
+  "2652": [
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "return { failure, writable };",
+    "return { failure, writable: null };",
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "write rejection",
+    "retained writable must still own its writer"
+  ],
+  "2653": [
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "const unhandled = warn.mock.calls.filter",
+    "console.warn(\"[webtransport]\", \"unhandled stream error\"); const unhandled = warn.mock.calls.filter",
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "write rejection",
+    "no handled write may warn"
+  ],
+  "2654": [
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "WEBTRANSPORT_STRICT_STREAM_ERRORS: \"1\"",
+    "WEBTRANSPORT_STRICT_STREAM_ERRORS: \"0\"",
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "uncaught exceptions",
+    "strict mode must be enabled in the child"
+  ],
+  "2655": [
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "await Bun.sleep(200);",
+    "console.warn(\"unhandled stream error\");await Bun.sleep(200);",
+    "packages/webtransport/test/native/streams/facade-handled-stream-error.test.ts",
+    "uncaught exceptions",
+    "strict handled errors must not warn"
+  ],
+  "2656": [
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "const sizes = [64 * KiB, 64 * KiB];",
+    "const sizes = [];",
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "three sessions",
+    "all parked sessions must complete two writes"
+  ],
+  "2657": [
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "s < 8",
+    "s < 0",
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "three sessions",
+    "eight suppliers per session required"
+  ],
+  "2658": [
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "stalledResults.push(\n\t\t\t\t\t\t\t\tawait nodeWrite(spare, new Uint8Array(16 * KiB)),\n\t\t\t\t\t\t\t);",
+    "void spare;",
+    "packages/webtransport/test/native/streams/server-send-fairness.test.ts",
+    "whose peer reads nothing",
+    "at least one stalled writer must time out"
+  ],
+  "2659": [
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "const tag = nextTag++;",
+    "const tag = 1;",
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "native: 16 streams write one",
+    "stream tags unique and complete"
+  ],
+  "2660": [
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "send(each(16, [128 * KiB]))),",
+    "send(each(16, [64 * KiB]))),",
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "native: 16 streams write one",
+    "every stream must receive one 128 KiB write"
+  ],
+  "2661": [
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "await sleep(free - now);",
+    "void free;",
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "native: 16 streams write one",
+    "shared pacer must actually delay"
+  ],
+  "2662": [
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "await withTimeout(Promise.resolve(c()), WAIT_MS, \"cleanup\");",
+    "await withTimeout(Promise.resolve(c()).then(()=>{throw new Error(\"failed cleanup\")}),WAIT_MS,\"cleanup\");",
+    "packages/webtransport/test/cross-engine/stream-send-fairness.test.ts",
+    "native: 16 streams write one",
+    "all fairness resources must close"
+  ],
+  "2663": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "i < 3000",
+    "i < 200",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "all 3000 calls must settle"
+  ],
+  "2664": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "WEBTRANSPORT_DATAGRAM_SEND_SYNC: \"0\"",
+    "WEBTRANSPORT_DATAGRAM_SEND_SYNC: \"1\"",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "every datagram must take the parking path"
+  ],
+  "2665": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "const b = new Uint8Array(8);",
+    "const b = new Uint8Array(5);",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "each payload must be eight bytes"
+  ],
+  "2666": [
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "new DataView(b.buffer).setUint32(0, i);",
+    "new DataView(b.buffer).setUint32(0, i);b[7]=7;",
+    "packages/webtransport/test/native/datagrams/client-datagram-order.test.ts",
+    "leave in call order",
+    "each payload must retain zero padding"
+  ],
+  "2667": [
+    "packages/webtransport/test/native/datagrams/client-sync-datagram-send.test.ts",
+    "const COUNT = 64;",
+    "const COUNT = 2;",
+    "packages/webtransport/test/native/datagrams/client-sync-datagram-send.test.ts",
+    "delivers a majority",
+    "must exercise 64 datagrams"
+  ],
+  "2668": [
+    "packages/webtransport/test/native/datagrams/client-sync-datagram-send.test.ts",
+    "for (const status of [undefined, \"E_WOULD_BLOCK\"]) {",
+    "for (const status of [undefined]) {",
+    "packages/webtransport/test/native/datagrams/client-sync-datagram-send.test.ts",
+    "sync path on success",
+    "both sync outcomes required"
+  ],
+  "2669": [
+    "packages/webtransport/test/native/server/native-goaway.test.ts",
+    "session.goAway();",
+    "session.drain();",
+    "packages/webtransport/test/native/server/native-goaway.test.ts",
+    "settles the client",
+    "GOAWAY must be requested on the native handle"
+  ],
+  "2670": [
+    "packages/webtransport/test/native/server/native-goaway.test.ts",
+    "stream.end(payload);",
+    "stream.end(payload.fill(7));",
+    "packages/webtransport/test/native/server/native-goaway.test.ts",
+    "settles the client",
+    "GOAWAY stream payload must remain intact"
+  ],
+  "2671": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "WT_TEST_STREAMS: \"200\"",
+    "WT_TEST_STREAMS: \"10\"",
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "never turns",
+    "exercise all two hundred resets"
+  ],
+  "2672": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "const CHUNKS = 4000;",
+    "const CHUNKS = 1;",
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "never turns",
+    "preserve all 4000 writes per stream"
+  ],
+  "2673": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "WEBTRANSPORT_STREAM_BATCH_BYTES: \"1048576\"",
+    "WEBTRANSPORT_STREAM_BATCH_BYTES: \"0\"",
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "never turns",
+    "receive batching must be active"
+  ],
+  "2674": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "stream[WT_RESET](42);",
+    "stream[WT_RESET](43);",
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "never turns",
+    "accepted stream must report the original reset code"
+  ],
+  "2675": [
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "new Uint8Array(CHUNK).fill(7)",
+    "new Uint8Array(CHUNK).fill(6)",
+    "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
+    "never turns",
+    "prefix integrity before reset"
   ]
 }

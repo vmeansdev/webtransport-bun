@@ -14,10 +14,7 @@ import {
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
 } from "../../../src/wasm/client/ticket-store-hosts.js";
-import {
-	InMemoryRelay,
-	type UdpTransport,
-} from "../../../src/wasm/transport/wasm-relay.js";
+import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { installFakeIndexedDB } from "../../helpers/indexeddb-double.js";
 import {
 	loadWasmModule,
@@ -85,21 +82,6 @@ class ControlledTicketStoreHost implements TicketStoreHost {
 	}
 }
 
-/** A transport whose `close()` calls the manager makes are counted. */
-function countingTransportCloses(): { count: number; transport: UdpTransport } {
-	const state = {
-		count: 0,
-		transport: {
-			send: () => {},
-			onPacket: () => {},
-			close: () => {
-				state.count += 1;
-			},
-		} satisfies UdpTransport,
-	};
-	return state;
-}
-
 /** Connect a pinned 0-RTT client and pump until the server has minted an NST. */
 async function connectWithTicketStore(
 	ticketStore: TicketStoreHost,
@@ -117,12 +99,21 @@ async function connectWithTicketStore(
 			localAddress: "127.0.0.1",
 			localPort: serverPort,
 			enable0Rtt: true,
-			onSession: () => {},
+			onSession: (peer) => {
+				peer.onDatagram((bytes) => {
+					void peer.sendDatagram(bytes);
+				});
+			},
 		},
 	);
+	const transport = relay.endpoint({ address: "127.0.0.1", port: clientPort });
+	const closes = { count: 0 };
+	transport.close = () => {
+		closes.count++;
+	};
 	const { session, manager } = await connectWasm(
 		wasm,
-		relay.endpoint({ address: "127.0.0.1", port: clientPort }),
+		transport,
 		"localhost",
 		`127.0.0.1:${clientPort}`,
 		`127.0.0.1:${serverPort}`,
@@ -134,8 +125,32 @@ async function connectWithTicketStore(
 		manager.endpoint.pump();
 		await Bun.sleep(5);
 	}
+	// Leave a real token in the host until session teardown.
+	const held = Promise.withResolvers<Uint8Array>();
+	session.onDatagram((bytes) => held.resolve(bytes.slice()), {
+		retainReservation: true,
+	});
+	await session.sendDatagram(Uint8Array.of(7, 8, 9));
+	expect(await withDeadline(held.promise, 2000, "retained echo")).toEqual(
+		Uint8Array.of(7, 8, 9),
+	);
+	expect(manager.resourceSnapshot()).toEqual({
+		hostReservationsActive: 1,
+		hostQueuedBytesGlobal: 3,
+		rustHostTokensActive: 1,
+		rustQueuedBytesGlobal: 3,
+	});
 	session.close();
-	return { session, manager, server };
+	expect(
+		manager.resourceSnapshot(),
+		"release before ticket persistence",
+	).toEqual({
+		hostReservationsActive: 0,
+		hostQueuedBytesGlobal: 0,
+		rustHostTokensActive: 0,
+		rustQueuedBytesGlobal: 0,
+	});
+	return { manager, server, closes, relay, certHashBase64 };
 }
 
 describe("wasm 0-RTT product surface", () => {
@@ -353,6 +368,10 @@ describe("wasm 0-RTT product surface", () => {
 			}
 			const dumped = await first.manager.dumpTicketsToHost("localhost");
 			expect(dumped).toBe(true);
+			expect(
+				await ticketStore.get("localhost"),
+				"explicit dump visible before close",
+			).toBeInstanceOf(Uint8Array);
 			first.session.close();
 			await first.manager.close();
 
@@ -381,16 +400,22 @@ describe("wasm 0-RTT product surface", () => {
 		async () => {
 			const store = new ControlledTicketStoreHost();
 			const client = await connectWithTicketStore(store, 4436, 5548);
-			const closes = countingTransportCloses();
-			client.manager.ownTransport(closes.transport);
+			const { closes } = client;
 
 			let settled = false;
 			const closed = client.manager.close().then(() => {
 				settled = true;
 			});
 			// Teardown is synchronous even while persistence is outstanding.
-			expect(closes.count).toBe(1);
-			expect(client.manager.resourceSnapshot().hostReservationsActive).toBe(0);
+			expect(closes.count, "dialed transport closes immediately").toBe(1);
+			expect(
+				client.manager.resourceSnapshot(),
+				"real leases released while persisting",
+			).toMatchObject({
+				hostReservationsActive: 0,
+				hostQueuedBytesGlobal: 0,
+				rustHostTokensActive: 0,
+			});
 			await Bun.sleep(20);
 			expect(settled).toBe(false);
 			expect(store.puts).toHaveLength(1);
@@ -398,10 +423,39 @@ describe("wasm 0-RTT product surface", () => {
 			store.releasePut();
 			await withDeadline(closed, 5_000, "close after persistence");
 			expect(settled).toBe(true);
-			expect(await store.get("localhost")).not.toBeNull();
+			const saved = await store.get("localhost");
+			expect(saved).toBeInstanceOf(Uint8Array);
+			if (!saved) throw new Error("expected saved ticket");
+			const restored = new MemoryTicketStoreHost();
+			await restored.put("localhost", saved);
+			const resumed = await withDeadline(
+				connectWasm(
+					wasm,
+					client.relay.endpoint({ address: "127.0.0.1", port: 5550 }),
+					"localhost",
+					"127.0.0.1:5550",
+					"127.0.0.1:4436",
+					{
+						enable0Rtt: true,
+						certHashBase64: client.certHashBase64,
+						ticketStore: restored,
+					},
+				),
+				5000,
+				"persisted client resume",
+			);
+			try {
+				expect(
+					resumed.session.has0Rtt,
+					"persisted ticket supports resumption",
+				).toBe(true);
+			} finally {
+				await resumed.manager.close();
+			}
 
 			// A second close must not re-release the transport.
 			await client.manager.close();
+			expect(store.puts).toHaveLength(1);
 			expect(closes.count).toBe(1);
 			await client.server.close();
 		},
@@ -415,18 +469,30 @@ describe("wasm 0-RTT product surface", () => {
 			const client = await connectWithTicketStore(store, 4437, 5549);
 			const reported: unknown[] = [];
 			client.manager.onCallbackError = (error) => reported.push(error);
-			const closes = countingTransportCloses();
-			client.manager.ownTransport(closes.transport);
+			const { closes } = client;
 
-			await expect(client.manager.close()).rejects.toThrow(
-				"ticket store offline",
-			);
+			await expect(
+				client.manager.close(),
+				"rejected original put failure",
+			).rejects.toBe(store.failPut);
 			expect(reported).toHaveLength(1);
-			expect(client.manager.takeResourceError()).toContain(
-				"ticket store offline",
+			expect(reported[0], "reported original put failure").toBe(store.failPut);
+			expect(client.manager.takeResourceError()).toBe("ticket store offline");
+			expect(
+				client.manager.takeResourceError(),
+				"resource failure consumed",
+			).toBe("");
+			expect(closes.count, "failed persistence releases dialed transport").toBe(
+				1,
 			);
-			expect(closes.count).toBe(1);
-			expect(client.manager.resourceSnapshot().hostReservationsActive).toBe(0);
+			expect(
+				client.manager.resourceSnapshot(),
+				"real leases released after failure",
+			).toMatchObject({
+				hostReservationsActive: 0,
+				hostQueuedBytesGlobal: 0,
+				rustHostTokensActive: 0,
+			});
 			await client.server.close();
 		},
 	);
