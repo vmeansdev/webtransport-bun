@@ -96,8 +96,8 @@ pub(super) fn end_unfinished_lazy_send(
     }
 }
 
-pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBudget>) -> bool {
-    budget.as_ref().is_some_and(|b| sz > b.max_stream)
+pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: Option<&StreamBudget>) -> bool {
+    budget.is_some_and(|b| sz > b.max_stream)
 }
 
 /// Budget in force for a deferred stream, materializing the retained config on

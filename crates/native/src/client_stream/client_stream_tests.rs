@@ -470,15 +470,15 @@ fn recv_bridge_oversized_chunk_guard_matches_budget_limit() {
     let stream_queued = Arc::new(AtomicU64::new(0));
     let b = budget(&stream_queued);
     assert!(
-        should_reset_on_oversized_chunk(b.max_stream + 1, &Some(b.clone())),
+        should_reset_on_oversized_chunk(b.max_stream + 1, Some(&b)),
         "chunks above max_stream must request stream reset"
     );
     assert!(
-        !should_reset_on_oversized_chunk(b.max_stream, &Some(b.clone())),
+        !should_reset_on_oversized_chunk(b.max_stream, Some(&b)),
         "chunks at max_stream must be buffered"
     );
     assert!(
-        !should_reset_on_oversized_chunk(b.max_stream + 1, &None),
+        !should_reset_on_oversized_chunk(b.max_stream + 1, None),
         "chunks without a budget must not trigger the oversized guard"
     );
 }

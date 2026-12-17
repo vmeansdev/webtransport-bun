@@ -89,7 +89,7 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
                             panic_point(panic_owner(&*bridge.fault), "read");
                             let sz = n as u64;
                             if let Some(ref b) = read_budget {
-                                if should_reset_on_oversized_chunk(sz, &read_budget) {
+                                if should_reset_on_oversized_chunk(sz, read_budget.as_ref()) {
                                     bridge.stop(0);
                                     bridge.record(StreamFault::Code("E_STREAM_RESET"));
                                     break;

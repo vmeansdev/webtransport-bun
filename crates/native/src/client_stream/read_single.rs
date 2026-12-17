@@ -101,7 +101,7 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
     let n = chunk_bytes.len();
     let budget = installed_budget(handle.direct_ctx().budget)?;
     if let Some(ref b) = budget {
-        if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
+        if should_reset_on_oversized_chunk(n as u64, Some(b)) {
             recv_stream.stop(0);
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();

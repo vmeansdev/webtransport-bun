@@ -76,7 +76,7 @@ pub(super) async fn read_deferred_direct_batch(
     };
     let n = chunk_bytes.len();
     if let Some(ref b) = budget {
-        if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
+        if should_reset_on_oversized_chunk(n as u64, Some(b)) {
             recv_stream.stop(0);
             drop(guard);
             ctx.ownership.end_direct_read_consumed();
