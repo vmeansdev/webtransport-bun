@@ -46,13 +46,18 @@ fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
 
 #[test]
 fn connection_peer_json_reports_each_side_remote_address() {
-    let (mut server, mut client, cid) = endpoints();
+    let caddr: SocketAddr = "192.0.2.11:5544".parse().unwrap();
+    let saddr: SocketAddr = "192.0.2.22:4433".parse().unwrap();
+    let fallback: SocketAddr = "192.0.2.33:9999".parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, fallback).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let cid = u32::try_from(client.connect("localhost")).unwrap();
     let mut server_conn: Option<u32> = None;
     let mut client_est = false;
 
     for _ in 0..400 {
-        let a = relay_client_to_server(&mut client, &mut server);
-        let b = relay_server_to_client(&mut server, &mut client);
+        let a = relay_step_addr(&mut client, &mut server, caddr);
+        let b = relay_step_addr(&mut server, &mut client, saddr);
         while let Some(ev) = server.poll_event() {
             if let WtEvent::SessionEstablished { conn, .. } = ev {
                 server_conn = Some(conn);
@@ -77,17 +82,23 @@ fn connection_peer_json_reports_each_side_remote_address() {
     assert!(client_est);
 
     // Each side reports the *other* side's address, matching native `peer`.
-    let caddr: SocketAddr = CADDR.parse().unwrap();
-    let saddr: SocketAddr = SADDR.parse().unwrap();
 
     let seen_by_server: serde_json::Value =
         serde_json::from_str(&server.connection_peer_json(server_conn)).unwrap();
-    assert_eq!(seen_by_server["ip"], caddr.ip().to_string());
+    assert_eq!(
+        seen_by_server["ip"],
+        caddr.ip().to_string(),
+        "server peer must use the live client IP"
+    );
     assert_eq!(seen_by_server["port"], caddr.port());
 
     let seen_by_client: serde_json::Value =
         serde_json::from_str(&client.connection_peer_json(cid)).unwrap();
-    assert_eq!(seen_by_client["ip"], saddr.ip().to_string());
+    assert_eq!(
+        seen_by_client["ip"],
+        saddr.ip().to_string(),
+        "client peer must use the live server IP"
+    );
     assert_eq!(seen_by_client["port"], saddr.port());
 }
 
@@ -98,6 +109,10 @@ fn connection_peer_json_fails_closed_for_an_unknown_connection() {
         serde_json::from_str(&server.connection_peer_json(9999)).unwrap();
     assert_eq!(parsed["error"], "E_SESSION_CLOSED: unknown connection");
     assert!(parsed.get("ip").is_none());
+    assert!(
+        parsed.get("port").is_none(),
+        "unknown connection must not leak a port"
+    );
 }
 
 #[test]
@@ -283,7 +298,20 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
     let now = Instant::now();
     let later = now + std::time::Duration::from_millis(50);
     let earlier = now - std::time::Duration::from_millis(5);
-    assert!(next_timeout_value(now, Some(later)) > 0.0);
+    assert_eq!(
+        next_timeout_value(now, Some(later)),
+        50.0,
+        "future timer must report milliseconds"
+    );
+    assert_eq!(
+        next_timeout_value(now, Some(now)),
+        0.0,
+        "deadline equality is due"
+    );
+    assert!(
+        connect_deadline_expired(false, false, Some(now), now),
+        "CONNECT expires at equality"
+    );
     assert_eq!(next_timeout_value(now, Some(earlier)), 0.0);
     assert_eq!(next_timeout_value(now, None), -1.0);
 
@@ -329,9 +357,15 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
 
 #[test]
 fn each_side_sees_the_peers_max_sessions_and_no_flow_limits_by_default() {
-    let (server, client, _cid) = establish_pair(2);
-    for peer in [peer_settings_of(&client), peer_settings_of(&server)] {
-        assert_eq!(peer.max_sessions, 2);
+    let (server, client, _cid) = establish_pair_with(3, |_, client| client.set_wt_max_sessions(7));
+    for (peer, remote_limit) in [
+        (peer_settings_of(&client), 3),
+        (peer_settings_of(&server), 7),
+    ] {
+        assert_eq!(
+            peer.max_sessions, remote_limit,
+            "max sessions must come from the remote peer"
+        );
         assert_eq!(
             (
                 peer.wt_initial_max_streams_uni,
@@ -492,8 +526,45 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
     }
     assert!(established, "session must establish");
 
+    // Advance only the transmit side until both byte and packet counts
+    // are asymmetric. Use the live QUIC snapshot as the serialization oracle.
+    let handle = client.id_to_handle[&cid];
+    let mut out = Vec::new();
+    for _ in 0..8 {
+        assert!(client.send_datagram(cid, 0, &[7; 900]));
+        client.poll_transmits(Instant::now(), &mut out);
+        let wire = client.conns[&handle].stats();
+        if wire.udp_tx.datagrams != wire.udp_rx.datagrams && wire.udp_tx.bytes != wire.udp_rx.bytes
+        {
+            break;
+        }
+    }
+    let wire = client.conns[&handle].stats();
+    assert_ne!(wire.udp_tx.datagrams, wire.udp_rx.datagrams);
+    assert_ne!(wire.udp_tx.bytes, wire.udp_rx.bytes);
     let stats: serde_json::Value =
         serde_json::from_str(&client.connection_stats_json(cid, 0)).expect("live stats json");
+    assert_eq!(
+        stats["bytesSent"], wire.udp_tx.bytes,
+        "bytesSent must match QUIC TX bytes"
+    );
+    assert_eq!(
+        stats["bytesReceived"], wire.udp_rx.bytes,
+        "bytesReceived must match QUIC RX bytes"
+    );
+    assert_eq!(
+        stats["packetsSent"], wire.udp_tx.datagrams,
+        "packetsSent must match QUIC TX datagrams"
+    );
+    assert_eq!(
+        stats["packetsReceived"], wire.udp_rx.datagrams,
+        "packetsReceived must match QUIC RX datagrams"
+    );
+    let rtt_ms = wire.path.rtt.as_secs_f64() * 1000.0;
+    assert!(
+        (stats["smoothedRttMs"].as_f64().unwrap() - rtt_ms).abs() <= 1e-9,
+        "raw RTT must be in milliseconds"
+    );
     assert!(stats.get("error").is_none());
     assert!(stats["bytesSent"].as_u64().expect("bytesSent") > 0);
     assert!(stats["bytesReceived"].as_u64().expect("bytesReceived") > 0);

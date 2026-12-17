@@ -868,7 +868,7 @@ fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
     let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
     let src: SocketAddr = "203.0.113.7:4242".parse().unwrap();
     let dcid = [0xd1u8; 8];
-    let scid = [0x5cu8; 8];
+    let scid = [0x5cu8; 5];
     let mut packet = vec![0xc0];
     // 0x?a?a?a?a versions are reserved to force Version Negotiation.
     packet.extend_from_slice(&0x0a0a_0a0au32.to_be_bytes());
@@ -892,11 +892,19 @@ fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
         "version 0 marks Version Negotiation"
     );
     // The reply swaps the connection ids: our source id is its destination.
-    assert_eq!(reply[5] as usize, scid.len());
-    assert_eq!(reply[6..14], scid);
-    assert_eq!(reply[14] as usize, dcid.len());
-    assert_eq!(reply[15..23], dcid);
-    let versions = &reply[23..];
+    assert_eq!(
+        reply[5] as usize,
+        scid.len(),
+        "reply destination length must use incoming source ID"
+    );
+    assert_eq!(reply[6..11], scid);
+    assert_eq!(
+        reply[11] as usize,
+        dcid.len(),
+        "reply source length must use incoming destination ID"
+    );
+    assert_eq!(reply[12..20], dcid);
+    let versions = &reply[20..];
     assert_eq!(versions.len() % 4, 0);
     assert!(versions.as_chunks::<4>().0.contains(&1u32.to_be_bytes()));
     assert!(server.conns.is_empty());
@@ -917,8 +925,8 @@ fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
     };
     let (mut server, mut client, cid) =
         establish_pair_with_limits(server_limits, WasmLimits::default(), 1);
-    for size in [500usize, 501, 900] {
-        assert!(client.send_datagram(cid, 0, &vec![7u8; size]));
+    for (size, marker) in [(500usize, 7), (501, 8), (900, 9)] {
+        assert!(client.send_datagram(cid, 0, &vec![marker; size]));
     }
     let mut delivered = Vec::new();
     let mut client_closed = false;
@@ -927,14 +935,18 @@ fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
         let _ = relay_server_to_client(&mut server, &mut client);
         while let Some(ev) = server.poll_event() {
             if let WtEvent::Datagram { data, .. } = ev {
-                delivered.push(data.len());
+                delivered.push(data);
             }
         }
         while let Some(ev) = client.poll_event() {
             client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
         }
     }
-    assert_eq!(delivered, vec![500]);
+    assert_eq!(
+        delivered,
+        vec![vec![7; 500]],
+        "only the exact-limit datagram survives intact"
+    );
     assert!(
         !client_closed,
         "an oversize datagram must not close the connection"
@@ -980,13 +992,42 @@ fn datagrams_left_in_the_transport_at_session_end_are_not_counted() {
         .count();
     assert_eq!(queued, 4, "four 900-byte events fit before parking");
     let sconn = *server.handle_to_id.values().next().expect("server conn");
+    let handle = server.id_to_handle[&sconn];
+    let before = server.conns[&handle].stats();
+    assert_eq!(
+        before.frame_rx.datagram, 10,
+        "all ten datagrams reached QUIC"
+    );
+    assert_eq!(before.datagrams_dropped, 0);
     assert!(server.close_wt_session(sconn, sid, 0, b"bye"));
+    assert!(
+        server
+            .conns
+            .get_mut(&handle)
+            .unwrap()
+            .datagrams()
+            .recv()
+            .is_none(),
+        "last-session close must discard the queued QUIC tail immediately"
+    );
+    let mut delivered = 0;
+    let mut closed = 0;
     for _ in 0..40 {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
-        while server.poll_event().is_some() {}
+        while let Some(event) = server.poll_event() {
+            match event {
+                WtEvent::Datagram { .. } => delivered += 1,
+                WtEvent::SessionClosed {
+                    conn, session_id, ..
+                } if conn == sconn && session_id == sid => closed += 1,
+                _ => {}
+            }
+        }
         while client.poll_event().is_some() {}
     }
+    assert_eq!(closed, 1, "one local session close");
+    assert_eq!(delivered, 4, "buffered tail must not reach the application");
     let snapshot: serde_json::Value =
         serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json");
     assert_eq!(snapshot["datagramsDroppedCount"], 0, "{snapshot}");

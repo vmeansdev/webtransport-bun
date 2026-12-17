@@ -4015,6 +4015,286 @@
     "wasm server.*reads the reply",
     "server must see the write before replying"
   ],
+  "2451": [
+    "crates/wasm/src/h3/encode_headers.rs",
+    "qpack_literal(\":protocol\", \"webtransport\", &mut fields);\n    qpack_literal(\":scheme\", \"https\", &mut fields);",
+    "qpack_literal(\":protocol\", \"webtransport\", &mut fields);\n    qpack_literal(\":scheme\", \"http\", &mut fields);",
+    "wasm",
+    "h3::tests::connect_request_headers_roundtrip",
+    "literal CONNECT needs HTTPS"
+  ],
+  "2452": [
+    "crates/wasm/src/h3/encode_headers.rs",
+    "(\":scheme\", \"https\"),",
+    "(\":scheme\", \"http\"),",
+    "wasm",
+    "h3::tests::wasm_dynamic_qpack_roundtrip_after_rfc_base",
+    "dynamic CONNECT needs HTTPS"
+  ],
+  "2453": [
+    "crates/wasm/src/h3/encode_headers.rs",
+    "qpack_literal(\":protocol\", \"webtransport\", &mut fields);\n    qpack_literal(\":scheme\", \"https\", &mut fields);",
+    "qpack_literal(\":protocol\", \"webtransport\", &mut fields);\n    qpack_literal(\":scheme\", \"https\", &mut fields);\n    qpack_literal(\":scheme\", \"https\", &mut fields);",
+    "wasm",
+    "h3::tests::connect_request_headers_roundtrip",
+    "literal CONNECT must have exactly five pseudo-fields"
+  ],
+  "2454": [
+    "crates/wasm/src/h3/encode_headers.rs",
+    "(\":scheme\", \"https\"),",
+    "(\":scheme\", \"https\"),\n            (\":scheme\", \"https\"),",
+    "wasm",
+    "h3::tests::wasm_dynamic_qpack_roundtrip_after_rfc_base",
+    "dynamic CONNECT must have exactly five pseudo-fields"
+  ],
+  "2455": [
+    "crates/wasm/src/h3/decode_headers.rs",
+    "    Ok(ric)\n}",
+    "    Ok(ric.max(base))\n}",
+    "wasm",
+    "h3::tests::decode_field_section_post_base_and_s_bit_prefix",
+    "relative name RIC must exclude the newer unreferenced insert"
+  ],
+  "2456": [
+    "crates/wasm/src/h3/decode_headers.rs",
+    "    let mut budget = SectionBudget::new();",
+    "    if base > decoder.table.insert_count() { return Err(QpackError::Invalid); }\n    let mut budget = SectionBudget::new();",
+    "wasm",
+    "h3::tests::decode_field_section_post_base_and_s_bit_prefix",
+    "base may exceed the current insertion count"
+  ],
+  "2457": [
+    "crates/wasm/src/h3/encode_headers.rs",
+    "let mut scratch = encoder.clone();",
+    "let mut scratch = encoder.clone();\n    encoder.table.set_capacity(0)?;",
+    "wasm",
+    "h3::tests::encode_with_scratch_leaves_encoder_unchanged_on_err",
+    "failed staging must preserve active capacity"
+  ],
+  "2458": [
+    "crates/wasm/src/h3/encoder.rs",
+    "if n == name && v == value {",
+    "if v == value {",
+    "wasm",
+    "h3::tests::encoder_evicts_only_acknowledged_entries_and_drops_their_indexes",
+    "a live value under another name must miss"
+  ],
+  "2459": [
+    "crates/wasm/src/h3.rs",
+    "(setting::ENABLE_CONNECT_PROTOCOL, 1),",
+    "(setting::ENABLE_CONNECT_PROTOCOL, 1),\n        (setting::WT_INITIAL_MAX_DATA, 0),",
+    "wasm",
+    "h3::tests::extra_settings_are_appended_and_round_trip",
+    "WT_INITIAL must be absent on wire"
+  ],
+  "2460": [
+    "crates/wasm/src/h3.rs",
+    "setting::WT_MAX_SESSIONS_D13 => s.max_sessions_d13 = val,",
+    "setting::WT_MAX_SESSIONS_D13 => s.max_sessions_d13 = s.max_sessions,",
+    "wasm",
+    "h3::tests::safari_settings_fill_the_flow_control_fields",
+    "distinct draft limits must not alias"
+  ],
+  "2461": [
+    "crates/wasm/src/h3/decode_headers.rs",
+    "self.size > MAX_FIELD_SECTION_SIZE",
+    "self.size >= MAX_FIELD_SECTION_SIZE",
+    "wasm",
+    "h3::tests::a_long_literal_value_over_the_budget_is_rejected",
+    "exact 64 KiB decoded section must fit"
+  ],
+  "2462": [
+    "crates/wasm/src/h3/decode_headers.rs",
+    "self.size > MAX_FIELD_SECTION_SIZE",
+    "self.size > MAX_FIELD_SECTION_SIZE + 1",
+    "wasm",
+    "h3::tests::a_long_literal_value_over_the_budget_is_rejected",
+    "one decoded byte beyond 64 KiB must fail"
+  ],
+  "2463": [
+    "crates/wasm/src/h3/qpack_streams.rs",
+    "decode_qpack_bytes(&buf[n + start..n + end], huffman).ok_or(QpackError::Invalid)?;",
+    "decode_qpack_bytes(&buf[n + start..n + end], huffman).or_else(|| (!static_table).then(String::new)).ok_or(QpackError::Invalid)?;",
+    "wasm",
+    "h3::tests::invalid_value_bytes_on_the_encoder_stream_are_errors",
+    "dynamic-name insert must reject an invalid value"
+  ],
+  "2464": [
+    "crates/wasm/src/h3/qpack_streams.rs",
+    "decoder.table.insert(name, value)?;\n        Ok(Some(n + end))",
+    "if static_table {decoder.table.insert(name, value)?;}\n        Ok(Some(n + end))",
+    "wasm",
+    "h3::tests::invalid_value_bytes_on_the_encoder_stream_are_errors",
+    "dynamic-name control must insert the value"
+  ],
+  "2465": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "let addr = conn.remote_address();",
+    "let addr = self.peer_addr;",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_peer_json_reports_each_side_remote_address",
+    "server peer must use the live client IP"
+  ],
+  "2466": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "let addr = conn.remote_address();",
+    "let addr = if self.is_server { conn.remote_address() } else { \"127.0.0.1:4433\".parse().unwrap() };",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_peer_json_reports_each_side_remote_address",
+    "client peer must use the live server IP"
+  ],
+  "2467": [
+    "crates/wasm/src/endpoint/predicates.rs",
+    "(t - now).as_secs_f64() * 1000.0",
+    "(t - now).as_secs_f64()",
+    "wasm",
+    "endpoint::tests::endpoint_basics::endpoint_branch_helpers_cover_remaining_edges",
+    "future timer must report milliseconds"
+  ],
+  "2468": [
+    "crates/wasm/src/endpoint/predicates.rs",
+    "!established && !connect_closed && deadline.is_some_and(|d| d <= now)",
+    "!established && !connect_closed && deadline.is_some_and(|d| d < now)",
+    "wasm",
+    "endpoint::tests::endpoint_basics::endpoint_branch_helpers_cover_remaining_edges",
+    "CONNECT expires at equality"
+  ],
+  "2469": [
+    "crates/wasm/src/h3.rs",
+    "(setting::WEBTRANSPORT_MAX_SESSIONS, max_sessions),",
+    "(setting::WEBTRANSPORT_MAX_SESSIONS, 2),",
+    "wasm",
+    "endpoint::tests::endpoint_basics::each_side_sees_the_peers_max_sessions_and_no_flow_limits_by_default",
+    "max sessions must come from the remote peer"
+  ],
+  "2470": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "\"bytesSent\": stats.udp_tx.bytes,",
+    "\"bytesSent\": stats.udp_rx.bytes,",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_stats_json_reports_live_counters_and_fails_closed_when_unknown",
+    "bytesSent must match QUIC TX bytes"
+  ],
+  "2471": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "\"bytesReceived\": stats.udp_rx.bytes,",
+    "\"bytesReceived\": stats.udp_tx.bytes,",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_stats_json_reports_live_counters_and_fails_closed_when_unknown",
+    "bytesReceived must match QUIC RX bytes"
+  ],
+  "2472": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "\"packetsSent\": stats.udp_tx.datagrams,",
+    "\"packetsSent\": stats.udp_rx.datagrams,",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_stats_json_reports_live_counters_and_fails_closed_when_unknown",
+    "packetsSent must match QUIC TX datagrams"
+  ],
+  "2473": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "\"packetsReceived\": stats.udp_rx.datagrams,",
+    "\"packetsReceived\": stats.udp_tx.datagrams,",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_stats_json_reports_live_counters_and_fails_closed_when_unknown",
+    "packetsReceived must match QUIC RX datagrams"
+  ],
+  "2474": [
+    "crates/wasm/src/endpoint/session_ops.rs",
+    "self.discard_unread_datagrams(h);",
+    "();",
+    "wasm",
+    "endpoint::tests::datagrams::datagrams_left_in_the_transport_at_session_end_are_not_counted",
+    "last-session close must discard the queued QUIC tail immediately"
+  ],
+  "2475": [
+    "crates/wasm/src/endpoint/datagrams.rs",
+    "data: payload,",
+    "data: if payload.len() == 500 { vec![8; 500] } else { payload },",
+    "wasm",
+    "endpoint::tests::datagrams::server_drops_and_counts_an_inbound_datagram_over_max_datagram_size",
+    "only the exact-limit datagram survives intact"
+  ],
+  "2476": [
+    "crates/wasm/src/governor/budget_tokens.rs",
+    "GovernorInner::release_kind(&mut inner, &kind);",
+    "let mut kind = kind; if let ReservationKind::QueuedBytes { stream, .. } = &mut kind { *stream = Some(1); } GovernorInner::release_kind(&mut inner, &kind);",
+    "wasm",
+    "governor::tests::exhausted_host_token_namespace_fails_stably_and_releases_failed_transfer",
+    "original owner must keep its byte"
+  ],
+  "2477": [
+    "crates/wasm/src/governor/rate_limiter.rs",
+    "self.connection_owners.clear();",
+    "();",
+    "wasm",
+    "governor::tests::rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership",
+    "clear must remove live ownership"
+  ],
+  "2478": [
+    "crates/wasm/src/governor/rate_limiter.rs",
+    "self.open_sessions.clear();",
+    "();",
+    "wasm",
+    "governor::tests::rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership",
+    "clear must return occupied IP slots"
+  ],
+  "2479": [
+    "crates/wasm/src/governor/rate_limiter.rs",
+    "self.session_slots.clear();",
+    "();",
+    "wasm",
+    "governor::tests::rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership",
+    "clear must remove connection session sets"
+  ],
+  "2480": [
+    "crates/wasm/src/governor/rate_bucket.rs",
+    "let elapsed_nanos = elapsed.as_nanos();",
+    "let elapsed_nanos = elapsed.as_nanos() + 1_000_000;",
+    "wasm",
+    "governor::tests::rate_limit_aggregate_refills_and_does_not_charge_rejected_requests",
+    "prefix token must not refill early"
+  ],
+  "2481": [
+    "crates/wasm/src/endpoint/inspection.rs",
+    "pub fn connection_peer_json(&self, conn_id: u32) -> String {",
+    "pub fn connection_peer_json(&self, conn_id: u32) -> String { if self.live_conn(conn_id).is_none() { return serde_json::json!({ \"error\": \"E_SESSION_CLOSED: unknown connection\", \"port\": self.peer_addr.port() }).to_string(); }",
+    "wasm",
+    "endpoint::tests::endpoint_basics::connection_peer_json_fails_closed_for_an_unknown_connection",
+    "unknown connection must not leak a port"
+  ],
+  "2482": [
+    "crates/wasm/src/endpoint/ingress.rs",
+    "DatagramEvent::Response(t) => {",
+    "DatagramEvent::Response(t) => { if self.stateless_resp.len() > 11 { self.stateless_resp[5] = self.stateless_resp[11]; }",
+    "wasm",
+    "endpoint::tests::datagrams::unsupported_version_gets_a_version_negotiation_reply_and_no_connection",
+    "reply destination length must use incoming source ID"
+  ],
+  "2483": [
+    "crates/wasm/src/endpoint/ingress.rs",
+    "DatagramEvent::Response(t) => {",
+    "DatagramEvent::Response(t) => { if self.stateless_resp.len() > 11 { self.stateless_resp[11] = self.stateless_resp[5]; }",
+    "wasm",
+    "endpoint::tests::datagrams::unsupported_version_gets_a_version_negotiation_reply_and_no_connection",
+    "reply source length must use incoming destination ID"
+  ],
+  "2484": [
+    "crates/wasm/src/h3/encoder.rs",
+    "self.note_section_ack(section.ric);",
+    "self.note_section_ack(section.ric); self.pending_sections.clear();",
+    "wasm",
+    "h3::tests::outstanding_sections_bound_known_and_blocking_references_without_changing_the_encoder",
+    "one ACK frees one tracking slot"
+  ],
+  "2485": [
+    "crates/wasm/src/h3/encoder.rs",
+    "self.note_section_ack(section.ric);",
+    "self.note_section_ack(section.ric); if let Some(other) = self.pending_sections.remove(&4) { self.pending_sections.insert(sid, other); }",
+    "wasm",
+    "h3::tests::an_acknowledgement_precedes_a_following_increment_in_the_same_read",
+    "ICI must leave stream four tracked"
+  ],
   "2551": [
     "packages/webtransport/test/cross-engine/null-options.test.ts",
     "const error = await refusal(() => call(server()));",

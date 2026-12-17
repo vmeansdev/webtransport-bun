@@ -3493,7 +3493,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/datagrams.rs": {
-    "sha256": "da26fc794d7eadbfd9586c245a9dd3d860d592e1af69fd641ec3ac410f841a68",
+    "sha256": "c4d8bc5514426bd5e6f00b4deafc0a90cc87ad7ca7a8e7222181c5d2603226ce",
     "candidates": [
       "max_datagram_size: 4,",
       "..WasmLimits::default()",
@@ -3542,7 +3542,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/endpoint_basics.rs": {
-    "sha256": "9b708ebb35e4f347dae1f0d7299844c847881411d706e4c9fd303df85dec9ebb",
+    "sha256": "f3d9addb93e50455ebfb65756cde3dedfe6a8a7970dfaae6031559c2304e0b86",
     "candidates": [
       "WasmLimits::default(),",
       "WasmRateLimits::default(),",
@@ -4143,7 +4143,7 @@
     ]
   },
   "crates/wasm/src/governor_tests.rs": {
-    "sha256": "293fa9c793c83ff34145f5f655c06f3209be7b7b9c9168e1f53451271435768e",
+    "sha256": "17c50221678280c86e70bfe89e7c443b0f990888eeb36ca1cf94a71d48d53637",
     "candidates": [
       "let limits = WasmLimits::default();",
       "let limits = WasmRateLimits::default();",
@@ -4468,7 +4468,7 @@
     ]
   },
   "crates/wasm/src/h3_tests.rs": {
-    "sha256": "18c1a8250c851b0f5b75b0adbf25d8048e7dbb1c9ca708215af460bc2957cb23",
+    "sha256": "7ae27cc7392392f140731d8112c5b013291435582d1ca0552fab3c20d13c04d1",
     "candidates": [
       "let mut dec = QpackDecoder::default();",
       "let buf_dyn = encode_control_preamble_with(16, &QpackLocalSettings::default());",

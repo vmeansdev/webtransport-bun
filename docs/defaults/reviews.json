@@ -331,8 +331,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
     "decision": "no-default",
-    "digest": "bfeb6fdd64c7caac0bf602425a3eeb79537c03afc296acfb0291d498f81e8694",
-    "reason": "Compute expected payload size from the actual QUIC transport ceiling less a one-byte quarter stream identifier in the established-session test."
+    "digest": "6677e188498578e4fddcb9643a743e3417a8c417cb21eb0dd5ad8c3f475b0ba5",
+    "reason": "Verify endpoint datagram edge cases without altering transport or application defaults."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
     "decision": "no-default",
@@ -453,5 +453,20 @@
     "decision": "no-default",
     "digest": "8ce981313c70306af80d477c61d53a95a39cf99cf1bfa8aeefa6d9cf5b67bba2",
     "reason": "Reject duplicate and multi-line RSS inputs in recovery evidence."
+  },
+  "file/crates/wasm/src/h3_tests.rs": {
+    "decision": "no-default",
+    "digest": "09ab49d7cf1ea91ba1286ff3333adb355b1fc2c6f19f2544aa354f0d2592064d",
+    "reason": "Check draft-specific settings, absent fields and exact encoded CONNECT boundaries."
+  },
+  "file/crates/wasm/src/endpoint_tests/endpoint_basics.rs": {
+    "decision": "no-default",
+    "digest": "6ad6d971b9bed5df56f65f3de7ae8941a491397790820c8b870ab35ba18ee061",
+    "reason": "Exercise exact endpoint inspection and session operation behavior without tuning endpoints."
+  },
+  "file/crates/wasm/src/governor_tests.rs": {
+    "decision": "no-default",
+    "digest": "283495cc3a059a89bea76af35f0e39798e8d8d649a0ce93d3e1c8892f2f85569",
+    "reason": "Check reserved byte ownership, token release and unknown client refusal at cleanup."
   }
 }

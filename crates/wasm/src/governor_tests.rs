@@ -281,7 +281,24 @@ fn rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership() {
         Some("E_INTERNAL: missing peer ownership for datagramsIngress rate limiting")
     );
 
+    limiter
+        .attach_connection(10, peer, now + Duration::from_millis(2))
+        .unwrap();
+    limiter.acquire_session(10, 0).unwrap();
     limiter.clear();
+    assert!(
+        limiter.connection_owners.is_empty(),
+        "clear must remove live ownership"
+    );
+    assert!(
+        limiter.open_sessions.is_empty(),
+        "clear must return occupied IP slots"
+    );
+    assert!(
+        limiter.session_slots.is_empty(),
+        "clear must remove connection session sets"
+    );
+    assert_eq!(limiter.snapshot().prefix_bucket_count, 0);
     assert_eq!(limiter.snapshot().bucket_count, 0);
     assert_eq!(
         limiter
@@ -982,6 +999,16 @@ fn exhausted_host_token_namespace_fails_stably_and_releases_failed_transfer() {
     let snapshot = governor.snapshot(1, None);
     assert_eq!(snapshot.host_tokens_active, 1);
     assert_eq!(snapshot.queued_bytes_global, 1);
+    assert_eq!(
+        governor.snapshot(1, Some(1)).queued_bytes_for_stream,
+        1,
+        "original owner must keep its byte"
+    );
+    assert_eq!(
+        governor.snapshot(1, Some(2)).queued_bytes_for_stream,
+        0,
+        "failed transfer must refund the second owner"
+    );
 
     assert!(governor.release_host_token(first));
     assert_eq!(
@@ -1461,6 +1488,16 @@ fn rate_limit_aggregate_refills_and_does_not_charge_rejected_requests() {
     // The rejected request must not have spent the fresh per-IP token: once
     // the aggregate refills, that address gets its full per-IP burst.
     // One prefix token at 125ms, but a spent address token would require 1s.
+    assert!(
+        limiter
+            .check(
+                now + Duration::from_millis(124),
+                blocked,
+                RateLimitDimension::Handshake
+            )
+            .is_err(),
+        "prefix token must not refill early"
+    );
     let later = now + Duration::from_millis(125);
     assert!(limiter
         .check(later, blocked, RateLimitDimension::Handshake)
