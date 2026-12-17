@@ -120,4 +120,10 @@ fn histogram_sum_matches_the_same_population_during_recording() {
     h.observe(std::time::Duration::from_nanos(u64::MAX));
     h.observe(std::time::Duration::from_nanos(u64::MAX));
     assert!(h.snapshot().2 > 36_000_000_000.0);
+    let expected_ns = 10_000_000_000_123u128 + 2 * u128::from(u64::MAX);
+    assert_eq!(
+        h.snapshot().2,
+        expected_ns as f64 / 1e9,
+        "wide histogram sum in seconds"
+    );
 }

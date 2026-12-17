@@ -21,8 +21,8 @@
   },
   "file/crates/native/src/metrics_tests.rs": {
     "decision": "no-default",
-    "digest": "5729d4512aa44afa07b9ebb63c172daf46ff67ab5a8e16fdbbaa44b1e2dc7469",
-    "reason": "Check simultaneous histogram publication and exact nanosecond accounting under observation."
+    "digest": "a2634f13315d1ec2eb5b5a74955981c03bafbb6dcb9b41166a2ed00d3517a927",
+    "reason": "Exclude nonfinite metric values while checking existing bounds. Preserve the observed timing and measurement units."
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "no-default",
@@ -146,8 +146,8 @@
   },
   "file/tools/load/load-profiles-addon.test.ts": {
     "decision": "no-default",
-    "digest": "bfb3be3106bf3e0496345bd37feed7e4c0ecbbd32d1b8fbb4d4d5cad87c63b50",
-    "reason": "Exercise canonical traffic records and malformed output independently of child exit and progress checks."
+    "digest": "c79ab632af1fd824de039a0159dd53ef67821652dfbfca6e38822c0f3d91d941",
+    "reason": "Verify output contents on both pipes to catch exchanged or corrupted outputs even at equal lengths."
   },
   "file/tools/load/load-profiles-addon.ts": {
     "decision": "no-default",
@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "8b7dbde86895597e2af49454555f3f5e833d5bd7843a1830680bf9596fc837f7",
-    "reason": "Use a self-consistent short segment with a verified transcript to isolate the workflow duration check in mutation 2033."
+    "digest": "9f70c17dd9de74ead1b0926b82bb3b57ef9838f0284bfc00bad95b783a3e910f",
+    "reason": "Distinguish each phase count and multiple reconnects from boolean or permuted replay counters."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "35e6bd650fe738385d1b97f762571359573060c78f134ca776df42080672a0e3",
-    "reason": "Exercise zero and positive one-byte session and global budgets, observe deadline renewal and count actual writes waiting on queue credit."
+    "digest": "20464e02e74366f2dbf257f6765d3670af9ee563bf8fbeb1ddada42d70aec42f",
+    "reason": "Verify actual executor notification on timeout and cancellation instead of accepting only readiness on repoll."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -436,13 +436,13 @@
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
-    "digest": "4461d540aacaaba7af9241b12ac122da9e98a68de54fe0355ee9996e222bec67",
-    "reason": "Assert the decoded Initial token before re-encoding, isolating offset failures from later cursor checks. Layout and wire length changes remain subject to performance qualification."
+    "digest": "ab660414487d95e150d3517d09aa4137432673e9e886480f9440d89e60ce2b60",
+    "reason": "Prevent packet number reconstruction from crossing the 62-bit wire limit and test independent suffixes near rollover. Retain the compact header checks."
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "9d49872a7bbf2555e81758eb8d19930ab6386e52e814eeaad8dc933225d53deb",
-    "reason": "Record the per-period expected-hit Bloom sizing change and the retained historical 58-hash default alongside header layout and wire length deltas."
+    "digest": "fa5a9e77b917cf8ffa39c023fe3a67287dc66ec6577820509343085c233d33e2",
+    "reason": "Record RFC 9000 packet number boundary repair alongside the explicit Bloom sizing correction and compact packet headers."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",

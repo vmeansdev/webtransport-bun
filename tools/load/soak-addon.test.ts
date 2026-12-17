@@ -672,6 +672,27 @@ describe("soak campaign integrity", () => {
 			"stop-sending": 100,
 		});
 		expect(result.accounting).toEqual(load.accounting);
+
+		// Parser-only fixture. Unequal probe outcomes are deliberately unsuitable
+		// as release evidence but must retain their identities for diagnostics.
+		load.observedOperationCounts = {
+			"datagram-echo": 100,
+			"uni-echo": 99,
+			"bidi-echo": 98,
+			"stream-reset": 97,
+			"stop-sending": 96,
+		};
+		load.streamsErr = 10;
+		const partial = await printed(
+			recordChild(load, { streamAttempts: 400, streamSuccesses: 390 }).stdout,
+		);
+		expect(partial.observedOperationCounts, "distinct probe classes").toEqual({
+			"datagram-echo": 100,
+			"uni-echo": 99,
+			"bidi-echo": 98,
+			"stream-reset": 97,
+			"stop-sending": 96,
+		});
 	});
 
 	async function printed(stdout: string) {
@@ -690,6 +711,15 @@ describe("soak campaign integrity", () => {
 	test("runLoadClient parses structured reconnect evidence", async () => {
 		const result = await printed(segment(1).phaseRecords[3]!.load!.stdout);
 		expect(result.observedReconnects).toBe(1);
+		const more = segment(1).phaseRecords[3]!.load!;
+		more.observedReconnects = 3;
+		more.sessionsOk += 2;
+		more.datagramsSent += 2;
+		more.streamsOpened += 8;
+		for (const key of more.requiredOperationClasses)
+			more.observedOperationCounts[key] += 2;
+		const repeated = await printed(recordChild(more).stdout);
+		expect(repeated.observedReconnects, "count repeated reconnects").toBe(3);
 	});
 
 	test("soak rejects absent, aliased or contradictory child evidence", async () => {

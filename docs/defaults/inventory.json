@@ -553,7 +553,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "7530a8760aa43c7deb15f04821a719b6ab1089dbf77dff4f310263f13b2251da",
+    "sha256": "e849ce2d2aba5b1dcb3ea7dfd11bcc580bd018844c43d7b3905f1d18f349bf4e",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",
@@ -1012,7 +1012,7 @@
     "sha256": "203401fff5fcefba7e1d38fd18308cf06c3c94f184a8af207a5f189619d5b12e"
   },
   "crates/native/src/metrics_tests.rs": {
-    "sha256": "d313608ee4ce8aeb8a37c13a00e901a7298322f7aa6f578f19ef158b3cc9809a",
+    "sha256": "5a6f621f8aad7f16ff5cf839bdce6f2bb343b5c623c8d784d14d87d7e577c1a8",
     "candidates": [
       "let mut raw = wtransport::quinn::ConnectionStats::default();",
       "let mut a = wtransport::quinn::ConnectionStats::default();",
@@ -7546,7 +7546,7 @@
     ]
   },
   "tools/load/load-profiles-addon.test.ts": {
-    "sha256": "eada69ca41c9d58530d3cb7116cdf99e44d42a8f5a65eb86008c4a26b2a52200",
+    "sha256": "4f464c6c7d5c67af115b0b76038c10396916d2597356ffd90fcbcb23855526c2",
     "candidates": [
       "dg: 480,",
       "uni: 60,",
@@ -8007,7 +8007,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "449b215b3f2fa1ed3658e9f88abc3b903219c561350a92de16fcdf2be59ff9d4",
+    "sha256": "31a1159902f74f5614ba36dd4f205f9cd8a5bcdf54f589e7d640ab4c9075acdd",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8754,7 +8754,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "b17d482a0b3b0b94642e77399f4512a96793a967ecb7f2c4db6695f8b3e2e365"
+    "sha256": "c46ed18f38221eddf203b2119643c53e74be8fd0b9d2c196b8ef97a2b5c21bd9"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "f5e16fe7dae4333f29ea644928c4d10103146b00b38747aff3d77499c7d986a8",
@@ -9443,7 +9443,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/packet.rs": {
-    "sha256": "68ae0b9693ea0efb61cce95e531068b8feece849a792f661b4c440be5df3f04e",
+    "sha256": "b4e23559dceb372e61ec9e27b322c3fdf19e0e3ff65211151ec47495600e0546",
     "candidates": [
       ".unwrap_or(dgram_len);",
       "pub(crate) const LONG_HEADER_FORM: u8 = 0x80;",

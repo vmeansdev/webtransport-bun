@@ -515,10 +515,21 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
         held.release_part((STEP / 2) as usize);
         tokio::time::advance(Duration::from_millis(299)).await;
         assert!(poll_once(&mut leaving).is_none(), "must not expire early");
+        use std::task::{Context, Wake, Waker};
+        struct DepartureWake(AtomicU64);
+        impl Wake for DepartureWake {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let wakes = Arc::new(DepartureWake(AtomicU64::new(0)));
+        let waker = Waker::from(wakes.clone());
         assert!(
-            poll_once(&mut next_write).is_none(),
+            std::future::Future::poll(next_write.as_mut(), &mut Context::from_waker(&waker))
+                .is_pending(),
             "the leaver is still first"
         );
+        assert_eq!(wakes.0.load(Ordering::SeqCst), 0);
         if dropped {
             drop(leaving);
         } else {
@@ -532,6 +543,10 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
             );
         }
         assert_eq!(s.line().len(), 1);
+        assert!(
+            wakes.0.load(Ordering::SeqCst) > 0,
+            "departure must transfer the available credit immediately by waking the successor"
+        );
         assert!(poll_once(&mut next_write)
             .expect("departure must transfer the available credit immediately")
             .is_ok());

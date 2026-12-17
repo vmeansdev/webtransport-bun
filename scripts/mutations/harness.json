@@ -12359,6 +12359,150 @@
     "wire_capacity_matches_the_peer_offer",
     "peer capacity instruction"
   ],
+  "4180": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "candidate - win\n",
+    "candidate\n",
+    "quinn-proto",
+    "packet::tests::pn_expand_independent_windows",
+    "RFC packet window"
+  ],
+  "4181": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "if candidate < (1u64 << 62) - win\n            && expected.checked_sub(hwin).is_some_and(|x| candidate <= x)\n        {",
+    "if expected.checked_sub(hwin).is_some_and(|x| candidate <= x) {",
+    "quinn-proto",
+    "packet::tests::pn_expand_independent_windows",
+    "RFC packet window"
+  ],
+  "4182": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "candidate <= x",
+    "candidate < x",
+    "quinn-proto",
+    "packet::tests::pn_expand_independent_windows",
+    "RFC packet window"
+  ],
+  "4183": [
+    "vendor/quinn-proto-fork/src/packet.rs",
+    "candidate > expected + hwin",
+    "candidate >= expected + hwin",
+    "quinn-proto",
+    "packet::tests::pn_expand_independent_windows",
+    "RFC packet window"
+  ],
+  "4184": [
+    "crates/native/src/histogram.rs",
+    "sum as f64 / 1e9",
+    "if sum > u128::from(u64::MAX) { f64::INFINITY } else { sum as f64 / 1e9 }",
+    "native",
+    "metrics::tests::histogram_sum_matches_the_same_population_during_recording",
+    "wide histogram sum in seconds"
+  ],
+  "4185": [
+    "crates/native/src/histogram.rs",
+    "sum as f64 / 1e9",
+    "if sum > u128::from(u64::MAX) { (sum + 1_000_000_000) as f64 / 1e9 } else { sum as f64 / 1e9 }",
+    "native",
+    "metrics::tests::histogram_sum_matches_the_same_population_during_recording",
+    "wide histogram sum in seconds"
+  ],
+  "4186": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "wake_first_ready(&inner.places);",
+    "if inner.places.len() != 1 { wake_first_ready(&inner.places); }",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "by waking the successor"
+  ],
+  "4187": [
+    "tools/load/soak-addon.ts",
+    "\n\t\tobservedOperationCounts,\n\t\tobservedReconnects,\n\t\taccounting,",
+    "\n\t\tobservedOperationCounts: { ...observedOperationCounts, \"uni-echo\": observedOperationCounts[\"bidi-echo\"], \"bidi-echo\": observedOperationCounts[\"uni-echo\"] },\n\t\tobservedReconnects,\n\t\taccounting,",
+    "tools/load/soak-addon.test.ts",
+    "runLoadClient parses structured operation evidence",
+    "distinct probe classes"
+  ],
+  "4188": [
+    "tools/load/soak-addon.ts",
+    "\n\t\tobservedOperationCounts,\n\t\tobservedReconnects,\n\t\taccounting,",
+    "\n\t\tobservedOperationCounts,\n\t\tobservedReconnects: Number(observedReconnects > 0),\n\t\taccounting,",
+    "tools/load/soak-addon.test.ts",
+    "runLoadClient parses structured reconnect evidence",
+    "count repeated reconnects"
+  ],
+  "4189": [
+    "tools/load/load-profiles-addon.ts",
+    "return { code, stdout, stderr };",
+    "return { code, stdout: stderr, stderr: stdout };",
+    "tools/load/load-profiles-addon.test.ts",
+    "client pipes drain concurrently",
+    "intact stdout"
+  ],
+  "4190": [
+    "tools/load/load-profiles-addon.ts",
+    "return { code, stdout, stderr };",
+    "return { code, stdout, stderr: stdout };",
+    "tools/load/load-profiles-addon.test.ts",
+    "client pipes drain concurrently",
+    "intact stderr"
+  ],
+  "4191": [
+    "packages/webtransport/src/wasm/manager/manager-lifecycle.ts",
+    "this.reportCloseError(transport.reason);",
+    "this.reportCloseError(transport.reason); this.reportCloseError(transport.reason);",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "owned transport timeout boundary",
+    "single timeout report after late close"
+  ],
+  "4192": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "() => udp.close?.({ drain }),",
+    "() => { const closing = udp.close?.({ drain }); void udp.close?.({ drain }); return closing; },",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "owned transport timeout boundary",
+    "owned UDP closed once"
+  ],
+  "4193": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (!this.hostReservations.delete(reservation)) return false;",
+    "if (this.host.options.enable0Rtt || !this.hostReservations.delete(reservation)) return false;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "manager releases a live lease on pending",
+    "manager cleared live lease"
+  ],
+  "4194": [
+    "packages/webtransport/src/wasm/manager/manager-reservations.ts",
+    "if (!this.hostReservations.delete(reservation)) return false;",
+    "if (this.host.options.enable0Rtt || !this.hostReservations.delete(reservation)) return false;",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "manager releases a live lease on failing",
+    "manager cleared live lease"
+  ],
+  "4195": [
+    "packages/webtransport/src/wasm/manager/manager-lifecycle.ts",
+    "reservations._currentResourceSnapshot();",
+    "{ ...reservations._currentResourceSnapshot(), rustQueuedBytesGlobal: 3 };",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "resolves only after ticket persistence",
+    "real leases released while persisting"
+  ],
+  "4196": [
+    "packages/webtransport/src/wasm/manager/manager-lifecycle.ts",
+    "reservations._currentResourceSnapshot();",
+    "{ ...reservations._currentResourceSnapshot(), rustQueuedBytesGlobal: 3 };",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "surfaces ticket persistence failure",
+    "real leases released after failure"
+  ],
+  "4197": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "_ = &mut turn => {}",
+    "_ = std::future::poll_fn(|_| std::future::Future::poll(turn.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop()))) => {}",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "by waking the successor"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

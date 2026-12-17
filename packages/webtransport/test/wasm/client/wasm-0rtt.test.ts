@@ -87,6 +87,7 @@ async function connectWithTicketStore(
 	ticketStore: TicketStoreHost,
 	serverPort: number,
 	clientPort: number,
+	managerOwnsLease = false,
 ) {
 	const relay = new InMemoryRelay();
 	const { manager: server, certHashBase64 } = await serveOverUdp(
@@ -140,6 +141,8 @@ async function connectWithTicketStore(
 		rustHostTokensActive: 1,
 		rustQueuedBytesGlobal: 3,
 	});
+	if (managerOwnsLease)
+		return { manager, server, closes, relay, certHashBase64 };
 	session.close();
 	expect(
 		manager.resourceSnapshot(),
@@ -402,6 +405,51 @@ describe("wasm 0-RTT product surface", () => {
 		},
 	);
 
+	for (const fail of [false, true]) {
+		test.skipIf(!wasmAvailable)(
+			`manager releases a live lease on ${fail ? "failing" : "pending"} ticket storage`,
+			async () => {
+				const store = new ControlledTicketStoreHost();
+				if (fail) store.failPut = new Error("offline");
+				const { manager, server } = await connectWithTicketStore(
+					store,
+					4438,
+					5551,
+					true,
+				);
+				const closed = manager.close();
+				try {
+					expect(store.puts).toHaveLength(1);
+					if (fail) {
+						await expect(
+							withDeadline(closed, 5000, "failed persistence"),
+						).rejects.toBe(store.failPut);
+					}
+					expect(
+						manager.resourceSnapshot(),
+						"manager cleared live lease",
+					).toEqual({
+						hostReservationsActive: 0,
+						hostQueuedBytesGlobal: 0,
+						rustHostTokensActive: 0,
+						rustQueuedBytesGlobal: 0,
+					});
+				} finally {
+					store.releasePut();
+					try {
+						await withDeadline(closed, 5000, "lease persistence").catch(
+							(err) => {
+								if (!fail || err !== store.failPut) throw err;
+							},
+						);
+					} finally {
+						await withDeadline(server.close(), 5000, "lease server close");
+					}
+				}
+			},
+		);
+	}
+
 	test.skipIf(!wasmAvailable)(
 		"manager.close() resolves only after ticket persistence completes",
 		async () => {
@@ -418,10 +466,11 @@ describe("wasm 0-RTT product surface", () => {
 			expect(
 				client.manager.resourceSnapshot(),
 				"real leases released while persisting",
-			).toMatchObject({
+			).toEqual({
 				hostReservationsActive: 0,
 				hostQueuedBytesGlobal: 0,
 				rustHostTokensActive: 0,
+				rustQueuedBytesGlobal: 0,
 			});
 			await Bun.sleep(20);
 			expect(settled).toBe(false);
@@ -495,10 +544,11 @@ describe("wasm 0-RTT product surface", () => {
 			expect(
 				client.manager.resourceSnapshot(),
 				"real leases released after failure",
-			).toMatchObject({
+			).toEqual({
 				hostReservationsActive: 0,
 				hostQueuedBytesGlobal: 0,
 				rustHostTokensActive: 0,
+				rustQueuedBytesGlobal: 0,
 			});
 			await client.server.close();
 		},

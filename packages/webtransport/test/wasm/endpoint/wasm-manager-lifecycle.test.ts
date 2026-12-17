@@ -290,13 +290,18 @@ describe("WASM endpoint close completion", () => {
 		let finish!: () => void;
 		try {
 			const udp = new InMemoryRelay().a;
-			udp.close = () =>
-				new Promise<void>((resolve) => {
+			let closeCalls = 0;
+			udp.close = () => {
+				closeCalls++;
+				return new Promise<void>((resolve) => {
 					finish = resolve;
 				});
+			};
 			const manager = managerFor(fakeModuleWithHostTokens(new Set()), udp);
 			manager.ownTransport(udp);
 			const states: unknown[] = [];
+			const reported: unknown[] = [];
+			manager.onCallbackError = (error) => reported.push(error);
 			const closing = manager.close();
 			void closing.then(
 				() => states.push("resolved"),
@@ -314,6 +319,11 @@ describe("WASM endpoint close completion", () => {
 			await flush();
 			expect(manager.close()).toBe(closing);
 			expect(states).toHaveLength(1);
+			expect(closeCalls, "owned UDP closed once").toBe(1);
+			expect(reported, "single timeout report after late close").toHaveLength(
+				1,
+			);
+			expect(reported[0], "same timeout reaches the hook").toBe(states[0]);
 		} finally {
 			finish?.();
 			jest.useRealTimers();

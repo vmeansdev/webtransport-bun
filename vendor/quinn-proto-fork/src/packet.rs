@@ -813,7 +813,9 @@ impl PacketNumber {
         // The following code calculates a candidate value and makes sure it's within the packet
         // number window.
         let candidate = (expected & !mask) | truncated;
-        if expected.checked_sub(hwin).is_some_and(|x| candidate <= x) {
+        if candidate < (1u64 << 62) - win
+            && expected.checked_sub(hwin).is_some_and(|x| candidate <= x)
+        {
             candidate + win
         } else if candidate > expected + hwin && candidate > win {
             candidate - win
@@ -967,6 +969,33 @@ mod tests {
         check_pn(PacketNumber::new(0x10, 0), &hex!("10"));
         check_pn(PacketNumber::new(0x100, 0), &hex!("0100"));
         check_pn(PacketNumber::new(0x10000, 0), &hex!("010000"));
+    }
+
+    #[test]
+    fn pn_expand_independent_windows() {
+        // RFC 9000 A.3. Use wire suffixes directly, independent of PacketNumber::new.
+        use PacketNumber::*;
+        let limit = 1u64 << 62;
+        for (suffix, expected, decoded) in [
+            (U8(0xff), 0x101, 0xff),
+            (U16(0xfffe), 0x1_0001, 0xfffe),
+            (U24(0xff_fffd), 0x100_0001, 0xff_fffd),
+            (U32(0xffff_fffc), 0x1_0000_0001, 0xffff_fffc),
+            (U8(0xff), 0, 0xff),
+            (U8(0), 0x80, 0x100),
+            (U8(0x81), 0x101, 0x181),
+            (U8(0xff), limit - 1, limit - 1),
+            (U8(0), limit - 1, limit - 256),
+            (U16(0), limit - 1, limit - 65536),
+            (U24(0), limit - 1, limit - (1 << 24)),
+            (U32(0), limit - 1, limit - (1 << 32)),
+        ] {
+            assert_eq!(
+                suffix.expand(expected),
+                decoded,
+                "RFC packet window at {expected}"
+            );
+        }
     }
 
     #[test]

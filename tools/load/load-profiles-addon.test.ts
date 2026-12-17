@@ -271,6 +271,8 @@ test("client pipes drain concurrently and hung client fails", async () => {
 	);
 	expect(output.stdout.length).toBe(262144);
 	expect(output.stderr.length).toBe(262144);
+	expect(output.stdout === "a".repeat(262144), "intact stdout").toBe(true);
+	expect(output.stderr === "b".repeat(262144), "intact stderr").toBe(true);
 	await expect(
 		capture([process.execPath, "-e", "setInterval(()=>{},1000)"], 150),
 	).rejects.toThrow("client and pipes deadline");

@@ -25,6 +25,7 @@ show exactly one.
 
 | Commit | Change | Files |
 |---|---|---|
+| local, pending qualification | Respect the 62-bit ceiling when decoding a truncated packet number per RFC 9000 Appendix A.3. Cover previous windows, ties and high packet numbers in `packet::tests::pn_expand_independent_windows`. | `src/packet.rs` |
 | this import | `Cargo.toml` gains an empty `[workspace]` table so the crate builds and tests on its own instead of being claimed by an enclosing workspace. `Cargo.toml.orig` and `.cargo_vcs_info.json` are not copied; `Cargo.toml`, `Cargo.lock`, `src/` and both licences are byte-for-byte the published files. The crate publishes no README. | `Cargo.toml` |
 | local, pending qualification | Size explicit expected-item Bloom logs by each expiration filter’s half of the byte budget. Preserve the shipped default of 58 hashes and the explicit hash-count constructor. See `size_by_period_without_changing_the_default`. |
 | local, pending qualification | Keep short packet headers inline in queued connection events. Allocate extended headers after validating declared lengths. Check payload and token lengths before narrowing on 32-bit targets. Preserve CID, header protection position, packet space and coalesced bytes. See `packet::routed_header_tests`. Recheck handshake cost and release memory before promotion. |
