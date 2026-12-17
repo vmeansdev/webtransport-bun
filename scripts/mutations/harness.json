@@ -16055,6 +16055,86 @@
     "observing closed does not pin",
     "release unowned writer 3"
   ],
+  "5020": [
+    "tools/load/soak-addon.ts",
+    "recovery.fd >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "(recovery.sessions >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sessions,\n\t\t\t\tSESSION_RECOVERY_TOLERANCE,\n\t\t\t\tSESSION_RECOVERY_REL_TOLERANCE,\n\t\t\t)) && recovery.fd >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "independent fd recovery verdict"
+  ],
+  "5021": [
+    "tools/load/soak-addon.ts",
+    "recovery.sessions >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sessions,\n\t\t\t\tSESSION_RECOVERY_TOLERANCE,\n\t\t\t\tSESSION_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "(recovery.fd >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)) && recovery.sessions >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sessions,\n\t\t\t\tSESSION_RECOVERY_TOLERANCE,\n\t\t\t\tSESSION_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "independent sessions recovery verdict"
+  ],
+  "5022": [
+    "scripts/validate-soak-inputs.sh",
+    "if [[ \"$HEAP_DEBUG\" != 0 ]]; then",
+    "if false; then",
+    "tools/load/soak-addon.test.ts",
+    "H7 dispatch rejects heap debugging",
+    "H7 heap override must fail"
+  ],
+  "5023": [
+    "tools/load/soak-addon.ts",
+    "sample.ts_ms < segment.startedAtMs ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "H7 identifies a pre-start first sample",
+    "H7 pre-start diagnostic"
+  ],
+  "5024": [
+    "tools/load/soak-addon.ts",
+    "let last = segment.startedAtMs;",
+    "let last = -Infinity;",
+    "tools/load/soak-addon.test.ts",
+    "H7 identifies a pre-start first sample",
+    "aggregation independently rejects early first sample"
+  ],
+  "5025": [
+    "tools/load/soak-addon.ts",
+    "recovery.sockets >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sockets,\n\t\t\t\tSOCKET_RECOVERY_TOLERANCE,\n\t\t\t\tsteadyState.sockets === 0 ? 0 : 1,\n\t\t\t)",
+    "(recovery.fd >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)) && recovery.sockets >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sockets,\n\t\t\t\tSOCKET_RECOVERY_TOLERANCE,\n\t\t\t\tsteadyState.sockets === 0 ? 0 : 1,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "independent sockets recovery verdict"
+  ],
+  "5026": [
+    "tools/load/soak-addon.ts",
+    "recovery.fd >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "recovery.fd >=\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.fd,\n\t\t\t\tFD_RECOVERY_TOLERANCE,\n\t\t\t\tFD_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "inclusive recovery bounds"
+  ],
+  "5027": [
+    "tools/load/soak-addon.ts",
+    "recovery.sessions >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sessions,\n\t\t\t\tSESSION_RECOVERY_TOLERANCE,\n\t\t\t\tSESSION_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "recovery.sessions >=\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sessions,\n\t\t\t\tSESSION_RECOVERY_TOLERANCE,\n\t\t\t\tSESSION_RECOVERY_REL_TOLERANCE,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "inclusive recovery bounds"
+  ],
+  "5028": [
+    "tools/load/soak-addon.ts",
+    "recovery.sockets >\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sockets,\n\t\t\t\tSOCKET_RECOVERY_TOLERANCE,\n\t\t\t\tsteadyState.sockets === 0 ? 0 : 1,\n\t\t\t)",
+    "recovery.sockets >=\n\t\t\trecoveryUpperBound(\n\t\t\t\tsteadyState.sockets,\n\t\t\t\tSOCKET_RECOVERY_TOLERANCE,\n\t\t\t\tsteadyState.sockets === 0 ? 0 : 1,\n\t\t\t)",
+    "tools/load/soak-addon.test.ts",
+    "independent soak recovery",
+    "inclusive recovery bounds"
+  ],
+  "5029": [
+    "scripts/validate-soak-inputs.sh",
+    "echo \"::error::h7 runs require heap_debug=0\"",
+    "echo \"::error::unrelated validator failure\"",
+    "tools/load/soak-addon.test.ts",
+    "H7 dispatch rejects heap debugging",
+    "H7 heap refusal cause"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

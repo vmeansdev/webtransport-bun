@@ -8041,7 +8041,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "409445657fbe0894d578cdc4670cab149a1e3ab473cc411644ac342d5e08dbff",
+    "sha256": "c9cc7cabf233fc9e14a65d93555c8b461bd1cf549d99ef7737976970afa15281",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8388,6 +8388,19 @@
       "pass: true,",
       "startedAtMs: 180_000,",
       "endedAtMs: 180_000,",
+      "pass: true,",
+      "startedAtMs: 1000 + i * 3000,",
+      "endedAtMs: 2000 + i * 3000,",
+      "pass: true,",
+      "rss: 100,",
+      "heapUsedMb: 20,",
+      "fd: 10,",
+      "sessions: 12,",
+      "sockets: 2,",
+      "streams: 18,",
+      "sessionTasks: 0,",
+      "streamTasks: 0,",
+      "queued: 0,",
       "pass: true,",
       "ts_ms: 0,",
       "rss: 100,",

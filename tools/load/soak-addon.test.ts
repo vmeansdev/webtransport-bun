@@ -629,6 +629,7 @@ function runValidator(overrides: Record<string, string | undefined> = {}) {
 		DATAGRAM_BATCH: "64",
 		RSS_CEILING_MB: "1750",
 		COMMITTED_ABORT_MB: "1500",
+		HEAP_DEBUG: "0",
 		WORKFLOW_REF: "refs/heads/main",
 		WORKFLOW_SHA: "b".repeat(40),
 	});
@@ -2528,6 +2529,22 @@ describe("hosted soak orchestration policy", () => {
 		expect(steps.indexOf(named("Install deps"))).toBeGreaterThan(validateAt);
 	});
 
+	test("H7 dispatch rejects heap debugging independently of ordinary campaigns", () => {
+		expect(
+			runValidator({ HEAP_DEBUG: "1" }).status,
+			"ordinary heap diagnostic",
+		).toBe(0);
+		expect(
+			runH7Validator({ HEAP_DEBUG: "0" }).status,
+			"H7 production mode",
+		).toBe(0);
+		const refused = runH7Validator({ HEAP_DEBUG: "1" });
+		expect(refused.status, "H7 heap override must fail").toBe(1);
+		expect(refused.stdout, "H7 heap refusal cause").toContain(
+			"h7 runs require heap_debug=0",
+		);
+	});
+
 	test("pins the hosted H7 lane and refuses to downscale it", () => {
 		expect(runH7Validator().status).toBe(0);
 		for (const [key, value] of [
@@ -2838,6 +2855,25 @@ describe("h7 hosted evidence contract", () => {
 			verifyH7Hosted(aggregatePath, segmentPath, H7_EXPECTATIONS),
 		).toThrow(/memory samples, below/);
 	});
+	test("H7 identifies a pre-start first sample before general chronology replay", () => {
+		const samples = h7Samples(H7_SAMPLE_COUNT).map((row, i) =>
+			i === 0 ? { ...row, ts_ms: H7_STARTED_AT_MS - 1 } : row,
+		);
+		const early = h7Segment({ samples });
+		const pair = writeMalformedH7Pair("early-first", early);
+		expect(
+			() =>
+				verifyH7Hosted(pair.aggregatePath, pair.segmentPath, H7_EXPECTATIONS),
+			"H7 pre-start diagnostic",
+		).toThrow(
+			`sample timestamped ${H7_STARTED_AT_MS - 1} outside the segment wall span`,
+		);
+		expect(
+			() => aggregateSegments([early]),
+			"aggregation independently rejects early first sample",
+		).toThrow("invalid sample chronology");
+	});
+
 	test("rejects duplicate and reversed interior timestamps with intact endpoints", () => {
 		for (const offset of [0, -1]) {
 			const samples = h7Samples(H7_SAMPLE_COUNT);
@@ -3614,6 +3650,81 @@ describe("soak trend analysis", () => {
 			),
 		).toBe(false);
 	});
+
+	// Supply a separate healthy recovery window after every phase. With a
+	// steady baseline of 10 descriptors, 12 sessions and 2 sockets, the
+	// inclusive recovery bounds are 14, 15 and 4 (TEST_CONTRACTS.md).
+	const recoveryPhases = [
+		"steady-state",
+		"overload",
+		"idle-peers",
+		"reconnect-churn",
+		"cert-rotation",
+	].map((name, i) => ({
+		name,
+		startedAtMs: 1000 + i * 3000,
+		endedAtMs: 2000 + i * 3000,
+		pass: true,
+		notes: [],
+	}));
+	for (const target of recoveryPhases) {
+		test(`independent soak recovery for ${target.name}`, () => {
+			const baseline = {
+				rss: 100,
+				heapUsedMb: 20,
+				fd: 10,
+				sessions: 12,
+				sockets: 2,
+				streams: 18,
+				sessionTasks: 0,
+				streamTasks: 0,
+				queued: 0,
+			};
+			const check = (
+				patch: Partial<Pick<Sample, "fd" | "sessions" | "sockets">>,
+			) => {
+				const samples: Sample[] = recoveryPhases.flatMap((phase) => [
+					{ ...baseline, phase: phase.name, ts_ms: phase.startedAtMs },
+					{ ...baseline, phase: phase.name, ts_ms: phase.endedAtMs },
+					{
+						...baseline,
+						phase: "recovery",
+						observation: "recovery" as const,
+						ts_ms: phase.endedAtMs + 500,
+						...(phase === target ? { streams: 64, ...patch } : {}),
+					},
+				]);
+				return evaluateTrendAndRecovery(
+					samples,
+					recoveryPhases,
+					512 * 1024 * 1024,
+				);
+			};
+			expect(check({}), "stream churn alone").toMatchObject({
+				pass: true,
+				failures: [],
+			});
+			expect(
+				check({ fd: 14, sessions: 15, sockets: 4 }),
+				"inclusive recovery bounds",
+			).toMatchObject({ pass: true, failures: [] });
+			for (const [gauge, value] of [
+				["fd", 15],
+				["sessions", 16],
+				["sockets", 5],
+			] as const) {
+				const result = check({ [gauge]: value });
+				expect(result.pass, `independent ${gauge} recovery verdict`).toBe(
+					false,
+				);
+				expect(result.failures, `only ${gauge} must fail`).toEqual([
+					expect.stringContaining(
+						`phase ${target.name} recovery ${gauge} ${value} `,
+					),
+				]);
+			}
+		});
+	}
 
 	test("rejects steady-state recovery with elevated fd and sessions despite transient stream churn", () => {
 		const samples: Sample[] = [

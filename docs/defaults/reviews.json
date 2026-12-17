@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "e5ece1057038fc9407a1283d396d13e3417bad25ff910e6d21fe13a0ca8f3b8a",
-    "reason": "Verify real process readiness, terminal exit and bounded cancellation under controlled negative fixtures without changing shipped settings."
+    "digest": "5ddcf740f62251f544be59ff1e85ff31ed36a02111d3811b5f5b10a66223e534",
+    "reason": "Isolate heap debug settings and exercise each phase recovery gauge and timestamp diagnostic separately."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
