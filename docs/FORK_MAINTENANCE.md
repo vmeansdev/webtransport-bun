@@ -115,6 +115,20 @@ Cadence: at minimum whenever upstream ships a correctness or security fix that
 touches the transport/H3/TLS paths, and opportunistically otherwise so the
 delta stays small and MR-able.
 
+## HTTP/3 frame parsing
+
+[Reserved HTTP/2 types](https://www.rfc-editor.org/rfc/rfc9114.html#section-7.2.8)
+2, 6, 8 and 9 require a connection error (`H3_FRAME_UNEXPECTED`).
+[Unknown extensions](https://www.rfc-editor.org/rfc/rfc9114.html#section-9)
+must be skipped as complete frames. The first control frame must be
+[SETTINGS](https://www.rfc-editor.org/rfc/rfc9114.html#section-6.2.1).
+The local 4,096-byte payload ceiling still applies before allocation.
+Retain progress when interrupted mid-frame and commit buffered reads only
+when the next accepted frame is complete. Test both direct and retained
+async readers. The session-ID header of a WebTransport stream remains a
+separate case. Role-specific behavior for CANCEL_PUSH (3), PUSH_PROMISE
+(5) and MAX_PUSH_ID (13) requires separate verification.
+
 ## Session shutdown patches
 
 Preserve the application close code and reason when QUIC closes immediately

@@ -9746,7 +9746,7 @@
     "sha256": "a9721013249c7d2bb4c950d90f8d85de8ce645e003a816b7a295dc4552710fec"
   },
   "vendor/wtransport-fork/VENDORED.md": {
-    "sha256": "3ffcb5b31682ac178d25452aeaa24405d141047665b9d116602f13ecbe387a59"
+    "sha256": "553dfd7caa57a018510803a466e9d780e8aa23c745ab83a720a1270bd045fa48"
   },
   "vendor/wtransport-fork/clippy.toml": {
     "sha256": "172029cebfe934f3ddde4b29fa0a411bed15e2e7eb6a9a10def5308c7bf952f0"
@@ -9826,11 +9826,12 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
-    "sha256": "cb6491552805d2fc775c4a2b2efd7fb0c5113663e8d11f6a8953f7b83e9a8c28",
+    "sha256": "1ab3781e22c189466e740a9ce42aa1cf2e839b0910e0ab365c506c7e1a2a080c",
     "candidates": [
       "const MAX_PARSE_PAYLOAD_ALLOWED: usize = 4096;",
       "Cow::Owned(Default::default()),",
       "let mut payload = Vec::with_capacity(id.size());",
+      "FrameReader::default().read(reader).await",
       "payload: Cow::Owned(Default::default()),",
       "pub const DATA: VarInt = VarInt::from_u32(0x00);",
       "pub const HEADERS: VarInt = VarInt::from_u32(0x01);",
@@ -9840,7 +9841,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/frame/cancellation_tests.rs": {
-    "sha256": "0ddfac586d367e18b6b288bfe09279a523478f46004a30044fb1dbc61f4e56d9",
+    "sha256": "3844b5b4bef051ae9d9bc7ecdd90e41d3ed5de0493f7c889816efd61d378c244",
     "candidates": [
       "offset: 0,",
       "let mut state = ReaderState::default();",
@@ -9853,13 +9854,11 @@
       "poll_read(&mut FrameReader::default(), &mut reader),",
       "available: 2,",
       "offset: 0,",
-      "poll_read(&mut FrameReader::default(), &mut reader),",
+      "let frame = complete(FrameReader::default().read(&mut reader)).unwrap();",
       "offset: 0,",
       "let error = poll_read(&mut FrameReader::default(), &mut reader);",
       "offset: 0,",
       "let result = poll_read(&mut FrameReader::default(), &mut reader);",
-      "available: 3,",
-      "offset: 0,",
       "let mut state = FrameReader::default();",
       "available: 3,",
       "offset: 0,",
@@ -9875,11 +9874,15 @@
       "offset: 0,",
       "session_stream().read_frame_async_with(&mut reader, &mut FrameReader::default()),",
       "offset: 0,",
-      "control_stream().read_frame_async_with(&mut reader, &mut FrameReader::default()),"
+      "control_stream().read_frame_async_with(&mut reader, &mut FrameReader::default()),",
+      "let mut state = FrameReader::default();",
+      "offset: 0,",
+      "available: 0,",
+      "offset: 0,"
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/frame/reader.rs": {
-    "sha256": "bb8f3991a8718f74fc65d9fe298dbbb668078592c4c8a431fca1ef266599ae2a"
+    "sha256": "94f81d0fc83efded5077b775d3c0dc938b50e0f3724cd8dfbdfda52d75bd068f"
   },
   "vendor/wtransport-fork/wtransport-proto/src/headers.rs": {
     "sha256": "8b2ae551829518e480f85410834ffd7d64dffcdb5e9e6f293a0b62fa9fcd8945"
@@ -9949,7 +9952,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport-proto/src/stream.rs": {
-    "sha256": "fb044993e562cbd20c31b81363d7a20e3bd5e83c995febb617db260a892e226c",
+    "sha256": "0a4458ce75c1ae38466afa507d409734dc0e4f33b51c0a53e3ceba554c00dd05",
     "candidates": [
       "kind: BiRemote::default(),",
       "kind: BiLocal::default(),",

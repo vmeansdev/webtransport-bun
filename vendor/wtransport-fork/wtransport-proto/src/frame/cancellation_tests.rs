@@ -207,14 +207,14 @@ fn payload_limit_is_checked_before_body_read() {
     }
     // Empty DATA must complete at its header, without an unnecessary EOF read.
     let mut reader = Fragmented {
-        bytes: vec![0, 0],
+        bytes: vec![0, 0, 9],
         available: 2,
         offset: 0,
     };
-    assert!(matches!(
-        poll_read(&mut FrameReader::default(), &mut reader),
-        Poll::Ready(Ok(_))
-    ));
+    let frame = complete(FrameReader::default().read(&mut reader)).unwrap();
+    assert!(matches!(frame.kind(), FrameKind::Data));
+    assert!(frame.payload().is_empty());
+    assert_eq!(reader.offset, 2);
 }
 
 #[test]
@@ -296,26 +296,8 @@ fn io_errors_survive_partial_headers_and_bodies() {
 }
 
 #[test]
-fn unknown_type_and_invalid_session_preserve_errors() {
-    let mut reader = Fragmented {
-        bytes: vec![2, 0, 0],
-        available: 3,
-        offset: 0,
-    };
+fn invalid_session_preserves_error() {
     let mut state = FrameReader::default();
-    assert!(matches!(
-        poll_read(&mut state, &mut reader),
-        Poll::Ready(Err(IoReadError::Parse(ParseError::UnknownFrame)))
-    ));
-    assert_eq!(
-        reader.offset, 1,
-        "legacy unknown-frame behavior consumes only its type"
-    );
-    // The protocol loop deliberately continues after UnknownFrame.
-    assert!(matches!(
-        poll_read(&mut state, &mut reader),
-        Poll::Ready(Ok(_))
-    ));
     let mut reader = Fragmented {
         bytes: vec![0x40, 0x41, 1],
         available: 3,
@@ -467,4 +449,217 @@ async fn protocol_fin_and_oversize_mapping_is_unchanged() {
             )),
         }
     }
+}
+
+#[test]
+fn reserved_types_fail_before_length_on_every_stream() {
+    use crate::{error::ErrorCode, stream::IoReadError as StreamError};
+    for id in [2, 6, 8, 9] {
+        for width in [1, 2, 4, 8] {
+            let bytes = varint_width(id, width);
+            let mut raw = bytes.as_slice();
+            assert!(
+                matches!(Frame::read(&mut raw), Err(ParseError::ReservedFrame)),
+                "reserved type {id}"
+            );
+            assert!(raw.is_empty());
+            macro_rules! check {
+                ($stream:expr) => {{
+                    assert!(
+                        matches!(
+                            $stream.read_frame(&mut bytes.as_slice()),
+                            Err(ErrorCode::FrameUnexpected)
+                        ),
+                        "reserved sync {id}"
+                    );
+                    assert!(
+                        matches!(
+                            complete($stream.read_frame_async(&mut bytes.as_slice())),
+                            Err(StreamError::H3(ErrorCode::FrameUnexpected))
+                        ),
+                        "reserved async {id}"
+                    );
+                }};
+            }
+            check!(crate::stream::Stream::accept_bi().upgrade());
+            check!(crate::stream::Stream::open_bi().upgrade());
+            check!(session_stream());
+            check!(control_stream());
+        }
+    }
+}
+
+#[test]
+fn unknown_frames_consume_exact_payload_across_cancellation() {
+    for len in [0, 4, 4096] {
+        let mut bytes = varint_width(0x20, 2);
+        bytes.extend(varint_width(len, 4));
+        bytes.extend([0, 2, 9, 9].into_iter().cycle().take(len as usize));
+        let end = bytes.len();
+        bytes.extend([0, 1, 7]);
+        let mut raw = bytes.as_slice();
+        assert!(matches!(
+            Frame::read(&mut raw),
+            Err(ParseError::UnknownFrame)
+        ));
+        assert_eq!(raw, &[0, 1, 7], "sync extension boundary");
+        let mut state = FrameReader::default();
+        let mut reader = Fragmented {
+            bytes,
+            offset: 0,
+            available: 0,
+        };
+        for cut in 0..end {
+            reader.available = cut;
+            assert!(
+                poll_read(&mut state, &mut reader).is_pending(),
+                "partial extension at {cut}"
+            );
+            assert_eq!(reader.offset, cut);
+        }
+        reader.available = reader.bytes.len();
+        assert!(matches!(
+            poll_read(&mut state, &mut reader),
+            Poll::Ready(Err(IoReadError::Parse(ParseError::UnknownFrame)))
+        ));
+        assert_eq!(reader.offset, end, "async extension boundary");
+        let frame = complete(state.read(&mut reader)).unwrap();
+        assert!(matches!(frame.kind(), FrameKind::Data));
+        assert_eq!(frame.payload(), &[7]);
+    }
+    for length in [4097, u32::MAX as u64 + 1, VarInt::MAX.into_inner()] {
+        let mut bytes = vec![0x20];
+        bytes.extend(varint_width(length, 8));
+        assert!(
+            matches!(
+                Frame::read(&mut bytes.as_slice()),
+                Err(ParseError::PayloadTooBig)
+            ),
+            "wide sync length"
+        );
+        assert!(
+            matches!(
+                complete(Frame::read_async(&mut bytes.as_slice())),
+                Err(IoReadError::Parse(ParseError::PayloadTooBig))
+            ),
+            "wide async length"
+        );
+    }
+}
+
+#[test]
+fn extension_fin_and_io_are_not_clean_eof() {
+    let bytes = [0x40, 0x20, 0x40, 2, 0, 0];
+    for cut in 1..bytes.len() {
+        let mut raw = &bytes[..cut];
+        assert!(
+            matches!(
+                complete(Frame::read_async(&mut raw)),
+                Err(IoReadError::IO(bytes::IoReadError::UnexpectedFin))
+            ),
+            "truncated extension at {cut}"
+        );
+        let mut bad = ErrorAfter {
+            reader: Fragmented {
+                bytes: bytes[..cut].to_vec(),
+                offset: 0,
+                available: cut,
+            },
+            error: std::io::ErrorKind::ConnectionReset,
+        };
+        assert!(matches!(
+            complete(Frame::read_async(&mut bad)),
+            Err(IoReadError::IO(bytes::IoReadError::Reset))
+        ));
+    }
+    assert!(matches!(
+        complete(session_stream().read_frame_async(&mut bytes.as_slice())),
+        Err(crate::stream::IoReadError::IO(
+            bytes::IoReadError::ImmediateFin
+        ))
+    ));
+}
+
+#[test]
+fn extension_buffer_transactions_and_control_placement() {
+    use crate::{error::ErrorCode, stream::IoReadError as StreamError};
+    let ext = [0x20, 2, 0, 0];
+    let mut raw = BufferReader::new(&ext);
+    assert!(matches!(
+        Frame::read_from_buffer(&mut raw),
+        Err(ParseError::UnknownFrame)
+    ));
+    assert_eq!(raw.offset(), 0);
+    let bytes = [0x20, 2, 0, 0, 0x20, 0, 0, 1, 7, 9];
+    for cut in 0..9 {
+        let mut r = BufferReader::new(&bytes[..cut]);
+        assert!(session_stream()
+            .read_frame_from_buffer(&mut r)
+            .unwrap()
+            .is_none());
+        assert_eq!(r.offset(), 0, "partial wrapper transaction");
+    }
+    macro_rules! check {
+        ($stream:expr) => {{
+            let mut r = BufferReader::new(&bytes);
+            let f = $stream.read_frame_from_buffer(&mut r).unwrap().unwrap();
+            assert_eq!(f.payload(), &[7]);
+            assert_eq!(r.offset(), 9, "complete wrapper transaction");
+            let mut raw = bytes.as_slice();
+            let f = complete($stream.read_frame_async(&mut raw)).unwrap();
+            assert_eq!(f.payload(), &[7]);
+            assert_eq!(raw, &[9]);
+        }};
+    }
+    check!(crate::stream::Stream::accept_bi().upgrade());
+    check!(crate::stream::Stream::open_bi().upgrade());
+    check!(session_stream());
+    let mut r = BufferReader::new(&[0x20, 0, 2]);
+    assert!(matches!(
+        session_stream().read_frame_from_buffer(&mut r),
+        Err(ErrorCode::FrameUnexpected)
+    ));
+    assert_eq!(r.offset(), 0);
+    let mut ctrl = control_stream();
+    let mut r = BufferReader::new(&[4, 1]);
+    assert!(ctrl.read_frame_from_buffer(&mut r).unwrap().is_none());
+    assert_eq!(r.offset(), 0);
+    let mut r = BufferReader::new(&[0x20, 0, 4, 0]);
+    assert!(
+        matches!(
+            ctrl.read_frame_from_buffer(&mut r),
+            Err(ErrorCode::MissingSettings)
+        ),
+        "initial extension sync"
+    );
+    assert_eq!(r.offset(), 0);
+    assert!(
+        matches!(
+            complete(control_stream().read_frame_async(&mut ext.as_slice())),
+            Err(StreamError::H3(ErrorCode::MissingSettings))
+        ),
+        "initial extension async"
+    );
+    let mut ctrl = control_stream();
+    let mut raw = &[4, 0, 0x20, 2, 0, 0, 7, 1, 0][..];
+    assert!(matches!(
+        ctrl.read_frame(&mut raw).unwrap().unwrap().kind(),
+        FrameKind::Settings
+    ));
+    assert!(matches!(
+        ctrl.read_frame(&mut raw).unwrap().unwrap().kind(),
+        FrameKind::Goaway
+    ));
+    assert!(raw.is_empty());
+    let mut ctrl = control_stream();
+    let mut raw = &[4, 0, 0x20, 2, 0, 0, 7, 1, 0][..];
+    assert!(matches!(
+        complete(ctrl.read_frame_async(&mut raw)).unwrap().kind(),
+        FrameKind::Settings
+    ));
+    assert!(matches!(
+        complete(ctrl.read_frame_async(&mut raw)).unwrap().kind(),
+        FrameKind::Goaway
+    ));
+    assert!(raw.is_empty());
 }

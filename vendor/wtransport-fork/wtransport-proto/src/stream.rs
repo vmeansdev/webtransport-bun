@@ -96,6 +96,9 @@ pub mod biremote {
                     Ok(None) => {
                         return Ok(None);
                     }
+                    Err(frame::ParseError::ReservedFrame) => {
+                        return Err(ErrorCode::FrameUnexpected);
+                    }
                     Err(frame::ParseError::UnknownFrame) => {
                         continue;
                     }
@@ -123,6 +126,9 @@ pub mod biremote {
                 match Frame::read_async(reader).await {
                     Ok(frame) => {
                         return self.validate_frame(frame).map_err(IoReadError::H3);
+                    }
+                    Err(frame::IoReadError::Parse(frame::ParseError::ReservedFrame)) => {
+                        return Err(IoReadError::H3(ErrorCode::FrameUnexpected));
                     }
                     Err(frame::IoReadError::Parse(frame::ParseError::UnknownFrame)) => {
                         continue;
@@ -288,6 +294,9 @@ pub mod bilocal {
                     Ok(None) => {
                         return Ok(None);
                     }
+                    Err(frame::ParseError::ReservedFrame) => {
+                        return Err(ErrorCode::FrameUnexpected);
+                    }
                     Err(frame::ParseError::UnknownFrame) => {
                         continue;
                     }
@@ -315,6 +324,9 @@ pub mod bilocal {
                 match Frame::read_async(reader).await {
                     Ok(frame) => {
                         return self.validate_frame(frame).map_err(IoReadError::H3);
+                    }
+                    Err(frame::IoReadError::Parse(frame::ParseError::ReservedFrame)) => {
+                        return Err(IoReadError::H3(ErrorCode::FrameUnexpected));
                     }
                     Err(frame::IoReadError::Parse(frame::ParseError::UnknownFrame)) => {
                         continue;
@@ -607,7 +619,14 @@ pub mod uniremote {
                     Ok(None) => {
                         return Ok(None);
                     }
+                    Err(frame::ParseError::ReservedFrame) => {
+                        return Err(ErrorCode::FrameUnexpected);
+                    }
                     Err(frame::ParseError::UnknownFrame) => {
+                        if matches!(self.kind(), StreamKind::Control) && !self.stage.settings_seen()
+                        {
+                            return Err(ErrorCode::MissingSettings);
+                        }
                         continue;
                     }
                     Err(frame::ParseError::InvalidSessionId) => {
@@ -666,7 +685,14 @@ pub mod uniremote {
                     Ok(frame) => {
                         return self.validate_frame(frame).map_err(IoReadError::H3);
                     }
+                    Err(frame::IoReadError::Parse(frame::ParseError::ReservedFrame)) => {
+                        return Err(IoReadError::H3(ErrorCode::FrameUnexpected));
+                    }
                     Err(frame::IoReadError::Parse(frame::ParseError::UnknownFrame)) => {
+                        if matches!(self.kind(), StreamKind::Control) && !self.stage.settings_seen()
+                        {
+                            return Err(IoReadError::H3(ErrorCode::MissingSettings));
+                        }
                         continue;
                     }
                     Err(frame::IoReadError::Parse(frame::ParseError::InvalidSessionId)) => {
@@ -747,7 +773,10 @@ pub mod uniremote {
             match frame.kind() {
                 FrameKind::Data => Err(ErrorCode::FrameUnexpected),
                 FrameKind::Headers => Err(ErrorCode::FrameUnexpected),
-                FrameKind::Settings => Ok(frame),
+                FrameKind::Settings => {
+                    self.stage.set_first_frame();
+                    Ok(frame)
+                }
                 FrameKind::WebTransport => Err(ErrorCode::FrameUnexpected),
                 // GOAWAY belongs on the control stream, which is this one.
                 FrameKind::Goaway => Ok(frame),
@@ -966,6 +995,9 @@ pub mod session {
                     Ok(None) => {
                         return Ok(None);
                     }
+                    Err(frame::ParseError::ReservedFrame) => {
+                        return Err(ErrorCode::FrameUnexpected);
+                    }
                     Err(frame::ParseError::UnknownFrame) => {
                         continue;
                     }
@@ -1011,6 +1043,9 @@ pub mod session {
                 match state.read(reader).await {
                     Ok(frame) => {
                         return self.validate_frame(frame).map_err(IoReadError::H3);
+                    }
+                    Err(frame::IoReadError::Parse(frame::ParseError::ReservedFrame)) => {
+                        return Err(IoReadError::H3(ErrorCode::FrameUnexpected));
                     }
                     Err(frame::IoReadError::Parse(frame::ParseError::UnknownFrame)) => {
                         continue;
@@ -1118,6 +1153,10 @@ pub mod types {
                 stream_header,
                 first_frame_done: false,
             }
+        }
+
+        pub(super) fn settings_seen(&self) -> bool {
+            self.first_frame_done
         }
 
         /// Sets the first frame to done.

@@ -12,6 +12,7 @@ compiles this tree, not the pinned rev.
 
 | Commit | Change | Files |
 |---|---|---|
+| Local | Consume unsupported extension bodies before continuing, reject reserved HTTP/2 types and enforce initial control SETTINGS. Synchronous and async paths retain the 4,096-byte resource limit. | `wtransport-proto/src/{frame,stream,frame/reader,frame/cancellation_tests}.rs` |
 | Local | Store queued CONNECT, H3 and WebTransport streams by pointer so unused Tokio channel slots no longer contain space for the entire stream. Settings and close messages use boxed payloads. Queued QPACK instructions use boxed slices instead of growable buffers. Channel capacities and datagram paths are unchanged. | `wtransport/src/driver/{mod,session_commands,qpack,streams/qpack}.rs` |
 | Local | Serialize ready-only consumer reads with pump publication. Keep the one-slot reservation, FIFO, cancellation and pump error handling. | `wtransport/src/driver/{mod,datagram_handoff}.rs` |
 | `1e5281d4` | Datagrams are read in a dedicated per-connection driver task (`WTRANSPORT_DATAGRAM_PUMP=0` restores the inline path); `datagram_driver_stats()` | `wtransport/src/driver/mod.rs`, `wtransport/src/lib.rs`, `wtransport/tests/datagram_*` |

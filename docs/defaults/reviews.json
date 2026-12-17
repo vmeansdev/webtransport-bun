@@ -703,5 +703,30 @@
     "decision": "no-default",
     "digest": "62a4bbd27ae07dda926cb2d2625bf2a0265a09429334d5b6defd1fba98ae6036",
     "reason": "Drop interrupted jobs and their outstanding reports before clearing the existing queue resource charges."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
+    "decision": "no-default",
+    "digest": "fddfc0fdd53680d35b1de8a155b7ae7acc5a96c9d50d2fab0f1d7042452bce1d",
+    "reason": "Reject HTTP/2 reserved types before length and consume complete extension frames within the existing allocation ceiling."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/frame/cancellation_tests.rs": {
+    "decision": "no-default",
+    "digest": "da7485c9e0e1ed0ef7b83b4b1a898f37519481f160a3422d50c6431d626c9a4c",
+    "reason": "Check every split of ignored extensions and exact stream offsets, errors and initial SETTINGS across all wrappers."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/frame/reader.rs": {
+    "decision": "no-default",
+    "digest": "0b1c1eba35294c276a678f75ae73946386ab05f0483984e6aba230bb39a763a8",
+    "reason": "Retain unsupported frame progress through cancellation to distinguish incomplete lengths and bodies from clean EOF."
+  },
+  "file/vendor/wtransport-fork/wtransport-proto/src/stream.rs": {
+    "decision": "no-default",
+    "digest": "b94179c56c491c666a9edc4dda775f47ecd254722391b127a415dab369cb25ae",
+    "reason": "Report reserved frame errors consistently and reject a skipped extension before mandatory control SETTINGS."
+  },
+  "file/vendor/wtransport-fork/VENDORED.md": {
+    "decision": "no-default",
+    "digest": "6bbf6ee3b52393e28adfd243b6623b2b5fcb2368757b7b61b892d98057a5f9da",
+    "reason": "Record the local framing changes and preserve existing resource policy during upstream updates."
   }
 }

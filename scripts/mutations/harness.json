@@ -8830,5 +8830,77 @@
     "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
     "Bun Actions properties carry metadata",
     "invalid property"
+  ],
+  "3460": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame.rs",
+    "0x02 | 0x06 | 0x08 | 0x09",
+    "0x06 | 0x08 | 0x09",
+    "wtransport-proto",
+    "frame::cancellation_tests::reserved_types_fail_before_length_on_every_stream",
+    "reserved type 2"
+  ],
+  "3461": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame.rs",
+    "0x02 | 0x06 | 0x08 | 0x09",
+    "0x02 | 0x08 | 0x09",
+    "wtransport-proto",
+    "frame::cancellation_tests::reserved_types_fail_before_length_on_every_stream",
+    "reserved type 6"
+  ],
+  "3462": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame.rs",
+    "0x02 | 0x06 | 0x08 | 0x09",
+    "0x02 | 0x06 | 0x09",
+    "wtransport-proto",
+    "frame::cancellation_tests::reserved_types_fail_before_length_on_every_stream",
+    "reserved type 8"
+  ],
+  "3463": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame.rs",
+    "0x02 | 0x06 | 0x08 | 0x09",
+    "0x02 | 0x06 | 0x08",
+    "wtransport-proto",
+    "frame::cancellation_tests::reserved_types_fail_before_length_on_every_stream",
+    "reserved type 9"
+  ],
+  "3464": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame.rs",
+    "FrameKind::read_kind(kind_id)?",
+    "Some(FrameKind::read_kind(kind_id)?.ok_or(ParseError::UnknownFrame)?)",
+    "wtransport-proto",
+    "frame::cancellation_tests::unknown_frames_consume_exact_payload_across_cancellation",
+    "sync extension boundary"
+  ],
+  "3465": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame/reader.rs",
+    "Some(FrameKind::read_kind(value).map_err(IoReadError::Parse)?)",
+    "Some(Some(FrameKind::read_kind(value).map_err(IoReadError::Parse)?.ok_or(IoReadError::Parse(ParseError::UnknownFrame))?))",
+    "wtransport-proto",
+    "frame::cancellation_tests::unknown_frames_consume_exact_payload_across_cancellation",
+    "partial extension at"
+  ],
+  "3466": [
+    "vendor/wtransport-fork/wtransport-proto/src/frame/reader.rs",
+    "self.kind.is_none() && self.varint_offset",
+    "self.kind.flatten().is_none() && self.varint_offset",
+    "wtransport-proto",
+    "frame::cancellation_tests::extension_fin_and_io_are_not_clean_eof",
+    "truncated extension at"
+  ],
+  "3467": [
+    "vendor/wtransport-fork/wtransport-proto/src/stream.rs",
+    "!self.stage.settings_seen()\n                        {\n                            return Err(ErrorCode::MissingSettings",
+    "false\n                        {\n                            return Err(ErrorCode::MissingSettings",
+    "wtransport-proto",
+    "frame::cancellation_tests::extension_buffer_transactions_and_control_placement",
+    "initial extension sync"
+  ],
+  "3468": [
+    "vendor/wtransport-fork/wtransport-proto/src/stream.rs",
+    "!self.stage.settings_seen()\n                        {\n                            return Err(IoReadError::H3(ErrorCode::MissingSettings",
+    "false\n                        {\n                            return Err(IoReadError::H3(ErrorCode::MissingSettings",
+    "wtransport-proto",
+    "frame::cancellation_tests::extension_buffer_transactions_and_control_placement",
+    "initial extension async"
   ]
 }
