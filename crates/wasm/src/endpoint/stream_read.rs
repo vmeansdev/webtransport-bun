@@ -189,3 +189,45 @@ pub(super) fn read_stream(
     let _ = chunks.finalize();
     outcome
 }
+
+impl WtEndpoint {
+    pub(super) fn read_self_bidi(&mut self, h: ConnectionHandle, id: StreamId, handle: u32) {
+        let Some(&conn) = self.handle_to_id.get(&h) else {
+            return;
+        };
+        let mut final_outcome = ReadOutcome::Open;
+        for _ in 0..MAX_READ_BATCHES_PER_PUMP {
+            if !self.has_event_slot_capacity(1) {
+                self.set_last_error("E_QUEUE_FULL: event queue item cap reached");
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            let read_limit = self.stream_bytes_available(conn, handle);
+            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
+            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let made_progress = !data.is_empty();
+            if should_backpressure_zero_progress_read(
+                read_limit,
+                made_progress,
+                outcome == ReadOutcome::Open,
+            ) {
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            let finished = outcome == ReadOutcome::Finished;
+            if should_emit_self_bidi_chunk(made_progress, finished) {
+                self.push_event(WtEvent::StreamData {
+                    conn,
+                    stream: handle,
+                    fin: finished,
+                    data,
+                });
+            }
+            final_outcome = outcome;
+            if should_stop_read_batch(outcome == ReadOutcome::Open, made_progress) {
+                break;
+            }
+        }
+        self.on_self_bidi_read_outcome(h, id, handle, conn, final_outcome);
+    }
+}
