@@ -899,13 +899,18 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
 
     let h = ConnectionHandle(0);
     let id = StreamId::new(Side::Server, Dir::Uni, 0);
-    let known = HashSet::from([64]);
+    // Session 64 is live: its id is the CONNECT stream's.
+    let connect = StreamId::new(Side::Client, Dir::Bi, 16);
+    assert_eq!(u64::from(connect), 64);
     for finished in [false, true] {
         let mut client =
             WtEndpoint::new(Side::Client, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
         client.handle_to_id.insert(h, 9);
         client.id_to_handle.insert(9, h);
-        let mut session = Session::default();
+        let mut session = Session {
+            primary: Primary::live_opened(connect),
+            ..Session::default()
+        };
         session.in_streams.insert(
             id,
             InStream {
@@ -924,7 +929,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
         let next = client.next_stream;
         // Failed decode leaves sid_read false. Taking the !finished return
         // or falling through to the adjacent !sid_read return is equivalent.
-        let route = client.route_wt_in_stream(h, id, &known, false, finished, Instant::now());
+        let route = client.route_wt_in_stream(h, id, false, finished, Instant::now());
         assert!(matches!(route, InStreamRoute::None));
         let stream = &client.sessions[&h].in_streams[&id];
         assert_eq!(stream.buf, [0x40]);
@@ -944,7 +949,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
                 .unwrap()
                 .buf
                 .push(0x40);
-            let route = client.route_wt_in_stream(h, id, &known, false, false, Instant::now());
+            let route = client.route_wt_in_stream(h, id, false, false, Instant::now());
             assert!(matches!(route, InStreamRoute::WtData {
                 handle, opened: Some((9, 64, opened, false)), payload
             } if handle == next && opened == next && payload.is_empty()));

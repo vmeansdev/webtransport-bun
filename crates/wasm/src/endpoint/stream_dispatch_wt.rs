@@ -37,7 +37,6 @@ impl WtEndpoint {
         &mut self,
         h: ConnectionHandle,
         id: StreamId,
-        known_session_ids: &HashSet<u64>,
         multi_session_peer: bool,
         finished: bool,
         now: Instant,
@@ -45,6 +44,13 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return InStreamRoute::None;
         };
+        // Only a stream whose session id is still unread looks it up.
+        let known_session_ids: HashSet<u64> =
+            if s.in_streams.get(&id).is_some_and(|st| !st.sid_read) {
+                s.live_connect_streams().map(u64::from).collect()
+            } else {
+                HashSet::new()
+            };
         let Some(st) = s.in_streams.get_mut(&id) else {
             return InStreamRoute::None;
         };
