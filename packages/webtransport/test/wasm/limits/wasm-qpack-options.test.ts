@@ -5,6 +5,7 @@ import {
 	normalizeWasmEndpointOptions,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
+import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import {
 	loadWasmModule,
@@ -18,9 +19,15 @@ const wasm = wasmAvailable
 describe("wasm dynamic QPACK options", () => {
 	test("defaults omit QPACK fields (Chromium-safe capacity 0)", () => {
 		const n = normalizeWasmEndpointOptions({});
-		expect(n.qpackMaxTableCapacity).toBeUndefined();
-		expect(n.qpackBlockedStreams).toBeUndefined();
-		expect(n.enableDynamicQpack).toBeUndefined();
+		expect(n, "omit QPACK default qpackMaxTableCapacity").not.toHaveProperty(
+			"qpackMaxTableCapacity",
+		);
+		expect(n, "omit QPACK default qpackBlockedStreams").not.toHaveProperty(
+			"qpackBlockedStreams",
+		);
+		expect(n, "omit QPACK default enableDynamicQpack").not.toHaveProperty(
+			"enableDynamicQpack",
+		);
 	});
 
 	test("enableDynamicQpack aliases 4096/16", () => {
@@ -49,7 +56,9 @@ describe("wasm dynamic QPACK options", () => {
 			qpackMaxTableCapacity: 0,
 		});
 		expect(n.qpackMaxTableCapacity).toBe(0);
-		expect(n.qpackBlockedStreams).toBeUndefined();
+		expect(n, "zero capacity omits blocked streams").not.toHaveProperty(
+			"qpackBlockedStreams",
+		);
 	});
 
 	test("explicit capacity>0 defaults blocked streams to 16", () => {
@@ -67,8 +76,16 @@ describe("wasm dynamic QPACK options", () => {
 			const serverSessions: WasmSession[] = [];
 			const qpackOpts = { enableDynamicQpack: true as const };
 
+			const configs: unknown[] = [];
+			const observed: WasmModule = {
+				...wasm,
+				wt_new_endpoint_with_options(json) {
+					configs.push(JSON.parse(json));
+					return wasm.wt_new_endpoint_with_options(json);
+				},
+			};
 			const server = createWasmServer(
-				wasm,
+				observed,
 				relay.endpoint(serverAddr),
 				(session) => {
 					serverSessions.push(session);
@@ -80,18 +97,33 @@ describe("wasm dynamic QPACK options", () => {
 
 			// connectWasm awaits session.ready before resolving.
 			const { session: primary, manager: clientMgr } = await connectWasm(
-				wasm,
+				observed,
 				relay.endpoint(clientAddr),
 				"localhost",
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 				qpackOpts,
 			);
-			expect(serverSessions.length).toBe(1);
-
-			primary.close();
-			clientMgr.close();
-			server.close();
+			try {
+				expect(serverSessions.length).toBe(1);
+				expect(configs).toHaveLength(2);
+				const enabled = {
+					enableDynamicQpack: true,
+					qpackMaxTableCapacity: 4096,
+					qpackBlockedStreams: 16,
+				};
+				expect(configs[0], "server QPACK constructor settings").toMatchObject({
+					isServer: true,
+					...enabled,
+				});
+				expect(configs[1], "client QPACK constructor settings").toMatchObject({
+					isServer: false,
+					...enabled,
+				});
+			} finally {
+				primary.close();
+				await Promise.all([clientMgr.close(), server.close()]);
+			}
 		},
 	);
 });

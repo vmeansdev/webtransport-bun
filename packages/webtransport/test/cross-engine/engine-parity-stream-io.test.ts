@@ -5,7 +5,7 @@
  * wasm peer (rig: test/helpers/engine-parity-rig.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { WebTransport } from "../../src/index.js";
+import { WebTransport, WebTransportError } from "../../src/index.js";
 import {
 	createServer,
 	type PortableServer,
@@ -53,11 +53,17 @@ async function openStreamPair(rig: Rig, side: Side) {
 	);
 	if (accepted.done) throw new Error("no incoming stream");
 	const serverReader = accepted.value.readable.getReader();
-	await readWithTimeout(serverReader, WAIT_MS, "server first read");
+	expect(
+		await readBytes(serverReader, 1),
+		"server must see first setup marker",
+	).toEqual([1]);
 	const serverWriter = accepted.value.writable.getWriter();
 	await serverWriter.write(Uint8Array.of(2));
 	const clientReader = clientStream.readable.getReader();
-	await readWithTimeout(clientReader, WAIT_MS, "client first read");
+	expect(
+		await readBytes(clientReader, 1),
+		"client must see reply marker",
+	).toEqual([2]);
 	const ends = {
 		server: { reader: serverReader, writer: serverWriter },
 		client: { reader: clientReader, writer: clientWriter },
@@ -96,11 +102,14 @@ async function writesAfterPeerReset(engine: Engine, side: Side) {
 		const read = await streamOutcome(() =>
 			readWithTimeout(local.reader, WAIT_MS, "read after reset"),
 		);
-		return {
-			read,
-			write: await writeOutcome(local.writer),
-			writeAgain: await writeOutcome(local.writer),
-		};
+		const write = await writeOutcome(local.writer);
+		const writeAgain = await writeOutcome(local.writer);
+		await withTimeout(local.writer.close(), WAIT_MS, "post-reset writer FIN");
+		expect(
+			await readBytes(peer.reader, 3),
+			"post-reset writes through FIN",
+		).toEqual([3, 3]);
+		return { read, write, writeAgain };
 	});
 }
 
@@ -261,7 +270,12 @@ async function readAheadDiscardedAtSessionEnd(
 	closer: "reader" | "writer",
 ) {
 	return withRig(engine, {}, async (rig) => {
-		const client = await rig.open();
+		const raw = await rig.openRoot();
+		const client =
+			engine === "native"
+				? new WebTransport(raw as never)
+				: new WasmWebTransport(raw as never);
+		await withTimeout(client.ready, WAIT_MS, "read ahead client ready");
 		const session = await rig.session();
 		const [from, to] =
 			reader === "server" ? [client, session] : [session, client];
@@ -274,28 +288,48 @@ async function readAheadDiscardedAtSessionEnd(
 		);
 		if (next.done) throw new Error("no incoming stream");
 		const r = (next.value as ReadableStream<Uint8Array>).getReader();
-		const reads: unknown[] = [
-			(await readWithTimeout(r, WAIT_MS, "first read")).value?.length,
-		];
+		const first = await readWithTimeout(r, WAIT_MS, "first read");
+		expect(first.value, "validate first read payload").toEqual(
+			new Uint8Array(1000).fill(1),
+		);
+		const reads: unknown[] = [first.value?.length];
 		await writer.write(new Uint8Array(1000).fill(2));
-		// No event says the readable has read the second chunk ahead: give the
-		// chunk time to cross the loopback.
-		await sleep(300);
+		const observer =
+			reader === "server"
+				? session
+				: (raw as unknown as { metricsSnapshot(): { queuedBytes: number } });
+		const deadline = performance.now() + 2000;
+		while (
+			observer.metricsSnapshot().queuedBytes !== 1000 &&
+			performance.now() < deadline
+		)
+			await sleep(10);
+		expect(
+			observer.metricsSnapshot().queuedBytes,
+			"second chunk must be queued before session close",
+		).toBe(1000);
 		const closing = closer === "reader" ? to : from;
-		(closing as { close(info?: unknown): void }).close();
-		await withTimeout(
-			(to as { closed: Promise<unknown> }).closed.catch(() => {}),
-			WAIT_MS,
-			"reader's session closed",
+		if (closing === client) client.close({ closeCode: 4011, reason: "client" });
+		else session.close({ code: 4012, reason: "server" });
+		const serverFirst =
+			reader === "server" ? closer === "reader" : closer === "writer";
+		const info = await withTimeout(session.closed, WAIT_MS, "session closed");
+		expect(
+			info,
+			"reader and writer close cases must use distinct causes",
+		).toMatchObject(
+			serverFirst
+				? { code: 4012, reason: "server" }
+				: { code: 4011, reason: "client" },
 		);
-		const after = await outcome(() =>
-			readWithTimeout(r, WAIT_MS, "read after end"),
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		const failure = await readWithTimeout(r, WAIT_MS, "read after end").then(
+			() => null,
+			(e) => e,
 		);
-		reads.push(
-			"error" in after
-				? after.error.code
-				: (after.ok as { value?: Uint8Array }).value?.length,
-		);
+		expect(failure).toBeInstanceOf(WebTransportError);
+		reads.push(failure.code);
+		expect(writer.desiredSize).not.toBeUndefined();
 		return reads;
 	});
 }
@@ -318,7 +352,9 @@ async function clientReadAheadCharged(engine: Engine) {
 			WAIT_MS,
 			"first write",
 		);
-		const first = (await waiting).value?.length;
+		const initial = (await waiting).value;
+		expect(initial).toEqual(new Uint8Array(1000).fill(1));
+		const first = initial?.length;
 		await withTimeout(
 			writer.write(new Uint8Array(1000).fill(2)),
 			WAIT_MS,
@@ -328,7 +364,8 @@ async function clientReadAheadCharged(engine: Engine) {
 			(pair.raw.metricsSnapshot() as { queuedBytes: number }).queuedBytes;
 		const deadline = performance.now() + 2000;
 		while (queued() < 1000 && performance.now() < deadline) await sleep(10);
-		return { first, readAhead: queued() >= 1000 ? "charged" : "not charged" };
+		expect(queued(), "exact read-ahead charge").toBe(1000);
+		return { first, readAhead: "charged" };
 	} finally {
 		await pair.close();
 	}
@@ -369,6 +406,7 @@ async function concurrentReads(
 								getReader(o: { mode: "byob" }): ByobReader;
 							}
 						).getReader({ mode: "byob" });
+						expect(r).toBeInstanceOf(ReadableStreamBYOBReader);
 						return () =>
 							readWithTimeout(
 								r as unknown as Parameters<
@@ -380,6 +418,7 @@ async function concurrentReads(
 							);
 					})()
 				: (() => {
+						expect(mode, "use BYOB reader when requested").toBe("default");
 						const r = readable.getReader();
 						return () => readWithTimeout(r, WAIT_MS, "read");
 					})();
@@ -434,16 +473,19 @@ async function slowReaderGetsEverything(
 		);
 		if (next.done) throw new Error("no incoming stream");
 		const r = (next.value as ReadableStream<Uint8Array>).getReader();
+		let intact = true;
 		const read = await outcome(async () => {
 			let bytes = 0;
 			for (let reads = 0; reads <= size; reads++) {
 				const x = await readWithTimeout(r, WAIT_MS, `read at ${bytes}`);
 				if (x.done) return bytes;
+				intact &&= x.value.every((byte) => byte === 7);
 				bytes += x.value.length;
 				await sleep(3);
 			}
 			throw new Error("more reads than bytes");
 		});
+		expect(intact, "preserve all slow-reader bytes").toBe(true);
 		return { read, written: await written };
 	});
 }
@@ -474,7 +516,7 @@ async function parkedWritesComplete(
 			writes.push(
 				outcome(async () => {
 					await withTimeout(
-						writer.write(new Uint8Array(size)),
+						writer.write(new Uint8Array(size).fill(i + 1)),
 						WAIT_MS,
 						"write",
 					);
@@ -488,6 +530,8 @@ async function parkedWritesComplete(
 			}>
 		).getReader();
 		const reads: Promise<Outcome>[] = [];
+		const tags: number[] = [];
+		let intact = true;
 		for (let i = 0; i < count; i++) {
 			const next = await readWithTimeout(incoming, WAIT_MS, "accept");
 			if (next.done) throw new Error("no incoming stream");
@@ -495,18 +539,30 @@ async function parkedWritesComplete(
 			reads.push(
 				outcome(async () => {
 					let bytes = 0;
-					for (;;) {
+					let tag: number | undefined;
+					while (bytes <= size) {
 						const x = await readWithTimeout(r, WAIT_MS, `read at ${bytes}`);
-						if (x.done) return bytes;
+						if (x.done) {
+							if (tag !== undefined) tags.push(tag);
+							return bytes;
+						}
+						if (!x.value.length) throw new Error("empty parked read");
+						tag ??= x.value[0];
+						intact &&= x.value.every((byte) => byte === tag);
 						bytes += x.value.length;
 					}
 				}),
 			);
 		}
-		return {
+		const result = {
 			writes: await Promise.all(writes),
 			reads: await Promise.all(reads),
 		};
+		expect(
+			{ intact, tags: tags.sort() },
+			"both large stream payloads must be intact",
+		).toEqual({ intact: true, tags: [1, 2] });
+		return result;
 	});
 }
 
@@ -601,9 +657,16 @@ async function nativeAfterWasmPeerReset(side: Side) {
 		const write = await writeOutcome(pair.local.writer);
 		await sleep(100);
 		const writeAgain = await writeOutcome(pair.local.writer);
+		await withTimeout(
+			pair.local.writer.close(),
+			WAIT_MS,
+			"finish post-reset writes",
+		);
 		const peerRead = await streamOutcome(async () => {
-			const r = await readWithTimeout(pair.peer.reader, WAIT_MS, "peer read");
-			return r.value?.[0];
+			return readBytes(pair.peer.reader, 3);
+		});
+		expect(peerRead, "peer must receive both post-reset writes").toEqual({
+			ok: [3, 3],
 		});
 		return { read, write, writeAgain, peerRead };
 	} finally {
@@ -695,7 +758,7 @@ describe.skipIf(!wasmAvailable)("native end with a wasm peer", () => {
 				},
 				write: { ok: "undefined" },
 				writeAgain: { ok: "undefined" },
-				peerRead: { ok: 3 },
+				peerRead: { ok: [3, 3] },
 			});
 		}, 30_000);
 	}
@@ -703,15 +766,11 @@ describe.skipIf(!wasmAvailable)("native end with a wasm peer", () => {
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		test(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

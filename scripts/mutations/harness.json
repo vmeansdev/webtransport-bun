@@ -4583,6 +4583,110 @@
     "pinned client .*MemoryTicketStoreHost hydrate",
     "explicit dump visible before close"
   ],
+  "2521": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(enable0Rtt === undefined ? {} : { enable0Rtt }),",
+    "enable0Rtt,",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "Chromium-safe defaults",
+    "unset enable0Rtt is omitted"
+  ],
+  "2522": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(shareProcess0RttTicketStore === undefined\n\t\t\t? {}\n\t\t\t: { shareProcess0RttTicketStore }),",
+    "shareProcess0RttTicketStore,",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "Chromium-safe defaults",
+    "unset shareProcess0RttTicketStore is omitted"
+  ],
+  "2523": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(qpackMaxTableCapacity === undefined ? {} : { qpackMaxTableCapacity }),",
+    "qpackMaxTableCapacity,",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "Chromium-safe defaults",
+    "unset qpackMaxTableCapacity is omitted"
+  ],
+  "2524": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(enableDynamicQpack === undefined ? {} : { enableDynamicQpack }),",
+    "enableDynamicQpack,",
+    "packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+    "Chromium-safe defaults",
+    "unset enableDynamicQpack is omitted"
+  ],
+  "2525": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(qpackMaxTableCapacity === undefined ? {} : { qpackMaxTableCapacity }),",
+    "qpackMaxTableCapacity,",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "defaults omit QPACK",
+    "omit QPACK default qpackMaxTableCapacity"
+  ],
+  "2526": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(qpackBlockedStreams === undefined ? {} : { qpackBlockedStreams }),",
+    "qpackBlockedStreams,",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "defaults omit QPACK",
+    "omit QPACK default qpackBlockedStreams"
+  ],
+  "2527": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(enableDynamicQpack === undefined ? {} : { enableDynamicQpack }),",
+    "enableDynamicQpack,",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "defaults omit QPACK",
+    "omit QPACK default enableDynamicQpack"
+  ],
+  "2528": [
+    "packages/webtransport/src/wasm/options.ts",
+    "...(qpackBlockedStreams === undefined ? {} : { qpackBlockedStreams }),",
+    "qpackBlockedStreams,",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "an explicit capacity of 0",
+    "zero capacity omits blocked streams"
+  ],
+  "2529": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-factory.ts",
+    "JSON.stringify({ isServer, addr, peerAddr, ...options })",
+    "JSON.stringify({ isServer, addr, peerAddr, ...options, ...(isServer === true ? { qpackMaxTableCapacity:0,qpackBlockedStreams:0,enableDynamicQpack:false } : {}) })",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "session establishes with enableDynamicQpack",
+    "server QPACK constructor settings"
+  ],
+  "2530": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-factory.ts",
+    "JSON.stringify({ isServer, addr, peerAddr, ...options })",
+    "JSON.stringify({ isServer, addr, peerAddr, ...options, ...(isServer === false ? { qpackMaxTableCapacity:0,qpackBlockedStreams:0,enableDynamicQpack:false } : {}) })",
+    "packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+    "session establishes with enableDynamicQpack",
+    "client QPACK constructor settings"
+  ],
+  "2531": [
+    "packages/webtransport/src/wasm/options.ts",
+    "limits.maxStreamsPerSessionUni must be <= limits.maxStreamsGlobal",
+    "limits.maxStreamsPerSessionUniSuffix must be <= limits.maxStreamsGlobal",
+    "packages/webtransport/test/wasm/limits/wasm-option-errors.test.ts",
+    "cross-field uni streams",
+    "complete option key"
+  ],
+  "2532": [
+    "packages/webtransport/src/wasm/options.ts",
+    "if (value <= 0) {",
+    "if (value < 0) {",
+    "packages/webtransport/test/wasm/limits/wasm-option-errors.test.ts",
+    "normaliser: zero handshake rate",
+    "synchronous WebTransportError"
+  ],
+  "2533": [
+    "packages/webtransport/src/wasm/options.ts",
+    "normalizePositiveInteger(\n\t\t\t\"wtMaxSessions\",",
+    "normalizePositiveInteger(\n\t\t\t\"wtMaxSessionsWrong\",",
+    "packages/webtransport/test/wasm/limits/wasm-option-errors.test.ts",
+    "connectWasm rejects",
+    "connect names invalid session count"
+  ],
   "2551": [
     "packages/webtransport/test/cross-engine/null-options.test.ts",
     "const error = await refusal(() => call(server()));",
@@ -5582,5 +5686,85 @@
     "tools/load/soak-addon.test.ts",
     "R5E23 runs predecessor",
     "reject truncated predecessor despite nominal duration"
+  ],
+  "2801": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "await clientWriter.write(Uint8Array.of(1));",
+    "await clientWriter.write(Uint8Array.of(9));",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "peer RESET_STREAM fails",
+    "server must see first setup marker"
+  ],
+  "2802": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "await serverWriter.write(Uint8Array.of(2));",
+    "await serverWriter.write(Uint8Array.of(7));",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "peer RESET_STREAM fails",
+    "client must see reply marker"
+  ],
+  "2803": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "const writeAgain = await writeOutcome(pair.local.writer);",
+    "const writeAgain = write;",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "peer RESET_STREAM fails",
+    "peer must receive both post-reset writes"
+  ],
+  "2804": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "await writer.write(new Uint8Array(1000).fill(2));",
+    "void writer;",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "read ahead is discarded",
+    "second chunk must be queued before session close"
+  ],
+  "2805": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "await writer.write(new Uint8Array(1000).fill(1));",
+    "await writer.write(new Uint8Array(1000).fill(5));",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "read ahead is discarded",
+    "validate first read payload"
+  ],
+  "2806": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "writer.write(new Uint8Array(1000).fill(2)),",
+    "writer.write(new Uint8Array(1001).fill(2)),",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "read ahead shows",
+    "exact read-ahead charge"
+  ],
+  "2807": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "const chunk = new Uint8Array(64 * 1024).fill(7);",
+    "const chunk = new Uint8Array(64 * 1024).fill(6);",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "pauses after every read",
+    "preserve all slow-reader bytes"
+  ],
+  "2808": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "writer.write(new Uint8Array(size).fill(i + 1)),",
+    "writer.write(new Uint8Array(size).fill(15)),",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "two client streams",
+    "both large stream payloads must be intact"
+  ],
+  "2809": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "mode === \"byob\"",
+    "false",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "concurrent byob reads",
+    "use BYOB reader when requested"
+  ],
+  "2810": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "const closing = closer === \"reader\" ? to : from;",
+    "const closing=to;",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-io.test.ts",
+    "read ahead is discarded",
+    "reader and writer close cases must use distinct causes"
   ]
 }

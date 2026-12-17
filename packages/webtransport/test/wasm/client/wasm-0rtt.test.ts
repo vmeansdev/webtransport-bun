@@ -228,10 +228,17 @@ describe("wasm 0-RTT product surface", () => {
 
 	test("Chromium-safe defaults omit enable0Rtt and QPACK fields", () => {
 		const n = normalizeWasmEndpointOptions({});
-		expect(n.enable0Rtt).toBeUndefined();
-		expect(n.shareProcess0RttTicketStore).toBeUndefined();
-		expect(n.qpackMaxTableCapacity).toBeUndefined();
-		expect(n.enableDynamicQpack).toBeUndefined();
+		expect(n, "unset enable0Rtt is omitted").not.toHaveProperty("enable0Rtt");
+		expect(
+			n,
+			"unset shareProcess0RttTicketStore is omitted",
+		).not.toHaveProperty("shareProcess0RttTicketStore");
+		expect(n, "unset qpackMaxTableCapacity is omitted").not.toHaveProperty(
+			"qpackMaxTableCapacity",
+		);
+		expect(n, "unset enableDynamicQpack is omitted").not.toHaveProperty(
+			"enableDynamicQpack",
+		);
 	});
 
 	test.skipIf(!wasmAvailable)(
