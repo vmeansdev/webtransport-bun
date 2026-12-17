@@ -9614,5 +9614,61 @@
     "native",
     "arm64_allocator::tests::mapped_region_is_unmapped_on_free",
     "missing unique successful child result"
+  ],
+  "3610": [
+    "packages/webtransport/src/native/facade/webtransport-facade-helpers.ts",
+    "params.setState(\"failed\");\n\t\t\t\treject(err);",
+    "params.setState(\"failed\");resolve(err as never);",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "dial rejection fails both promises",
+    "dial ready must reject"
+  ],
+  "3611": [
+    "packages/webtransport/src/native/facade/webtransport-facade-helpers.ts",
+    "params.setState(\"closed\");\n\t\t\t\t}\n\t\t\t\treject(err);",
+    "params.setState(\"closed\");}resolve(err as never);",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "dial rejection fails both promises",
+    "dial closed must reject"
+  ],
+  "3612": [
+    "packages/webtransport/src/native/addon.ts",
+    "const omitted = failures.length - shown.length;",
+    "const omitted = failures.length===shown.length ? 0 : shown.length;",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "candidate load messages",
+    "count only omitted attempts"
+  ],
+  "3613": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "const callback = events.onDatagram;",
+    "const callback = events.onStreamData as never as typeof events.onDatagram;",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "throwing receive callbacks",
+    "route callback and token"
+  ],
+  "3614": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "const callback = events.onStreamData;",
+    "const callback = events.onDatagram as never as typeof events.onStreamData;",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "throwing receive callbacks",
+    "route callback and token"
+  ],
+  "3615": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.fin,\n\t\t\t\t\t\tdecoded.hostToken,",
+    "decoded.fin,undefined,",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "throwing receive callbacks",
+    "route callback and token"
+  ],
+  "3616": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "{ cause: error },",
+    "{ cause: error instanceof Error ? new Error(detail) : error },",
+    "packages/webtransport/test/unit/runtime-boundaries.test.ts",
+    "UDP close reports details",
+    "UDP original close cause"
   ]
 }
