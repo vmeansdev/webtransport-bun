@@ -26,7 +26,19 @@ function pool(body: string) {
 		return spawnSync(
 			process.execPath,
 			[runner, ".", "--workers", "1", "--timeout-ms", "1500"],
-			{ cwd: dir, encoding: "utf8", timeout: 14000 },
+			{
+				cwd: dir,
+				encoding: "utf8",
+				timeout: 14000,
+				env: {
+					...process.env,
+					GITHUB_ACTIONS: "true",
+					GITHUB_SERVER_URL: "https://github.com",
+					GITHUB_REPOSITORY: "fixture/project",
+					GITHUB_RUN_ID: "12345",
+					GITHUB_SHA: "a".repeat(40),
+				},
+			},
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

@@ -8798,5 +8798,37 @@
     "native",
     "egress_pacer::worker::lifecycle_tests::panic_releases_full_queue_and_reports_only_unfinished_targets",
     "waiting owner reporting"
+  ],
+  "3450": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "tag === \"properties\"",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "Bun Actions properties carry metadata",
+    "unexpected element"
+  ],
+  "3451": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "if (parent !== \"testsuite\")\n\t\t\t\tthrow new Error(\"junit: misplaced properties\");",
+    "if (false) throw new Error(\"junit: misplaced properties\");",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "Bun Actions properties carry metadata",
+    "misplaced properties"
+  ],
+  "3452": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "parent !== \"properties\"",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "Bun Actions properties carry metadata",
+    "invalid property"
+  ],
+  "3453": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "!selfClosing ||",
+    "false ||",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "Bun Actions properties carry metadata",
+    "invalid property"
   ]
 }

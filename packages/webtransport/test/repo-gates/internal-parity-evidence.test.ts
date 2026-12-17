@@ -145,7 +145,11 @@ describe("parity evidence", () => {
 			"unbalanced document",
 			"missing root close",
 		);
-		reject(xml.replace(" />", ">"), "unbalanced testcase", "missing case close");
+		reject(
+			xml.replace(" />", ">"),
+			"unbalanced testcase",
+			"missing case close",
+		);
 		reject(
 			xml.replace(" />", " /></testcase>"),
 			"unbalanced element",
@@ -215,6 +219,45 @@ describe("parity evidence", () => {
 			"root count",
 		);
 	});
+	it("Bun Actions properties carry metadata only at suite level", () => {
+		const metadata =
+			'<properties><property name="ci" value="https://github.com/fixture/project/actions/runs/12345" /><property name="commit" value="abc" /></properties>';
+		const xml = `<testsuites tests="1"><testsuite file="a.test.ts" tests="1" failures="0" skipped="0">${metadata}<testcase name="ok" /></testsuite></testsuites>`;
+		expect(
+			parseJunit(xml, true)[0]?.passed,
+			"CI metadata preserves case totals",
+		).toBe(1);
+		expect(() =>
+			parseJunit(
+				xml
+					.replace(metadata, "")
+					.replace("<testsuite file", metadata + "<testsuite file"),
+				true,
+			),
+		).toThrow("misplaced properties");
+		expect(() =>
+			parseJunit(
+				xml.replace(metadata, '<property name="ci" value="abc"/>'),
+				true,
+			),
+		).toThrow("invalid property");
+		expect(() =>
+			parseJunit(
+				xml.replace(
+					metadata,
+					'<properties><property name="ci" value="abc"></property></properties>',
+				),
+				true,
+			),
+		).toThrow("invalid property");
+		expect(() =>
+			parseJunit(xml.replace("</properties>", "<failure/></properties>"), true),
+		).toThrow("invalid or repeated case outcome");
+		expect(() =>
+			parseJunit(xml.replace('tests="1"', 'tests="2"'), true),
+		).toThrow("contradictory tests count");
+	});
+
 	it("R5E34 pool requires explicit file counts and actual cases", () => {
 		const xml =
 			'<testsuites><testsuite file="a.test.ts" tests="1" failures="0" skipped="0"><testcase name="case" /></testsuite></testsuites>';

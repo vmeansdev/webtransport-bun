@@ -147,6 +147,18 @@ export function parseJunit(
 				};
 			} else if (parent !== "testsuite")
 				throw new Error("junit: unbalanced suite");
+		} else if (tag === "properties") {
+			// Bun emits CI and commit metadata under the file suite on Actions.
+			if (parent !== "testsuite")
+				throw new Error("junit: misplaced properties");
+		} else if (tag === "property") {
+			if (
+				parent !== "properties" ||
+				!selfClosing ||
+				!attrs.name ||
+				attrs.value === undefined
+			)
+				throw new Error("junit: invalid property");
 		} else if (tag === "testcase") {
 			if (!file || parent !== "testsuite")
 				throw new Error("junit: unbalanced testcase");
