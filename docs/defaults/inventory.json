@@ -499,7 +499,7 @@
     "sha256": "21991a08d6e577b2c763915b578930f53b896248ca75e55ec0b407da3578b662"
   },
   "crates/native/src/client_stream/send_admission.rs": {
-    "sha256": "7b1edb1c79a9c8701ec4ddfd48d5d7416add81980150c9d98acbef01f7163079",
+    "sha256": "3602e511bc67a9d52acc2e6d68e55b8df186d295482a193bdc837a7c69cc0a0b",
     "candidates": [
       "self.inner.lock().unwrap_or_else(|e| e.into_inner())"
     ]
@@ -553,7 +553,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "e849ce2d2aba5b1dcb3ea7dfd11bcc580bd018844c43d7b3905f1d18f349bf4e",
+    "sha256": "969b61deb08cbbfb0cfbdf85314a5443dc54f95dedad0d4305dac525536c0c20",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",

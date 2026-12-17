@@ -14991,6 +14991,150 @@
     "requires overload rejection",
     "overload phase did not recover to its steady-state gauge baseline"
   ],
+  "4760": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "let fast = line.is_empty() && server.is_empty();",
+    "let fast = server.is_empty();",
+    "native",
+    "client_stream::send_admission_tests::fitting_newcomer_and_skipped_stream_keep_their_turns",
+    "fitting newcomer bypassed older waiter"
+  ],
+  "4761": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "self.stream.room() >= self.floor()",
+    "self.stream.room().saturating_add(1) >= self.floor()",
+    "native",
+    "client_stream::send_admission_tests::fitting_newcomer_and_skipped_stream_keep_their_turns",
+    "short stream must remain ineligible"
+  ],
+  "4762": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "inner.places.remove(at);",
+    "let wrong = if at == 0 && inner.places.len() == 2 { 1 } else { at }; inner.places.remove(wrong);",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "departure must keep the actual follower ticket"
+  ],
+  "4763": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "if first.ticket != ticket {",
+    "if self.inner.is_poisoned() && first.ticket != ticket { turn.notify_one(); } if first.ticket != ticket {",
+    "native",
+    "client_stream::send_admission_tests::a_poisoned_line_still_admits_and_wakes",
+    "poison recovery must not wake the tail early"
+  ],
+  "4764": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "b.session_metrics\n            .stream_write_wait_count",
+    "b.session_metrics\n            .stream_write_timeout_count.fetch_add(1, Ordering::Relaxed); b.session_metrics\n            .stream_write_wait_count",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "session timeout cannot precede expiry"
+  ],
+  "4765": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "b.server_metrics\n            .stream_write_wait_count",
+    "b.server_metrics\n            .stream_write_timeout_count.fetch_add(1, Ordering::Relaxed); b.server_metrics\n            .stream_write_wait_count",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "server timeout cannot precede expiry"
+  ],
+  "4766": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "b.server_metrics\n            .stream_write_timeout_count\n            .fetch_add(1",
+    "b.server_metrics\n            .stream_write_timeout_count\n            .fetch_add(0",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "server timeout on expiry"
+  ],
+  "4767": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "b.server_metrics\n            .stream_write_wait_count\n            .fetch_add(1",
+    "b.server_metrics\n            .stream_write_wait_count\n            .fetch_add(0",
+    "native",
+    "client_stream::send_admission_tests::a_client_stream_write_that_times_out_on_its_budget_is_logged_once",
+    "one server wait before expiry"
+  ],
+  "4768": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "error instanceof WebTransportError &&\n\t\t\t\t\terror.code === E_SESSION_CLOSED",
+    "error instanceof Error",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "session end preserves prior conversion error TypeError",
+    "prior sink failure uses ordinary writer close semantics"
+  ],
+  "4769": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "function fail(error: unknown): never {\n\t\tdetach();",
+    "function fail(error: unknown): never {",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "session end preserves prior asynchronous error RangeError",
+    "failed sink detached before session termination"
+  ],
+  "4770": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "pendingOwners.set(promise, owner);",
+    "void owner;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "observing closed does not pin",
+    "pending promise retains only the observed writer"
+  ],
+  "4771": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "pendingOwners.delete(promise);",
+    "void promise;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "observing closed does not pin",
+    "release unowned writer 2"
+  ],
+  "4772": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "const pendingOwners = new WeakMap<Promise<void>, SessionWriter>();",
+    "const pendingOwners = new Map<Promise<void>, SessionWriter>();",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "observing closed does not pin",
+    "release unowned writer 0"
+  ],
+  "4773": [
+    "crates/native/src/client_stream/state.rs",
+    ".unwrap_or(StreamFault::Code(\"E_STREAM_RESET\"))",
+    ".unwrap_or(StreamFault::Code(\"E_SESSION_CLOSED\"))",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "right: \"E_STREAM_RESET\""
+  ],
+  "4774": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "let fast = line.is_empty() && server.is_empty();",
+    "let fast = false;",
+    "native",
+    "client_stream::send_admission_tests::a_refused_fast_path_joins_the_line_r10",
+    "uncontended holder never joined"
+  ],
+  "4775": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "if first.ticket != ticket {",
+    "if first.ticket == ticket || first.ticket != ticket {",
+    "native",
+    "client_stream::send_admission_tests::a_join_wakes_the_first_ready_place_but_not_itself_r8",
+    "a joiner that is first attempts anyway"
+  ],
+  "4776": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "remaining.min(SEND_STEP_BYTES as u64).min(max_reservation)",
+    "remaining.min(SEND_STEP_BYTES as u64).min(max_reservation.saturating_sub(1))",
+    "native",
+    "client_stream::send_admission_tests::sub_step_stream_cap_makes_progress_and_restarts_the_deadline",
+    "temporary room must not shrink a step"
+  ],
+  "4777": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "\"stream write budget cannot admit a byte\",",
+    "\"limit\",",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "right: \"E_LIMIT_EXCEEDED: stream write budget cannot admit a byte\""
+  ],
   "4800": [
     "crates/reference/src/load_client/stats.rs",
     "counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);",

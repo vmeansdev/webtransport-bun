@@ -188,6 +188,7 @@ fn a_poisoned_line_still_admits_and_wakes() {
     let a = line.join(stream(0), CAP);
     let b = line.join(stream(0), CAP);
     assert!(woken(&a));
+    assert!(!woken(&b), "poison recovery must not wake the tail early");
     assert!(attempt(&a).is_some());
     drop(a);
     assert!(woken(&b));
@@ -406,6 +407,7 @@ async fn sub_step_stream_cap_makes_progress_and_restarts_the_deadline() {
     held.release_part(SMALL - 1);
     assert!(poll_once(&mut write).is_none());
     assert!(half.rx.is_empty(), "temporary room must not shrink a step");
+    assert_eq!(s.queued(), 1, "only unreleased byte stays charged");
     drop(held);
     assert!(poll_once(&mut write).is_none());
     assert!(
@@ -511,6 +513,7 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
         let mut next_write = Box::pin(next.handle.write_bytes(vec![2; (STEP / 2) as usize]));
         assert!(poll_once(&mut next_write).is_none());
         assert_eq!(s.line().len(), 2);
+        let follower = Arc::clone(&s.line().inner().places[1].turn);
         let mut held = holder.chunk();
         held.release_part((STEP / 2) as usize);
         tokio::time::advance(Duration::from_millis(299)).await;
@@ -543,6 +546,10 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
             );
         }
         assert_eq!(s.line().len(), 1);
+        assert!(
+            Arc::ptr_eq(&s.line().inner().places[0].turn, &follower),
+            "departure must keep the actual follower ticket"
+        );
         assert!(
             wakes.0.load(Ordering::SeqCst) > 0,
             "departure must transfer the available credit immediately by waking the successor"
@@ -639,9 +646,19 @@ async fn a_refused_fast_path_joins_the_line_r10() {
     let mut holder = s.half(LONG_MS);
     settled(holder.write(HALF)).await.expect("admitted");
     assert_eq!(s.line().len(), 0);
+    assert_eq!(
+        s.line().issued_tickets(),
+        0,
+        "uncontended holder never joined"
+    );
     let refused = s.half(LONG_MS);
     let write = refused.write(HALF);
     s.wait_len(1).await;
+    assert_eq!(
+        s.line().issued_tickets(),
+        1,
+        "refused request joined exactly once"
+    );
     drop(holder.chunk());
     settled(write).await.expect("admitted once room frees");
 }
@@ -736,6 +753,94 @@ async fn writers_racing_single_releases_never_wait_to_their_deadline() {
             .expect("drain task");
     }
     assert_eq!(s.line().len(), 0);
+    assert_eq!(s.queued(), 0);
+}
+
+// Complement the multithreaded races with one synchronous poll per transition.
+// A stalled task cannot hide an early grant, a changed owner or missing credit.
+#[tokio::test(start_paused = true)]
+async fn fitting_newcomer_and_skipped_stream_keep_their_turns() {
+    let s = Session::new();
+    let mut shelf = s.half(LONG_MS);
+    let mut first = s.half(LONG_MS);
+    let mut late = s.half(LONG_MS);
+    poll_once(shelf.handle.write_bytes(vec![0; (HALF - 4096) as usize]))
+        .unwrap()
+        .unwrap();
+    let mut held = shelf.chunk();
+    let mut head = Box::pin(first.handle.write_bytes(vec![1; STEP as usize]));
+    let mut small = Box::pin(late.handle.write_bytes(vec![2; 4096]));
+    assert!(poll_once(&mut head).is_none());
+    assert!(
+        poll_once(&mut small).is_none(),
+        "fitting newcomer bypassed older waiter"
+    );
+    assert_eq!(s.line().len(), 2);
+    assert!(first.rx.is_empty() && late.rx.is_empty());
+    held.release_part((STEP - 4097) as usize);
+    assert!(
+        poll_once(&mut head).is_none(),
+        "one byte short cannot admit the head"
+    );
+    assert!(poll_once(&mut small).is_none());
+    assert!(first.rx.is_empty() && late.rx.is_empty());
+    assert_eq!(s.queued(), HALF - STEP + 1);
+    held.release_part(1);
+    poll_once(&mut head)
+        .expect("exact restored step wakes head")
+        .unwrap();
+    drop(head);
+    let admitted = first.chunk();
+    assert_eq!(admitted.as_bytes(), vec![1; STEP as usize]);
+    assert!(poll_once(&mut small).is_none());
+    assert!(late.rx.is_empty());
+    assert_eq!(s.queued(), HALF);
+    drop(held);
+    poll_once(&mut small)
+        .expect("remaining credit admits newcomer")
+        .unwrap();
+    drop(small);
+    assert_eq!(late.chunk().as_bytes(), &[2; 4096]);
+    drop(admitted);
+    assert_eq!(s.queued(), 0);
+    assert!(s.line().is_empty());
+
+    let mut full = s.half_with(StreamBudget {
+        max_stream: STEP,
+        ..s.budget(LONG_MS)
+    });
+    poll_once(full.handle.write_bytes(vec![3; STEP as usize]))
+        .unwrap()
+        .unwrap();
+    let mut held = full.chunk();
+    let mut blocked = Box::pin(full.handle.write_bytes(vec![4; STEP as usize]));
+    assert!(poll_once(&mut blocked).is_none());
+    let owner = Arc::clone(&s.line().inner().places[0].turn);
+    held.release_part((STEP - 1) as usize);
+    assert!(
+        !s.line().inner().places[0].ready(),
+        "short stream must remain ineligible"
+    );
+    assert!(poll_once(&mut blocked).is_none());
+    poll_once(late.handle.write_bytes(vec![5; 1024]))
+        .expect("skip only stream-limited waiter")
+        .unwrap();
+    assert_eq!(late.chunk().as_bytes(), &[5; 1024]);
+    assert!(poll_once(&mut blocked).is_none());
+    assert!(full.rx.is_empty());
+    assert_eq!(s.queued(), 1);
+    assert_eq!(s.line().len(), 1);
+    assert!(
+        Arc::ptr_eq(&owner, &s.line().inner().places[0].turn),
+        "skipped place retains its owner"
+    );
+    drop(held);
+    poll_once(&mut blocked)
+        .expect("exact stream credit resumes skipped writer")
+        .unwrap();
+    drop(blocked);
+    assert_eq!(full.chunk().as_bytes(), vec![4; STEP as usize]);
+    assert!(s.line().is_empty());
     assert_eq!(s.queued(), 0);
 }
 
@@ -871,9 +976,37 @@ async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
             rx.try_recv(),
             Err(mpsc::error::TryRecvError::Empty)
         ));
+        // Observe an actual wait before its deadline. At this point the
+        // two counters must differ, even on the first attempt.
+        let mut pending = Box::pin(half.handle.write_bytes(vec![1]));
+        assert!(poll_once(&mut pending).is_none());
+        assert_eq!(
+            s.session.stream_write_wait_count.load(Ordering::SeqCst),
+            attempt,
+            "one session wait before expiry"
+        );
+        assert_eq!(
+            s.server.stream_write_wait_count.load(Ordering::SeqCst),
+            attempt,
+            "one server wait before expiry"
+        );
+        assert_eq!(
+            s.session.stream_write_timeout_count.load(Ordering::SeqCst),
+            attempt - 1,
+            "session timeout cannot precede expiry"
+        );
+        assert_eq!(
+            s.server.stream_write_timeout_count.load(Ordering::SeqCst),
+            attempt - 1,
+            "server timeout cannot precede expiry"
+        );
         let start = tokio::time::Instant::now();
         assert_eq!(
-            settled(half.write(1)).await.unwrap_err(),
+            tokio::time::timeout(BOUND, pending)
+                .await
+                .expect("bounded write")
+                .unwrap_err()
+                .reason,
             "E_BACKPRESSURE_TIMEOUT"
         );
         assert_eq!(start.elapsed(), Duration::from_millis(100));
@@ -884,6 +1017,16 @@ async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
         assert_eq!(
             s.session.stream_write_timeout_count.load(Ordering::SeqCst),
             attempt
+        );
+        assert_eq!(
+            s.server.stream_write_timeout_count.load(Ordering::SeqCst),
+            attempt,
+            "server timeout on expiry"
+        );
+        assert_eq!(
+            s.server.stream_write_wait_count.load(Ordering::SeqCst),
+            attempt,
+            "no second wait on expiry"
         );
         if attempt == 1 {
             let event = rx.try_recv().expect("real write did not report timeout");

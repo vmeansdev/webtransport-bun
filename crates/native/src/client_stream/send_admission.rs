@@ -126,6 +126,11 @@ impl StreamSendLine {
         self.len.load(Ordering::SeqCst)
     }
 
+    #[cfg(test)]
+    pub(super) fn issued_tickets(&self) -> u64 {
+        self.next_ticket.load(Ordering::Relaxed)
+    }
+
     /// Joins the back of the line and wakes the first ready place, unless that
     /// is the joiner, which attempts next anyway. Only the session tier is
     /// ordered: the line on its own, as its tests use it.

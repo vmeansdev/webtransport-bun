@@ -146,31 +146,50 @@ test("late subscriptions error immediately and released locks keep their own err
 	await ended(result(replacement.close()), "replacement writer");
 });
 
-for (const mode of ["conversion", "asynchronous"] as const) {
-	test(`session end preserves prior ${mode} error`, async () => {
-		const source = {};
-		const prior = new TypeError("chunk rejected");
-		const writer = sessionWritable(source, false, false, {
-			...sink,
-			write() {
-				if (mode === "conversion") throw prior;
-				return Promise.reject(prior);
-			},
-		}).getWriter();
-		const closed = result(writer.closed);
-		expect(
-			await withTimeout(
-				result(writer.write(Uint8Array.of(1))),
+for (const Failure of [TypeError, RangeError]) {
+	for (const mode of ["conversion", "asynchronous"] as const) {
+		test(`session end preserves prior ${mode} error ${Failure.name}`, async () => {
+			const source = {};
+			const prior = new Failure("chunk rejected");
+			const stream = sessionWritable(source, false, false, {
+				...sink,
+				write() {
+					if (mode === "conversion") throw prior;
+					return Promise.reject(prior);
+				},
+			});
+			const writer = stream.getWriter();
+			const closed = result(writer.closed);
+			expect(
+				await withTimeout(
+					result(writer.write(Uint8Array.of(1))),
+					WAIT_MS,
+					"bad chunk",
+				),
+			).toBe(prior);
+			endSessionWriters(source);
+			expect(await withTimeout(closed, WAIT_MS, "prior failure")).toBe(prior);
+			const closeError = await withTimeout(
+				result(writer.close()),
 				WAIT_MS,
-				"bad chunk",
-			),
-		).toBe(prior);
-		endSessionWriters(source);
-		expect(await withTimeout(closed, WAIT_MS, "prior failure")).toBe(prior);
-		expect(
-			await withTimeout(result(writer.close()), WAIT_MS, "errored close"),
-		).toBeInstanceOf(TypeError);
-	});
+				"errored close",
+			);
+			expect(
+				closeError,
+				"prior sink failure uses ordinary writer close semantics",
+			).not.toBe(prior);
+			expect(closeError).toBeInstanceOf(TypeError);
+			writer.releaseLock();
+			expect(
+				await withTimeout(
+					result(stream.close()),
+					WAIT_MS,
+					"errored direct close",
+				),
+				"failed sink detached before session termination",
+			).toBeInstanceOf(TypeError);
+		});
+	}
 }
 
 for (const engine of ["native", "wasm"] as const) {
@@ -235,6 +254,30 @@ test("the original closed promise keeps an idle native stream alive", async () =
 }, 15000);
 
 test("observing closed does not pin abandoned or released writers", async () => {
+	// A prior Web Streams rejection can retain the finished control in Bun.
+	// Use a fresh heap and require proof that the child completed this test.
+	if (process.env.WT_WRITER_GC_CHILD !== "1") {
+		const child = Bun.spawnSync(
+			[
+				process.execPath,
+				"test",
+				import.meta.path,
+				"-t",
+				"observing closed does not pin",
+			],
+			{
+				env: { ...process.env, WT_WRITER_GC_CHILD: "1" },
+				stdout: "pipe",
+				stderr: "pipe",
+				timeout: 8000,
+			},
+		);
+		expect(child.exitCode, child.stderr.toString()).toBe(0);
+		expect(child.stdout.toString().split(/\r?\n/)).toContain(
+			"writer ownership checked",
+		);
+		return;
+	}
 	function sample(mode: "forgotten" | "released" | "finished") {
 		const writer = sessionWritable({}, false, false, sink).getWriter();
 		const ref = new WeakRef(writer);
@@ -244,6 +287,17 @@ test("observing closed does not pin abandoned or released writers", async () => 
 		if (mode === "finished") void writer.close();
 		return { ref, closed: mode === "forgotten" ? undefined : closed };
 	}
+	// Keep only the pending promise live, alongside the unobserved control.
+	function observe() {
+		const source = {};
+		const writer = sessionWritable(source, false, false, sink).getWriter();
+		return {
+			source: new WeakRef(source),
+			ref: new WeakRef(writer),
+			closed: writer.closed,
+		};
+	}
+	const live = observe();
 	const records = [
 		sample("forgotten"),
 		sample("released"),
@@ -251,17 +305,29 @@ test("observing closed does not pin abandoned or released writers", async () => 
 	] as const;
 	if (!records[1].closed || !records[2].closed)
 		throw new Error("expected retained terminal promises");
-	for (let i = 0; i < 40; i++) {
-		await Bun.sleep(10);
-		Bun.gc(true);
-		if (records.every((r) => !r.ref.deref())) break;
-	}
-	for (const record of records)
-		expect(record.ref.deref(), "release unowned writer").toBeUndefined();
 	expect(
 		await withTimeout(result(records[1].closed), WAIT_MS, "released promise"),
 	).toBeInstanceOf(TypeError);
 	expect(
 		await withTimeout(records[2].closed, WAIT_MS, "finished promise"),
 	).toBeUndefined();
+	for (let i = 0; i < 40; i++) {
+		await Bun.sleep(10);
+		Bun.gc(true);
+		if (records.every((r) => !r.ref.deref())) break;
+	}
+	for (const [index, record] of records.entries())
+		expect(
+			record.ref.deref(),
+			`release unowned writer ${index}`,
+		).toBeUndefined();
+	expect(
+		live.ref.deref(),
+		"pending promise retains only the observed writer",
+	).toBeDefined();
+	const source = live.source.deref();
+	if (!source) throw new Error("observed source disappeared");
+	endSessionWriters(source);
+	await ended(result(live.closed), "retained writer receives session error");
+	console.log("writer ownership checked");
 }, 10000);

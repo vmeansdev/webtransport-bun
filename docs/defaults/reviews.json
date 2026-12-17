@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "20464e02e74366f2dbf257f6765d3670af9ee563bf8fbeb1ddada42d70aec42f",
-    "reason": "Verify actual executor notification on timeout and cancellation instead of accepting only readiness on repoll."
+    "digest": "dddc6d8f0c6c5eee027489a8c94c7dfaa9cd107e2d32337d10473237c6fb9e64",
+    "reason": "Verify FIFO handoff, blocked owner identity, ticket issuance and timeout accounting without changing admission limits."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -948,5 +948,10 @@
     "decision": "no-default",
     "digest": "902c905415b6e37fd4bdd5b799ad8e91e9c75d5630eb569fcc30c4b9a8dfc649",
     "reason": "Test-only packet capture and deterministic peer processing controls pin the actual close ACK and PTO state without tuning the runtime."
+  },
+  "file/crates/native/src/client_stream/send_admission.rs": {
+    "decision": "no-default",
+    "digest": "27bc585683b355c6b9aebbe94ba6737684c9046372f827064cbc29141e6c6ed3",
+    "reason": "Read issued ticket counts only in cfg(test) to distinguish the fast path from immediate dequeue."
   }
 }
