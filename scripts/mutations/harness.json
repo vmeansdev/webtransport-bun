@@ -9694,5 +9694,45 @@
     "quinn-proto",
     "tests::stop_opens_bidi",
     "does not match"
+  ],
+  "3630": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "                FrameHdr::Unexpected => {\n                    self.close_conn_protocol_error(\n                        h,\n                        H3_FRAME_UNEXPECTED,\n                        b\"unexpected CONNECT frame\",\n                    );\n                    return;\n                }\n                FrameHdr::TooLarge => {\n                    self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b\"H3 frame too large\");\n                    return;\n                }\n            };\n            let payload = match",
+    "                FrameHdr::Unexpected => {\n                    self.close_conn_protocol_error(\n                        h,\n                        H3_EXCESSIVE_LOAD,\n                        b\"unexpected CONNECT frame\",\n                    );\n                    return;\n                }\n                FrameHdr::TooLarge => {\n                    self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b\"H3 frame too large\");\n                    return;\n                }\n            };\n            let payload = match",
+    "wasm",
+    "endpoint::tests::connect_client::extra_tunnel_rejects_forbidden_type_and_oversize_at_header_boundary",
+    "tunnel close diagnostic 105"
+  ],
+  "3631": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "                FrameHdr::Unexpected => {\n                    self.close_conn_protocol_error(\n                        h,\n                        H3_FRAME_UNEXPECTED,\n                        b\"unexpected CONNECT frame\",\n                    );\n                    return;\n                }\n                FrameHdr::TooLarge => {\n                    self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b\"H3 frame too large\");\n                    return;\n                }\n            };\n            let payload = match",
+    "                FrameHdr::Unexpected => {\n                    self.close_conn_protocol_error(\n                        h,\n                        H3_FRAME_UNEXPECTED,\n                        b\"unexpected CONNECT frame\",\n                    );\n                    return;\n                }\n                FrameHdr::TooLarge => {\n                    self.close_conn_protocol_error(h, H3_FRAME_UNEXPECTED, b\"H3 frame too large\");\n                    return;\n                }\n            };\n            let payload = match",
+    "wasm",
+    "endpoint::tests::connect_client::extra_tunnel_rejects_forbidden_type_and_oversize_at_header_boundary",
+    "tunnel close diagnostic 107"
+  ],
+  "3632": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "s.established && !s.connect_closed",
+    "s.established",
+    "wasm",
+    "endpoint::tests::connect_client::buffered_data_after_primary_close_cannot_recreate_a_session",
+    "late DATA recreated assembler"
+  ],
+  "3633": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "let Some(s) = self.sessions.get(&h) else {",
+    "let Some(s) = self.sessions.get(&h) else { self.handle_to_id.remove(&h);",
+    "wasm",
+    "endpoint::tests::connect_client::client_parse_after_session_removal_has_no_side_effects",
+    "left == right"
+  ],
+  "3634": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "s.established && !s.connect_closed",
+    "!s.established || !s.connect_closed",
+    "wasm",
+    "endpoint::tests::connect_client::rejected_primary_discards_buffered_data_without_capsule_delivery",
+    "rejected CONNECT accepted a capsule"
   ]
 }

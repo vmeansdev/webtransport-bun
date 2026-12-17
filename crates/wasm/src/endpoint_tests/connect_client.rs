@@ -822,3 +822,113 @@ fn rejecting_blocked_request_releases_its_qpack_slot() {
     assert!(!server.qpack_read_blocked(h, sid));
     assert!(!server.sessions[&h].in_streams.contains_key(&sid));
 }
+
+/// RFC 9114 §§4.4 and 8.1. A tunnel cannot carry a second HEADERS
+/// section. A permitted DATA type still has to obey the 1 MiB frame cap.
+#[test]
+fn extra_tunnel_rejects_forbidden_type_and_oversize_at_header_boundary() {
+    use quinn_proto::{Dir, Side};
+    let mut over = vec![0];
+    crate::varint::encode((1 << 20) + 1, &mut over);
+    for (wire, expected, message) in [
+        (vec![1], 0x105, "E_PROTOCOL: unexpected CONNECT frame"),
+        (over, 0x107, "E_PROTOCOL: H3 frame too large"),
+    ] {
+        let (mut server, h, primary) =
+            server_with_request(h3::encode_connect_request("localhost", "/"));
+        let extra = StreamId::new(Side::Client, Dir::Bi, 1);
+        let sess = server.sessions.get_mut(&h).unwrap();
+        sess.established = true;
+        sess.connect_stream = Some(primary);
+        sess.extra_sessions.insert(extra);
+        sess.extra_rx.insert(extra, wire[..wire.len() - 1].to_vec());
+        server.parse_extra_connect_capsules(h, extra);
+        assert!(
+            server.events.is_empty(),
+            "incomplete tunnel header {expected:x}"
+        );
+        server
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .extra_rx
+            .get_mut(&extra)
+            .unwrap()
+            .push(*wire.last().unwrap());
+        server.parse_extra_connect_capsules(h, extra);
+        server.parse_extra_connect_capsules(h, extra);
+        assert_eq!(server.events.len(), 1, "one tunnel close {expected:x}");
+        assert!(
+            matches!(server.events.front(),
+            Some(WtEvent::ConnectionClosed { conn: 1, code, detail })
+            if *code == expected && detail == message),
+            "tunnel close diagnostic {expected:x}"
+        );
+    }
+}
+
+/// Parser read-ahead may already contain another DATA frame when CLOSE
+/// retires the primary session. It cannot reopen the capsule assembler.
+#[test]
+fn buffered_data_after_primary_close_cannot_recreate_a_session() {
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    let session = client.sessions.get_mut(&h).unwrap();
+    let primary = session.connect_stream.unwrap();
+    session.connect_self_opened = true;
+    for capsule in [
+        crate::capsule::encode_close(17, b"finished"),
+        crate::capsule::encode_drain(),
+    ] {
+        session
+            .connect_rx
+            .extend_from_slice(&h3::frame_wrap(0, &capsule));
+    }
+    client.parse_client_connect(h);
+    let session = &client.sessions[&h];
+    assert!(session.connect_closed);
+    assert!(session.connect_rx.is_empty());
+    assert!(
+        !session.capsules.contains_key(&primary),
+        "late DATA recreated assembler"
+    );
+    assert_eq!(client.events.len(), 1);
+    assert!(matches!(client.events.front(),
+        Some(WtEvent::SessionClosed {conn, session_id: 0, code: 17, reason, ..})
+        if *conn == conn_id && reason == "finished"));
+}
+
+/// An endpoint mapping may outlive session teardown. A stale read must
+/// not fabricate an empty session or close another connection.
+#[test]
+fn client_parse_after_session_removal_has_no_side_effects() {
+    let (mut client, h, conn_id) = client_with_established_peer(1);
+    client.sessions.remove(&h).unwrap();
+    client.parse_client_connect(h);
+    assert!(client.events.is_empty());
+    assert!(!client.sessions.contains_key(&h));
+    assert_eq!(client.handle_to_id.get(&h), Some(&conn_id));
+}
+
+#[test]
+fn rejected_primary_discards_buffered_data_without_capsule_delivery() {
+    let (mut client, h, conn_id) = client_with_established_peer(1);
+    let s = client.sessions.get_mut(&h).unwrap();
+    s.established = false;
+    s.connect_self_opened = true;
+    s.connect_rx = h3::encode_status_response("403");
+    s.connect_rx
+        .extend_from_slice(&h3::frame_wrap(0, &crate::capsule::encode_drain()));
+    client.parse_client_connect(h);
+    assert!(client.sessions[&h].connect_closed);
+    client.parse_client_connect(h);
+    assert!(client.sessions[&h].connect_rx.is_empty());
+    assert!(
+        client.sessions[&h].capsules.is_empty(),
+        "rejected CONNECT accepted a capsule"
+    );
+    assert_eq!(client.events.len(), 1);
+    assert!(
+        matches!(client.events.front(), Some(WtEvent::ConnectionClosed { conn, detail, .. })
+        if *conn == conn_id && detail.contains("403"))
+    );
+}
