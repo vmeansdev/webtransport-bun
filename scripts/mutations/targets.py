@@ -93,3 +93,11 @@ for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases, sou
         RUST.update(cases.RUST)
 
 CONTAINED = owner_cases.TARGETS.keys() | ring_cases.TARGETS.keys()
+
+# These probes replace one exact source fragment in the disposable snapshot.
+from harness import CASES
+for number, (path, old, new, suite, pattern, diagnostic) in CASES.items():
+    if number in TARGETS:
+        raise ValueError(f"duplicate target {number}")
+    TARGETS[number] = (path, old, new)
+    ADDON[number] = (suite, pattern, [diagnostic])

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from aggregate import aggregate, supported_ids
+from harness import CASES
 from targets import ADDON, RUST, TARGETS
 
 REVISION = "ab" * 20
@@ -13,6 +14,10 @@ REVISION = "ab" * 20
 def fixture(number):
     equivalent = number == 678
     return {
+        **(dict(diagnostic=CASES[number][5],
+                hashes=dict(original="a"*64, inverted="b"*64, restored="a"*64),
+                exits=dict(original=0, inverted=101 if CASES[number][0].endswith(".rs") else 1,
+                           restored=0)) if number in CASES else {}),
         "id": number,
         "revision": REVISION,
         "structural": 1501 <= number <= 1505,
@@ -45,7 +50,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 68)
+        self.assertEqual(len(results), 136)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 
@@ -54,6 +59,14 @@ class AggregateChecks(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(ValueError, "incorrect structural classification"):
             aggregate(REVISION, self.directories)
+
+    def test_harness_requires_causal_evidence(self):
+        for field in ("diagnostic", "hashes", "exits"):
+            del self.rows[1801][field]
+            self.write()
+            with self.assertRaisesRegex(ValueError, "1801: missing"):
+                aggregate(REVISION, self.directories)
+            self.rows[1801] = fixture(1801)
 
     def test_platform_partition(self):
         self.assertEqual(supported_ids("win32"), {252, 393})

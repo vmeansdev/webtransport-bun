@@ -1,0 +1,61 @@
+"""One exact source edit at a time in the archived candidate. Never edit a live checkout."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+CASES = {int(k): v for k, v in json.loads(Path(__file__).with_suffix(".json").read_text()).items()}
+PHASES = ("original", "inverted", "restored")
+
+
+def evaluate(code, output, pattern, message, rust):
+    if code is None or re.search(r"this test timed out after|test timed out after", output):
+        return "timeout"
+    if code < 0 or "panic in a destructor during cleanup" in output:
+        return "abort"
+    if rust:
+        if f"test {pattern} ... ok" in output and "test result: ok. 1 passed;" in output and code == 0:
+            return "pass"
+        failed = (code == 101 and f"test {pattern} ... FAILED" in output
+                  and "test result: FAILED. 0 passed; 1 failed;" in output)
+    else:
+        matches = re.findall(r"^\((pass|fail)\) (.*)$", output, re.M)
+        if not matches or any(not re.search(pattern, label) for _, label in matches):
+            return "test-missing"
+        if code == 0 and all(status == "pass" for status, _ in matches) and " 0 fail" in output:
+            return "pass"
+        failed = code == 1 and any(status == "fail" for status, _ in matches)
+    return "detected" if failed and message in output else "wrong-failure"
+
+
+def probe(number, work, output, revision, env, run):
+    path, before, after, suite, pattern, message = CASES[number]
+    file = work / path
+    original = file.read_text()
+    if original.count(before) != 1 or before == after:
+        raise ValueError(f"{number}: missing or ambiguous mutation")
+    rust = path.endswith(".rs")
+    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
+               if rust else ["bun", "test", "./" + suite, "-t", pattern])
+    phases, codes, hashes = {}, {}, {}
+    try:
+        for phase in PHASES:
+            source = original.replace(before, after) if phase == "inverted" else original
+            file.write_text(source)
+            hashes[phase] = hashlib.sha256(file.read_bytes()).hexdigest()
+            log = output / f"{number}-{phase}.log"
+            code = run(command, work, env, log, 180 if rust else 35)
+            codes[phase] = code
+            text = log.read_text(errors="replace")
+            phases[phase] = evaluate(code, text, pattern, message, rust)
+            if file.read_text() != source:
+                raise RuntimeError(f"{number}: source changed under test")
+    finally:
+        file.write_text(original)
+    result = phases["inverted"]
+    if phases["original"] != "pass" or phases["restored"] != "pass":
+        result = "invalid-control"
+    return dict(revision=revision, host=sys.platform, id=number, structural=False, contained=False,
+                test=pattern, target=path, phases=phases, exits=codes, hashes=hashes, diagnostic=message,
+                disposition={"detected": "killed", "pass": "survived"}.get(result, result))

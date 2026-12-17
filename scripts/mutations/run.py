@@ -10,7 +10,8 @@ import tempfile
 
 from build import ROOT, compile_target, environment, instrument, run, snapshot
 from targets import ADDON, RUST, TARGETS, CONTAINED
-from aggregate import supported_ids
+from aggregate import supported_ids, REQUIRED
+import harness
 import source_cases
 
 PHASES = ("original", "inverted", "restored")
@@ -66,6 +67,8 @@ def disposition(number, results):
 
 
 def kind(number):
+    if number in harness.CASES:
+        return "wasm-fixtures" if 1840 <= number < 1850 else "harness"
     if number in ADDON:
         return "addon"
     return "wasm" if TARGETS[number][0].startswith("crates/wasm/") else "native"
@@ -102,16 +105,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
+    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
+    if args.shard:
+        if args.ids:
+            parser.error("choose either shard or ids")
+        ids = [i for i in ids if (kind(i) if i in harness.CASES else "core") == args.shard]
+        if not ids:
+            parser.error("empty shard")
     unavailable = set(TARGETS) - supported
     if unavailable:
         print(f"Requires another host: {sorted(unavailable)}", flush=True)
     if unavailable.intersection(ids):
         parser.error("requested mutation is unavailable on this host")
-    if len(TARGETS) != 68:
-        parser.error("expected 68 targets")
+    if set(TARGETS) != REQUIRED:
+        parser.error("target manifest differs from required inventory")
     if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
         parser.error("manifest mismatch")
     if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():
@@ -137,17 +147,29 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon"):
+            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
                 # Never compile ownership or ring substitutions into the live addon.
                 work = Path(tmp).resolve() / group
-                snapshot(work, revision, javascript=group == "addon")
-                instrument(work, selected)
-                binary = compile_target(work, group, output, env)
+                snapshot(work, revision, javascript=group in ("addon", "harness", "wasm-fixtures"))
+                settings = dict(env)
+                if group == "harness":
+                    if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
+                        settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
+                elif group == "wasm-fixtures":
+                    settings["WEBTRANSPORT_REQUIRE_WASM"] = "1"
+                    if run(["bun", "run", "build:wasm"], work, settings, output / "fixtures.log", 480) != 0:
+                        raise RuntimeError("wasm fixture build failed")
+                else:
+                    instrument(work, selected)
+                    binary = compile_target(work, group, output, settings)
                 for number in selected:
-                    result = probe(number, binary, work, output, revision)
+                    if number in harness.CASES:
+                        result = harness.probe(number, work, output, revision, settings, run)
+                    else:
+                        result = probe(number, binary, work, output, revision)
                     print(json.dumps(result), file=ledger, flush=True)
                     print(number, result["disposition"], result["phases"], flush=True)
                     failed |= result["disposition"] not in ("killed", "equivalent")

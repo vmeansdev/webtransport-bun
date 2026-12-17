@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 
+from harness import CASES
 from targets import ADDON, CONTAINED, RUST, TARGETS
 
 # Pin the audit inventory independently of the executable manifest. A deleted
@@ -14,6 +15,7 @@ REQUIRED = {
     12, 40, 65, 82, 91, 142, 150, 161, 166, 231, 260, 261, 262,
     275, 286, 295, 356, 357, 360, 367, 368, 369, *range(482, 499),
     520, 678, 722, 792, 794, *range(1501, 1507), *range(1601, 1611), 1701, 1702, 1703,
+    *range(1801, 1833), *range(1835, 1846), *range(1850, 1859), *range(1860, 1876),
 } | LINUX | WINDOWS
 
 
@@ -61,6 +63,20 @@ def validate_row(row, revision):
         raise ValueError(f"{number}: unexpected phases {row.get('phases')!r}")
     if row.get("disposition") != ("equivalent" if equivalent else "killed"):
         raise ValueError(f"{number}: inconsistent disposition")
+    if number in CASES:
+        path, _, _, _, _, diagnostic = CASES[number]
+        hashes = row.get("hashes")
+        if (not isinstance(hashes, dict) or set(hashes) != set(phases)
+                or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v)
+                       for v in hashes.values())
+                or hashes["original"] != hashes["restored"]
+                or hashes["original"] == hashes["inverted"]):
+            raise ValueError(f"{number}: missing mutation or restoration")
+        exits = row.get("exits")
+        if (row.get("diagnostic") != diagnostic or not isinstance(exits, dict)
+                or any(type(v) is not int for v in exits.values())
+                or exits != dict(original=0, inverted=101 if path.endswith(".rs") else 1, restored=0)):
+            raise ValueError(f"{number}: missing causal exit or diagnostic")
     return number, host
 
 

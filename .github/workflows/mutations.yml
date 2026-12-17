@@ -2,31 +2,36 @@ name: Focused mutations
 
 on:
   pull_request:
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: mutations-${{ github.event.pull_request.number }}
+  group: mutations-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   probes:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        include:
+          - { os: ubuntu-24.04, shard: core }
+          - { os: windows-latest, shard: core }
+          - { os: ubuntu-24.04, shard: harness }
+          - { os: ubuntu-24.04, shard: wasm-fixtures }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
+    timeout-minutes: 10
     env:
       CARGO_TERM_COLOR: never
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
@@ -40,12 +45,17 @@ jobs:
           bun-version: "1.4.5"
       - if: runner.os == 'Linux'
         run: bun install --frozen-lockfile
+      - if: matrix.shard == 'wasm-fixtures'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          bash scripts/install-wasm-ubuntu.sh
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Run supported probes against the PR head
-        run: python -B scripts/mutations/run.py --output mutation-results
+        run: python -B scripts/mutations/run.py --shard ${{ matrix.shard }} --output mutation-results
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: probes-${{ runner.os }}
+          name: probes-${{ runner.os }}-${{ matrix.shard }}
           path: mutation-results/
           if-no-files-found: error
           retention-days: 7
@@ -60,11 +70,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: probes-*
           path: evidence
       - name: Check both ledgers against the checked-out revision
-        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows
+        run: python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures

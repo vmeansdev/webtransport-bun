@@ -1,0 +1,546 @@
+{
+  "1801": [
+    "docs/TEST_CONTRACTS.md",
+    "| DEFAULTS-REGISTRY |",
+    "| REMOVED-DEFAULTS-REGISTRY |",
+    "scripts/check-test-contracts.test.ts",
+    "A01 defaults gate",
+    "Unmapped suite scripts/check-defaults.test.py"
+  ],
+  "1802": [
+    "tools/load/overload-evidence.ts",
+    "result.exitCode !== 0",
+    "false",
+    "tools/load/overload-evidence.test.ts",
+    "overload refuses a crashed",
+    "crash cannot certify overload"
+  ],
+  "1803": [
+    "tools/load/overload-evidence.ts",
+    "sessionHighWater: cap,",
+    "",
+    "tools/load/overload-evidence.test.ts",
+    "a drained server",
+    "transient excess must fail"
+  ],
+  "1804": [
+    "tools/load/load-profiles-addon.ts",
+    "r.dg > 0 &&",
+    "r.dg >= 0 &&",
+    "tools/load/load-profiles-addon.test.ts",
+    "contention distinguishes",
+    "A04 detects hidden starvation"
+  ],
+  "1805": [
+    "crates/reference/src/load_client/run.rs",
+    "if overdue + panics + cancelled + pending != 0",
+    "if overdue + pending != 0",
+    "load-client",
+    "run::join_tests::reject_missing_producers_before_reporting",
+    "producer failure must invalidate statistics"
+  ],
+  "1806": [
+    "tools/load/distributed-scale.ts",
+    "timer = setTimeout(() => resolve({ kind: \"timeout\" }), outerTimeoutMs);",
+    "timer = setTimeout(() => resolve({ kind: \"timeout\" }), 7000);",
+    "tools/load/distributed-scale.test.ts",
+    "A06 supervises",
+    "A06 hung process must time out"
+  ],
+  "1807": [
+    "tools/interop/reconnect.ts",
+    "await withTimeout(peer.closed, timeoutMs, \"reconnect closed\")",
+    "({ closeCode: 0, reason })",
+    "tools/interop/tests/reconnect.test.ts",
+    "reconnect cannot count",
+    "Received promise that resolved"
+  ],
+  "1808": [
+    "tools/load/scale-latency.ts",
+    "sumSecs > Number(maxNs) / 1e9",
+    "false",
+    "tools/load/distributed-scale.test.ts",
+    "histogram sums must",
+    "impossible finite sum"
+  ],
+  "1809": [
+    "tools/load/distributed-scale.ts",
+    "echoed(batch.length - 1);",
+    "void echoed;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 native",
+    "A09 successful datagram echo"
+  ],
+  "1810": [
+    ".github/workflows/test.yml",
+    "run: bun test examples/stream-limit.test.ts",
+    "run: echo bun test examples/stream-limit.test.ts",
+    "scripts/check-test-contracts.test.ts",
+    "A10 example command",
+    "Missing blocking execution in test/test: bun test examples/stream-limit.test.ts"
+  ],
+  "1811": [
+    "examples/stream-limit.ts",
+    "throw new RangeError(",
+    "throw new (maxBytes===1? TypeError:RangeError)(",
+    "examples/stream-limit.test.ts",
+    "honors a smaller",
+    "explicit overflow type"
+  ],
+  "1812": [
+    "examples/stream-limit.ts",
+    "chunk.byteLength > maxBytes - totalBytes",
+    "(maxBytes===1 && chunk.byteLength>0) || chunk.byteLength > maxBytes - totalBytes",
+    "examples/stream-limit.test.ts",
+    "accepts equality",
+    "RangeError: stream body exceeds"
+  ],
+  "1813": [
+    "examples/stream-limit.ts",
+    "throw new RangeError(",
+    "await iterator.next();throw new RangeError(",
+    "examples/stream-limit.test.ts",
+    "cancels a cumulative",
+    "no read after overflow"
+  ],
+  "1814": [
+    "tools/interop/reconnect.ts",
+    "snapshot.sessionsActive === 0",
+    "true",
+    "tools/interop/tests/reconnect.test.ts",
+    "reconnect reclamation",
+    "Received: true"
+  ],
+  "1815": [
+    "tools/load/latency-histogram.ts",
+    "q * this.total",
+    "q * this.recorded",
+    "tools/load/latency-instrumentation.test.ts",
+    "fragment written",
+    "Received: 2000896"
+  ],
+  "1816": [
+    "tools/load/distributed-scale.ts",
+    "return awaitWithTimeout(\"server.close\", server.close(), timeoutMs);",
+    "return server.close();",
+    "tools/load/distributed-scale.test.ts",
+    "A06 bounds",
+    "test guard timed out after 1000ms"
+  ],
+  "1817": [
+    "tools/load/distributed-scale.ts",
+    "return awaitWithTimeout(\"child.exited\", exit, Math.max(graceMs, 1));",
+    "return exit;",
+    "tools/load/distributed-scale.test.ts",
+    "A06 bounds",
+    "test guard timed out after 1000ms"
+  ],
+  "1818": [
+    "tools/load/distributed-scale.ts",
+    "const bidi = await session.createBidirectionalStream();\n\tonBidiOpened();",
+    "const bidi = await session.createBidirectionalStream();",
+    "tools/load/distributed-scale.test.ts",
+    "A09 native",
+    "A09 successful stream opens"
+  ],
+  "1819": [
+    "tools/load/distributed-scale.ts",
+    "const uni = await session.createUnidirectionalStream();\n\tonUniOpened();",
+    "const uni = await session.createUnidirectionalStream();",
+    "tools/load/distributed-scale.test.ts",
+    "A09 native",
+    "A09 successful stream opens"
+  ],
+  "1820": [
+    "crates/reference/src/load_client/deadline.rs",
+    "finished.duration_since(at).as_nanos() as u64",
+    "lag",
+    "load-client",
+    "deadline::tests::completing_last_submission_at_cutoff_cannot_invent_an_extra_skip",
+    "submission spans entry to finish"
+  ],
+  "1821": [
+    "crates/reference/src/load_client/deadline.rs",
+    "max(finished + spacing)",
+    "max(at + spacing)",
+    "load-client",
+    "deadline::tests::spacing_begins_at_completion_and_cancellation_accounts_remaining_slots_once",
+    "spacing must begin at submission completion"
+  ],
+  "1822": [
+    "crates/reference/src/load_client/deadline.rs",
+    "lag > period.saturating_mul(250)",
+    "lag >= period.saturating_mul(250)",
+    "load-client",
+    "deadline::tests::stale_policy_switches_only_beyond_250_periods",
+    "stale cutoff lag=250000000"
+  ],
+  "1823": [
+    "crates/reference/src/load_client/deadline.rs",
+    "(self.send)(state.sent)",
+    "(self.send)(0)",
+    "load-client",
+    "deadline::tests::late_send_skips_only_the_slot_that_cannot_fit_before_end",
+    "catch-up sequence must be contiguous"
+  ],
+  "1824": [
+    "crates/reference/src/load_client/deadline.rs",
+    "state.stopped || at >= self.end",
+    "at >= self.end",
+    "load-client",
+    "deadline::tests::spacing_begins_at_completion_and_cancellation_accounts_remaining_slots_once",
+    "cancelled lane submitted again"
+  ],
+  "1825": [
+    "crates/reference/src/load_client/pacing.rs",
+    "self.drive_ns_max.fetch_max(drive_ns, Ordering::Relaxed);",
+    "self.drive_ns_max.store(drive_ns, Ordering::Relaxed);",
+    "load-client",
+    "tests::drive_window_reports_the_longest_session_and_the_mean",
+    "maximum must include middle session"
+  ],
+  "1826": [
+    "crates/reference/src/load_client/pacing.rs",
+    "            mean_drive_sec,",
+    "            mean_drive_sec.trunc(),",
+    "load-client",
+    "tests::drive_window_reports_the_longest_session_and_the_mean",
+    "fractional mean drive window"
+  ],
+  "1827": [
+    "crates/reference/src/latency_probe.rs",
+    "self.negative.load(Ordering::Relaxed),",
+    "self.total.load(Ordering::Relaxed),",
+    "load-client",
+    "latency_probe::tests::histogram_counts_negatives_apart",
+    "negative readings counted independently"
+  ],
+  "1828": [
+    "crates/reference/src/latency_probe.rs",
+    "let sub = (ns / scale) - SUB;",
+    "let sub = ((ns - u64::from(ns == 1028)) / scale) - SUB;",
+    "load-client",
+    "latency_probe::tests::bucket_layout_matches_the_typescript_side",
+    "lower histogram edge at 1028"
+  ],
+  "1829": [
+    "crates/reference/src/g6_server/sessions.rs",
+    "send_ns.saturating_sub(received_ns)",
+    "received_ns.saturating_sub(stamp.actual_ns)",
+    "g6-server",
+    "tests::action_dwell_uses_only_server_instants",
+    "server dwell must exclude the client clock"
+  ],
+  "1830": [
+    "crates/reference/src/g6_server/sessions.rs",
+    "        stamp.actual_ns,",
+    "        received_ns,",
+    "g6-server",
+    "tests::action_dwell_uses_only_server_instants",
+    "echo must preserve the client clock"
+  ],
+  "1831": [
+    "crates/reference/src/g6_server/sessions.rs",
+    "        send_ns,",
+    "        received_ns,",
+    "g6-server",
+    "tests::action_dwell_uses_only_server_instants",
+    "ACK actual must identify server submission"
+  ],
+  "1832": [
+    "crates/reference/src/load_client/pacing.rs",
+    "self.index = 0;",
+    "self.index = 1;",
+    "load-client",
+    "tests::future_uniform_phase_contributes_the_first_timer_slot",
+    "first in-window uniform phase for session 1 slot 0"
+  ],
+  "1835": [
+    "tools/load/distributed-scale.ts",
+    "? summary.datagramsSent - summary.okSessions",
+    "? summary.datagramsSent",
+    "tools/load/distributed-scale.test.ts",
+    "A09 setup",
+    "A09 setup credit"
+  ],
+  "1836": [
+    "tools/load/distributed-scale.ts",
+    "(workloadMode === \"probe\" ? 0 : summary.streamsOpened)",
+    "summary.streamsOpened",
+    "tools/load/distributed-scale.test.ts",
+    "A09 setup",
+    "A09 masked port"
+  ],
+  "1837": [
+    "tools/load/distributed-scale.ts",
+    "if (result >= 2) onUniOpened();",
+    "if (result >= 1) onUniOpened();",
+    "tools/load/distributed-scale.test.ts",
+    "A09 ordered",
+    "A09 ordered setup"
+  ],
+  "1838": [
+    "tools/load/load-profiles-addon.ts",
+    "attempted >= eligible * 0.95",
+    "attempted >= eligible * 0.94",
+    "tools/load/load-profiles-addon.test.ts",
+    "the 95 percent boundary",
+    "A04 rejects client underdrive"
+  ],
+  "1839": [
+    "tools/load/load-profiles-addon.ts",
+    "delivered >= (submitted - refused) * 0.95",
+    "delivered >= (submitted - refused) * 0.94",
+    "tools/load/load-profiles-addon.test.ts",
+    "the 95 percent boundary",
+    "A04 rejects downstream loss"
+  ],
+  "1840": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-pump.ts",
+    "this.wasm.wt_recv_packet(this.eid, data, formatAddr(source));",
+    "this.wasm.wt_recv_packet(this.eid, data, formatAddr(source)); if (!source.address) this.wasm.wt_recv_packet(this.eid, data, \"127.0.0.1:5544\");",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "invalid source",
+    "empty source never routed to fallback"
+  ],
+  "1841": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.ops.governorSnapshot();",
+    "return JSON.stringify({...JSON.parse(this.ops.governorSnapshot()), peerPort: 5544});",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "stream-open rate|datagram ingress rate",
+    "aggregate omitted peer port"
+  ],
+  "1842": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.ops.takeLastError();",
+    "return this.ops.takeLastError() + \" 5544\";",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "a handshake flood",
+    "prefix error omitted peer port"
+  ],
+  "1843": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "const callback = events.onStreamData;\n\t\t\tif (callback) {",
+    "const callback = events.onStreamData;\n\t\t\tif (callback && decoded.payload[0] !== 0x44) {",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "stream-open rate",
+    "original peer progresses after refill"
+  ],
+  "1844": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "events.onStreamReset?.(decoded.conn, decoded.stream, decoded.code);",
+    "void decoded.stream;",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "stream-open rate",
+    "refused stream reset at peer"
+  ],
+  "1845": [
+    "packages/webtransport/src/wasm/endpoint/endpoint.ts",
+    "return this.ops.takeLastError();",
+    "return this.ops.takeLastError().replace(\"E_RATE_LIMITED:\", \"E_RATE_LIMITED_SUFFIX:\");",
+    "packages/webtransport/test/wasm/limits/wasm-abuse.test.ts",
+    "handshake rate",
+    "E_RATE_LIMITED_SUFFIX"
+  ],
+  "1850": [
+    "tools/load/load-profiles-addon.ts",
+    "st.delivered === c.st &&",
+    "st.delivered <= c.st &&",
+    "tools/load/load-profiles-addon.test.ts",
+    "integrity requires",
+    "A04 requires completed FIN"
+  ],
+  "1851": [
+    "crates/reference/src/g6_server/state.rs",
+    "CLASS_MOVE => counters.rx_move += 1,",
+    "CLASS_MOVE => counters.rx_action += 1,",
+    "g6-server",
+    "tests::each_wire_class_updates_only_its_own_counter",
+    "wrong counter for wire class 0"
+  ],
+  "1852": [
+    "crates/reference/src/g6_server/state.rs",
+    "if sent_ok {",
+    "if !sent_ok {",
+    "g6-server",
+    "tests::action_ack_counters_follow_send_outcome",
+    "success must credit an issued ACK"
+  ],
+  "1853": [
+    "crates/reference/src/g6_server/admission.rs",
+    "if len > shared.settings.limits.max_datagram_size {",
+    "if len >= shared.settings.limits.max_datagram_size {",
+    "g6-server",
+    "tests::datagram_limit_checks_increment_refusal_counters",
+    "exact datagram size must be admitted"
+  ],
+  "1854": [
+    "crates/reference/src/g6_server/admission.rs",
+    "[octets[0], octets[1], octets[2], 0]",
+    "[octets[0], octets[1], 0, 0]",
+    "g6-server",
+    "tests::handshake_prefix_limit_is_enforced_per_registered_prefix",
+    "adjacent IPv4 prefix has its own credit"
+  ],
+  "1855": [
+    "crates/reference/src/g6_server/admission.rs",
+    "if *handshakes >= shared.settings.limits.max_handshakes_in_flight {",
+    "if *handshakes > shared.settings.limits.max_handshakes_in_flight {",
+    "g6-server",
+    "tests::handshake_and_stream_capacity_are_independent_of_rate",
+    "second handshake must hit isolated constraint"
+  ],
+  "1856": [
+    "crates/reference/src/g6_protocol.rs",
+    "sequence.is_multiple_of(action_every)",
+    "(sequence + 1).is_multiple_of(action_every)",
+    "g6-server",
+    "g6_protocol::tests::action_rate_matches_registered_cadence",
+    "registered action tick 7"
+  ],
+  "1857": [
+    "crates/reference/src/mmo_client/recording.rs",
+    "windows().for_each(|w| w.server_hold.record(stamp.hold_ns));",
+    "if stamp.hold_ns > 0 { windows().for_each(|w| w.server_hold.record(stamp.hold_ns)); }",
+    "mmo-client",
+    "tests::reflected_zero_dwell_is_a_sample_but_missing_echo_is_not",
+    "reflected zero dwell must be recorded"
+  ],
+  "1858": [
+    "crates/reference/src/g6_server/admission.rs",
+    "*streams += 1;",
+    "*streams += 0;",
+    "g6-server",
+    "tests::handshake_and_stream_capacity_are_independent_of_rate",
+    "second stream must hit isolated constraint"
+  ],
+  "1860": [
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "closeNative: async () => {},",
+    "closeNative: async () => { if (phase === \"idle\") clearTimeout(setTimeout(() => {}, 5000)); },",
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "native shutdown schedules",
+    "drain timers during idle"
+  ],
+  "1861": [
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "closeNative: async () => {},",
+    "closeNative: async () => { if (phase === \"pending\") clearTimeout(setTimeout(() => {}, 5000)); },",
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "native shutdown schedules",
+    "drain timers during pending"
+  ],
+  "1862": [
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "if (phase === \"during registration\") pending = 0;",
+    "if (phase === \"during registration\") { pending = 0; clearTimeout(setTimeout(() => {}, 5000)); }",
+    "packages/webtransport/test/cross-engine/server-close-session-closed.test.ts",
+    "native shutdown schedules",
+    "drain timers during during registration"
+  ],
+  "1863": [
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "wave.handshakeLatency?.count,",
+    "(wave.handshakeLatency?.count ?? 0) + 1,",
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "concurrent connects",
+    "successful CONNECTs in this round"
+  ],
+  "1864": [
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "expect(wave.sessionsActive,",
+    "expect(round === 0 ? 0 : wave.sessionsActive,",
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "concurrent connects",
+    "held sessions in this round"
+  ],
+  "1865": [
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "const wave = server.metricsSnapshot();",
+    "const wave = server.metricsSnapshot(); if (round === 0) results[results.indexOf(\"E_LIMIT_EXCEEDED\")] = \"ready\"; if (round === 1) results[results.indexOf(\"ready\")] = \"E_LIMIT_EXCEEDED\";",
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "concurrent connects",
+    "ready clients in this round"
+  ],
+  "1866": [
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "const wave = server.metricsSnapshot();",
+    "const wave = server.metricsSnapshot(); results[results.indexOf(\"E_LIMIT_EXCEEDED\")] = \"E_INTERNAL\";",
+    "packages/webtransport/test/native/session/max-sessions-admission.test.ts",
+    "concurrent connects",
+    "capacity refusals in this round"
+  ],
+  "1867": [
+    "packages/webtransport/test/native/client/client-admission-codes.test.ts",
+    "server.metricsSnapshot().limitExceededCount,",
+    "server.metricsSnapshot().limitExceededCount - 1,",
+    "packages/webtransport/test/native/client/client-admission-codes.test.ts",
+    "maxHandshakesInFlight",
+    "count each handshake refusal"
+  ],
+  "1868": [
+    "packages/webtransport/test/native/client/client-admission-codes.test.ts",
+    "else sessions.push(session);",
+    "else { session.close(); failures.push(failures[0]); }",
+    "packages/webtransport/test/native/client/client-admission-codes.test.ts",
+    "maxHandshakesInFlight",
+    "a free handshake slot must make progress"
+  ],
+  "1869": [
+    "packages/webtransport/test/cross-engine/connect-time-close.test.ts",
+    "const onSession = (s: ServerSession) => s.close({ ...CLOSE });",
+    "const onSession = (s: ServerSession) => ((input: typeof CLOSE) => { input.code = 402; s.close(input); })({ ...CLOSE });",
+    "packages/webtransport/test/cross-engine/connect-time-close.test.ts",
+    "native client \u2192 native server: connect",
+    "\"code\": 402"
+  ],
+  "1870": [
+    "packages/webtransport/test/cross-engine/per-ip-session-cap.test.ts",
+    "} catch (error) {",
+    "} catch (error) {\n if (error && typeof error === \"object\" && \"code\" in error) error=error.code;",
+    "packages/webtransport/test/cross-engine/per-ip-session-cap.test.ts",
+    "native client -> native server",
+    "expected typed IP admission refusal"
+  ],
+  "1871": [
+    "packages/webtransport/test/cross-engine/connect-racing-server-close.test.ts",
+    "} catch (err) {\n\t\tconst code =",
+    "} catch (err) {\n\t\tif (err instanceof WebTransportError) err = err.code;\n\t\tconst code =",
+    "packages/webtransport/test/cross-engine/connect-racing-server-close.test.ts",
+    "already in flight",
+    "untyped rejection: E_"
+  ],
+  "1872": [
+    "packages/webtransport/test/native/session/handshake-timeout.test.ts",
+    "server.metricsSnapshot().handshakeLatency?.count",
+    "undefined",
+    "packages/webtransport/test/native/session/handshake-timeout.test.ts",
+    "measures the handshake",
+    "Received: undefined"
+  ],
+  "1873": [
+    "crates/native/src/server/drain.rs",
+    "accept_tasks == 0\n            && ",
+    "",
+    "native",
+    "server::tests::drain_waits_for_accept_exit_after_abort_handle_removal",
+    "a live accept task alone prevents shutdown"
+  ],
+  "1874": [
+    "crates/native/src/histogram.rs",
+    "sum as f64 / 1e9",
+    "(sum / 1000 * 1000) as f64 / 1e9",
+    "native",
+    "metrics::tests::histogram_sum_matches_the_same_population_during_recording",
+    "10000.000000123"
+  ],
+  "1875": [
+    "packages/webtransport/test/native/session/liveness-close-contract.test.ts",
+    "setInterval(() => {}, 1000);",
+    "setTimeout(() => process.exit(91), 250);",
+    "packages/webtransport/test/native/session/liveness-close-contract.test.ts",
+    "vanishes mid-backlog",
+    "live peer before forced shutdown"
+  ]
+}

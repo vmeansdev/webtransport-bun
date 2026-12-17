@@ -421,12 +421,18 @@ the installed addon. Allow up to 20 minutes per build and 45 seconds per
 test process. Each run prints a new evidence directory under
 `.release-evidence/`. Use `--output PATH` to choose a new directory.
 
-The manifest in `scripts/mutations/targets.py` selects 68 probes from the
+The harness and WASM fixture shards use exact substitutions in a temporary archive.
+Their ledger records source hashes and exit codes for all three phases and the required
+diagnostic. These probes include deliberately corrupted fixtures as well as product changes.
+Rust harness tests allow 180 seconds including compilation. The fixture shard
+requires the repository WASM build prerequisites. Timeouts fail the run.
+
+The manifest in `scripts/mutations/targets.py` selects 136 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
 stdout. Separate `.stderr.log` files retain assertion and worker diagnostics.
-Runner controls interleave writes and reject a result supplied only on stderr. Each phase runs one selected test in a
+Runner controls interleave writes and reject a result supplied only on stderr. Each phase runs a selected test or filtered case set in a
 fresh process. The original and restored phases use unchanged behavior or source.
 The inverted phase flips a condition or selects a changed source snapshot. A kill
 requires the intended assertion diagnostic, a recorded activation and both
@@ -435,6 +441,12 @@ failure fails the suite.
 
 | IDs | Required observation |
 | --- | --- |
+| 1801–1810 | Reject missing suite registrations, false client success, excess admissions, missing traffic, incomplete joins, unbounded waits, premature browser success, impossible sums, setup credit and missing CI commands respectively. |
+| 1811–1813 | Enforce the example overflow error type, exact one-byte equality and immediate cessation of reads. |
+| 1814–1819, 1835–1839, 1850 | Check reclamation, latency rank, final child and server deadlines, individual stream opens, setup exclusion, independent delivery and offer floors and FIN. |
+| 1820–1832, 1851–1858 | Verify deadline accounting, timer phases, G6 wire clocks, admission and outcome attribution, including zero dwell. |
+| 1840–1845 | Observe real WASM abuse protections, peer isolation and diagnostic redaction. |
+| 1860–1875 | Challenge close timers, admission evidence, typed failures, detached task shutdown, sub-microsecond precision and peer liveness before forced exit. |
 | 1701 | A fallback read abandoned before delivery must leave buffered bytes uncounted until a replacement reader receives them. |
 | 1702–1703 | A session panic must not count as a shutdown reap. An owner panic must reap each live sibling exactly once. |
 | 1601–1602 | Join the watcher and check live session and server panic isolation, peer code and reason. |
@@ -480,19 +492,19 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 67 detected mutations and this one equivalent case.
+The combined expected result is 135 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 66 IDs, including 389,
-390 and 535. macOS covers 63. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 134 IDs, including 389,
+390 and 535. macOS covers 131. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
 
-Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows` on downloaded artifacts.
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux-core evidence/probes-Windows-core evidence/probes-Linux-harness evidence/probes-Linux-wasm-fixtures` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
 host, source, test, containment and structural flags, three phase outcomes and verdict.
