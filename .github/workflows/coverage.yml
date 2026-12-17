@@ -38,9 +38,15 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Cache cargo downloads, installed tools and build output
         # cargo-llvm-cov and wasm-bindgen-cli are compiled from source on
-        # every run otherwise. Caching target/ and crates/wasm/target speeds up
-        # the release native/wasm builds; cargo-llvm-cov uses target/llvm-cov-target
-        # separately so coverage instrumentation stays clean.
+        # every run otherwise. Cache only the uninstrumented build dirs that
+        # mirror the native layout: target/debug, target/release and
+        # crates/wasm/target/debug + crates/wasm/target/release. The whole
+        # crates/wasm/target tree must never be cached: it can carry a
+        # llvm-cov-target instrumented by an older compiler back into the
+        # next run, a suspected source of unusable standalone coverage that
+        # the guard step below refuses outright. The cache key is rotated to
+        # v2 and its fallback restore option is removed so old whole-target
+        # archives are never restored into this layout.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -52,10 +58,20 @@ jobs:
             ~/.cargo/.crates2.json
             target/release
             target/debug
-            crates/wasm/target
-          key: cargo-coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
-          restore-keys: |
-            cargo-coverage-${{ runner.os }}-
+            crates/wasm/target/release
+            crates/wasm/target/debug
+          key: cargo-coverage-${{ runner.os }}-v2-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: Verify uninstrumented cargo target directories
+        # Runs after cache restore and before any coverage command. Refuses
+        # CARGO_LLVM_COV_TARGET_DIR/CARGO_TARGET_DIR redirection, symlinked
+        # cargo target paths, any target_directory drift per cargo metadata
+        # --locked, and a preexisting llvm-cov-target (even dangling) from a
+        # restored cache. It never deletes evidence: a refusal keeps the exact
+        # restored bytes for inspection. The self-test first proves the guard
+        # against clean, contaminated, symlinked and redirected layouts.
+        run: |
+          python3 scripts/coverage-target-guard.py --self-test
+          python3 scripts/coverage-target-guard.py
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -376,6 +392,7 @@ jobs:
       - name: Validate Bun LCOV as release evidence
         run: bun scripts/release-evidence.ts scan --schema lcov --input coverage/bun/lcov.info
       - name: Upload coverage artifacts
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
           name: coverage-artifacts

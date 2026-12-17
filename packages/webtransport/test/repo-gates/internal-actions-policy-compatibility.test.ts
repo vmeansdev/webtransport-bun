@@ -843,3 +843,259 @@ describe("temporary scale activation diagnostic job", () => {
 		]);
 	});
 });
+
+const COVERAGE_UNINSTRUMENTED_DIRS = [
+	"target/release",
+	"target/debug",
+	"crates/wasm/target/release",
+	"crates/wasm/target/debug",
+];
+const TARGET_GUARD_STEP = "Verify uninstrumented cargo target directories";
+
+/** The cache-layout, target-dir guard, floor and command contract of the
+ * coverage job itself (not the temporary diagnostic job). Returns
+ * human-readable violations; empty means compliant. */
+function coverageHygieneFailures(
+	job: Record<string, unknown> | undefined,
+): string[] {
+	const scope = "coverage hygiene:";
+	const steps = (job?.steps ?? []) as ParsedSteps;
+	const failures: string[] = [];
+	const cacheIndex = steps.findIndex((step) =>
+		String(step.uses).startsWith("actions/cache@"),
+	);
+	const cache = cacheIndex < 0 ? undefined : steps[cacheIndex];
+	if (cache === undefined) return [`${scope} cache step missing`];
+	const options = cache.with as Record<string, unknown> | undefined;
+	const paths = String(options?.path ?? "")
+		.split("\n")
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+	if (paths.includes("target") || paths.includes("crates/wasm/target"))
+		failures.push(`${scope} cache must not include whole cargo target trees`);
+	for (const dir of COVERAGE_UNINSTRUMENTED_DIRS)
+		if (!paths.includes(dir))
+			failures.push(`${scope} cache must include ${dir}`);
+	const key = String(options?.key ?? "");
+	if (!key.startsWith("cargo-coverage-") || !key.includes("-v2-"))
+		failures.push(`${scope} cache key must be rotated to v2`);
+	if ("restore-keys" in (options ?? {}))
+		failures.push(`${scope} cache must not restore older keys as fallback`);
+	const guardIndexes = steps
+		.map((step, index) => [step.name === TARGET_GUARD_STEP, index] as const)
+		.filter(([match]) => match)
+		.map(([, index]) => index);
+	const guardIndex = guardIndexes.length === 1 ? guardIndexes[0] : undefined;
+	if (guardIndex === undefined)
+		failures.push(`${scope} target guard step required exactly once`);
+	else {
+		const guardStep = steps[guardIndex];
+		const runLines = String(guardStep?.run ?? "")
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0);
+		if (
+			JSON.stringify(runLines) !==
+			JSON.stringify([
+				"python3 scripts/coverage-target-guard.py --self-test",
+				"python3 scripts/coverage-target-guard.py",
+			])
+		)
+			failures.push(
+				`${scope} guard must run its self-test and then itself as exactly two commands`,
+			);
+		if (
+			guardStep?.if !== undefined ||
+			guardStep?.["continue-on-error"] !== undefined
+		)
+			failures.push(
+				`${scope} guard step must run unconditionally and fail the job`,
+			);
+		const firstCoverageCommand = steps.findIndex((step) =>
+			String(step.run ?? "").includes("cargo llvm-cov"),
+		);
+		if (!(cacheIndex < guardIndex && guardIndex < firstCoverageCommand))
+			failures.push(
+				`${scope} target guard must run after cache restore and before coverage commands`,
+			);
+	}
+	const floor = steps.find(
+		(step) => step.name === "Enforce risk-module coverage floors",
+	);
+	if (floor === undefined) failures.push(`${scope} floor step required`);
+	else {
+		const run = String(floor.run);
+		for (const entry of [
+			'"crates/native/src/limits.rs": (90.0, 90.0, 80.0),',
+			'"crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),',
+			'"packages/webtransport/src/wasm/api.ts": (90.0, 90.0, None),',
+		])
+			if (!run.includes(entry))
+				failures.push(
+					`${scope} coverage floors must stay unchanged (${entry})`,
+				);
+	}
+	const native = steps.find((step) => step.name === "Native coverage");
+	if (
+		String(native?.run) !==
+		"cargo llvm-cov --workspace --branch --json --output-path coverage/native-coverage.json"
+	)
+		failures.push(`${scope} native coverage command must stay unchanged`);
+	const wasm = steps.find((step) => step.name === "WASM coverage");
+	if (
+		String(wasm?.run) !==
+		"cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json"
+	)
+		failures.push(`${scope} wasm coverage command must stay unchanged`);
+	const upload = steps.find((step) =>
+		String(step.uses).startsWith("actions/upload-artifact@"),
+	);
+	if (upload?.if !== "always()")
+		failures.push(`${scope} raw coverage reports must upload even on failure`);
+	return failures;
+}
+
+describe("coverage job instrumentation hygiene", () => {
+	const coverageText = readFileSync(
+		join(PROJECT_ROOT, ".github", "workflows", "coverage.yml"),
+		"utf8",
+	);
+	const coverage: ParsedWorkflowDoc = parseWorkflow(coverageText);
+
+	it("caches only uninstrumented dirs, guards after restore and keeps floors, commands and failure-path uploads", () => {
+		expect(coverageHygieneFailures(coverage.jobs?.coverage)).toEqual([]);
+		expect(coverageText.split(TARGET_GUARD_STEP).length - 1).toBe(1);
+	});
+
+	it("causally rejects whole-target caches, fallback restores, key regression, guard drift, floor drift and lost failure uploads", () => {
+		const mutate = (search: string, replacement: string) => {
+			if (coverageText.split(search).length - 1 !== 1)
+				throw new Error(`missing unique anchor: ${search.slice(0, 60)}`);
+			return parseWorkflow(coverageText.replace(search, replacement)).jobs
+				?.coverage as Record<string, unknown> | undefined;
+		};
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"            crates/wasm/target/release\n            crates/wasm/target/debug\n",
+					"            crates/wasm/target\n",
+				),
+			),
+		).toEqual([
+			"coverage hygiene: cache must not include whole cargo target trees",
+			"coverage hygiene: cache must include crates/wasm/target/release",
+			"coverage hygiene: cache must include crates/wasm/target/debug",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"          key: cargo-coverage-",
+					"          restore-keys: |\n            cargo-coverage-${{ runner.os }}-\n          key: cargo-coverage-",
+				),
+			),
+		).toEqual([
+			"coverage hygiene: cache must not restore older keys as fallback",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"cargo-coverage-${{ runner.os }}-v2-",
+					"cargo-coverage-${{ runner.os }}-",
+				),
+			),
+		).toEqual(["coverage hygiene: cache key must be rotated to v2"]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					`      - name: ${TARGET_GUARD_STEP}\n`,
+					"      - name: Deferred target check\n",
+				),
+			),
+		).toEqual(["coverage hygiene: target guard step required exactly once"]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"          python3 scripts/coverage-target-guard.py --self-test\n",
+					"",
+				),
+			),
+		).toEqual([
+			"coverage hygiene: guard must run its self-test and then itself as exactly two commands",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"          python3 scripts/coverage-target-guard.py --self-test\n          python3 scripts/coverage-target-guard.py\n",
+					"          python3 scripts/coverage-target-guard.py --self-test\n",
+				),
+			),
+		).toEqual([
+			"coverage hygiene: guard must run its self-test and then itself as exactly two commands",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					`      - name: ${TARGET_GUARD_STEP}\n`,
+					`      - name: ${TARGET_GUARD_STEP}\n        if: github.event_name == 'pull_request'\n`,
+				),
+			),
+		).toEqual([
+			"coverage hygiene: guard step must run unconditionally and fail the job",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					`      - name: ${TARGET_GUARD_STEP}\n`,
+					`      - name: ${TARGET_GUARD_STEP}\n        continue-on-error: true\n`,
+				),
+			),
+		).toEqual([
+			"coverage hygiene: guard step must run unconditionally and fail the job",
+		]);
+		const guardBlock = `      - name: ${TARGET_GUARD_STEP}\n        # Runs after cache restore and before any coverage command. Refuses\n        # CARGO_LLVM_COV_TARGET_DIR/CARGO_TARGET_DIR redirection, symlinked\n        # cargo target paths, any target_directory drift per cargo metadata\n        # --locked, and a preexisting llvm-cov-target (even dangling) from a\n        # restored cache. It never deletes evidence: a refusal keeps the exact\n        # restored bytes for inspection. The self-test first proves the guard\n        # against clean, contaminated, symlinked and redirected layouts.\n        run: |\n          python3 scripts/coverage-target-guard.py --self-test\n          python3 scripts/coverage-target-guard.py\n`;
+		if (coverageText.split(guardBlock).length - 1 !== 1)
+			throw new Error("missing unique guard step block");
+		expect(
+			coverageHygieneFailures(
+				parseWorkflow(
+					coverageText
+						.replace(guardBlock, "")
+						.replace(
+							"      - name: Native coverage\n",
+							guardBlock + "      - name: Native coverage\n",
+						),
+				).jobs?.coverage as Record<string, unknown> | undefined,
+			),
+		).toEqual([
+			"coverage hygiene: target guard must run after cache restore and before coverage commands",
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					'"crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),',
+					'"crates/wasm/src/governor.rs": (85.0, 90.0, 80.0),',
+				),
+			),
+		).toEqual([
+			'coverage hygiene: coverage floors must stay unchanged ("crates/wasm/src/governor.rs": (90.0, 90.0, 80.0),)',
+		]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json",
+					"cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --summary-only --json",
+				),
+			),
+		).toEqual(["coverage hygiene: wasm coverage command must stay unchanged"]);
+		expect(
+			coverageHygieneFailures(
+				mutate(
+					"      - name: Upload coverage artifacts\n        if: always()\n",
+					"      - name: Upload coverage artifacts\n",
+				),
+			),
+		).toEqual([
+			"coverage hygiene: raw coverage reports must upload even on failure",
+		]);
+	});
+});
