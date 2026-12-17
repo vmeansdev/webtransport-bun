@@ -6102,5 +6102,189 @@
     "native",
     "session::tests::capacity_rechecks_after_registering_for_wake",
     "release between snapshot and registration was lost"
+  ],
+  "2821": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "const ENGINES: Engine[] = [\"native\", \"wasm\"];",
+    "const ENGINES: Engine[] = [\"native\"];",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "never accepted",
+    "all four engine pairs required"
+  ],
+  "2822": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "writer.abort(5)",
+    "writer.close()",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "never accepted",
+    "reset must reach the first stream"
+  ],
+  "2823": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "writer.write(Uint8Array.of(1))",
+    "writer.write(Uint8Array.of(3))",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "accepted and read",
+    "first slot must deliver its byte"
+  ],
+  "2824": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "const e = error as WebTransportError;",
+    "const e = {code:\"E_STOP_SENDING\",streamErrorCode:\"0\"};",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "never accepted",
+    "STOP must be a typed refusal with numeric code"
+  ],
+  "2825": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "await withTimeout(Promise.resolve(fn()), WAIT_MS, \"cleanup\");",
+    "await withTimeout(Promise.resolve(fn()),WAIT_MS,\"cleanup\");throw new Error(\"cleanup failed\");",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "accepted and read",
+    "cleanup failed"
+  ],
+  "2826": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "w2.write(Uint8Array.of(2))",
+    "w2.write(Uint8Array.of(2,3))",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "accepted and read",
+    "second payload"
+  ],
+  "2827": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "const timeout = error;",
+    "const timeout={code:\"E_BACKPRESSURE_TIMEOUT\"};",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "never accepted",
+    "open wait must reject with typed timeout"
+  ],
+  "2828": [
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "await withTimeout(firstReader.cancel(), WAIT_MS, \"first cancel\");",
+    "void firstReader;",
+    "packages/webtransport/test/cross-engine/never-accepted-stream-slot.test.ts",
+    "never accepted",
+    "cancel the first receive half"
+  ],
+  "2829": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "writer.write(\"oops\" as unknown as Uint8Array),",
+    "writer.write(\"oops\" as unknown as Uint8Array).catch(()=>Promise.reject({name:\"TypeError\"})),",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → native server, client-opened uni",
+    "invalid chunk must reject with TypeError"
+  ],
+  "2830": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "const afterClose = await settle(next, WAIT_MS);",
+    "const afterClose = {code:\"E_SESSION_CLOSED\"};",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → native server, client-opened uni",
+    "peer must see a typed session error"
+  ],
+  "2831": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "writer.abort(9)",
+    "Promise.resolve(42)",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → wasm server, server-opened bidi",
+    "abort of an errored writer resolves undefined"
+  ],
+  "2832": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "held.has(stream)",
+    "held.has({})",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → wasm server, server-opened bidi",
+    "retain the original wrapper"
+  ],
+  "2833": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "await withTimeout(Promise.resolve(fn()), WAIT_MS, \"cleanup\");",
+    "await withTimeout(Promise.resolve(fn()), WAIT_MS, \"cleanup\");throw new Error(\"cleanup failed\");",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → native server, client-opened uni",
+    "cleanup failed"
+  ],
+  "2834": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "return root?.metricsSnapshot?.().streamsAbandoned;",
+    "return 2;",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → native server, client-opened uni",
+    "abandoned"
+  ],
+  "2835": [
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "session.metricsSnapshot().streamsActive,",
+    "0,",
+    "packages/webtransport/test/cross-engine/held-stream-refused-chunk.test.ts",
+    "native client → wasm server, server-opened bidi",
+    "held slot stays active"
+  ],
+  "2836": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const SIZE = 256 * 1024;",
+    "const SIZE = 4096;",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "exercise full abandonment payload"
+  ],
+  "2837": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const DROPPED = 3;",
+    "const DROPPED = 2;",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "three independent abandoned readers required"
+  ],
+  "2838": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const bytes = written ? payload(i) : new Uint8Array(0);",
+    "const bytes=payload(i);",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native /portable server → wasm client, bidi never written",
+    "unwritten bidi must stay empty"
+  ],
+  "2839": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const ends = await Promise.all(readers.map(readToEnd));",
+    "const ends = await Promise.all(readers.slice(0,1).map(readToEnd));",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "check every abandoned stream"
+  ],
+  "2840": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "await withTimeout(Promise.resolve(fn()), WAIT_MS, \"cleanup\");",
+    "await withTimeout(Promise.resolve(fn()), WAIT_MS, \"cleanup\");throw new Error(\"cleanup failed\");",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "cleanup failed"
+  ],
+  "2841": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "byteAt(i + index)",
+    "byteAt(i)",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "expected intact abandoned stream"
+  ],
+  "2842": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const complete = `end ${expectedSize}`;",
+    "const complete=\"pending after 0\";",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "at least one dropped stream must finish"
+  ],
+  "2843": [
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "const byteAt = (i: number) => i % 251;",
+    "const byteAt = (i: number) => 0;",
+    "packages/webtransport/test/cross-engine/gc-abandoned-send-half.test.ts",
+    "native node client → native server, uni:",
+    "expected intact abandoned stream"
   ]
 }
