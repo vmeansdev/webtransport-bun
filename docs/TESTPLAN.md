@@ -438,6 +438,8 @@ trace and compare with isolated runs before assigning a cause.
 
 ## Focused mutation suite
 
+Install the mutation checker dependency with `python -m pip install -r scripts/mutations/requirements.txt` on every supported host.
+
 Run `bun run test:mutations` from a clean checkout after installing repository
 dependencies. The portable tests require Linux or macOS, Python 3.12+, Bun, OpenSSL and the
 repository Rust toolchain. Pass space-separated IDs for a subset, for example
@@ -751,7 +753,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2389 detected mutations and this one equivalent case.
+The combined expected result is 2400 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

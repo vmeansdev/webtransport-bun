@@ -33,6 +33,76 @@ def fixture(number):
 
 
 class AggregateChecks(unittest.TestCase):
+    def test_executable_workflow_routes(self):
+        from workflow_contract import verify
+        from aggregate import REQUIRED, supported_ids
+        import ast
+        import run as runner
+        import sys
+        from unittest.mock import patch
+        root = Path(__file__).resolve().parents[2]
+        inventory = json.loads((root / "scripts/mutations/workflow-ids.json").read_text())
+        routes = [("windows-latest" if name.startswith("Windows-") else "ubuntu-24.04",
+                   name.split("-", 1)[1]) for name in inventory]
+        workflow = (root / ".github/workflows/mutations.yml").read_text()
+        verify(workflow, routes)
+        all_ids = []
+        for name, ids in inventory.items():
+            host, shard = name.split("-", 1)
+            supported = supported_ids("win32" if host == "Windows" else "linux")
+            expected = set(ids)
+            self.assertEqual(len(ids), len(expected))
+            class Selected(Exception):
+                pass
+            captured = []
+            def intercept(_self, _suite):
+                frame = sys._getframe(1)
+                self.assertEqual(frame.f_code.co_name, "main")
+                captured.extend(frame.f_locals["ids"])
+                raise Selected
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()), patch.object(sys, "argv", ["run.py", "--shard", shard]), \
+                 patch.object(runner, "supported_ids", return_value=supported), \
+                 patch.object(unittest.TextTestRunner, "run", intercept):
+                with self.assertRaises(Selected):
+                    runner.main()
+            self.assertEqual(set(captured), expected, name)
+            self.assertEqual(len(captured), len(expected), name)
+            all_ids.extend(ids)
+        self.assertEqual(len(all_ids), len(set(all_ids)))
+        self.assertEqual(set(all_ids), REQUIRED)
+        plan = (root / "docs/TESTPLAN.md").read_text()
+        self.assertIn(f"selects {len(REQUIRED)} probes", plan)
+        self.assertIn(f"{len(REQUIRED) - 1} detected mutations and this one equivalent case", plan)
+        tree = ast.parse((root / "scripts/mutations/run.py").read_text())
+        loops = [n for n in ast.walk(tree) if isinstance(n, ast.For)
+                 and isinstance(n.target, ast.Name) and n.target.id == "group"
+                 and isinstance(n.iter, ast.Tuple)]
+        self.assertEqual(len(loops), 1)
+        groups = [ast.literal_eval(x) for x in loops[0].iter.elts]
+        self.assertEqual(len(groups), len(set(groups)))
+        for ids in inventory.values():
+            for number in ids:
+                self.assertIn(runner.kind(number), groups)
+        for old, new, diagnostic in [
+            ("          - { os: ubuntu-24.04, shard: wasm-fixtures }",
+             "          # - { os: ubuntu-24.04, shard: wasm-fixtures }", "matrix routes"),
+            ("--shard ${{ matrix.shard }} --output", "--shard core --output", "probe routing"),
+            ("evidence/probes-Linux-rust-pool ", "# evidence/probes-Linux-rust-pool ", "reconcile artifact routes"),
+            ("    needs: probes", "    needs: other", "reconcile dependency"),
+            ("ref: ${{ github.event.pull_request.head.sha || github.sha }}",
+             "ref: development", "checkout revision"),
+            ("      - run: python -m pip install -r scripts/mutations/requirements.txt",
+             "      - if: false\n        run: python -m pip install -r scripts/mutations/requirements.txt", "Python dependency order"),
+            ("      - name: Check both ledgers against the checked-out revision",
+             "      - if: false\n        name: Check both ledgers against the checked-out revision", "reconcile step order"),
+        ]:
+            with self.subTest(diagnostic=diagnostic):
+                self.assertGreater(workflow.count(old), 0)
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    verify(workflow.replace(old, new, 1), routes)
+        verify(workflow, routes)
+
     def test_neighbors_shard_and_native_identity(self):
         import run as runner
         from aggregate import validate_row
