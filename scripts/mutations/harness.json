@@ -1711,6 +1711,22 @@
     "gates stable releases on the promoted evidence record",
     "R5E18 unbound status must be validated before skipping verification"
   ],
+  "2069": [
+    "scripts/codeql-transfer.sh",
+    "echo \"revision=$GITHUB_SHA\"",
+    "echo \"revision=stale\"",
+    "scripts/test-codeql-transfer.sh",
+    "pack",
+    "transfer producer did not emit the checkout revision"
+  ],
+  "2070": [
+    "scripts/codeql-transfer.sh",
+    "echo \"version=$CODEQL_VERSION\"",
+    "echo \"version=stale\"",
+    "scripts/test-codeql-transfer.sh",
+    "pack",
+    "transfer producer did not emit the CodeQL version"
+  ],
   "2071": [
     "scripts/release-evidence/claims/command-matrix.ts",
     "const selected =",

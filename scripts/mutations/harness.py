@@ -56,7 +56,7 @@ def probe(number, work, output, revision, env, run):
     if suite == "wasm":
         command = ["cargo", "test", "--locked", "--manifest-path", "crates/wasm/Cargo.toml",
                    "--features", "dev-insecure", "--lib", "--", pattern, "--exact"]
-    shell = suite.endswith(".test.sh")
+    shell = suite.endswith(".test.sh") or suite == "scripts/test-codeql-transfer.sh"
     if shell:
         command = ["bash", suite]
     phases, codes, hashes = {}, {}, {}

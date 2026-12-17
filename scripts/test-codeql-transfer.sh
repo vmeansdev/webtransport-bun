@@ -24,8 +24,12 @@ reject pack "unfinished database"
 echo 'primaryLanguage: rust' > "$db/codeql-database.yml"
 printf 'original\n\n' > "$RUNNER_TEMP/original"
 cp "$RUNNER_TEMP/original" "$db/sample"
-bash scripts/codeql-transfer.sh pack
-export REVISION=fixture VERSION=fixture-cli
+bash scripts/codeql-transfer.sh pack >"$RUNNER_TEMP/pack.log" 2>&1 || { cat "$RUNNER_TEMP/pack.log" >&2; exit 1; }
+REVISION=$(sed -n 's/^revision=//p' "$GITHUB_OUTPUT")
+VERSION=$(sed -n 's/^version=//p' "$GITHUB_OUTPUT")
+[[ "$REVISION" == "$GITHUB_SHA" ]] || { echo "transfer producer did not emit the checkout revision" >&2; exit 1; }
+[[ "$VERSION" == "$CODEQL_VERSION" ]] || { echo "transfer producer did not emit the CodeQL version" >&2; exit 1; }
+export REVISION VERSION
 DIGEST=$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT")
 export DIGEST
 echo placeholder > "$RUNNER_TEMP/placeholder"

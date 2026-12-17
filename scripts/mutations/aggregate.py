@@ -47,6 +47,7 @@ REQUIRED = {
     *range(2290, 2300),
     *range(2046, 2050),
     *range(2050, 2051),
+    *range(2069, 2071),
 } | LINUX | WINDOWS
 
 
