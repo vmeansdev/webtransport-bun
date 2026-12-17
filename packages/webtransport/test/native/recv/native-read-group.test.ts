@@ -422,15 +422,9 @@ describe("read group pump (fix A)", () => {
 	it("drains a backlog past the per-crossing cap before it stops (r3 A-B1)", async () => {
 		__TESTING__.setReadGroupMaxEntriesForTests(2);
 		try {
-			const g = fakeGroup();
-			const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
 			const crossings: number[] = [];
-			const originalNext = g.group.next;
-			g.group.next = async (max) => {
-				const entries = await originalNext(max);
-				if (entries?.length) crossings.push(entries.length / 2);
-				return entries;
-			};
+			const g = fakeGroup((size) => crossings.push(size));
+			const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
 			const streams = Array.from({ length: 5 }, () => {
 				const f = feedable();
 				const o = ownerFor({ read: async () => null });

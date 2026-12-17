@@ -86,7 +86,7 @@ export function abandonedRead(
 }
 
 /** A group whose `next()` resolves when the test pushes entries. */
-export function fakeGroup() {
+export function fakeGroup(onDelivery?: (entries: number) => void) {
 	const grants: Array<[number, number]> = [];
 	const prepares: Array<[number, number]> = [];
 	const cancels: number[] = [];
@@ -112,6 +112,7 @@ export function fakeGroup() {
 		// Like native `next(maxEntries)`: at most `max` entries per crossing.
 		const out = backlog.slice(0, max * 2);
 		backlog = backlog.slice(max * 2);
+		onDelivery?.(out.length / 2);
 		w(out);
 	};
 	const group = {
