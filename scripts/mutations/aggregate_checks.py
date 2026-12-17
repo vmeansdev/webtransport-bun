@@ -32,6 +32,27 @@ def fixture(number):
 
 
 class AggregateChecks(unittest.TestCase):
+    def test_native_shard_partition_and_artifact_coverage(self):
+        import re
+        import run as runner
+        workflow = Path(".github/workflows/mutations.yml").read_text()
+        plan = Path("docs/TESTPLAN.md").read_text()
+        expected = {
+            "rust-cadence-a": set(range(5501, 5505)),
+            "rust-cadence-b": set(range(5505, 5508)),
+            "rust-writes-a": set(range(1949, 1953)),
+            "rust-writes-b": {1953, 2281, 2282, 2283},
+        }
+        for shard, ids in expected.items():
+            actual = {n for n in CASES if runner.kind(n) == shard}
+            self.assertEqual(actual, ids)
+            self.assertTrue(all(CASES[n][3] == "native" for n in ids))
+            self.assertEqual(len(re.findall(r"shard: " + shard + r" \}", workflow)), 1)
+            artifact = "evidence/probes-Linux-" + shard
+            self.assertEqual(workflow.count(artifact + " "), 1)
+            self.assertEqual(plan.count(artifact + " "), 1)
+        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
