@@ -65,11 +65,23 @@ test("server maps a synchronous TLS snapshot exception and drains an admitted ca
 
 test("rejected session closure still fulfills draining before a parked native wait", async () => {
 	const wait = Promise.withResolvers<void>();
+	const closed = Promise.withResolvers<CloseInfo>();
 	try {
 		const drain = raceDrainingWithClosed(
 			{ waitDraining: () => wait.promise } as NativeSessionHandle,
-			Promise.reject(new Error("handshake refused")),
+			closed.promise,
 		);
+		const beforeClose = await Promise.race([
+			drain.then(
+				() => "fulfilled",
+				() => "rejected",
+			),
+			Bun.sleep(0).then(() => "pending"),
+		]);
+		expect(beforeClose, "draining must wait until a drain or a close").toBe(
+			"pending",
+		);
+		closed.reject(new Error("handshake refused"));
 		expect(
 			await withTimeout(drain, 1000, "drain after failure"),
 		).toBeUndefined();
@@ -93,9 +105,12 @@ test("a server datagram read failure preserves the native code instead of signal
 	);
 	try {
 		const iterator = session.incomingDatagrams()[Symbol.asyncIterator]();
+		const failure = nextWithTimeout(iterator, 1000, "server read failure");
 		await expect(
-			nextWithTimeout(iterator, 1000, "server read failure"),
-		).rejects.toMatchObject({
+			failure,
+			"native read failure must reject with WebTransportError",
+		).rejects.toBeInstanceOf(WebTransportError);
+		await expect(failure).rejects.toMatchObject({
 			name: "WebTransportError",
 			code: "E_INTERNAL",
 			message: "E_INTERNAL: allocation failed",
@@ -116,12 +131,16 @@ test("the immediate exit hook flushes pending closes once with a 250 ms budget",
  __TESTING__.nativeAddonForTests.flushClientCloses = ms => {calls.push(ms);return 0;};
  flushClientClosesOnExit();
  flushClientClosesOnExit();
- process.on("exit",()=>report(calls));
+ const beforeExit = calls.slice();
+ process.on("exit",()=>report({beforeExit, calls}));
  process.exit(0);
  `,
 		{},
 		3000,
 	);
 	expect(exitCode, stderr).toBe(0);
-	expect(result).toEqual([250]);
+	expect(result, "flush once at exit and never during registration").toEqual({
+		beforeExit: [],
+		calls: [250],
+	});
 });

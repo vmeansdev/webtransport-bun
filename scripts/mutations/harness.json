@@ -1959,6 +1959,30 @@
     "native client → native server, bidi, server close",
     "observable close pair must match the requested ending"
   ],
+  "2141": [
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    " flushClientClosesOnExit();\n flushClientClosesOnExit();",
+    " __TESTING__.nativeAddonForTests.flushClientCloses(250);",
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    "immediate exit hook",
+    "flush once at exit and never during registration"
+  ],
+  "2142": [
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    "drain.then(",
+    "Promise.resolve().then(",
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    "rejected session closure",
+    "draining must wait until a drain or a close"
+  ],
+  "2143": [
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    "const failure = nextWithTimeout(iterator, 1000, \"server read failure\");",
+    "const failure = nextWithTimeout(iterator, 1000, \"server read failure\").catch(e=>Promise.reject({name:e.name,code:e.code,message:e.message}));",
+    "packages/webtransport/test/native/internals/close-boundaries.test.ts",
+    "server datagram read failure",
+    "native read failure must reject with WebTransportError"
+  ],
   "2151": [
     "crates/wasm/src/endpoint/connect_pending.rs",
     "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",
