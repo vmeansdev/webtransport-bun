@@ -10999,6 +10999,166 @@
     "accepts CI evidence only",
     "unregistered workflow with matching job"
   ],
+  "3950": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "ts.isParenthesizedExpression(node)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "unwrap ParenthesizedExpression around raw methods"
+  ],
+  "3951": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "ts.isAsExpression(node)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "unwrap AsExpression around raw methods"
+  ],
+  "3952": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "ts.isTypeAssertionExpression(node)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "unwrap TypeAssertionExpression around raw methods"
+  ],
+  "3953": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "ts.isNonNullExpression(node)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "unwrap NonNullExpression around raw methods"
+  ],
+  "3954": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "ts.isSatisfiesExpression(node)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "unwrap SatisfiesExpression around raw methods"
+  ],
+  "3955": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "if (ts.isStringLiteralLike(key)) return key.text;",
+    "if (ts.isStringLiteralLike(key) && key.text !== \"read\") return key.text;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "literal indexed read"
+  ],
+  "3956": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "if (ts.isStringLiteralLike(key)) return key.text;",
+    "if (ts.isStringLiteralLike(key) && key.text !== \"next\") return key.text;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "literal indexed next"
+  ],
+  "3957": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "return key && aliases.get(key);",
+    "return [...aliases.values()][0];",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "distinguish method aliases from shadow bindings"
+  ],
+  "3958": [
+    "scripts/checks/bounded-waits/aliases.ts",
+    "memberName(callee) === \"bind\"",
+    "ts.isPropertyAccessExpression(callee) && memberName(callee) === \"bind\"",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "indexed bind"
+  ],
+  "3959": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "return synchronousUses(parent.name);",
+    "return true;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "held next result"
+  ],
+  "3960": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "synchronousUses(parent.left) && synchronous(parent)",
+    "synchronous(parent)",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "assigned next result"
+  ],
+  "3961": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "symbol(ref) === key",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "scope of held next result"
+  ],
+  "3962": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "ref !== id",
+    "ref.pos > id.pos",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "capture declared before next"
+  ],
+  "3963": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "return parent.condition !== child;",
+    "return false;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "conditional await branches"
+  ],
+  "3964": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "return parent.condition !== child;",
+    "return true;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "synchronous use as conditional predicate"
+  ],
+  "3965": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "case ts.SyntaxKind.QuestionQuestionToken:",
+    "case ts.SyntaxKind.QuestionQuestionToken: return false;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "wait through QuestionQuestionToken"
+  ],
+  "3966": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "case ts.SyntaxKind.BarBarToken:",
+    "case ts.SyntaxKind.BarBarToken: return false;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "wait through BarBarToken"
+  ],
+  "3967": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "case ts.SyntaxKind.AmpersandAmpersandToken:",
+    "case ts.SyntaxKind.AmpersandAmpersandToken: return false;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "wait through AmpersandAmpersandToken"
+  ],
+  "3968": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "case ts.SyntaxKind.CommaToken:",
+    "case ts.SyntaxKind.CommaToken: return false;",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "wait through CommaToken"
+  ],
+  "3969": [
+    "scripts/checks/bounded-waits/sync-next.ts",
+    "ts.isElementAccessExpression(parent)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-bounded-waits.test.ts",
+    "tracks raw wait expressions and scoped promise uses",
+    "indexed promise chain on stored result"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
