@@ -1791,6 +1791,62 @@
     "500 unread",
     "unread test must exercise native ingress"
   ],
+  "2121": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "Promise.resolve(rig.srv.close()),",
+    "Promise.resolve(rig.srv.close()).then(() => Promise.reject(new Error(\"server close rejected\"))),",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "server close rejected"
+  ],
+  "2122": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "held.push(stream);",
+    "held.push(null);",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "three distinct held streams"
+  ],
+  "2123": [
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "await finishSessionRig(cleanups);",
+    "cleanups.push(() => { throw new Error(\"failed cleanup\"); }); await finishSessionRig(cleanups);",
+    "packages/webtransport/test/cross-engine/server-created-stream-session-end.test.ts",
+    "native client → native server, bidi, server close",
+    "failed cleanup"
+  ],
+  "2124": [
+    "packages/webtransport/test/cross-engine/session-end-sends-no-reset.test.ts",
+    "await write(stream, Uint8Array.of(1));",
+    "await write(stream, Uint8Array.of(9));",
+    "packages/webtransport/test/cross-engine/session-end-sends-no-reset.test.ts",
+    "native node client closes, native peer, bidi",
+    "peer must receive setup byte before close"
+  ],
+  "2125": [
+    "packages/webtransport/test/cross-engine/session-end-sends-no-reset.test.ts",
+    "const end = await settle(pending, WAIT_MS);",
+    "const end = await settle(pending.catch(e=>Promise.reject(e.code)), WAIT_MS);",
+    "packages/webtransport/test/cross-engine/session-end-sends-no-reset.test.ts",
+    "native node client closes, native peer, bidi",
+    "peer operation must reject with WebTransportError"
+  ],
+  "2126": [
+    "packages/webtransport/test/cross-engine/session-end-sends-no-stop.test.ts",
+    "const e = outcomes[i] as Loose;",
+    "const e = {code:(outcomes[i] as Loose)?.code};",
+    "packages/webtransport/test/cross-engine/session-end-sends-no-stop.test.ts",
+    "native w3c client, native writer, client close",
+    "peer operation must reject with WebTransportError"
+  ],
+  "2127": [
+    "packages/webtransport/test/cross-engine/session-end-sends-no-stop.test.ts",
+    "readWriter.write(Uint8Array.of(1))",
+    "readWriter.write(Uint8Array.of(9))",
+    "packages/webtransport/test/cross-engine/session-end-sends-no-stop.test.ts",
+    "native w3c client, native writer, client close",
+    "unread stream setup byte before blocking"
+  ],
   "2151": [
     "crates/wasm/src/endpoint/connect_pending.rs",
     "self.push_event(WtEvent::SessionEstablished {\n                        conn: conn_id,\n                        session_id: u64::from(stream_id),\n                    });",

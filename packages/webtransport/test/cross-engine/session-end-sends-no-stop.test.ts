@@ -27,6 +27,7 @@ import {
 	writerOf,
 } from "../helpers/session-end-writers.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
+import { expectSessionEnd, finishSessionRig } from "./session-end-checks.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
 
@@ -79,7 +80,10 @@ async function readOnceAndStop(stream: Loose): Promise<unknown> {
 	if (readable && typeof readable.getReader === "function") {
 		const reader = readable.getReader();
 		reader.closed.catch(() => {});
-		await readWithTimeout(reader, WAIT_MS, "first read");
+		const first = await readWithTimeout(reader, WAIT_MS, "first read");
+		expect(first.value, "unread stream setup byte before blocking").toEqual(
+			Uint8Array.of(1),
+		);
 		return reader;
 	}
 	stream.on("error", () => {});
@@ -170,24 +174,30 @@ async function oneCase(
 			largeWrite ? 2 * 1024 * 1024 : undefined,
 		);
 
+		let shutdown: Promise<unknown> | undefined;
 		if (ending === "client close") client.close();
 		else if (ending === "session close")
 			session.close({ code: 7, reason: "bye" });
-		else void Promise.resolve(rig.srv.close()).catch(() => {});
+		else
+			shutdown = withTimeout(
+				Promise.resolve(rig.srv.close()),
+				WAIT_MS,
+				"server close",
+			);
 
-		const outcomes = await Promise.all(blocked.map((p) => settle(p, WAIT_MS)));
+		const [outcomes] = await Promise.all([
+			Promise.all(blocked.map((p) => settle(p, WAIT_MS))),
+			shutdown,
+		]);
 		expect(held.every((h) => h !== undefined)).toBe(true);
 		return writers.map((w, i) => {
 			const e = outcomes[i] as Loose;
+			expectSessionEnd(e);
 			const code = e?.code ?? (e?.pending ? "pending" : "resolved");
 			return `${w.name}: ${code}${e?.streamErrorCode != null ? ` ${e.streamErrorCode}` : ""}`;
 		});
 	} finally {
-		for (const fn of cleanups.reverse()) {
-			try {
-				await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup");
-			} catch {}
-		}
+		await finishSessionRig(cleanups);
 	}
 }
 
