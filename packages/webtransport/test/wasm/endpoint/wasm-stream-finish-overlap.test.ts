@@ -94,7 +94,20 @@ async function pairWith(backpressureTimeoutMs: number) {
 	peerStream.onReset((code: number) => {
 		peer.reset = code;
 	});
+	// Inspect the actual pressure transition before yielding. This keeps FIN
+	// concurrent with the blocked write even on a delayed test runner.
+	const beginBlockedWrite = () => {
+		const before = clientSession.metricsSnapshot().streamWriteWaitCount;
+		const written = stream.writeAll(payload());
+		written.catch(() => {});
+		expect(
+			clientSession.metricsSnapshot().streamWriteWaitCount,
+			"write reached backpressure before FIN",
+		).toBe(before + 1);
+		return written;
+	};
 	return {
+		beginBlockedWrite,
 		net,
 		stream,
 		peer,
@@ -111,23 +124,11 @@ describe.skipIf(!wasmAvailable)(
 	"raw wasm finish() over a blocked writeAll()",
 	() => {
 		test("the FIN follows the write's last byte", async () => {
-			const { net, stream, peer, close } = await pairWith(5000);
+			const { net, stream, peer, close, beginBlockedWrite } =
+				await pairWith(5000);
 			try {
 				net.setDrop(true);
-				const written = stream.writeAll(payload());
-				let settled = false;
-				written.then(
-					() => {
-						settled = true;
-					},
-					() => {
-						settled = true;
-					},
-				);
-				await Bun.sleep(100);
-				expect(settled, "write still blocked when finish is requested").toBe(
-					false,
-				);
+				const written = beginBlockedWrite();
 				const finished = stream.finish();
 				net.setDrop(false);
 				await withTimeout(written, WAIT_MS, "blocked write recovery");
@@ -151,23 +152,11 @@ describe.skipIf(!wasmAvailable)(
 		}, 20_000);
 
 		test("a write that fails rejects finish() with its error and the peer sees a reset", async () => {
-			const { net, stream, peer, close } = await pairWith(300);
+			const { net, stream, peer, close, beginBlockedWrite } =
+				await pairWith(300);
 			try {
 				net.setDrop(true);
-				const written = stream.writeAll(payload());
-				let settled = false;
-				written.then(
-					() => {
-						settled = true;
-					},
-					() => {
-						settled = true;
-					},
-				);
-				await Bun.sleep(100);
-				expect(settled, "write still blocked when finish is requested").toBe(
-					false,
-				);
+				const written = beginBlockedWrite();
 				const finished = stream.finish();
 				const [writeResult, finishResult] = await withTimeout(
 					Promise.allSettled([written, finished]),
