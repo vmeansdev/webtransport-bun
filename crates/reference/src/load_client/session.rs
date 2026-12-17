@@ -5,20 +5,11 @@ use super::session_admission::{
 use super::stream_timer::{final_stream_slot, stream_tick};
 use super::*;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-pub(super) struct SessionLoad {
-    pub(super) diagnostic_index: usize,
-    pub(super) stream_phase: Duration,
-    pub(super) clock: Option<deadline::Clock>,
-    pub(super) reader: Option<String>,
-    pub(super) schedule: DatagramSchedule,
-    pub(super) datagrams_per_sec: u64,
-    pub(super) streams_per_sec: u64,
-    pub(super) payload_bytes: usize,
-    pub(super) latency: Option<Arc<LatencyProbe>>,
-}
+// SessionLoad and the final drain/close sequence live in session_load;
+// the re-export keeps session::SessionLoad and its call sites unchanged.
+pub(super) use super::session_load::SessionLoad;
 
 pub(super) async fn run_session(
     conn: wtransport::Connection,
@@ -36,7 +27,14 @@ pub(super) async fn run_session(
         streams_per_sec,
         payload_bytes,
         latency,
+        join,
     } = load;
+    let mark = |phase: u64| {
+        if let Some(record) = &join {
+            record.mark(phase);
+        }
+    };
+    mark(join_diagnostics::WORKLOAD_START);
     let initial_index = schedule.index;
     let start = schedule.window_start(Instant::now(), clock.is_some());
     let mut diagnostic = super::schedule_diagnostics::SessionDiagnostic::new(
@@ -62,29 +60,24 @@ pub(super) async fn run_session(
     let end = start + duration;
     let mut last_slot = final_stream_slot(start + stream_phase, stream_interval, end);
     let mut stream_done = false;
-    let direct = if let Some(clock) = clock {
-        let Some(reg) = clock.start_session(
-            schedule,
-            end,
-            datagrams_per_sec,
-            conn.clone(),
-            reader.clone(),
-        ) else {
-            conn.close(0u32.into(), b"load clock unavailable");
-            diagnostic.finish(
-                super::schedule_diagnostics::EndReason::ClockUnavailable,
-                schedule,
-                start.elapsed(),
-            );
-            return;
-        };
-        Some(reg)
-    } else {
-        None
+    let direct = match session_load::start_direct(session_load::DirectStart {
+        clock,
+        schedule,
+        end,
+        conn: &conn,
+        reader: &reader,
+        datagrams_per_sec,
+        mark: &mark,
+        diagnostic: &mut diagnostic,
+        start,
+    }) {
+        Ok(direct) => direct,
+        Err(session_load::SessionEnded) => return,
     };
     let mut first_datagram_due = (direct.is_none() && schedule.burst > 0)
         .then(|| schedule.deadline().saturating_duration_since(start));
     loop {
+        mark(join_diagnostics::SELECT_WAIT);
         let elapsed = start.elapsed();
         if !session_load_pending(elapsed, duration, first_datagram_due) {
             break;
@@ -98,7 +91,9 @@ pub(super) async fn run_session(
         tokio::select! {
             reason = conn.closed() => {
                 if is_admission_refusal(&reason) {
+                    mark(join_diagnostics::REFUSAL_CHECK);
                     count_refused_after_accept(counters, &reason);
+                    mark(join_diagnostics::WORKLOAD_END);
                     diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                     return;
                 }
@@ -175,8 +170,10 @@ pub(super) async fn run_session(
                     Err(e) => {
                         // A refusal close fails this read too, and `select!`
                         // may pick it over the `closed()` branch above.
+                        mark(join_diagnostics::REFUSAL_CHECK);
                         if refused_after_accept(&conn).await {
                             count_refused_after_accept(counters, &e);
+                            mark(join_diagnostics::WORKLOAD_END);
                             diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                             return;
                         }
@@ -199,56 +196,70 @@ pub(super) async fn run_session(
                 diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);
                 let result = if is_uni {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
+                    mark(join_diagnostics::UNI_OPEN);
                     match conn.open_uni().await {
-                        Ok(opening) => match opening.await {
-                            Ok(mut send) => {
-                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
-                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
-                                diagnostic.stream_opened();
-                                #[cfg(test)]
-                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
-                                match send.write_all(&payload).await {
-                                    Ok(()) => {
-                                        diagnostic.stream_written();
-                                        #[cfg(test)]
-                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
-                                        match send.finish().await {
-                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
-                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                                        }
-                                    },
-                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                        Ok(opening) => {
+                            // open_*() and opening.await are distinct waits.
+                            mark(join_diagnostics::UNI_SEND);
+                            match opening.await {
+                                Ok(mut send) => {
+                                    counters.streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    diagnostic.stream_opened();
+                                    #[cfg(test)]
+                                    super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
+                                    mark(join_diagnostics::WRITE);
+                                    match send.write_all(&payload).await {
+                                        Ok(()) => {
+                                            diagnostic.stream_written();
+                                            #[cfg(test)]
+                                            super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
+                                            mark(join_diagnostics::FINISH);
+                                            match send.finish().await {
+                                                Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                            }
+                                        },
+                                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                    }
                                 }
+                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                             }
-                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                        },
+                        }
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
                 } else {
                     let payload = format!("{LOAD_BIDI_PREFIX}{}", next_probe_id()).into_bytes();
+                    mark(join_diagnostics::BIDI_OPEN);
                     match conn.open_bi().await {
-                        Ok(opening) => match opening.await {
-                            Ok((mut send, _recv)) => {
-                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
-                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
-                                diagnostic.stream_opened();
-                                #[cfg(test)]
-                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
-                                match send.write_all(&payload).await {
-                                    Ok(()) => {
-                                        diagnostic.stream_written();
-                                        #[cfg(test)]
-                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
-                                        match send.finish().await {
-                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
-                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                                        }
-                                    },
-                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                        Ok(opening) => {
+                            // open_*() and opening.await are distinct waits.
+                            mark(join_diagnostics::BIDI_SEND);
+                            match opening.await {
+                                Ok((mut send, _recv)) => {
+                                    counters.streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);
+                                    diagnostic.stream_opened();
+                                    #[cfg(test)]
+                                    super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;
+                                    mark(join_diagnostics::WRITE);
+                                    match send.write_all(&payload).await {
+                                        Ok(()) => {
+                                            diagnostic.stream_written();
+                                            #[cfg(test)]
+                                            super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;
+                                            mark(join_diagnostics::FINISH);
+                                            match send.finish().await {
+                                                Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),
+                                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                            }
+                                        },
+                                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+                                    }
                                 }
+                                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                             }
-                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
-                        },
+                        }
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
                 };
@@ -256,9 +267,11 @@ pub(super) async fn run_session(
                 if let Some(stats) = &counters.soak { stats.streams.finish(result.is_ok()); }
                 stream_sequence = stream_sequence.wrapping_add(1);
                 if let Err(e) = result {
+                    mark(join_diagnostics::REFUSAL_CHECK);
                     if refused_after_accept(&conn).await {
                         if let Some(stats) = &counters.soak { stats.refused_streams.fetch_add(1, Ordering::Relaxed); }
                         count_refused_after_accept(counters, &e);
+                        mark(join_diagnostics::WORKLOAD_END);
                         diagnostic.finish(super::schedule_diagnostics::EndReason::Refused, schedule, start.elapsed());
                         return;
                     }
@@ -268,24 +281,20 @@ pub(super) async fn run_session(
             }
         }
     }
-    // Capture the workload stop before drain or connection shutdown can extend elapsed time.
-    diagnostic.finish(end_reason, schedule, start.elapsed());
-    if let Some(probe) = latency.as_ref() {
-        probe.record_drive(start.elapsed().as_nanos() as u64);
-    }
-    if let Some(reg) = direct {
-        sent = reg.complete();
-    }
-    if let Some(id) = reader.filter(|_| selected) {
-        println!("reader-final {id} {sent}");
-    }
-    tokio::time::sleep(LOAD_DRAIN_GRACE).await;
-    // Shutdown state machine: stop (loop exited) → close → wait-for-closed (timeout).
-    conn.close(0u32.into(), b"load test done");
-    if tokio::time::timeout(CLOSE_TIMEOUT, conn.closed())
-        .await
-        .is_ok()
-    {
-        diagnostic.cleanup_complete();
-    }
+    super::session_load::finish_session(
+        conn,
+        &mut diagnostic,
+        end_reason,
+        direct,
+        selected,
+        sent,
+        session_load::SessionFinish {
+            schedule,
+            start,
+            latency,
+            reader,
+            mark: &mark,
+        },
+    )
+    .await;
 }

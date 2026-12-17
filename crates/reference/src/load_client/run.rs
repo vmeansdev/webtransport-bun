@@ -6,6 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wtransport::Endpoint;
 
+// The reaper lives in its own module; the re-export preserves run::reap.
+pub(super) use super::reap::reap;
+
 pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::error::Error>> {
     let RunOptions {
         mode,
@@ -46,6 +49,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     // In uniform mode each session is phase-offset off it, so arrivals spread.
     let anchor = Instant::now();
     let anchor_ns = monotonic_ns();
+    // One bounded join-diagnostic record per producer task when opted in;
+    // record order matches handle order so the reaper can align them.
+    let join = join_diagnostics::JoinTasks::from_env(num_sessions);
     let (period_ns, burst) = arrival_grid(arrival, datagrams_per_sec, tick_hz, latency_stamp);
     let effective_rate = burst as f64 * (1e9 / period_ns.max(1) as f64);
 
@@ -67,6 +73,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 let counters = Arc::clone(&counters);
                 let latency = latency.clone();
                 let clock = driver.as_ref().map(|driver| driver.clock(i));
+                let record = join.as_ref().and_then(|tasks| tasks.get(i));
                 // Uniform spreads sessions evenly across one send period; tick
                 // deliberately does not.
                 let phase_ns = match arrival {
@@ -79,17 +86,27 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 let handle = tokio::spawn(async move {
+                    if let Some(record) = &record {
+                        record.mark(join_diagnostics::LAUNCH);
+                        record.mark(join_diagnostics::CONNECT);
+                    }
                     if let Some(stats) = &counters.soak {
                         stats.sessions.fetch_add(1, Ordering::Relaxed);
                     }
                     match endpoint.connect(&url).await {
                         Ok(conn) => {
                             counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
+                            if let Some(record) = &record {
+                                record.mark(join_diagnostics::CONNECT_READY);
+                            }
                             if !skip_probes {
-                                run_probe_suite(&conn, counters.as_ref()).await;
+                                run_probe_suite(&conn, counters.as_ref(), record.as_deref()).await;
                             }
                             // Keep earlier connections from saturating the server during later handshakes.
                             if !ramp.is_zero() {
+                                if let Some(record) = &record {
+                                    record.mark(join_diagnostics::RAMP);
+                                }
                                 tokio::time::sleep_until((anchor + ramp).into()).await;
                             }
                             run_session(
@@ -126,6 +143,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                     streams_per_sec,
                                     payload_bytes,
                                     latency,
+                                    join: record,
                                 },
                                 counters.as_ref(),
                             )
@@ -143,14 +161,29 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 tokio::time::sleep_until((anchor + ramp).into()).await;
             }
             tokio::time::sleep(duration).await;
-            let joined = wait_for_handles(handles).await;
+            let joined = wait_for_handles(handles, join.as_deref()).await;
+            // Cleanup always runs, but a failed join stays primary: neither
+            // driver.finish nor the schedule diagnostics write may mask it.
+            let mut cleanup: Option<String> = None;
             if let Some(driver) = driver {
-                driver.finish()?;
+                if let Err(e) = driver.finish() {
+                    cleanup = Some(format!("load-client: deadline finish failed: {e}"));
+                }
             }
             if let Some(diagnostics) = &counters.diagnostics {
-                diagnostics.write(num_sessions, &counters)?;
+                if let Err(e) = diagnostics.write(num_sessions, &counters) {
+                    cleanup = Some(match cleanup.take() {
+                        Some(existing) => format!("{existing}; {e}"),
+                        None => format!("load-client: {e}"),
+                    });
+                }
             }
-            joined?;
+            match (joined, cleanup) {
+                (Err(e), Some(c)) => return Err(format!("{e} | cleanup: {c}").into()),
+                (Err(e), None) => return Err(e.into()),
+                (Ok(()), Some(c)) => return Err(c.into()),
+                (Ok(()), None) => {}
+            }
         }
         ClientMode::Reconnect => {
             let deadline = Instant::now() + duration;
@@ -159,15 +192,17 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 let url = url.to_string();
                 let endpoint = Arc::clone(&endpoint);
                 let counters = Arc::clone(&counters);
+                let record = join.as_ref().and_then(|tasks| tasks.get(i));
                 if i > 0 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 let handle = tokio::spawn(async move {
-                    run_reconnect_worker(endpoint, url, deadline, reconnect_hold, counters).await;
+                    run_reconnect_worker(endpoint, url, deadline, reconnect_hold, counters, record)
+                        .await;
                 });
                 handles.push(handle);
             }
-            finish_reconnect(handles, deadline.into()).await?;
+            finish_reconnect(handles, deadline.into(), join.as_deref()).await?;
         }
     }
 
@@ -227,48 +262,17 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
 async fn finish_reconnect(
     handles: Vec<tokio::task::JoinHandle<()>>,
     deadline: tokio::time::Instant,
+    join: Option<&join_diagnostics::JoinTasks>,
 ) -> Result<(), String> {
     tokio::time::sleep_until(deadline).await;
-    wait_for_handles(handles).await
+    wait_for_handles(handles, join).await
 }
 
-async fn wait_for_handles(handles: Vec<tokio::task::JoinHandle<()>>) -> Result<(), String> {
-    reap(handles, JOIN_TIMEOUT, JOIN_ABORT_WAIT).await
-}
-
-async fn reap(
+async fn wait_for_handles(
     handles: Vec<tokio::task::JoinHandle<()>>,
-    grace: Duration,
-    after_abort: Duration,
+    join: Option<&join_diagnostics::JoinTasks>,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + grace;
-    while handles.iter().any(|h| !h.is_finished()) && Instant::now() < deadline {
-        tokio::time::sleep(
-            JOIN_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
-        )
-        .await;
-    }
-    let mut overdue = 0;
-    for handle in &handles {
-        if !handle.is_finished() {
-            overdue += 1;
-            handle.abort();
-        }
-    }
-    let until = tokio::time::Instant::now() + after_abort;
-    let (mut panics, mut cancelled, mut pending) = (0, 0, 0);
-    for handle in handles {
-        match tokio::time::timeout_at(until, handle).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) if e.is_panic() => panics += 1,
-            Ok(Err(_)) => cancelled += 1,
-            Err(_) => pending += 1,
-        }
-    }
-    if overdue + panics + cancelled + pending != 0 {
-        return Err(format!("load-client: incomplete tasks: overdue={overdue} panicked={panics} cancelled={cancelled} pending={pending}"));
-    }
-    Ok(())
+    reap(handles, JOIN_TIMEOUT, JOIN_ABORT_WAIT, join).await
 }
 
 #[cfg(test)]

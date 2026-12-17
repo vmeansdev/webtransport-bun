@@ -256,6 +256,7 @@ async fn idle_load_opens_no_stream_and_sends_no_datagram_even_at_the_first_tick(
                 streams_per_sec: 0,
                 payload_bytes: 0,
                 latency: None,
+                join: None,
             },
             &counters,
         )
@@ -358,7 +359,7 @@ async fn soak_probe_and_workload_terminal_outcomes() {
         let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};
         let stats=counters.soak.as_ref().unwrap();
         // An echo lost after submission and all four stream probes refused.
-        tokio::join!(super::run_probe_suite(&conn,&counters), async {
+        tokio::join!(super::run_probe_suite(&conn,&counters,None), async {
             let packet=peer.receive_datagram().await.unwrap();
             assert!(packet.starts_with(b"probe:datagram-echo:"));
             peer.close(1u32.into(),b"probe rejected");
@@ -371,7 +372,7 @@ async fn soak_probe_and_workload_terminal_outcomes() {
         grid.burst=0;
         tokio::join!(super::run_session(conn, Duration::from_secs(1), super::SessionLoad { diagnostic_index: 0,
             stream_phase:Duration::ZERO, clock:None, datagrams_per_sec:0, reader:None, schedule:grid,
-            streams_per_sec:2, payload_bytes:0, latency:None,
+            streams_per_sec:2, payload_bytes:0, latency:None, join:None,
         }, &counters),async {
             let mut reader=peer.accept_uni().await.unwrap();
             let mut buf=[0;128];

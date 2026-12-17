@@ -81,8 +81,8 @@
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
-    "digest": "9f88db2063bc61b0832f94f5efabfb287be9c80bda02afde7c37941c85188ee1",
-    "reason": "Prove reconnect workers receive their full 45 second window and that cancelled and panicking tasks invalidate statistics."
+    "digest": "ea40b315f239a95e5de7ec0049f9e86b8e2e1eedd1ccb47d943982a8f8548856",
+    "reason": "Callsite arity sync for the new Option parameters; existing timing constants (Duration::ZERO, 5 ms, one start_paused test) unchanged."
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "3eb0e89f7d62b94d928d9ed52b64a117d3538efcffbc2b72c8dffac07f860ae4",
-    "reason": "Validate optional diagnostics and record after joined workers; preserve reconnect behavior."
+    "digest": "ab0a1aeab76010efefb9c200f86be27eb5d46d9d425fafc7137c32a3c41d804e",
+    "reason": "Consumes existing registry defaults unchanged (JOIN_TIMEOUT 10s, JOIN_ABORT_WAIT 1s, JOIN_POLL_INTERVAL 50ms); diagnostics add no extra wait (scan_ns measured inside the existing abort loop), and the primary incomplete-tasks error keeps precedence over driver-finish and report-write cleanup errors."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "26cc51e29a6a8df785d923832419519fbc876c5db05a01d444690beda40bec63",
-    "reason": "Supply diagnostic session indices in existing load fixtures."
+    "digest": "03675c367f099a9ce00cba0214df8b6d9bcfb66816cea1bd6400ed215809de2b",
+    "reason": "SessionLoad literals and run_probe_suite callsite sync only; no budgets or acceptance values altered."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "9884e535e59b5a8d47b8e13a53b6572ee947ad4250e5a49bd39d9b308cb55b46",
-    "reason": "Record timer events and cleanup without changing shipped scheduling defaults."
+    "digest": "b9e5247e023f6ab77cc8d78052cb01f5c172432bafac1c281af3c82891128e1f",
+    "reason": "SessionLoad declaration moved to session_load.rs with a re-export keeping session::SessionLoad; run_session threads Option<&TaskJoinRecord> through it and delegates the moved registration/cleanup blocks; r7: both callsites rebuilt as struct literals (DirectStart at :63, SessionFinish at :284) \u2014 argument order/ownership preserved, closures unchanged, 300 lines at gate. marks are no-ops when None so stock timing behavior (including stream open/opening awaits) is byte-identical; no new session options."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -731,8 +731,8 @@
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
-    "digest": "06d1f44f2e7d1ed96c46f5ae3d958cc742eb1016f818775070a748650f78b5ff",
-    "reason": "Measure completed echo and stream probes independently of the earlier send and open counters during soak."
+    "digest": "6cc10dc7e0f88d440e70f7ca99f9adc9b073f848b287f4ac6e3f4504546cb407",
+    "reason": "Threads the same Option and splits the coarse probe phase into datagram/uni/bidi/bidi-reset/stop-sending with distinct open vs opening marks (those names cover only the two await windows; the operation phase is re-marked right after the opening resolves); probe_timeout() and every probe deadline untouched; marks are free relaxed-atomic stores, no I/O, no allocation."
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "7bdbe6d8bce9a1c0d5aeb7462745977a25fb37c5ae231ce8a40a63ae977bfab2",
-    "reason": "Register optional schedule diagnostics and relocated session helpers."
+    "digest": "5c47c81a36000445b637eb641bd2e259d1c7a471db15b44376bea29f0452d34f",
+    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched \u2014 behavior is nil unless the opt-in env equals 1."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1011,8 +1011,8 @@
   },
   "file/crates/reference/src/load_client/reconnect.rs": {
     "decision": "no-default",
-    "digest": "69638713e73b00a60ea523e9188623ff8a4e8cc3cfdbdb14f3dab012a7dadf78",
-    "reason": "Move the reconnect worker unchanged into a focused helper."
+    "digest": "700032e216147a3ed64fd56ff975ab060e0ee01020f31ec12609cb2beb57b84a",
+    "reason": "Same Option threading plus connect-path phase marks; reconnect cadence and deadline logic unchanged."
   },
   "file/crates/reference/src/load_client/session_receive.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "fc48923ac7664205d87236e4ca6e1344cb9a1619cb758e4d25343167c6dea411",
-    "reason": "Exercise timer accounting and cleanup with an explicit causal failure diagnostic."
+    "digest": "23f4ec9974626c77747c6ada73f11e5ed2d6eabdd1d2dad9cab2725033f66eed",
+    "reason": "SessionLoad literal sync (`join: None`) only; schedule diagnostics remain independent of join diagnostics and keep their own opt-in env and file semantics."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1058,5 +1058,30 @@
     "decision": "no-default",
     "digest": "e898cfe07643f193dc5d53d3848742eaf940b7abceedd2783b6afaf0a3a039c4",
     "reason": "Windows tool paths now round-trip through cygpath before Cargo receives them. The compiler version probe checks command success as well as output, with all WASM feature and import checks unchanged."
+  },
+  "file/crates/reference/src/load_client/join_diagnostics.rs": {
+    "decision": "no-default",
+    "digest": "82ae7f8444f0aac45d34ea2b6d316af6698515d2b69d1685c39955e16c2b535b",
+    "reason": "Holds the diagnostic's vocabulary, records and presentation budgets MAX_JOIN_RECORDS=4_096, MAX_SUFFIX_BYTES=1_600, MAX_DETAIL_LINES=16 as in-module consts, deliberately NOT config.rs registry entries: they are display bounds on an error suffix (never a runtime behavior), and registering them would imply tunable operational semantics; the env opt-in boundary (exact `1`, zero allocation when disabled) is documented in docs/TESTPLAN.md instead."
+  },
+  "file/crates/reference/src/load_client/join_diagnostics_tests.rs": {
+    "decision": "no-default",
+    "digest": "c8d8718385f50c36f85aa7ae2e1918ab01754f356060a289a265a767aa1a233e",
+    "reason": "Test-only; asserts the exact opt-in boundary, the budgets, the zero-age milestone (sentinel u64::MAX for absent), unknown post-cutoff durations and clean-path invariance; introduces no production defaults."
+  },
+  "file/crates/reference/src/load_client/reap.rs": {
+    "decision": "no-default",
+    "digest": "cdc860b8ae302d5551788835dcd4cb619e8508a3721ebc567952ac5a7506899d",
+    "reason": "Preserve polling and cancellation limits while taking pre-abort phase snapshots and observing all join outcomes. Revalidate under stalls and cancellation."
+  },
+  "file/crates/reference/src/load_client/join_suffix.rs": {
+    "decision": "no-default",
+    "digest": "067e0d23d517630e4f43041d665a1aecab61f1efed5fd8298174565e2fe5b9c3",
+    "reason": "Render phase aggregates with capped task details and retained omission counts. Check maximum record volume on diagnostic runs."
+  },
+  "file/crates/reference/src/load_client/session_load.rs": {
+    "decision": "no-default",
+    "digest": "2eafc8b01f8e61eff101a9ac3f606c947704876211886af121b40534cb9ff4f5",
+    "reason": "Carry session inputs and mark direct registration and drain, close and wait boundaries. Verify the same grace and close limits under contention."
   }
 }

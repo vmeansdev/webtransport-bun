@@ -41,9 +41,22 @@ async fn run_datagram_echo_probe(
 async fn run_uni_echo_probe(
     conn: &wtransport::Connection,
     counters: &Counters,
+    join: Option<&join_diagnostics::TaskJoinRecord>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let payload = format!("{PROBE_UNI_ECHO_PREFIX}{}", next_probe_id()).into_bytes();
-    let mut send = conn.open_uni().await?.await?;
+    let opening = {
+        if let Some(record) = join {
+            record.mark(join_diagnostics::PROBE_UNI_OPEN);
+        }
+        conn.open_uni().await?
+    };
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_UNI_OPENING);
+    }
+    let mut send = opening.await?;
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_UNI);
+    }
     counters.streams_opened.fetch_add(1, Ordering::Relaxed);
     send.write_all(&payload).await?;
     send.finish().await?;
@@ -59,9 +72,22 @@ async fn run_uni_echo_probe(
 async fn run_bidi_echo_probe(
     conn: &wtransport::Connection,
     counters: &Counters,
+    join: Option<&join_diagnostics::TaskJoinRecord>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let payload = format!("{PROBE_BIDI_ECHO_PREFIX}{}", next_probe_id()).into_bytes();
-    let (mut send, mut recv) = conn.open_bi().await?.await?;
+    let opening = {
+        if let Some(record) = join {
+            record.mark(join_diagnostics::PROBE_BIDI_OPEN);
+        }
+        conn.open_bi().await?
+    };
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_BIDI_OPENING);
+    }
+    let (mut send, mut recv) = opening.await?;
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_BIDI);
+    }
     counters.streams_opened.fetch_add(1, Ordering::Relaxed);
     send.write_all(&payload).await?;
     send.finish().await?;
@@ -76,9 +102,22 @@ async fn run_bidi_echo_probe(
 async fn run_bidi_reset_probe(
     conn: &wtransport::Connection,
     counters: &Counters,
+    join: Option<&join_diagnostics::TaskJoinRecord>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let payload = format!("{PROBE_BIDI_RESET_PREFIX}{}", next_probe_id()).into_bytes();
-    let (mut send, mut recv) = conn.open_bi().await?.await?;
+    let opening = {
+        if let Some(record) = join {
+            record.mark(join_diagnostics::PROBE_BIDI_OPEN);
+        }
+        conn.open_bi().await?
+    };
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_BIDI_OPENING);
+    }
+    let (mut send, mut recv) = opening.await?;
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_BIDI_RESET);
+    }
     counters.streams_opened.fetch_add(1, Ordering::Relaxed);
     send.write_all(&payload).await?;
     send.finish().await?;
@@ -96,9 +135,22 @@ async fn run_bidi_reset_probe(
 async fn run_stop_sending_probe(
     conn: &wtransport::Connection,
     counters: &Counters,
+    join: Option<&join_diagnostics::TaskJoinRecord>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let payload = format!("{PROBE_UNI_STOP_PREFIX}{}:payload", next_probe_id()).into_bytes();
-    let mut send = conn.open_uni().await?.await?;
+    let opening = {
+        if let Some(record) = join {
+            record.mark(join_diagnostics::PROBE_UNI_OPEN);
+        }
+        conn.open_uni().await?
+    };
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_UNI_OPENING);
+    }
+    let mut send = opening.await?;
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_STOP_SENDING);
+    }
     counters.streams_opened.fetch_add(1, Ordering::Relaxed);
     send.write_all(&payload).await?;
     match tokio::time::timeout(probe_timeout(), send.stopped()).await {
@@ -111,10 +163,20 @@ async fn run_stop_sending_probe(
     }
 }
 
-pub(super) async fn run_probe_suite(conn: &wtransport::Connection, counters: &Counters) {
+pub(super) async fn run_probe_suite(
+    conn: &wtransport::Connection,
+    counters: &Counters,
+    join: Option<&join_diagnostics::TaskJoinRecord>,
+) {
+    // Per-operation probe phases: while a probe await stalls, the last
+    // observed phase names the exact operation (and, for stream opens,
+    // whether open_*() or the opening-await is parked).
     if let Some(stats) = &counters.soak {
         stats.probes.fetch_add(1, Ordering::Relaxed);
         stats.datagrams.begin();
+    }
+    if let Some(record) = join {
+        record.mark(join_diagnostics::PROBE_DATAGRAM);
     }
     let datagram = run_datagram_echo_probe(conn, counters).await;
     if let Some(stats) = &counters.soak {
@@ -130,11 +192,33 @@ pub(super) async fn run_probe_suite(conn: &wtransport::Connection, counters: &Co
             stats.streams.begin();
         }
     }
+    // Block expressions keep the array's original left-to-right evaluation
+    // order: each mark runs immediately before its helper is awaited.
     for result in [
-        run_uni_echo_probe(conn, counters).await,
-        run_bidi_echo_probe(conn, counters).await,
-        run_bidi_reset_probe(conn, counters).await,
-        run_stop_sending_probe(conn, counters).await,
+        {
+            if let Some(record) = join {
+                record.mark(join_diagnostics::PROBE_UNI);
+            }
+            run_uni_echo_probe(conn, counters, join).await
+        },
+        {
+            if let Some(record) = join {
+                record.mark(join_diagnostics::PROBE_BIDI);
+            }
+            run_bidi_echo_probe(conn, counters, join).await
+        },
+        {
+            if let Some(record) = join {
+                record.mark(join_diagnostics::PROBE_BIDI_RESET);
+            }
+            run_bidi_reset_probe(conn, counters, join).await
+        },
+        {
+            if let Some(record) = join {
+                record.mark(join_diagnostics::PROBE_STOP_SENDING);
+            }
+            run_stop_sending_probe(conn, counters, join).await
+        },
     ] {
         if let Some(stats) = &counters.soak {
             stats.streams.finish(result.is_ok());

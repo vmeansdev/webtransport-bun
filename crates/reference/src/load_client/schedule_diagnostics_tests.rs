@@ -340,6 +340,7 @@ async fn actual_session_hooks_reconcile_and_report_window_end() {
                 streams_per_sec: 2,
                 payload_bytes: 0,
                 latency: None,
+                join: None,
             },
             &counters,
         )
@@ -408,6 +409,7 @@ fn load(schedule: DatagramSchedule) -> super::super::SessionLoad {
         streams_per_sec: 2,
         payload_bytes: 0,
         latency: None,
+        join: None,
     }
 }
 #[test]

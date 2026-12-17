@@ -5,11 +5,15 @@
 mod config;
 #[path = "load_client/deadline.rs"]
 mod deadline;
+#[path = "load_client/join_diagnostics.rs"]
+mod join_diagnostics;
 mod latency_probe;
 #[path = "load_client/pacing.rs"]
 mod pacing;
 #[path = "load_client/probes.rs"]
 mod probes;
+#[path = "load_client/reap.rs"]
+mod reap;
 #[path = "load_client/reconnect.rs"]
 mod reconnect;
 #[path = "load_client/run.rs"]
@@ -20,6 +24,8 @@ mod schedule_diagnostics;
 mod session;
 #[path = "load_client/session_admission.rs"]
 mod session_admission;
+#[path = "load_client/session_load.rs"]
+mod session_load;
 #[path = "load_client/session_receive.rs"]
 mod session_receive;
 #[path = "load_client/socket.rs"]

@@ -2580,7 +2580,7 @@
     ]
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "9a01bfdc824d8b8bd78d30d3c5f007c35b8080d8084d132e395f871781fb88b9",
+    "sha256": "c2a07ea4336becc3b2a6d3b5f6a6d5f42bf19cc063b00adb05826519fbf48f61",
     "candidates": [
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
     ]
@@ -2650,8 +2650,75 @@
       "let counters = Arc::new(Counters::default());"
     ]
   },
+  "crates/reference/src/load_client/join_diagnostics.rs": {
+    "sha256": "7c50f698632647ec87b5a271d79b76bc42a5735358fa1955e8954a113deedbd3",
+    "candidates": [
+      "pub(super) const JOIN_DIAGNOSTICS_ENV: &str = \"LOAD_JOIN_DIAGNOSTICS\";",
+      "const MAX_JOIN_RECORDS: usize = 4_096;",
+      "const MAX_SUFFIX_BYTES: usize = 1_600;",
+      "const MAX_DETAIL_LINES: usize = 16;",
+      "pub(super) const LAUNCH: u64 = 0;",
+      "pub(super) const CONNECT: u64 = 1;",
+      "pub(super) const CONNECT_READY: u64 = 2;",
+      "pub(super) const PROBE_DATAGRAM: u64 = 3;",
+      "pub(super) const RAMP: u64 = 4;",
+      "pub(super) const WORKLOAD_START: u64 = 5;",
+      "pub(super) const SELECT_WAIT: u64 = 6;",
+      "pub(super) const UNI_OPEN: u64 = 7;",
+      "pub(super) const UNI_SEND: u64 = 8;",
+      "pub(super) const BIDI_OPEN: u64 = 9;",
+      "pub(super) const BIDI_SEND: u64 = 10;",
+      "pub(super) const WRITE: u64 = 11;",
+      "pub(super) const FINISH: u64 = 12;",
+      "pub(super) const REFUSAL_CHECK: u64 = 13;",
+      "pub(super) const DIRECT_COMPLETE: u64 = 14;",
+      "pub(super) const WORKLOAD_END: u64 = 15;",
+      "pub(super) const DRAIN: u64 = 16;",
+      "pub(super) const CLOSE: u64 = 17;",
+      "pub(super) const PROBE_UNI: u64 = 18;",
+      "pub(super) const PROBE_UNI_OPEN: u64 = 19;",
+      "pub(super) const PROBE_UNI_OPENING: u64 = 20;",
+      "pub(super) const PROBE_BIDI: u64 = 21;",
+      "pub(super) const PROBE_BIDI_OPEN: u64 = 22;",
+      "pub(super) const PROBE_BIDI_OPENING: u64 = 23;",
+      "pub(super) const PROBE_BIDI_RESET: u64 = 24;",
+      "pub(super) const PROBE_STOP_SENDING: u64 = 25;",
+      "const PHASE_NAMES: [&str; 26] = [",
+      "pub(super) const NO_PHASE: u64 = u64::MAX;",
+      "const PACKED_NONE: u64 = u64::MAX;",
+      "const PHASE_MASK: u64 = 0xFF;",
+      "const MILESTONE_NAMES: [&str; 5] = [",
+      "no_record: false,",
+      "entered_age_ns: 0,",
+      "no_record: true,"
+    ]
+  },
+  "crates/reference/src/load_client/join_diagnostics_tests.rs": {
+    "sha256": "e9d4dc43f378784ffe6b2746929954ebe71e9c086792029fbe3aad76c0ffd5c2",
+    "candidates": [
+      "const TIGHT_GRACE: Duration = Duration::ZERO;",
+      "const ABORT_WAIT: Duration = Duration::from_millis(200);",
+      "const WAIT_BOUND: Duration = Duration::from_secs(5);",
+      "let (tx, rx) = oneshot::channel();",
+      "let (tx, rx) = oneshot::channel();",
+      "let (tx, rx) = oneshot::channel();",
+      "let (start, ready) = tokio::sync::oneshot::channel();",
+      "let (release, stalled) = std::sync::mpsc::channel();",
+      "const OVERDUE: usize = 300;",
+      "let (tx, rx) = oneshot::channel();",
+      ".unwrap_or_else(|| panic!(\"missing range {name} in {suffix}\"));",
+      "let (tx1, rx1) = oneshot::channel();",
+      "let (tx2, rx2) = oneshot::channel();",
+      "index: 0,",
+      "entered_age_ns: 5_000,",
+      "no_record: false,"
+    ]
+  },
+  "crates/reference/src/load_client/join_suffix.rs": {
+    "sha256": "cc8aff61475f8572b146a7ad96a25d5b397784bfe85fec60b0b78242dda41680"
+  },
   "crates/reference/src/load_client/join_tests.rs": {
-    "sha256": "9a5f28439507aed3e121b612acb153770735160e306be31430d2d83f65b251ad",
+    "sha256": "efb2264c76cece06986969e477d8023d68a5b19389ca37b5fa66eda296f61d65",
     "candidates": [
       "let (start, ready) = tokio::sync::oneshot::channel();",
       "let (release, stalled) = std::sync::mpsc::channel();"
@@ -2661,17 +2728,26 @@
     "sha256": "3a9836b3b2a137d2e43e48902506dc9dec8bf03ef9316ba8c43a184802012018"
   },
   "crates/reference/src/load_client/probes.rs": {
-    "sha256": "e4bdb966ee9309f1c17a015b2a4ba460e4e308e92ba250c97830b466f7aed8b2",
+    "sha256": "d495f6733c9b03349db1a7677437ccf0baabc68aad57a1fe1d892e33758c2d8e",
     "candidates": [
       "let received = tokio::time::timeout(probe_timeout(), conn.receive_datagram()).await??;",
       "let mut recv = tokio::time::timeout(probe_timeout(), conn.accept_uni()).await??;"
     ]
   },
+  "crates/reference/src/load_client/reap.rs": {
+    "sha256": "7d8e23e58bbb0958fa2688bafdc3a1b2e0b8330b7d3d6600e0c55e68423468c1",
+    "candidates": [
+      "join.map(|_| Vec::with_capacity(handles.len()));",
+      "let mut labels: Option<Vec<&'static str>> = join.map(|_| Vec::with_capacity(handles.len()));",
+      "cutoff_age_ns.unwrap_or_default(),",
+      ".unwrap_or(\"unknown\")"
+    ]
+  },
   "crates/reference/src/load_client/reconnect.rs": {
-    "sha256": "b2409ecc81d536dd37ead18af6d6b7755baaf199a8b73c19af1b50608018b6a0"
+    "sha256": "f635091ac09ba1ce0ceb482e83ae8e10cb48c8ee1bcf0b486dd7315062480837"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "4b93fad8dd729952057474969d30207ad608d75f64ba49dca0bb33bedbbe2b3b",
+    "sha256": "a3a04bc6d688e503381733770758ed0347dee648b78c6c5c3f05855721b0778c",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -2683,7 +2759,7 @@
     "sha256": "d594ca84497561bd7e0eebe0f4de18ea4501e5c53599a3940c6ae6af2b430437"
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "19af4095e6d2f006cdc2b79aa871689a29a10449a8d7f1c41babe9fe9ff8da98",
+    "sha256": "80f1320f413d43abf93fe95bd6e2cd9b6576808a587b0879bd5cab962d3ff136",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -2740,13 +2816,16 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "87296cbc1d7429dd3c4f0f2b92bc0d3df2ea6d43e5a1d4eb94f0c4052874ed31"
+    "sha256": "56f98d2b0776bfe8776339e780095353f1db064670eaac091729081091a99033"
   },
   "crates/reference/src/load_client/session_admission.rs": {
     "sha256": "f8b475ab2213275a0d5991e848636d212d7ab106266cac839378dbc5a77f14f7",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
+  },
+  "crates/reference/src/load_client/session_load.rs": {
+    "sha256": "5f45734134c3e014c8eabb069d40b5050009e874decaba1f9f9ec4ecaece2b1c"
   },
   "crates/reference/src/load_client/session_receive.rs": {
     "sha256": "b3d29ea13bb3b164132d4e414d30a9bdd1e5839431a86be89be22e4390145b8d"
@@ -2769,7 +2848,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "68d075a5a00937446177a90c58f7a4c52bb26933fe9e4e6f534ebbbd5cfb00ba",
+    "sha256": "811e9d6325aaa763948f8c9618db624e0afa3d6ef8a9e0a38a484d91be8a5203",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2785,7 +2864,7 @@
       "streams_per_sec: 0,",
       "payload_bytes: 0,",
       "let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};",
-      "streams_per_sec:2, payload_bytes:0, latency:None,",
+      "streams_per_sec:2, payload_bytes:0, latency:None, join:None,",
       "let counters = Counters::default();"
     ]
   },
