@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { ChildProcess, execFileSync } from "node:child_process";
-import { generateKeyPairSync, X509Certificate } from "node:crypto";
+import { ChildProcess, execFileSync, spawnSync } from "node:child_process";
+import {
+	createPrivateKey,
+	generateKeyPairSync,
+	X509Certificate,
+} from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +71,8 @@ function processIsAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
-	} catch {
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
 		return false;
 	}
 }
@@ -86,6 +93,27 @@ async function expectPidExit(pid: number): Promise<void> {
 	expect(processIsAlive(pid)).toBe(false);
 }
 
+function checkGeneration(name: string, since: number) {
+	const [, time, pid] = name.split("-");
+	expect(pid, "generation PID").toBe(String(process.pid));
+	expect(Number(time), "generation time lower bound").toBeGreaterThanOrEqual(
+		since,
+	);
+	expect(Number(time), "generation time upper bound").toBeLessThanOrEqual(
+		Date.now(),
+	);
+}
+function checkPair(material: ReturnType<typeof resolvePublishedMaterialPaths>) {
+	const cert = new X509Certificate(readFileSync(material.certPath));
+	expect(
+		cert.checkPrivateKey(createPrivateKey(readFileSync(material.keyPath))),
+		"published key matches certificate",
+	).toBe(true);
+	expect(cert.subject, "published identity").toBe("CN=localhost");
+	expect(cert.subjectAltName?.split(", "), "published SANs").toEqual(
+		expect.arrayContaining(["DNS:localhost", "IP Address:127.0.0.1"]),
+	);
+}
 describe("interop cert preparation", () => {
 	it("rejects a missing child exit event even after termination", async () => {
 		const child = new ChildProcess();
@@ -137,9 +165,14 @@ describe("interop cert preparation", () => {
 			),
 		).rejects.toThrow("failing child fixture failed with exit 23 signal none");
 		await waitForFile(pidFile);
-		const descendantPid = Number.parseInt(readFileSync(pidFile, "utf8"), 10);
+		const rawPid = readFileSync(pidFile, "utf8");
+		expect(rawPid, "descendant PID syntax").toMatch(/^[1-9][0-9]*$/);
+		const descendantPid = Number(rawPid);
+		expect(descendantPid).toBeGreaterThan(1);
+		expect(descendantPid).toBeLessThanOrEqual(0x7fffffff);
 		trackedPids.push(descendantPid);
 		await expectPidExit(descendantPid);
+		trackedPids.splice(trackedPids.indexOf(descendantPid), 1);
 	});
 
 	it("accepts modern subjectAltName summary output", () => {
@@ -201,9 +234,13 @@ describe("interop cert preparation", () => {
 	it("does not clear a young ownerless prep lock", () => {
 		const certDir = makeTempCertDir();
 		const lockDir = join(dirname(certDir), `.${basename(certDir)}.lock`);
-		mkdirSync(lockDir, { recursive: true });
+		mkdirSync(lockDir);
+		tempRoots.push(lockDir);
 
-		expect(INTEROP_TESTING.clearStaleLock(lockDir)).toBe(false);
+		expect(
+			INTEROP_TESTING.clearStaleLock(lockDir),
+			"retain young ownerless lock",
+		).toBe(false);
 		expect(existsSync(lockDir)).toBe(true);
 	});
 
@@ -213,25 +250,33 @@ describe("interop cert preparation", () => {
 		writeFileSync(join(stagedDir, "cert.pem"), "fake cert\n", "utf8");
 		writeFileSync(join(stagedDir, "key.pem"), "fake key\n", "utf8");
 
+		const since = Date.now();
 		INTEROP_TESTING.publishAtomically(certDir, stagedDir);
 
 		const currentPath = INTEROP_TESTING.getCurrentGenerationPath(certDir);
 		const generation = readFileSync(currentPath, "utf8").trim();
 		const material = INTEROP_TESTING.resolvePublishedMaterialPaths(certDir);
 
+		checkGeneration(generation, since);
 		expect(generation).toMatch(/^generation-\d+-\d+-[a-f0-9]+$/);
 		expect(material.certPath).toBe(join(certDir, generation, "cert.pem"));
 		expect(material.keyPath).toBe(join(certDir, generation, "key.pem"));
 		expect(existsSync(material.certPath)).toBe(true);
 		expect(existsSync(material.keyPath)).toBe(true);
-		expect(readFileSync(material.certPath, "utf8")).toBe("fake cert\n");
-		expect(readFileSync(material.keyPath, "utf8")).toBe("fake key\n");
+		expect(
+			readFileSync(material.certPath, "utf8"),
+			"staged certificate bytes",
+		).toBe("fake cert\n");
+		expect(readFileSync(material.keyPath, "utf8"), "staged key bytes").toBe(
+			"fake key\n",
+		);
 	});
 
 	it("generates named-curve localhost certs atomically", async () => {
 		const certDir = makeTempCertDir();
 		process.env.WEBTRANSPORT_INTEROP_CERT_DIR = certDir;
 
+		const since = Date.now();
 		await ensureInteropCerts();
 
 		const currentPath = INTEROP_TESTING.getCurrentGenerationPath(certDir);
@@ -240,12 +285,17 @@ describe("interop cert preparation", () => {
 		const keySummary = execFileSync(
 			"openssl",
 			["pkey", "-in", material.keyPath, "-text", "-noout"],
-			{ encoding: "utf8" },
+			{ encoding: "utf8", timeout: 5000 },
 		);
 
+		checkGeneration(generation, since);
 		expect(generation).toMatch(/^generation-\d+-\d+-[a-f0-9]+$/);
 		expect(material.certPath).toBe(join(certDir, generation, "cert.pem"));
-		expect(keySummary).toMatch(/ASN1 OID: prime256v1|NIST CURVE: P-256/);
+		expect(material.keyPath).toBe(join(certDir, generation, "key.pem"));
+		checkPair(material);
+		expect(keySummary).toMatch(
+			/^\s*(?:ASN1 OID: prime256v1|NIST CURVE: P-256)\s*$/m,
+		);
 		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(true);
 	}, 30_000);
 
@@ -261,11 +311,21 @@ describe("interop cert preparation", () => {
 			material.keyPath,
 			privateKey.export({ format: "pem", type: "pkcs8" }),
 		);
-		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(false);
+		expect(
+			INTEROP_TESTING.hasValidMaterial(certDir),
+			"reject unrelated key",
+		).toBe(false);
+		const since = Date.now();
 		await ensureInteropCerts();
-		expect(resolvePublishedMaterialPaths(certDir).certDir).not.toBe(
-			material.certDir,
-		);
+		const repaired = resolvePublishedMaterialPaths(certDir);
+		const generation = readFileSync(
+			INTEROP_TESTING.getCurrentGenerationPath(certDir),
+			"utf8",
+		).trim();
+		checkGeneration(generation, since);
+		expect(repaired.certDir).toBe(join(certDir, generation));
+		checkPair(repaired);
+		expect(repaired.certDir).not.toBe(material.certDir);
 		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(true);
 	}, 30000);
 
@@ -277,14 +337,44 @@ describe("interop cert preparation", () => {
 		const start = Date.parse(
 			new X509Certificate(readFileSync(certPath)).validFrom,
 		);
-		expect(INTEROP_TESTING.hasValidMaterial(certDir, start - 1)).toBe(false);
-		expect(INTEROP_TESTING.hasValidMaterial(certDir, start)).toBe(true);
+		expect(
+			INTEROP_TESTING.hasValidMaterial(certDir, start - 1),
+			"one millisecond early",
+		).toBe(false);
+		expect(
+			INTEROP_TESTING.hasValidMaterial(certDir, start),
+			"inclusive validity start",
+		).toBe(true);
 	}, 30000);
 
 	it("defaults release loops to ten iterations and gives interop runs fresh state", () => {
 		const runRoot = makeTempCertDir();
-		const first = buildInteropIterationState(runRoot, 1);
-		const second = buildInteropIterationState(runRoot, 2);
+		const first = buildInteropIterationState(runRoot, 1, {});
+		const second = buildInteropIterationState(runRoot, 2, {});
+		for (const state of [first, second]) {
+			expect(typeof state.rootDir, "iteration root present").toBe("string");
+			expect(dirname(realpathSync(state.rootDir))).toBe(realpathSync(runRoot));
+			const cert = state.env.WEBTRANSPORT_INTEROP_CERT_DIR;
+			if (typeof cert !== "string")
+				throw new Error("iteration cert directory missing");
+			expect(statSync(cert).isDirectory()).toBe(true);
+			expect(dirname(realpathSync(cert))).toBe(realpathSync(state.rootDir));
+			for (const key of [
+				"WEBTRANSPORT_INTEROP_QUIC_PORT",
+				"WEBTRANSPORT_INTEROP_HEALTH_PORT",
+			]) {
+				const value = state.env[key];
+				expect(value ?? "", "canonical iteration port").toMatch(
+					/^[1-9][0-9]{0,4}$/,
+				);
+				expect(Number(value), "iteration port range").toBeLessThanOrEqual(
+					65535,
+				);
+			}
+		}
+		expect(realpathSync(first.rootDir), "distinct iteration roots").not.toBe(
+			realpathSync(second.rootDir),
+		);
 
 		expect(DEFAULT_REQUIRED_COLD_LOOP_COUNT).toBe(10);
 		expect(resolveRequiredColdLoopCount({})).toBe(10);
@@ -305,7 +395,7 @@ describe("interop cert preparation", () => {
 });
 
 it("reports successful preparation without disclosing paths or certificate material", () => {
-	const output = execFileSync(
+	const output = spawnSync(
 		process.execPath,
 		[join(import.meta.dir, "../../../../tools/interop/prepare-certs.ts")],
 		{
@@ -314,5 +404,11 @@ it("reports successful preparation without disclosing paths or certificate mater
 			timeout: 10000,
 		},
 	);
-	expect(output.trimEnd()).toBe("prepared interop certs");
+	if (output.error) throw output.error;
+	expect(output.status, "preparation exit").toBe(0);
+	expect(output.stderr.length, "silent preparation stderr").toBe(0);
+	expect(
+		output.stdout.trimEnd() === "prepared interop certs",
+		"preparation stdout only",
+	).toBe(true);
 }, 15000);

@@ -10615,6 +10615,126 @@
     "packet::routed_header_tests::initial",
     "Initial token offset"
   ],
+  "3890": [
+    "tools/interop/prepare-certs.ts",
+    "console.log(\"prepared interop certs\");",
+    "console.log(\"prepared interop certs\");\n console.error(\"synthetic-secret\");",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "reports successful preparation",
+    "silent preparation stderr"
+  ],
+  "3891": [
+    "tools/interop/prepare-certs.ts",
+    "console.log(\"prepared interop certs\");",
+    "console.log(\"prepared interop certs\");\n console.log(\"synthetic-secret\");",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "reports successful preparation",
+    "preparation stdout only"
+  ],
+  "3892": [
+    "scripts/run-cold-loop.ts",
+    "rootDir,\n\t\tenv:",
+    "rootDir: iteration === 2 ? undefined : rootDir,\n\t\tenv:",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "defaults release loops",
+    "iteration root present"
+  ],
+  "3893": [
+    "scripts/run-cold-loop.ts",
+    "WEBTRANSPORT_INTEROP_CERT_DIR: certDir",
+    "WEBTRANSPORT_INTEROP_CERT_DIR: iteration === 2 ? undefined : certDir",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "defaults release loops",
+    "iteration cert directory missing"
+  ],
+  "3894": [
+    "scripts/run-cold-loop.ts",
+    "String(baseQuicPort + portOffset)",
+    "iteration === 2 ? '' : String(baseQuicPort)",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "defaults release loops",
+    "canonical iteration port"
+  ],
+  "3895": [
+    "scripts/run-cold-loop.ts",
+    "String(baseHealthPort + portOffset)",
+    "iteration === 2 ? '65536' : String(baseHealthPort)",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "defaults release loops",
+    "iteration port range"
+  ],
+  "3896": [
+    "tools/interop/prepare-certs.ts",
+    "${process.pid}-",
+    "${process.pid + 1}-",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "publishes a generation",
+    "generation PID"
+  ],
+  "3897": [
+    "tools/interop/prepare-certs.ts",
+    "generation-${Date.now()}",
+    "generation-${1}",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "publishes a generation",
+    "generation time lower bound"
+  ],
+  "3898": [
+    "tools/interop/prepare-certs.ts",
+    "generation-${Date.now()}",
+    "generation-${Date.now()+60000}",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "publishes a generation",
+    "generation time upper bound"
+  ],
+  "3899": [
+    "tools/interop/prepare-certs.ts",
+    "renameSync(tempDir, generationDir);",
+    "renameSync(tempDir, generationDir);\n writeFileSync(join(generationDir,\"cert.pem\"), \"fake cert\");",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "publishes a generation",
+    "staged certificate bytes"
+  ],
+  "3900": [
+    "tools/interop/prepare-certs.ts",
+    "renameSync(tempDir, generationDir);",
+    "renameSync(tempDir, generationDir);\n writeFileSync(join(generationDir,\"key.pem\"), \"fake key\");",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "publishes a generation",
+    "staged key bytes"
+  ],
+  "3901": [
+    "tools/interop/prepare-certs.ts",
+    "ageMs < STALE_LOCK_AGE_MS",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "does not clear a young ownerless",
+    "retain young ownerless lock"
+  ],
+  "3902": [
+    "tools/interop/prepare-certs.ts",
+    "validFrom > nowMs",
+    "validFrom > nowMs + 1",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "rejects a certificate before",
+    "one millisecond early"
+  ],
+  "3903": [
+    "tools/interop/prepare-certs.ts",
+    "validFrom > nowMs",
+    "validFrom >= nowMs",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "rejects a certificate before",
+    "inclusive validity start"
+  ],
+  "3904": [
+    "tools/interop/prepare-certs.ts",
+    "!certificate.checkPrivateKey(createPrivateKey(pem))",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
+    "rejects a matching-curve key",
+    "reject unrelated key"
+  ],
   "3930": [
     "scripts/release-evidence/cli/package-evidence.ts",
     "problems.push(...result.problems);",
