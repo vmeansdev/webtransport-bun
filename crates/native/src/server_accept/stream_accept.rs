@@ -23,7 +23,7 @@ pub(crate) async fn run_bounded_discard<F>(
     timeout: std::time::Duration,
     drain: F,
 ) where
-    F: std::future::Future<Output = std::result::Result<(), String>>,
+    F: std::future::Future<Output = std::result::Result<(), crate::stream_fault::DiscardFault>>,
 {
     let Ok(_permit) = permits.acquire().await else {
         return;
@@ -94,7 +94,7 @@ pub(super) fn spawn_bidi_accept_loop(
                                         async {
                                             tokio::select! {
                                                 result = client_stream::discard_recv_stream_zero_copy(recv) => result,
-                                                _ = conn.closed() => Err("E_SESSION_CLOSED".to_string()),
+                                                _ = conn.closed() => Err(crate::stream_fault::StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into()),
                                             }
                                         },
                                     )
@@ -197,7 +197,7 @@ pub(super) fn spawn_uni_accept_loop(
                                         async {
                                             tokio::select! {
                                                 result = client_stream::discard_recv_stream_zero_copy(recv) => result,
-                                                _ = conn.closed() => Err("E_SESSION_CLOSED".to_string()),
+                                                _ = conn.closed() => Err(crate::stream_fault::StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into()),
                                             }
                                         },
                                     )

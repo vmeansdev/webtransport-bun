@@ -1,5 +1,6 @@
 use super::*;
 use crate::session_napi::SessionHandle;
+use crate::stream_fault::{DiscardFault, StreamFault};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -8,13 +9,13 @@ use tokio::sync::Notify;
 #[derive(Default)]
 struct FakeDiscardSink {
     completed: AtomicU64,
-    errors: std::sync::Mutex<Vec<String>>,
+    errors: std::sync::Mutex<Vec<DiscardFault>>,
     polls: std::sync::Mutex<Vec<Instant>>,
     closed: AtomicBool,
 }
 
 impl StreamDiscardSink for FakeDiscardSink {
-    fn record(&self, result: std::result::Result<(), String>) {
+    fn record(&self, result: std::result::Result<(), DiscardFault>) {
         match result {
             Ok(()) => {
                 self.completed.fetch_add(1, Ordering::AcqRel);
@@ -29,7 +30,7 @@ impl StreamDiscardSink for FakeDiscardSink {
         self.completed.load(Ordering::Acquire)
     }
 
-    fn failures(&self) -> (u64, Option<String>) {
+    fn failures(&self) -> (u64, Option<DiscardFault>) {
         let errors = self.errors.lock().unwrap();
         (errors.len() as u64, errors.first().cloned())
     }
@@ -40,20 +41,23 @@ impl StreamDiscardSink for FakeDiscardSink {
     }
 }
 
-struct FakeDiscardStream(std::result::Result<(), String>);
+const CLOSED: DiscardFault = DiscardFault::Stream(StreamFault::Code("E_SESSION_CLOSED"));
+const RESET: DiscardFault = DiscardFault::Stream(StreamFault::Code("E_STREAM_RESET"));
+
+struct FakeDiscardStream(std::result::Result<(), DiscardFault>);
 
 impl DiscardableStream for FakeDiscardStream {
     fn discard_stream(
         &mut self,
         _scratch: &mut [u8],
-    ) -> impl std::future::Future<Output = std::result::Result<(), String>> + Send {
-        let result = self.0.clone();
+    ) -> impl std::future::Future<Output = std::result::Result<(), DiscardFault>> + Send {
+        let result = self.0;
         async move { result }
     }
 }
 
 fn queued_streams(
-    results: Vec<std::result::Result<(), String>>,
+    results: Vec<std::result::Result<(), DiscardFault>>,
 ) -> tokio::sync::mpsc::Receiver<Box<FakeDiscardStream>> {
     let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));
     for result in results {
@@ -66,12 +70,7 @@ fn queued_streams(
 #[tokio::test(flavor = "current_thread")]
 async fn queued_discard_preserves_completed_count_when_a_stream_errors() {
     let sink = FakeDiscardSink::default();
-    let mut rx = queued_streams(vec![
-        Ok(()),
-        Ok(()),
-        Err("E_SESSION_CLOSED".to_string()),
-        Ok(()),
-    ]);
+    let mut rx = queued_streams(vec![Ok(()), Ok(()), Err(CLOSED), Ok(())]);
     let mut outcome = StreamDiscardOutcome::default();
     let deadline = Some(Instant::now() + Duration::from_millis(500));
     let keep_waiting = drain_queued_discard_streams(&mut rx, &sink, deadline, &mut outcome).await;
@@ -80,7 +79,7 @@ async fn queued_discard_preserves_completed_count_when_a_stream_errors() {
     assert_eq!(sink.completed(), 2);
     assert_eq!(outcome.errored, 1);
     assert!(!outcome.timed_out);
-    assert_eq!(outcome.diagnostic.as_deref(), Some("E_SESSION_CLOSED"));
+    assert_eq!(outcome.first_failure, Some(CLOSED));
 
     outcome.completed = sink.completed();
     assert_eq!(finish_stream_discard("bidi", outcome), Some(2));
@@ -92,28 +91,28 @@ async fn close_race_does_not_mark_the_drain_failed() {
         completed: 7,
         errored: 1,
         timed_out: false,
-        diagnostic: Some("E_SESSION_CLOSED".to_string()),
+        first_failure: Some(CLOSED),
     };
     assert_eq!(finish_stream_discard("uni", outcome), Some(7));
 
     // A reset race is non-terminal: it is diagnostic only and must not
     // shrink or replace the delivered count.
     let sink = FakeDiscardSink::default();
-    let mut rx = queued_streams(vec![Err("E_STREAM_RESET".to_string()), Ok(()), Ok(())]);
+    let mut rx = queued_streams(vec![Err(RESET), Ok(()), Ok(())]);
     let mut outcome = StreamDiscardOutcome::default();
     let deadline = Some(Instant::now() + Duration::from_millis(500));
     drain_queued_discard_streams(&mut rx, &sink, deadline, &mut outcome).await;
     assert_eq!(sink.completed(), 2, "drain continues past a reset");
     assert_eq!(outcome.errored, 1);
-    assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(outcome.first_failure, Some(RESET));
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn queued_drain_keeps_the_first_diagnostic_and_counts_every_error() {
     let sink = FakeDiscardSink::default();
     let mut rx = queued_streams(vec![
-        Err("E_STREAM_RESET: first".to_string()),
-        Err("E_STREAM_RESET: second".to_string()),
+        Err(DiscardFault::Stream(StreamFault::PeerReset(1))),
+        Err(DiscardFault::Stream(StreamFault::PeerReset(2))),
         Ok(()),
     ]);
     let mut outcome = StreamDiscardOutcome::default();
@@ -127,8 +126,8 @@ async fn queued_drain_keeps_the_first_diagnostic_and_counts_every_error() {
 
     assert_eq!(outcome.errored, 2, "every failure is counted");
     assert_eq!(
-        outcome.diagnostic.as_deref(),
-        Some("E_STREAM_RESET: first"),
+        outcome.first_failure,
+        Some(DiscardFault::Stream(StreamFault::PeerReset(1))),
         "the first error is kept, not the last"
     );
     assert_eq!(outcome.completed, 0, "the wait phase owns the count");
@@ -211,7 +210,7 @@ async fn unexpected_discard_errors_are_reported_but_never_shrink_the_count() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
         let stderr = crate::lib_tests::diagnostic_child(false);
         assert!(stderr.contains(
-            "bidi discard completed 4 stream(s) with 1 error(s); first: E_INTERNAL: poisoned"
+            "bidi discard completed 4 stream(s) with 1 error(s); first: E_INTERNAL: deferred stream lock poisoned"
         ));
         assert!(!stderr.contains("uni discard"));
         return;
@@ -220,14 +219,14 @@ async fn unexpected_discard_errors_are_reported_but_never_shrink_the_count() {
         completed: 2,
         errored: 1,
         timed_out: false,
-        diagnostic: Some("E_STREAM_RESET".into()),
+        first_failure: Some(RESET),
     };
     assert_eq!(finish_stream_discard("uni", expected), Some(2));
     let outcome = StreamDiscardOutcome {
         completed: 4,
         errored: 1,
         timed_out: false,
-        diagnostic: Some("E_INTERNAL: poisoned".to_string()),
+        first_failure: Some(DiscardFault::DeferredLockPoisoned),
     };
     assert_eq!(finish_stream_discard("bidi", outcome), Some(4));
 }
@@ -257,7 +256,7 @@ async fn discard_streams_reports_the_count_when_a_close_race_ends_the_drain() {
     let sink = FakeDiscardSink::default();
     let rx = Arc::new(tokio::sync::Mutex::new(queued_streams(vec![
         Ok(()),
-        Err("E_SESSION_CLOSED".to_string()),
+        Err(CLOSED),
         Ok(()),
     ])));
 
@@ -339,7 +338,7 @@ async fn wait_phase_reports_completed_count_on_deadline() {
     let started = Instant::now();
     let sink = FakeDiscardSink::default();
     sink.record(Ok(()));
-    sink.record(Err("E_STREAM_RESET".to_string()));
+    sink.record(Err(RESET));
     let mut outcome = StreamDiscardOutcome::default();
     tokio::time::timeout(
         Duration::from_secs(1),
@@ -367,7 +366,7 @@ async fn wait_phase_reports_completed_count_on_deadline() {
     );
     assert_eq!(outcome.completed, 1);
     assert!(outcome.timed_out);
-    assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(outcome.first_failure, Some(RESET));
     assert_eq!(finish_stream_discard("bidi", outcome), Some(1));
 }
 
@@ -449,10 +448,28 @@ async fn direct_closure_precedes_deadline_at_same_instant() {
 
 #[test]
 fn discard_error_classification_separates_terminal_and_expected() {
-    assert!(discard_error_is_terminal("E_SESSION_CLOSED"));
-    assert!(!discard_error_is_terminal("E_STREAM_RESET"));
-    assert!(discard_error_is_expected("E_STREAM_RESET"));
-    assert!(!discard_error_is_expected("E_INTERNAL: poisoned"));
+    let peer_reset = DiscardFault::Stream(StreamFault::PeerReset(7));
+    assert!(CLOSED.ends_session(), "a close ends_session");
+    assert!(!RESET.ends_session(), "a reset never ends_session");
+    assert!(
+        !peer_reset.ends_session(),
+        "a peer reset never ends_session"
+    );
+    assert!(RESET.is_expected());
+    assert!(peer_reset.is_expected());
+    assert!(!DiscardFault::DeferredLockPoisoned.is_expected());
+    let internal = DiscardFault::Stream(StreamFault::Code("E_INTERNAL"));
+    assert!(
+        !internal.ends_session(),
+        "an internal fault never ends_session"
+    );
+    assert!(!internal.is_expected(), "an internal fault is not expected");
+    assert_eq!(CLOSED.diagnostic(), "E_SESSION_CLOSED");
+    assert_eq!(peer_reset.diagnostic(), "E_STREAM_RESET");
+    assert_eq!(
+        DiscardFault::DeferredLockPoisoned.diagnostic(),
+        "E_INTERNAL: deferred stream lock poisoned"
+    );
 }
 
 #[test]
@@ -2538,7 +2555,10 @@ impl Drop for DelayedDiscard {
 }
 
 impl DiscardableStream for DelayedDiscard {
-    async fn discard_stream(&mut self, _scratch: &mut [u8]) -> std::result::Result<(), String> {
+    async fn discard_stream(
+        &mut self,
+        _scratch: &mut [u8],
+    ) -> std::result::Result<(), DiscardFault> {
         tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
         Ok(())
     }
@@ -2592,7 +2612,7 @@ async fn queued_drain_applies_one_deadline_to_in_progress_streams() {
             "expired stream must not count: {second_ms}"
         );
         assert_eq!(outcome.errored, 0);
-        assert_eq!(outcome.diagnostic, None);
+        assert_eq!(outcome.first_failure, None);
         assert_eq!(dropped.load(Ordering::SeqCst), 2, "both handles released");
     }
 }
@@ -2634,11 +2654,7 @@ async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
 async fn direct_reset_count_includes_every_failure() {
     let sink = session_registry::StreamDiscardState::for_test();
     let permits = Arc::new(tokio::sync::Semaphore::new(1));
-    for result in [
-        Err("E_STREAM_RESET".to_string()),
-        Ok(()),
-        Err("E_STREAM_RESET".to_string()),
-    ] {
+    for result in [Err(RESET), Ok(()), Err(RESET)] {
         tokio::time::timeout(
             Duration::from_secs(2),
             crate::server_accept::run_bounded_discard(
@@ -2663,15 +2679,15 @@ async fn direct_reset_count_includes_every_failure() {
     .await
     .unwrap();
     assert_eq!(outcome.completed, 1);
-    assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(outcome.first_failure, Some(RESET));
     assert_eq!(outcome.errored, 2, "both direct reset errors");
 }
 
 #[tokio::test(start_paused = true)]
 async fn direct_first_error_precedes_queued_closure() {
     let sink = session_registry::StreamDiscardState::for_test();
-    sink.record_direct(Err("E_STREAM_RESET".into()));
-    let mut rx = queued_streams(vec![Err("E_SESSION_CLOSED".into())]);
+    sink.record_direct(Err(RESET));
+    let mut rx = queued_streams(vec![Err(CLOSED)]);
     let mut outcome = StreamDiscardOutcome::default();
     let keep = tokio::time::timeout(
         Duration::from_secs(1),
@@ -2690,8 +2706,8 @@ async fn direct_first_error_precedes_queued_closure() {
         "count direct and queued failures once each"
     );
     assert_eq!(
-        outcome.diagnostic.as_deref(),
-        Some("E_STREAM_RESET"),
+        outcome.first_failure,
+        Some(RESET),
         "direct diagnostic preceded queued"
     );
 }

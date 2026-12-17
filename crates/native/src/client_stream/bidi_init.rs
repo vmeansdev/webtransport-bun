@@ -135,14 +135,14 @@ impl ClientBidiStreamHandle {
     /// that need acceptance and delivery accounting but do not need payloads.
     /// Reading to EOF is important: dropping the QUIC handle early resets the
     /// peer and turns an otherwise successful stream into a delivery error.
-    pub async fn discard_incoming(
+    pub(crate) async fn discard_incoming(
         &mut self,
         scratch: &mut [u8],
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), crate::stream_fault::DiscardFault> {
         let pending = self
             .deferred_recv
             .lock()
-            .map_err(|_| "E_INTERNAL: deferred stream lock poisoned".to_string())?
+            .map_err(|_| crate::stream_fault::DiscardFault::DeferredLockPoisoned)?
             .take();
         let mut result = Ok(());
         if let Some((recv_stream, _guard)) = pending {

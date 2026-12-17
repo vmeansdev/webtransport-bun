@@ -2719,7 +2719,7 @@ async fn check_session_gone_collision(discard: bool) {
             if discard {
                 let error = handle.discard_incoming(&mut [0u8; 16]).await.unwrap_err();
                 assert_eq!(
-                    error,
+                    error.diagnostic(),
                     if raw {
                         "E_SESSION_CLOSED"
                     } else {

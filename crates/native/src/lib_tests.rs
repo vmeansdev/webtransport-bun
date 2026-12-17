@@ -225,17 +225,19 @@ async fn bounded_discard_timeout_releases_permit_without_counting() {
 async fn bounded_discard_records_drain_error() {
     let permits = Arc::new(Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard = StreamDiscardState::for_test();
+    let reset =
+        crate::stream_fault::DiscardFault::Stream(crate::stream_fault::StreamFault::PeerReset(9));
 
     run_bounded_discard(
         permits,
         discard.clone(),
         Duration::from_secs(60),
-        std::future::ready(Err("E_STREAM_RESET".to_string())),
+        std::future::ready(Err(reset)),
     )
     .await;
 
     assert_eq!(discard.completed(), 0);
-    assert_eq!(discard.error().as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(discard.error(), Some(reset));
 }
 
 #[test]

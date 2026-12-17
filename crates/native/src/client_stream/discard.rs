@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
-use crate::stream_fault::StreamFault;
+use crate::stream_fault::{DiscardFault, StreamFault};
 use napi::Result;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -22,12 +22,12 @@ pub(crate) const STREAM_READ_BUFFER_BYTES: usize = 4 * 1024;
 pub(crate) async fn discard_recv_stream(
     mut recv_stream: wtransport::RecvStream,
     scratch: &mut [u8],
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), DiscardFault> {
     loop {
         match super::bridges_read::read_wire(&mut recv_stream, scratch).await {
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
-            Err(error) => return Err(StreamFault::from_read(&error).code().to_string()),
+            Err(error) => return Err(StreamFault::from_read(&error).into()),
         }
     }
 }
@@ -38,7 +38,7 @@ pub(crate) async fn discard_recv_stream(
 /// preserves full delivery/error accounting while avoiding a temporary copy.
 pub(crate) async fn discard_recv_stream_zero_copy(
     mut recv_stream: wtransport::RecvStream,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), DiscardFault> {
     loop {
         match recv_stream
             .quic_stream_mut()
@@ -48,7 +48,7 @@ pub(crate) async fn discard_recv_stream_zero_copy(
             Ok(Some(_)) => {}
             Ok(None) => return Ok(()),
             Err(error) => {
-                return Err(StreamFault::from_quic_read(&error).code().to_string());
+                return Err(StreamFault::from_quic_read(&error).into());
             }
         }
     }

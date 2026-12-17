@@ -113,6 +113,41 @@ impl StreamFault {
     }
 }
 
+/// Why a stream drain stopped short of the end of the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiscardFault {
+    Stream(StreamFault),
+    /// The handle's stream slot was poisoned, so the stream could not be taken.
+    DeferredLockPoisoned,
+}
+
+impl DiscardFault {
+    /// The connection is gone: no more streams can arrive, so the drain ends.
+    pub(crate) fn ends_session(self) -> bool {
+        matches!(self, Self::Stream(fault) if fault.code() == E_SESSION_CLOSED)
+    }
+
+    /// Close and reset races are expected while a peer tears down; anything
+    /// else is worth a note.
+    pub(crate) fn is_expected(self) -> bool {
+        self.ends_session() || matches!(self, Self::Stream(fault) if fault.code() == E_STREAM_RESET)
+    }
+
+    /// The text the stderr note carries.
+    pub(crate) fn diagnostic(self) -> &'static str {
+        match self {
+            Self::Stream(fault) => fault.code(),
+            Self::DeferredLockPoisoned => "E_INTERNAL: deferred stream lock poisoned",
+        }
+    }
+}
+
+impl From<StreamFault> for DiscardFault {
+    fn from(fault: StreamFault) -> Self {
+        Self::Stream(fault)
+    }
+}
+
 /// The application code a peer sent, recovered from the HTTP/3 error space.
 ///
 /// Browsers and both of this project's engines map codes into the

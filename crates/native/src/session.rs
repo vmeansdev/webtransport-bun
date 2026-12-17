@@ -215,10 +215,9 @@ pub(crate) use stream_discard::{
 };
 #[cfg(test)]
 use stream_discard::{
-    discard_error_is_expected, discard_error_is_terminal, discard_streams_for_session,
-    drain_queued_discard_streams, finish_stream_discard, lock_with_deadline,
-    wait_for_stream_discard, DiscardableStream, StreamDiscardOutcome, StreamDiscardSink,
-    STREAM_DISCARD_QUEUE_IDLE,
+    discard_streams_for_session, drain_queued_discard_streams, finish_stream_discard,
+    lock_with_deadline, wait_for_stream_discard, DiscardableStream, StreamDiscardOutcome,
+    StreamDiscardSink, STREAM_DISCARD_QUEUE_IDLE,
 };
 pub(crate) use streams::*;
 
