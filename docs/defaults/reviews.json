@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "3ba6001ca13d8f9ebc0da5cc04e7602d893796e188deef87246bd0f008ce6f44",
-    "reason": "Exercise real hung process handling, bounded close and setup versus workload measurements on separate ports."
+    "digest": "237907ea6cbcf253646ac0a411306dcd53e965cfd97e499a5d8ee088feaf0783",
+    "reason": "Reject late successful reap and close outcomes on separate deadlines while retaining hung controls and measured per-port operations."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
@@ -208,5 +208,40 @@
     "decision": "no-default",
     "digest": "208d46bcb87fb2af88568e39bbc9eff96804e36a6d9f5bd71cecafae3e846378",
     "reason": "Check that a denied zero-cap admission cannot leave an address or prefix key behind."
+  },
+  "file/crates/native/src/session/datagrams_park.rs": {
+    "decision": "no-default",
+    "digest": "61aa9fcfe30c77506be4a71bafc1cc9378d1f9798e8a4d5cc4af099e6bed5434",
+    "reason": "Start the existing single-send timeout at call entry and count only successfully charged parked payloads."
+  },
+  "file/crates/native/src/session_registry.rs": {
+    "decision": "no-default",
+    "digest": "772c49fd83fc5edafcaeec0ed2bb10c7be59cad1f0671c72fec503cbca9e752d",
+    "reason": "Apply the absolute deadline before a retry can reserve late credit. Immediate nonwaiting capacity remains usable."
+  },
+  "file/crates/native/src/session_registry/send_line.rs": {
+    "decision": "no-default",
+    "digest": "286244720c0c84670b248070bf8c709826dd09312cd0f28ab013af1ccbb43036",
+    "reason": "Record that a single send parked synchronously even when its payload is empty. Preserve byte charges and FIFO order."
+  },
+  "file/crates/native/src/session_registry_tests.rs": {
+    "decision": "no-default",
+    "digest": "ba4a21178d921457d8844cc242fb05661a8268ca21019a6c0605f8997ab0f151",
+    "reason": "Exercise exact deadline boundaries with paused time, simultaneous notifications and already-parked send tickets."
+  },
+  "file/crates/wasm/src/endpoint_tests/helpers.rs": {
+    "decision": "no-default",
+    "digest": "c100cef6554b23d3b9000d0d14815ff6dbf4c390169a8cc16b02ecc57f628428",
+    "reason": "Bound a test-only unrelayed write loop and require real payload progress before a blocked state."
+  },
+  "file/tools/load/soak-addon.test.ts": {
+    "decision": "no-default",
+    "digest": "828262bc36c7c8104e7119e34a6462c3e644d01d6438a61a1ae12fcf43369896",
+    "reason": "Reject contradictory, fractional and impossible aggregate delivery counters in newly sealed soak fixtures."
+  },
+  "file/tools/load/soak-addon.ts": {
+    "decision": "no-default",
+    "digest": "3a1491e10f92a2804d6b0021986146e6c73cf0af360051d6bbb0e82567333983",
+    "reason": "Require H7 segment totals to match the measured main-load counters and recompute delivery fractions before grading."
   }
 }

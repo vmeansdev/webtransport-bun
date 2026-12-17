@@ -1528,7 +1528,7 @@
     ]
   },
   "crates/native/src/session/datagrams_park.rs": {
-    "sha256": "038a34e8d48af8ab7c2162524ca828c76e97ec5f8786c1eaeffac6042ed4ce05"
+    "sha256": "7abe7f8964c996b0a8ccc78ee14f6714b6cbd4082743414d1790bfa7bf257b35"
   },
   "crates/native/src/session/datagrams_recv.rs": {
     "sha256": "b2bebff51cb94eb8ac9fe0591d1be86728a8b6edc61364a7fb1f92b32d84e2dc",
@@ -1603,7 +1603,7 @@
     ]
   },
   "crates/native/src/session_registry.rs": {
-    "sha256": "4fdb851dd28910b15879f1ab340ff33d77a8616e86c9725b779d83f9423ba75e",
+    "sha256": "6e4f51b83559c9493f559d85cdeb1bd242985d9ae015d43a6909c7ece63c4ce6",
     "candidates": [
       "pub(crate) const DGRAM_CHANNEL_CAPACITY: usize = 2048;",
       "const STREAM_ACCEPT_CAPACITY: usize = 256;"
@@ -1642,13 +1642,14 @@
     ]
   },
   "crates/native/src/session_registry/send_line.rs": {
-    "sha256": "305744d8dbea62fabb119da8f731f45471f32e62e8eccd29a31a51e77ba3022b",
+    "sha256": "aa1a1abdd455387d54d729e27f9ced799be27fbe3ee1dd3c72a8f90f09512cd0",
     "candidates": [
-      "self.tickets.lock().unwrap_or_else(|e| e.into_inner())"
+      "self.tickets.lock().unwrap_or_else(|e| e.into_inner())",
+      "parked_at_call: false,"
     ]
   },
   "crates/native/src/session_registry_tests.rs": {
-    "sha256": "15bd63ffa6924526cd7679a92be990ba1a066ed094408931f07130ff84c6f51d",
+    "sha256": "e8e44c91bb744119060d047cc02c37f9774a01e7832a362fac8fe1345b11e36d",
     "candidates": [
       "const GLOBAL_MAX: u64 = 1 << 20;",
       "const SESSION_MAX: u64 = 1 << 18;",
@@ -1691,14 +1692,14 @@
       "let sm = Arc::new(SessionMetrics::default());",
       "max_queued_bytes_global: 100,",
       "max_queued_bytes_per_session: 100,",
-      "backpressure_timeout_ms: 20,",
+      "backpressure_timeout_ms: 100,",
       "..crate::limits::Limits::default()",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let filled = Arc::new(SessionMetrics::default());",
       "let waiter_sm = Arc::new(SessionMetrics::default());",
       "max_queued_bytes_global: 50,",
       "max_queued_bytes_per_session: 100,",
-      "backpressure_timeout_ms: 20,",
+      "backpressure_timeout_ms: 100,",
       "..crate::limits::Limits::default()",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let sm = Arc::new(SessionMetrics::default());",
@@ -1709,7 +1710,8 @@
       "let owner_b_sm = Arc::new(SessionMetrics::default());",
       "Arc::new(ServerMetrics::default()),",
       "crate::limits::Limits::default(),",
-      "let sm = Arc::new(SessionMetrics::default());"
+      "let sm = Arc::new(SessionMetrics::default());",
+      "let metrics = Arc::new(ServerMetrics::default());"
     ]
   },
   "crates/native/src/session_tests.rs": {
@@ -3595,7 +3597,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/helpers.rs": {
-    "sha256": "1060e4f486b19f37df21e9dcde890552b042c37fb736a9d530f0e4729d601721",
+    "sha256": "ad6c7c0725df73b0f613a66be6985bd0480beeec5882ed2b81ff64b57656e59a",
     "candidates": [
       "pub(super) const CADDR: &str = \"127.0.0.1:5544\";",
       "pub(super) const SADDR: &str = \"127.0.0.1:4433\";",
@@ -6488,7 +6490,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "b5718391b6ca916f4159c3a100c61575d5777ada265c0913b2c670ee7a868002",
+    "sha256": "661b08ead3867c9b5a0d4049fdf95344bd94d246ee1b2ef5f9b53a8acfb2fce9",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7682,7 +7684,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "b7c839f27d836a2cbcaa3034365d4c586f9251ea3f2238f0fca1a2fa571379af",
+    "sha256": "13ba60ecb2886ba01c0cdd29d467b5f7448ea64a5b352bf699861517d93b04c9",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -7790,6 +7792,8 @@
       "streamTasksActive: 1,",
       "queuedBytesGlobal: 65536,",
       "timeout: 2_000,",
+      "datagramsSent: patch.datagramsSent ?? 1_000_000,",
+      "datagramsReceived: patch.datagramsReceived ?? 990_000,",
       "datagramBatchResolved: 64,",
       "diagnosticsEnabled: false,",
       "datagramsSent: 1_000_000,",
@@ -8187,7 +8191,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "8c52e296d77b4862f479cc247b0e58ac89ab62fc00e0dc65f5a4c09045de0637",
+    "sha256": "6967c651863e9e494a52c73be3a03ce0bcd3ab935aad5a6de29fa6950513c9f1",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
