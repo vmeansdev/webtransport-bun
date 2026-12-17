@@ -2674,7 +2674,7 @@
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "6b49b640342d8e6746724e97c9d64d539cc0fd57e9221165ba52533ce2ea4e3f",
+    "sha256": "755b12a0ed1d3d03ae225cc431611e0d892eed8a318e8e091db5a4a402796283",
     "candidates": [
       "..Default::default()",
       "soak: Some(SoakStats::default()),",
@@ -2688,7 +2688,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "14fa71c7a14cba1c84a97e06955af0436286f6ce232d5c574ee92b3fdbc78207",
+    "sha256": "dcdb872cdf0fd4077c56307b25dee4c09dc62c41a50daee63552b64f38ca1fae",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2703,7 +2703,7 @@
       "streams_per_sec: 0,",
       "payload_bytes: 0,",
       "let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};",
-      "streams_per_sec:1, payload_bytes:0, latency:None,"
+      "streams_per_sec:2, payload_bytes:0, latency:None,"
     ]
   },
   "crates/reference/src/main.rs": {

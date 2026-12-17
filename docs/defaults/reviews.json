@@ -96,8 +96,8 @@
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "618aea9f72512a45bb3dafbad8f9147c52ddefa0683f4d1e1f8d1d606b9e74c5",
-    "reason": "Check final stream timing and cancellation boundaries independently of real network latency. No production settings changed."
+    "digest": "17f96a4bd41aef6ef448bcb219225debf303ff25fb433010f501eb323fc34abc",
+    "reason": "Move stream-open assertions to bounded loopback with two peer-confirmed workload streams after four refused probes. Preserve timing controls."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "ee9402c78ff61640c30415d49dde60e5526869e6afb1d4d699507827d66b11b0",
-    "reason": "Add opt-in independent soak operation totals without altering the shipped transport or load defaults."
+    "digest": "be92b211f4ce7a63ab10bb7dbb7c08211534ec8c1b905449ae1c8c30213c1a17",
+    "reason": "Restrict synthetic terminal controls to outcomes and verify datagram counters populated by the real record path."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",

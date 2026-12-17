@@ -370,15 +370,21 @@ async fn soak_probe_and_workload_terminal_outcomes() {
         grid.burst=0;
         tokio::join!(super::run_session(conn, Duration::from_secs(1), super::SessionLoad {
             stream_phase:Duration::ZERO, clock:None, datagrams_per_sec:0, reader:None, schedule:grid,
-            streams_per_sec:1, payload_bytes:0, latency:None,
+            streams_per_sec:2, payload_bytes:0, latency:None,
         }, &counters),async {
             let mut reader=peer.accept_uni().await.unwrap();
             let mut buf=[0;128];
             let mut payload=Vec::new();
             while let Some(n)=reader.read(&mut buf).await.unwrap() {payload.extend_from_slice(&buf[..n]);}
             assert!(payload.starts_with(b"load:uni:"));
+            let (_send, mut reader)=peer.accept_bi().await.unwrap();
+            payload.clear();
+            while let Some(n)=reader.read(&mut buf).await.unwrap() {payload.extend_from_slice(&buf[..n]);}
+            assert!(payload.starts_with(b"load:bidi:"));
         });
-        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=1 probeSends=1 refusedStreams=0 datagrams=1/0/1 streams=5/1/4", "successful workload FIN counted once");
+        assert_eq!(counters.streams_opened.load(Ordering::Relaxed), 2, "peer-confirmed total opens");
+        assert_eq!(counters.load_streams_opened.load(Ordering::Relaxed), 2, "peer-confirmed workload opens");
+        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=1 probeSends=1 refusedStreams=0 datagrams=1/0/1 streams=6/2/4", "successful workload FIN counted once");
     }).await.expect("bounded soak outcome controls");
 }
 

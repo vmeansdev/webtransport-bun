@@ -175,14 +175,13 @@ mod tests {
         let mut sent = 0;
         record_datagram(&counters, &mut sent, 0, true);
         record_datagram(&counters, &mut sent, 0, false);
-        for (opened, finished) in [(true, true), (true, false), (false, false)] {
+        for finished in [true, false, false] {
             stats.streams.begin();
-            if opened {
-                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
-            }
             stats.streams.finish(finished);
         }
-        assert_eq!(counters.streams_opened.load(Ordering::Relaxed), 2);
+        assert_eq!(sent, 1);
+        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed), 1);
+        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
         assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=2/1/1 streams=3/1/2", "disjoint terminal outcomes");
     }
 }
