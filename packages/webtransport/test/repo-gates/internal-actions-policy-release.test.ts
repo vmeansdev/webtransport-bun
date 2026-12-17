@@ -1053,9 +1053,26 @@ describe("GitHub Actions release policy", () => {
 			(step) => step.name === "Upload fault-matrix evidence",
 		);
 		expect(validation).toBeGreaterThan(faultRun);
-		expect(commands(faultSteps[validation]?.run)).toContain(
-			"bun run verify-evidence.ts --interop fault-matrix-report.json",
+		expect(faultSteps[validation]?.if, "fault verifier always executes").toBe(
+			"always()",
 		);
+		expect(
+			faultSteps[validation],
+			"fault verifier must block",
+		).not.toHaveProperty("continue-on-error");
+		expect(faultSteps[upload], "fault upload must block").not.toHaveProperty(
+			"continue-on-error",
+		);
+		expect(
+			commands(faultSteps[validation]?.run),
+			"collect both validated reports",
+		).toEqual([
+			"cd tools/interop",
+			"bun run verify-evidence.ts --interop fault-matrix-report.json",
+			"bun ../../scripts/release-evidence.ts scan --schema playwright-report --input fault-matrix-report.json",
+			'bun ../../scripts/release-evidence.ts scan --schema fault-matrix-evidence --input "$RUNNER_TEMP/fault-evidence/fault-matrix.json"',
+			'cp fault-matrix-report.json "$RUNNER_TEMP/fault-evidence/"',
+		]);
 		expect(faultSteps[upload]?.with).toMatchObject({
 			name: "release-evidence-fault-matrix",
 		});
@@ -1096,7 +1113,20 @@ describe("GitHub Actions release policy", () => {
 		expect((job as { permissions?: unknown })?.permissions).toEqual({
 			contents: "read",
 		});
-		expect(JSON.stringify(workflow)).not.toMatch(/secrets[.[]|id-token/i);
+		// Inspect parsed strings before JSON encoding can escape whitespace.
+		const inspect = (value: unknown): void => {
+			if (typeof value === "string") {
+				expect(value, "supply chain has no secret access").not.toMatch(
+					/\bsecrets\b|id-token/i,
+				);
+			} else if (value && typeof value === "object") {
+				for (const [key, child] of Object.entries(value)) {
+					inspect(key);
+					inspect(child);
+				}
+			}
+		};
+		inspect(workflow);
 		const steps = job?.steps ?? [];
 		const version = requiredStep(
 			steps,
@@ -1118,9 +1148,10 @@ describe("GitHub Actions release policy", () => {
 			"exit 1",
 			"fi",
 		]);
-		expect(live.at(-5)).toContain(
-			'npm view "@webtransport-bun/webtransport@$VERSION" version',
-		);
+		expect(live.slice(0, -4), "use the live npm version").toEqual([
+			"set -euo pipefail",
+			'LIVE="$(npm view "@webtransport-bun/webtransport@$VERSION" version --registry=https://registry.npmjs.org/ 2>/dev/null || true)"',
+		]);
 		const audit = requiredStep(
 			steps,
 			(step) =>
@@ -1145,6 +1176,16 @@ describe("GitHub Actions release policy", () => {
 			String(step.uses).startsWith("actions/upload-artifact@"),
 		);
 		expect(supplyUpload).toBeGreaterThan(audit);
+		expect(steps[supplyUpload]?.if, "supply-chain upload must run").toBe(
+			"always()",
+		);
+		expect(steps[supplyUpload], "supply upload must block").not.toHaveProperty(
+			"continue-on-error",
+		);
+		expect(
+			steps[supplyUpload]?.with,
+			"missing supply records must fail",
+		).toMatchObject({ "if-no-files-found": "error" });
 		expect(steps[supplyUpload]?.with).toMatchObject({
 			name: "release-evidence-supply-chain",
 			path: `\${{ runner.temp }}/release-evidence/`,
@@ -1186,6 +1227,9 @@ jobs:
 			  }
 			| undefined;
 		expect(evidence).toBeDefined();
+		expect(evidence, "attachment remains advisory").toMatchObject({
+			"continue-on-error": true,
+		});
 		// distributed-scale only supplies the advisory campaign outcome.
 		expect(evidence?.needs).toEqual(["release", "distributed-scale"]);
 		expect(evidence?.if).toBe(
@@ -1255,6 +1299,85 @@ jobs:
 		expect(checks[predicate + 1]).toBe(
 			'"$OUTPUT_DIR/candidate-identity.json" >/dev/null',
 		);
+		expect(
+			checks.slice(predicate - 7, predicate),
+			"immutable verification arguments",
+		).toEqual([
+			'--arg repository "$GITHUB_REPOSITORY" \\',
+			'--argjson runId "$RELEASE_RUN_ID" \\',
+			'--argjson attempt "$RELEASE_RUN_ATTEMPT" \\',
+			'--arg commit "$CANDIDATE_COMMIT" \\',
+			'--arg tag "$RELEASE_TAG" \\',
+			'--arg tarball "$TARBALL_NAME" \\',
+			'--arg digest "$TARBALL_SHA256" \\',
+		]);
+		// Run only the filter, with fixed test data and no shell evaluation.
+		const filter = /^'([^']+)' \\$/.exec(checks[predicate] ?? "")?.[1];
+		if (!filter)
+			throw new Error("expected a single quoted jq identity predicate");
+		const identity = {
+			schemaVersion: 1,
+			repository: "fixture/project",
+			workflowPath: ".github/workflows/release.yml",
+			releaseRunId: 99,
+			releaseRunAttempt: 2,
+			candidateCommit: "a".repeat(40),
+			tag: "v1.0.0-rc.2",
+			packageVersion: "1.0.0-rc.2",
+			tarball: "candidate.tgz",
+			tarballSha256: "b".repeat(64),
+		};
+		const check = (input: Record<string, unknown>) =>
+			spawnSync(
+				"jq",
+				[
+					"-e",
+					"--arg",
+					"repository",
+					identity.repository,
+					"--argjson",
+					"runId",
+					String(identity.releaseRunId),
+					"--argjson",
+					"attempt",
+					String(identity.releaseRunAttempt),
+					"--arg",
+					"commit",
+					identity.candidateCommit,
+					"--arg",
+					"tag",
+					identity.tag,
+					"--arg",
+					"tarball",
+					identity.tarball,
+					"--arg",
+					"digest",
+					identity.tarballSha256,
+					filter,
+				],
+				{ input: JSON.stringify(input), timeout: 5000, encoding: "utf8" },
+			);
+		const valid = check(identity);
+		expect(valid.status, valid.error?.message ?? valid.stderr).toBe(0);
+		expect(valid.stdout.trim()).toBe("true");
+		for (const [field, wrong] of Object.entries({
+			schemaVersion: 2,
+			repository: "other/project",
+			workflowPath: ".github/workflows/other.yml",
+			releaseRunId: 98,
+			releaseRunAttempt: 1,
+			candidateCommit: "c".repeat(40),
+			tag: "v1.0.0-rc.1",
+			packageVersion: "1.0.0-rc.1",
+			tarball: "replaced.tgz",
+			tarballSha256: "d".repeat(64),
+		})) {
+			const denied = check({ ...identity, [field]: wrong });
+			expect(denied.status, `refuse wrong ${field}`).toBe(1);
+			expect(denied.stdout.trim(), `reject ${field} without crashing`).toBe(
+				"false",
+			);
+		}
 	});
 });
 

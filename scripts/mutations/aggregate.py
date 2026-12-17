@@ -112,6 +112,7 @@ REQUIRED = {
     *range(3340, 3354),
     *range(3360, 3365),
     *range(3370, 3375),
+    *range(3380, 3394),
 } | LINUX | WINDOWS
 
 

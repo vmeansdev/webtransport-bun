@@ -76,5 +76,5 @@ jobs:
         with:
           name: release-evidence-supply-chain
           path: ${{ runner.temp }}/release-evidence/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 90

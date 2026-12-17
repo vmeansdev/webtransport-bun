@@ -386,7 +386,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/supply-chain.yml",
-					"workflowSha256": "1580f790d153b005090c7cf7263ede1b5b7e131992971fe873c81af202217195",
+					"workflowSha256": "bc5e08d72baddafafbecc111ec97e60373de89dc1f2a6e3c707fd542c88133e9",
 					"jobs": [
 						"audit-signatures"
 					],

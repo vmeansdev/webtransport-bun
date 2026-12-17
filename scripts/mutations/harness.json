@@ -8478,5 +8478,117 @@
     "native",
     "datagram_mirror::tests::the_cap_is_the_only_bound_on_the_attempted_prefix",
     "native mirror target cap"
+  ],
+  "3380": [
+    ".github/workflows/release.yml",
+    "    continue-on-error: true\n    if: startsWith(github.ref,",
+    "    continue-on-error: false\n    if: startsWith(github.ref,",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "attaches release-candidate evidence",
+    "attachment remains advisory"
+  ],
+  "3381": [
+    ".github/workflows/release.yml",
+    ".packageVersion == ($tag | ltrimstr(\"v\"))",
+    "(.packageVersion == ($tag | ltrimstr(\"v\")) or true)",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "attaches release-candidate evidence",
+    "refuse wrong packageVersion"
+  ],
+  "3382": [
+    ".github/workflows/release.yml",
+    ".releaseRunAttempt == $attempt and .candidateCommit",
+    "true and .candidateCommit",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "attaches release-candidate evidence",
+    "refuse wrong releaseRunAttempt"
+  ],
+  "3383": [
+    ".github/workflows/release.yml",
+    "--argjson attempt \"$RELEASE_RUN_ATTEMPT\"",
+    "--argjson attempt \"$RELEASE_RUN_ID\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "attaches release-candidate evidence",
+    "immutable verification arguments"
+  ],
+  "3384": [
+    ".github/workflows/supply-chain.yml",
+    "permissions: {}",
+    "permissions: {}\nenv:\n  PROBE: ${{ secrets [ 'TEST' ] }}",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "supply chain has no secret access"
+  ],
+  "3385": [
+    ".github/workflows/supply-chain.yml",
+    "permissions: {}",
+    "permissions: {}\nenv:\n  PROBE: ${{ toJSON(secrets) }}",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "supply chain has no secret access"
+  ],
+  "3386": [
+    ".github/workflows/supply-chain.yml",
+    "LIVE=\"$(npm view",
+    "LIVE=\"$VERSION\" # $(npm view",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "use the live npm version"
+  ],
+  "3387": [
+    ".github/workflows/test.yml",
+    "id: validate_fault\n        if: always()",
+    "id: validate_fault\n        if: false",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "fault verifier always executes"
+  ],
+  "3388": [
+    ".github/workflows/test.yml",
+    "id: validate_fault\n        if: always()",
+    "id: validate_fault\n        continue-on-error: true\n        if: always()",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "fault verifier must block"
+  ],
+  "3389": [
+    ".github/workflows/test.yml",
+    "cp fault-matrix-report.json \"$RUNNER_TEMP/fault-evidence/\"",
+    "# omitted report copy",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "collect both validated reports"
+  ],
+  "3390": [
+    ".github/workflows/test.yml",
+    "- name: Upload fault-matrix evidence",
+    "- name: Upload fault-matrix evidence\n        continue-on-error: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "fault upload must block"
+  ],
+  "3391": [
+    ".github/workflows/supply-chain.yml",
+    "if: always()",
+    "if: false",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "supply-chain upload must run"
+  ],
+  "3392": [
+    ".github/workflows/supply-chain.yml",
+    "if-no-files-found: error",
+    "if-no-files-found: warn",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "missing supply records must fail"
+  ],
+  "3393": [
+    ".github/workflows/supply-chain.yml",
+    "- name: Upload supply-chain evidence",
+    "- name: Upload supply-chain evidence\n        continue-on-error: true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "has CI producers for the fault-matrix",
+    "supply upload must block"
   ]
 }
