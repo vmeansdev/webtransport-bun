@@ -483,5 +483,15 @@
     "decision": "no-default",
     "digest": "d60e0cdfb6fc45a871a832ddd9ebcf89b9bf04ddcd2c90c82bbd7d57cd202fd6",
     "reason": "Explain why bridge and discard preserve wire values through the error conversion boundary."
+  },
+  "file/crates/native/src/session/stream_discard.rs": {
+    "decision": "no-default",
+    "digest": "34c427c205b0ab5827036dfcdffae754010702bb78d668e503d1080929dc0460",
+    "reason": "Honor the callers existing deadline while draining queued handles without changing any timeout defaults."
+  },
+  "file/crates/native/src/session_tests.rs": {
+    "decision": "no-default",
+    "digest": "7fdc42c088d58af99c12e2d639492812ab5492af2a4fee7cf037e486f4fd2d5e",
+    "reason": "Check queued discard expiry, ties and release with paused time and a real open stream."
   }
 }

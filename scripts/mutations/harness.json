@@ -4806,5 +4806,13 @@
     "native",
     "client_stream::client_stream_tests::discard_distinguishes_session_gone_from_same_number_application_reset",
     "discard must classify wire reset before unmapping"
+  ],
+  "2633": [
+    "crates/native/src/session/stream_discard.rs",
+    "let drain = stream.discard_stream(scratch);\n        let result = if let Some(deadline) = deadline {\n            tokio::select! {\n                biased;\n                _ = tokio::time::sleep_until(deadline) => {\n                    outcome.timed_out = true;\n                    return false;\n                }\n                result = drain => result,\n            }\n        } else {\n            drain.await\n        };",
+    "let result = stream.discard_stream(scratch).await;",
+    "native",
+    "session::tests::queued_drain_applies_one_deadline_to_in_progress_streams",
+    "queued stream exceeded caller deadline"
   ]
 }

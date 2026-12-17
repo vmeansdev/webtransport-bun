@@ -145,7 +145,19 @@ where
         };
         let scratch = scratch
             .get_or_insert_with(|| vec![0u8; crate::client_stream::STREAM_READ_BUFFER_BYTES]);
-        let result = stream.discard_stream(scratch).await;
+        let drain = stream.discard_stream(scratch);
+        let result = if let Some(deadline) = deadline {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => {
+                    outcome.timed_out = true;
+                    return false;
+                }
+                result = drain => result,
+            }
+        } else {
+            drain.await
+        };
         state.record(result.clone());
         if let Err(error) = result {
             let terminal = discard_error_is_terminal(&error);

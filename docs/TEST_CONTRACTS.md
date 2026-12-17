@@ -369,7 +369,11 @@ initial limits fill only previously unspecified dimensions.
 ### Native delivery and discard controls
 
 - Stream discard drains queued handles until 100 ms of inactivity or the
-  caller's deadline, whichever comes first. The subsequent wait checks for
+  caller's deadline, whichever comes first. A queued stream already being
+  drained shares the same absolute deadline. Expiry wins a tie with EOF,
+  drops the unfinished handle and records neither completion nor a new
+  stream error. Without a deadline the drain can wait for EOF.
+  The subsequent wait checks for
   closure before expiry and polls at intervals of at most 50 ms, shortened
   to the remaining deadline. Queue acquisition shares this deadline. Keep
   completed handles in the count through errors and timeouts. Report null

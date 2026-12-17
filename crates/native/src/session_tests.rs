@@ -2105,3 +2105,107 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
         session_registry::close_session(&session.id, 0, "done");
     }
 }
+
+struct DelayedDiscard {
+    delay_ms: u64,
+    dropped: Arc<AtomicUsize>,
+}
+
+impl Drop for DelayedDiscard {
+    fn drop(&mut self) {
+        self.dropped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+impl DiscardableStream for DelayedDiscard {
+    async fn discard_stream(&mut self, _scratch: &mut [u8]) -> std::result::Result<(), String> {
+        tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_drain_applies_one_deadline_to_in_progress_streams() {
+    // The first stream consumes ten of the thirty milliseconds. During the
+    // second stream, cover both sides of the remaining twenty and a tie.
+    for (second_ms, limit, elapsed_ms, complete) in [
+        (19, Some(30), 29, true),
+        (80, Some(30), 30, false),
+        (20, Some(30), 30, false),
+        (21, Some(30), 30, false),
+        (80, None, 90, true),
+    ] {
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        for delay_ms in [10, second_ms] {
+            tx.try_send(Box::new(DelayedDiscard {
+                delay_ms,
+                dropped: dropped.clone(),
+            }))
+            .expect("queue two finite drains");
+        }
+        drop(tx);
+        let sink = FakeDiscardSink::default();
+        let mut outcome = StreamDiscardOutcome::default();
+        let start = Instant::now();
+        let done = tokio::time::timeout(
+            Duration::from_millis(150),
+            drain_queued_discard_streams(
+                &mut rx,
+                &sink,
+                limit.map(|ms| start + Duration::from_millis(ms)),
+                &mut outcome,
+            ),
+        )
+        .await
+        .expect("bounded queued drain");
+        assert_eq!(
+            start.elapsed(),
+            Duration::from_millis(elapsed_ms),
+            "queued stream exceeded caller deadline: {second_ms}"
+        );
+        assert_eq!(done, complete);
+        assert_eq!(outcome.timed_out, !complete);
+        assert_eq!(
+            sink.completed(),
+            if complete { 2 } else { 1 },
+            "expired stream must not count: {second_ms}"
+        );
+        assert_eq!(outcome.errored, 0);
+        assert_eq!(outcome.diagnostic, None);
+        assert_eq!(dropped.load(Ordering::SeqCst), 2, "both handles released");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let session = start_loopback_session(unique_registry_owner()).await;
+        let (_, queued, _, _) = session_registry::get_stream_accept_state(&session.id).unwrap();
+        let mut complete = session.conn.open_uni().await.unwrap().await.unwrap();
+        complete.write_all(b"first").await.unwrap();
+        complete.finish().await.unwrap();
+        while queued.lock().await.len() != 1 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let mut slow = session.conn.open_uni().await.unwrap().await.unwrap();
+        slow.write_all(b"second").await.unwrap();
+        while queued.lock().await.len() != 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            discard_uni_streams_for_session(&session.id, Some(Duration::from_millis(100))),
+        )
+        .await
+        .expect("queued stream must respect deadline without peer FIN")
+        .expect("discard");
+        assert_eq!(result, Some(1), "only the completed stream counts");
+        assert!(queued.try_lock().expect("queue guard released").is_empty());
+        assert_eq!(session.metrics.streams_active.load(Ordering::Acquire), 0);
+        drop(slow);
+        session_registry::close_session(&session.id, 0, "done");
+    })
+    .await
+    .expect("bounded real queued drain");
+}
