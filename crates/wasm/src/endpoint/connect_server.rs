@@ -112,14 +112,14 @@ impl WtEndpoint {
             .and_then(|()| self.rate_limiter.acquire_session(id, session_id));
             match admitted {
                 Ok(()) => {}
-                Err(err) if err.starts_with("E_RATE_LIMITED") => {
-                    self.set_last_error(err);
+                Err(err) if err.is_rate_limited() => {
+                    self.set_last_error(err.to_string());
                     self.write_status_headers(h, stream_id, "429");
                     self.finish_protocol(h, stream_id);
                     continue;
                 }
                 Err(err) => {
-                    self.close_conn_local(h, 0, b"rate limiter unavailable", err);
+                    self.close_conn_local(h, 0, b"rate limiter unavailable", err.to_string());
                     return;
                 }
             }

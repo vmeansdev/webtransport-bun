@@ -167,7 +167,7 @@ fn close_conn_is_per_connection_and_carries_code() {
                 RateLimitDimension::DatagramIngress
             ),
             Err(ref err)
-                if err
+                if err.to_string()
                     == "E_INTERNAL: missing peer ownership for datagramsIngress rate limiting"
         ),
         "closed connection must fail closed after limiter ownership cleanup"

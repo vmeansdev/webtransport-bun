@@ -99,6 +99,7 @@ fn rate_limit_boundary_plus_one_and_refill_are_deterministic() {
         limiter
             .check(now, peer, RateLimitDimension::Handshake)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_RATE_LIMITED: handshakes rate limit reached")
     );
@@ -111,6 +112,7 @@ fn rate_limit_boundary_plus_one_and_refill_are_deterministic() {
                 RateLimitDimension::Handshake
             )
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_RATE_LIMITED: handshakes rate limit reached")
     );
@@ -161,6 +163,7 @@ fn rate_limit_normalizes_ip_and_bounds_source_port_churn() {
         limiter
             .check(now, ipv4_b, RateLimitDimension::Handshake)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_RATE_LIMITED: handshakes rate limit reached"),
         "same IPv4 with another source port must share one bucket"
@@ -169,6 +172,7 @@ fn rate_limit_normalizes_ip_and_bounds_source_port_churn() {
         limiter
             .check(now, mapped, RateLimitDimension::Handshake)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_RATE_LIMITED: handshakes rate limit reached"),
         "IPv4-mapped IPv6 must normalize to the same bucket"
@@ -277,6 +281,7 @@ fn rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership() {
                 RateLimitDimension::DatagramIngress
             )
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_INTERNAL: missing peer ownership for datagramsIngress rate limiting")
     );
@@ -308,6 +313,7 @@ fn rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership() {
                 RateLimitDimension::StreamOpen
             )
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_INTERNAL: missing peer ownership for streamOpens rate limiting")
     );
@@ -427,6 +433,7 @@ fn bidi_uni_and_global_stream_limits_are_counted_independently() {
         governor
             .reserve_stream(7, 0, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
     );
@@ -438,6 +445,7 @@ fn bidi_uni_and_global_stream_limits_are_counted_independently() {
         governor
             .reserve_stream(7, 0, StreamKind::Uni)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached")
     );
@@ -448,6 +456,7 @@ fn bidi_uni_and_global_stream_limits_are_counted_independently() {
         governor
             .reserve_stream(8, 0, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
     );
@@ -675,6 +684,7 @@ fn sessions_on_one_connection_have_their_own_stream_caps_under_the_global_one() 
         governor
             .reserve_stream(conn, a, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
     );
@@ -684,6 +694,7 @@ fn sessions_on_one_connection_have_their_own_stream_caps_under_the_global_one() 
         governor
             .reserve_stream(conn, b, StreamKind::Uni)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached")
     );
@@ -694,6 +705,7 @@ fn sessions_on_one_connection_have_their_own_stream_caps_under_the_global_one() 
         governor
             .reserve_stream(conn, b, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
     );
@@ -730,6 +742,7 @@ fn a_retried_stream_reservation_does_not_count_its_refusal_again() {
             governor
                 .retry_reserve_stream(conn, session, StreamKind::Bidi)
                 .err()
+                .map(|err| err.to_string())
                 .as_deref(),
             Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
         );
@@ -1143,6 +1156,7 @@ fn zero_stream_and_queued_byte_caps_are_accepted_and_refuse_everything() {
         governor
             .reserve_stream(1, 0, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
     );
@@ -1162,6 +1176,7 @@ fn zero_stream_and_queued_byte_caps_are_accepted_and_refuse_everything() {
         per_session_only
             .reserve_stream(1, 0, StreamKind::Bidi)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
     );
@@ -1252,6 +1267,7 @@ fn rate_limit_pure_ipv6_peer_isolation_and_bucket_capacity() {
         limiter
             .check(now, overflow, RateLimitDimension::DatagramIngress)
             .err()
+            .map(|err| err.to_string())
             .as_deref(),
         Some("E_RATE_LIMITED: peer rate limit bucket capacity reached")
     );
@@ -1455,7 +1471,8 @@ fn rate_limit_aggregates_a_flood_spread_across_one_prefix() {
     let same_block = SocketAddr::from((Ipv4Addr::new(198, 51, 100, 250), 443));
     let err = limiter
         .check(now, same_block, RateLimitDimension::Handshake)
-        .expect_err("prefix exhausted");
+        .expect_err("prefix exhausted")
+        .to_string();
     assert!(err.contains("E_RATE_LIMITED"));
     assert!(err.contains("network prefix"));
 }
@@ -1672,7 +1689,7 @@ fn open_sessions_per_ip_are_capped_at_handshakes_burst() {
     // A second session on the same connection counts too, as on native.
     assert_eq!(limiter.acquire_session(1, 4), Ok(()));
     assert_eq!(
-        limiter.acquire_session(2, 0),
+        limiter.acquire_session(2, 0).map_err(|err| err.to_string()),
         Err("E_RATE_LIMITED: open sessions per IP limit reached".to_string())
     );
     assert_eq!(limiter.snapshot().rate_limited_handshake_count, 1);
@@ -1751,7 +1768,7 @@ fn open_session_caps_are_independent_per_ip() {
     // The IPv4-mapped form of `a` is the same peer.
     assert!(limiter.acquire_session(3, 0).is_err());
     assert_eq!(
-        limiter.acquire_session(9, 0),
+        limiter.acquire_session(9, 0).map_err(|err| err.to_string()),
         Err("E_INTERNAL: missing peer ownership for session limiting".to_string())
     );
 }
@@ -1792,4 +1809,56 @@ fn queued_byte_release_preserves_partial_balance_and_removes_only_the_finished_o
     assert_eq!(balances, HashMap::from([(2, 19)]));
     GovernorInner::decrement_bytes_map(&mut balances, 1, 8);
     assert_eq!(balances, HashMap::from([(2, 19)]));
+}
+
+/// The text every refusal reports, and which ones the caller treats as the
+/// peer's own doing.
+#[test]
+fn each_rate_limit_refusal_keeps_its_text() {
+    use crate::governor::RateLimitError::*;
+    let cases = [
+        (
+            MissingOwner(RateLimitDimension::StreamOpen),
+            "E_INTERNAL: missing peer ownership for streamOpens rate limiting",
+            false,
+        ),
+        (
+            MissingSessionOwner,
+            "E_INTERNAL: missing peer ownership for session limiting",
+            false,
+        ),
+        (
+            Limited(RateLimitDimension::DatagramIngress),
+            "E_RATE_LIMITED: datagramsIngress rate limit reached",
+            true,
+        ),
+        (
+            PrefixLimited(RateLimitDimension::Handshake),
+            "E_RATE_LIMITED: handshakes rate limit reached for the peer's network prefix",
+            true,
+        ),
+        (
+            BucketCapacity,
+            "E_RATE_LIMITED: peer rate limit bucket capacity reached",
+            true,
+        ),
+        (
+            PrefixBucketCapacity,
+            "E_RATE_LIMITED: peer prefix rate limit bucket capacity reached",
+            true,
+        ),
+        (
+            OpenSessions,
+            "E_RATE_LIMITED: open sessions per IP limit reached",
+            true,
+        ),
+    ];
+    for (refusal, text, limited) in cases {
+        assert_eq!(refusal.to_string(), text);
+        assert_eq!(
+            refusal.is_rate_limited(),
+            limited,
+            "is_rate_limited: {text}"
+        );
+    }
 }

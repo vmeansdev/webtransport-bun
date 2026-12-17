@@ -182,6 +182,65 @@ impl WasmRateLimits {
     }
 }
 
+/// Why the peer rate limiter refused. `Display` is the text callers report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RateLimitError {
+    /// The connection has no owning peer, so nothing can be charged.
+    MissingOwner(RateLimitDimension),
+    /// The connection has no owning peer to hold a session slot.
+    MissingSessionOwner,
+    /// The peer's own bucket is empty.
+    Limited(RateLimitDimension),
+    /// The bucket of the peer's network prefix is empty.
+    PrefixLimited(RateLimitDimension),
+    /// No room for another peer's bucket.
+    BucketCapacity,
+    /// No room for another prefix's bucket.
+    PrefixBucketCapacity,
+    /// The peer holds its whole allowance of open sessions.
+    OpenSessions,
+}
+
+impl RateLimitError {
+    /// A refusal the peer earned, as opposed to the limiter losing track of
+    /// the connection.
+    pub fn is_rate_limited(self) -> bool {
+        !matches!(self, Self::MissingOwner(_) | Self::MissingSessionOwner)
+    }
+}
+
+impl std::fmt::Display for RateLimitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingOwner(dimension) => write!(
+                f,
+                "E_INTERNAL: missing peer ownership for {} rate limiting",
+                dimension.error_label()
+            ),
+            Self::MissingSessionOwner => {
+                f.write_str("E_INTERNAL: missing peer ownership for session limiting")
+            }
+            Self::Limited(dimension) => write!(
+                f,
+                "E_RATE_LIMITED: {} rate limit reached",
+                dimension.error_label()
+            ),
+            Self::PrefixLimited(dimension) => write!(
+                f,
+                "E_RATE_LIMITED: {} rate limit reached for the peer's network prefix",
+                dimension.error_label()
+            ),
+            Self::BucketCapacity => {
+                f.write_str("E_RATE_LIMITED: peer rate limit bucket capacity reached")
+            }
+            Self::PrefixBucketCapacity => {
+                f.write_str("E_RATE_LIMITED: peer prefix rate limit bucket capacity reached")
+            }
+            Self::OpenSessions => f.write_str("E_RATE_LIMITED: open sessions per IP limit reached"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RateLimitDimension {
     Handshake,
