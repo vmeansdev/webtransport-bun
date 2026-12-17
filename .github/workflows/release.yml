@@ -1010,6 +1010,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Build and smoke the exact tarball in every supported runtime
+        env:
+          WEBTRANSPORT_PACKAGE_MATRIX_NODE: ${{ matrix.node-version }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -1155,6 +1157,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS
       - name: Build and smoke the exact npm package tarball
         env:
+          WEBTRANSPORT_PACKAGE_MATRIX_NODE: "22.23.1"
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail

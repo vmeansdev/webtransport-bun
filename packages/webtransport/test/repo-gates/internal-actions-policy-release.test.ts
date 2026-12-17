@@ -142,6 +142,36 @@ describe("GitHub Actions release policy", () => {
 		}
 	});
 
+	it("R5E17 requires the actual package smoke step to carry the selected runtime pin", () => {
+		const channels = readFileSync(
+			join(PROJECT_ROOT, ".github/workflows/channels.yml"),
+			"utf8",
+		);
+		for (const [source, job, pin] of [
+			[RELEASE_WORKFLOW, "package-consumers", `\${{ matrix.node-version }}`],
+			[RELEASE_WORKFLOW, "release", "22.23.1"],
+			[PUBLISH_WORKFLOW, "publish", "22.23.1"],
+			[channels, "package", "22.23.1"],
+		] as const) {
+			const steps = parseWorkflow(source).jobs?.[job]?.steps ?? [];
+			const matches = steps.filter((step) =>
+				commands(step.run).some((line) =>
+					/^bun scripts\/test-package-artifact\.ts (?:build|smoke)\b/.test(
+						line,
+					),
+				),
+			);
+			expect(matches).toHaveLength(1);
+			const smoke = matches[0];
+			expect(smoke).not.toHaveProperty("if");
+			expect(smoke).not.toHaveProperty("continue-on-error");
+			expect(
+				smoke?.env,
+				`runtime pin missing or stale in ${job} smoke`,
+			).toMatchObject({ WEBTRANSPORT_PACKAGE_MATRIX_NODE: pin });
+		}
+	});
+
 	it("makes exact package consumers release-blocking for the release workflow across all supported operating systems", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
 		const packageConsumers = workflow.jobs?.["package-consumers"];

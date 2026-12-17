@@ -1791,6 +1791,38 @@
     "R5E11 explicit interop verification",
     "interop verification must run discovery"
   ],
+  "2087": [
+    ".github/workflows/release.yml",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: ${{ matrix.node-version }}",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"18.20.4\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E17",
+    "runtime pin missing or stale in package-consumers smoke"
+  ],
+  "2088": [
+    ".github/workflows/release.yml",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"22.23.1\"",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"18.20.4\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E17",
+    "runtime pin missing or stale in release smoke"
+  ],
+  "2089": [
+    ".github/workflows/publish.yml",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"22.23.1\"",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"18.20.4\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E17",
+    "runtime pin missing or stale in publish smoke"
+  ],
+  "2090": [
+    ".github/workflows/channels.yml",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"22.23.1\"",
+    "          WEBTRANSPORT_PACKAGE_MATRIX_NODE: \"18.20.4\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E17",
+    "runtime pin missing or stale in package smoke"
+  ],
   "2091": [
     "scripts/release-evidence/cli/publish-input.ts",
     "digest.update(chunk.subarray(0, n));",
