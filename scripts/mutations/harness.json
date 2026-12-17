@@ -11714,7 +11714,7 @@
   "4041": [
     "vendor/wtransport-fork/wtransport-proto/src/bytes.rs",
     "self.0.get_bytes(len).ok().map(|o| o.buf())",
-    "self.0.clone().get_bytes(len).ok().map(|o| o.buf())",
+    "self.0.buf().get(self.offset()..)?.get(..len)",
     "wtransport-proto",
     "bytes::tests::read_buffer",
     "advance cursor"
