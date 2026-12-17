@@ -166,6 +166,8 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			sessionTasksActive: 4,
 		};
 		let admit: () => void;
+		let admitLate!: () => void;
+		let closes = 0;
 		let cleanup = false;
 		let samples = 0;
 		const run = fixture.campaign({
@@ -177,7 +179,10 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			ensureClientBinary: async () => "controlled-client",
 			getMemorySample: () => memory,
 			sampleComparatorMemory: async () => {
-				if (++samples === 3 && cleanup) throw Error("stop before normal close");
+				if (++samples === 3) {
+					if (cleanup) throw Error("stop before normal close");
+					admitLate();
+				}
 				return memory;
 			},
 			createServer: ({
@@ -185,6 +190,13 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			}: {
 				onSession: (session: unknown) => void;
 			}) => {
+				admitLate = () =>
+					onSession({
+						peer: { ip: "192.0.2.78" },
+						close() {
+							closes++;
+						},
+					});
 				admit = () =>
 					onSession({
 						peer: { ip: "192.0.2.77" },
@@ -277,6 +289,16 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			run(config),
 			5000,
 		);
+		expect(closes, "close late admission exactly once").toBe(1);
+		const late = "server session admitted after workload drain seal";
+		expect(
+			report.failures.filter((f) => f === late),
+			"record late admission",
+		).toEqual([late]);
+		const finalized = [...report.failures];
+		admitLate();
+		expect(closes, "late callback reached after evidence").toBe(2);
+		expect(report.failures, "immutable failure snapshot").toEqual(finalized);
 		expect(launches, "supervised warmup and primary session counts").toEqual(
 			mode === "probe" ? ["1", "2", "2"] : ["1", "4"],
 		);
@@ -2229,15 +2251,14 @@ describe("workload drain barrier", () => {
 			const task = Promise.resolve().then(() => {
 				done++;
 			});
-			if (i === 0 || i === 19999) {
-				const attach = spyOn(task, "then");
-				try {
-					drains.track(task);
-					expect(attach, "register before settlement").toHaveBeenCalledTimes(1);
-				} finally {
-					attach.mockRestore();
-				}
-			} else drains.track(task);
+			const original = task.then.bind(task);
+			let calls = 0;
+			task.then = (...args) => {
+				calls++;
+				return original(...args);
+			};
+			drains.track(task);
+			expect(calls, "register before settlement " + i).toBe(1);
 			if (i % 250 === 249) await Promise.resolve();
 		}
 		await Promise.resolve();

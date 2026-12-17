@@ -15487,6 +15487,38 @@
     "waits for new work after transient zero",
     "pending drain finished"
   ],
+  "4906": [
+    "tools/load/distributed-scale.ts",
+    "session.close();",
+    "void session;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "close late admission exactly once"
+  ],
+  "4907": [
+    "tools/load/distributed-scale.ts",
+    "\"server session admitted after workload drain seal\"",
+    "\"late\"",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "record late admission"
+  ],
+  "4908": [
+    "tools/load/distributed-scale.ts",
+    "failures: [...failures],",
+    "failures,",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes",
+    "immutable failure snapshot"
+  ],
+  "4909": [
+    "tools/load/distributed-scale.ts",
+    "void task.then(this.#finish, this.#finish);",
+    "if(this.#pending!==42) void task.then(this.#finish, this.#finish);",
+    "tools/load/distributed-scale.test.ts",
+    "registers every reaction at submission",
+    "register before settlement 41"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
