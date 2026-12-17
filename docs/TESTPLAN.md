@@ -454,7 +454,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2338 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2350 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from

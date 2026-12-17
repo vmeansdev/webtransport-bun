@@ -762,7 +762,7 @@
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
     "digest": "10ec4bfc59557875879d83edadc4d37af5550fa7f10f8996689d37abeafd57ef",
-    "reason": "Bound the mapping child lifetime and require its exact successful test identity on glibc. Allocation and mapping policy remain unchanged. Strengthen isolated test fixtures with independent batch dimensions, indexed initialized bytes, recorded failure ownership, and kernel-page-aligned sampled unmap checks. Production allocator policy is unchanged."
+    "reason": "Bound the mapping child lifetime and require its exact successful test identity on glibc. Allocation and mapping policy remain unchanged."
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
@@ -973,5 +973,10 @@
     "decision": "no-default",
     "digest": "d6d078606c80a6823fae7ae59837387acc88409137a47e50f5733a977a24059a",
     "reason": "Exercise actual soak workflow shell steps with controlled responses and real jq and SHA-256 tools."
+  },
+  "file/crates/native/src/async_ops.rs": {
+    "decision": "no-default",
+    "digest": "b88364697b59b3a1d1eab918fbdedb50c5cf877a032f989825055d8f425b4ae7",
+    "reason": "Adds owner-scoped async operation accounting and tests for pending counts, kind breakdown and owner cleanup. Existing operation kinds, sentinel and fallback values are unchanged; no performance or resource defaults change."
   }
 }

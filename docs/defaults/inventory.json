@@ -56,7 +56,7 @@
     ]
   },
   "crates/native/src/async_ops.rs": {
-    "sha256": "3adb4dc57647f3af002020fd0ca6ee024be2380993a750c4232713cc0f3e5ce0",
+    "sha256": "cd61408e44297f17f10d4125afbb0b17f8c2e8c928348d6d09622ed8aa4bdbe3",
     "candidates": [
       "const KIND_COUNT: usize = 3;",
       "const KIND_NAMES: [&str; KIND_COUNT] = [\"datagram\", \"stream\", \"lifecycle\"];",
