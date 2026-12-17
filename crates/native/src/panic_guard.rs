@@ -32,6 +32,35 @@ pub(crate) fn panic_point(_owner: u64, _stage: &'static str) {
     }
 }
 
+/// What a test names to arm a [`panic_point`]: the address of state the task
+/// shares with it.
+pub(crate) fn panic_owner<T>(shared: &T) -> u64 {
+    std::ptr::from_ref(shared).addr() as u64
+}
+
+/// Drives `task`; a panic in it is reported and gives `None` instead of ending
+/// the caller, which still has to settle what the task left open.
+pub(crate) async fn catch_task_panic<T>(
+    what: &str,
+    task: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    use std::task::Poll;
+    let mut task = std::pin::pin!(task);
+    let outcome = std::future::poll_fn(|cx| {
+        match panic::catch_unwind(AssertUnwindSafe(|| task.as_mut().poll(cx))) {
+            Ok(polled) => polled.map(Some),
+            Err(_) => Poll::Ready(None),
+        }
+    })
+    .await;
+    if outcome.is_none() {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: {what} task panicked (contained)"
+        );
+    }
+    outcome
+}
+
 /// Run a closure, catching panics and converting to `Err(E_INTERNAL: ...)`.
 /// Logs the panic for debugging.
 pub fn catch_panic<R, F>(f: F) -> Result<R>

@@ -52,8 +52,7 @@ impl Rig {
             .await
             .expect("uni");
         let (tx, state) = spawn_uni_send_bridge_on(runtime, send, guard, Some(budget.clone()));
-        let panic_owner =
-            super::bridges_write::panic_owner(&**state.as_ref().expect("write state"));
+        let panic_owner = crate::panic_guard::panic_owner(&**state.as_ref().expect("write state"));
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),

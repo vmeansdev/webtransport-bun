@@ -1,8 +1,7 @@
 //! Background read-bridge tasks for bidi and uni receive streams.
 
-use super::bridges_write::panic_owner;
 use super::*;
-use crate::panic_guard::panic_point;
+use crate::panic_guard::{panic_owner, panic_point};
 use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};

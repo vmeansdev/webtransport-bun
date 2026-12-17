@@ -3,10 +3,9 @@
 //! and slot comes back.
 
 use super::bridge_release_tests::{payload, settled, Rig, CAP};
-use super::bridges_write::panic_owner;
 use super::client_stream_tests::loopback_pair_with;
 use super::*;
-use crate::panic_guard::PANIC_POINTS;
+use crate::panic_guard::{panic_owner, PANIC_POINTS};
 use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

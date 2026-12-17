@@ -1,9 +1,9 @@
 //! N-API connect and take_client_session entrypoints.
 
 use super::{
-    handle_connect_callback_status, insert_registry_entry, parse_client_limits,
-    report_client_registry_recovery, run_connect, ClientSessionClosed, ClientSessionHandle,
-    ConnectResult, CLIENT_HANDLE_REGISTRY,
+    connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
+    parse_client_limits, report_client_registry_recovery, run_connect, ClientSessionClosed,
+    ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
 };
 use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::CLIENT_RUNTIME;
@@ -96,44 +96,49 @@ fn connect_inner(
     };
 
     CLIENT_RUNTIME.spawn(async move {
-        let result = match run_connect(&url, opts_json)
-            .await
-            .map_err(|e| {
-                let error = wt_from_upstream_error(e.to_string());
-                if let Some(chan) = &log_channel {
-                    chan.for_connect(&crate::client_log::connect_target(&url))
-                        .emit(crate::client_log::ClientLogEvent::ConnectFailed {
-                            message: &error.reason,
-                        });
-                }
-                error
-            })
-            .map(
-                |(id, peer_ip, peer_port, conn, endpoint, release_guard, zero_rtt)| {
-                    let handle = ClientSessionHandle::spawn_session_task(
-                        id.clone(),
-                        peer_ip,
-                        peer_port,
-                        conn,
-                        endpoint,
-                        release_guard,
-                        Some(on_closed_tsfn),
-                        bp_timeout_ms,
-                        client_limits,
-                        zero_rtt,
-                        log_channel,
-                    );
-                    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-                    if insertion.poison_recovered {
-                        report_client_registry_recovery("connect registry insert", &id);
+        let registered = std::sync::OnceLock::new();
+        let connect = async {
+            match run_connect(&url, opts_json)
+                .await
+                .map_err(|e| {
+                    let error = wt_from_upstream_error(e.to_string());
+                    if let Some(chan) = &log_channel {
+                        chan.for_connect(&crate::client_log::connect_target(&url))
+                            .emit(crate::client_log::ClientLogEvent::ConnectFailed {
+                                message: &error.reason,
+                            });
                     }
-                    super::env_teardown::note_untaken(&id, env_key);
-                    id
-                },
-            ) {
-            std::result::Result::Ok(id) => ConnectResult::Ok(id),
-            std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
+                    error
+                })
+                .map(
+                    |(id, peer_ip, peer_port, conn, endpoint, release_guard, zero_rtt)| {
+                        let handle = ClientSessionHandle::spawn_session_task(
+                            id.clone(),
+                            peer_ip,
+                            peer_port,
+                            conn,
+                            endpoint,
+                            release_guard,
+                            move |closed| deliver_session_closed(&on_closed_tsfn, closed),
+                            bp_timeout_ms,
+                            client_limits,
+                            zero_rtt,
+                            log_channel,
+                        );
+                        let _ = registered.set(id.clone());
+                        let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
+                        if insertion.poison_recovered {
+                            report_client_registry_recovery("connect registry insert", &id);
+                        }
+                        super::env_teardown::note_untaken(&id, env_key);
+                        id
+                    },
+                ) {
+                std::result::Result::Ok(id) => ConnectResult::Ok(id),
+                std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
+            }
         };
+        let result = connect_outcome(&registered, connect).await;
         let success_id = match &result {
             ConnectResult::Ok(id) => Some(id.clone()),
             ConnectResult::Err(_) => None,

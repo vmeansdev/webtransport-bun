@@ -92,10 +92,15 @@ pub struct PoolReleaseGuard {
     pub(super) entry: Arc<PoolEntry>,
     pub(super) _pool: Arc<ClientPoolManager>,
     pub(super) _key: PoolKey,
+    /// Cleared when a failed connect gave the reference back itself.
+    pub(super) armed: bool,
 }
 
 impl Drop for PoolReleaseGuard {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         self.entry.active_refs.fetch_sub(1, Ordering::Relaxed);
         self.entry.last_used_ms.store(now_ms(), Ordering::Relaxed);
     }

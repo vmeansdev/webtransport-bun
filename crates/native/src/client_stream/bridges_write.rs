@@ -2,7 +2,7 @@
 
 use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
-use crate::panic_guard::panic_point;
+use crate::panic_guard::{panic_owner, panic_point};
 use crate::stream_fault::StreamFault;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -241,11 +241,6 @@ pub(super) async fn run_write_bridge(
         }
     }
     *ended = true;
-}
-
-/// What a test names to arm a [`panic_point`] in one stream's bridge.
-pub(super) fn panic_owner<T>(shared: &T) -> u64 {
-    std::ptr::from_ref(shared).addr() as u64
 }
 
 /// Write the whole chunk, giving its bytes back as the transport accepts

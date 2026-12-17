@@ -75,6 +75,15 @@ impl ClientPoolManager {
             }
         };
 
+        // Holds the reference taken above from here on, so a connect that is
+        // dropped or panics gives it back too.
+        let mut release_guard = PoolReleaseGuard {
+            entry: Arc::clone(&entry),
+            _pool: Arc::clone(self),
+            _key: key.clone(),
+            armed: true,
+        };
+
         if was_hit {
             POOL_HITS.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -89,19 +98,15 @@ impl ClientPoolManager {
         let conn = match connect_result {
             Ok(Ok(conn)) => conn,
             Ok(Err(err)) => {
+                release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
                 return Err(map_connecting_error(err));
             }
             Err(_elapsed) => {
+                release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
                 return Err("E_HANDSHAKE_TIMEOUT".into());
             }
-        };
-
-        let release_guard = PoolReleaseGuard {
-            entry: Arc::clone(&entry),
-            _pool: Arc::clone(self),
-            _key: key.clone(),
         };
 
         Ok((conn, release_guard, was_hit))

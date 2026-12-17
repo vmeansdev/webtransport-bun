@@ -1,13 +1,12 @@
 //! Client session registry, pool singleton, and terminal callback state.
 
-use super::{mark_client_closed_and_notify, ClientSessionClosed, ClientSessionHandle};
+use super::{ClientSessionClosed, ClientSessionHandle, ConnectResult};
 use crate::client_pool;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::Mutex;
-use tokio::sync::Notify;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Mutex, OnceLock};
 
 pub(super) static CLIENT_SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(super) static CLIENT_SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
@@ -89,31 +88,40 @@ pub(super) fn remove_client_registry_entry(
     remove_registry_entry(&CLIENT_HANDLE_REGISTRY, handle_id)
 }
 
-/// Marks the session closed and queues its close for JavaScript. A handle the
-/// connect callback has not taken yet stays in the registry: the session was
-/// established, so the callback still hands it over and its `closed` reports
-/// this close. Only `take_client_session` and a failed callback delivery
-/// remove entries.
-pub(super) fn finalize_client_terminal_state(
-    handle_id: &str,
-    closed_flag: &AtomicBool,
-    lifecycle_notify: &Notify,
-    close_code: Option<u32>,
-    close_reason: Option<String>,
-    on_closed: Option<&ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
+/// Queues a session's close for JavaScript. A handle the connect callback has
+/// not taken yet stays in the registry: the session was established, so the
+/// callback still hands it over and its `closed` reports this close. Only
+/// `take_client_session` and a failed callback delivery remove entries.
+pub(super) fn deliver_session_closed(
+    on_closed: &ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>,
+    closed: ClientSessionClosed,
 ) {
-    mark_client_closed_and_notify(closed_flag, lifecycle_notify);
-    if let Some(tsfn) = on_closed {
-        let status = tsfn.call(
-            ClientSessionClosed {
-                id: handle_id.to_string(),
-                code: close_code,
-                reason: close_reason,
-            },
-            ThreadsafeFunctionCallMode::NonBlocking,
-        );
-        crate::report_tsfn_status("on_closed", status);
+    let status = on_closed.call(closed, ThreadsafeFunctionCallMode::NonBlocking);
+    crate::report_tsfn_status("on_closed", status);
+}
+
+/// Runs a connect to the result its callback gets. A panic in it reports
+/// `E_INTERNAL` and takes back a session it had already registered, whose id
+/// the caller never learns.
+pub(super) async fn connect_outcome(
+    registered: &OnceLock<String>,
+    connect: impl std::future::Future<Output = ConnectResult>,
+) -> ConnectResult {
+    if let Some(result) = crate::panic_guard::catch_task_panic("client connect", connect).await {
+        return result;
     }
+    let reason = "E_INTERNAL: connect task panicked".to_string();
+    if let Some(id) = registered.get() {
+        super::env_teardown::note_taken(id);
+        let removal = remove_client_registry_entry(id);
+        if removal.poison_recovered {
+            report_client_registry_recovery("connect panic cleanup", id);
+        }
+        if let Some(handle) = removal.value {
+            handle.initiate_close(0, reason.clone());
+        }
+    }
+    ConnectResult::Err(reason)
 }
 
 pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: napi::Status) {

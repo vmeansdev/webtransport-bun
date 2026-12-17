@@ -1,18 +1,17 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
 use super::session_streams::spawn_client_stream_tasks;
-use super::session_transport::CONNECTION_GONE_WAIT;
+use super::terminal::ClientTerminal;
 use super::{
-    client_recv_payload, finalize_client_terminal_state, run_client_datagram_forwarder,
-    run_client_datagram_sender, settle_client_receive_accounting_after_close, AcceptBiReq,
+    client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender, AcceptBiReq,
     AcceptUniReq, ClientEndpoint, ClientMetrics, ClientSessionClosed, ClientSessionHandle,
     ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
 };
 use crate::client_pool::PoolReleaseGuard;
 use crate::client_stream::StreamBudget;
+use crate::panic_guard::catch_task_panic;
 use crate::server_metrics::ServerMetrics;
 use crate::CLIENT_RUNTIME;
-use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch, Mutex as TokioMutex};
@@ -26,7 +25,7 @@ impl ClientSessionHandle {
         conn: wtransport::Connection,
         endpoint: Option<Arc<ClientEndpoint>>,
         _release_guard: Option<PoolReleaseGuard>,
-        on_closed: Option<ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
+        on_closed: impl FnOnce(ClientSessionClosed) + Send + 'static,
         backpressure_timeout_ms: u64,
         limits: crate::limits::Limits,
         zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
@@ -101,105 +100,101 @@ impl ClientSessionHandle {
             client_log: log.clone(),
         };
 
+        let mut terminal = ClientTerminal {
+            id,
+            conn: conn.clone(),
+            transport,
+            ended: ended_tx,
+            datagrams: Arc::clone(&dgram_recv_rx),
+            metrics: Arc::clone(&cm),
+            closed: Arc::clone(&closed_flag),
+            lifecycle_notify: Arc::clone(&lifecycle_notify),
+            close: None,
+            on_closed: Some(on_closed),
+        };
         CLIENT_RUNTIME.spawn(async move {
             let _guard = _release_guard;
             // The only strong sender left once connect has returned: it goes
             // when this task ends, and with it the batcher and the JS callback.
             let _log_channel = log_channel;
-            let conn_dgram_recv = conn.clone();
-            let conn_closed = conn.clone();
+            let session = async {
+                let conn_dgram_recv = conn.clone();
+                let conn_closed = conn.clone();
 
-            crate::panic_guard::spawn_quic_task_scoped(
-                crate::panic_guard::PanicScope::Conn(conn.clone()),
-                run_client_datagram_sender(
-                    conn.clone(),
-                    dgram_send_rx,
-                    Arc::clone(&cm),
-                    ended_rx.clone(),
-                ),
-            );
+                crate::panic_guard::spawn_quic_task_scoped(
+                    crate::panic_guard::PanicScope::Conn(conn.clone()),
+                    run_client_datagram_sender(
+                        conn.clone(),
+                        dgram_send_rx,
+                        Arc::clone(&cm),
+                        ended_rx.clone(),
+                    ),
+                );
 
-            let cm_recv = Arc::clone(&cm);
-            let recv_rx = Arc::clone(&dgram_recv_rx);
-            let recv_closed = Arc::clone(&closed_flag);
-            let recv_notify = Arc::clone(&lifecycle_notify);
-            let (forwarder_done, forwarder_exited) = ForwarderDoneGuard::new();
-            crate::panic_guard::spawn_quic_task_scoped(
-                crate::panic_guard::PanicScope::Conn(conn.clone()),
-                async move {
-                    let _done = forwarder_done;
-                    let source = &conn_dgram_recv;
-                    let depth_probe = dgram_recv_tx.clone();
-                    let depth_probe = &depth_probe;
-                    run_client_datagram_forwarder(
-                        move || async move {
-                            source.receive_datagram().await.ok().map(|dgram| {
-                                let depth = CLIENT_DATAGRAM_RECV_CAPACITY
-                                    .saturating_sub(depth_probe.capacity());
-                                client_recv_payload(dgram, depth)
-                            })
-                        },
-                        dgram_recv_tx,
-                        recv_rx,
-                        cm_recv,
-                        datagram_budget_bytes,
-                        recv_closed,
-                        recv_notify,
-                    )
-                    .await;
-                },
-            );
+                let cm_recv = Arc::clone(&cm);
+                let recv_rx = Arc::clone(&dgram_recv_rx);
+                let recv_closed = Arc::clone(&closed_flag);
+                let recv_notify = Arc::clone(&lifecycle_notify);
+                let (forwarder_done, forwarder_exited) = ForwarderDoneGuard::new();
+                crate::panic_guard::spawn_quic_task_scoped(
+                    crate::panic_guard::PanicScope::Conn(conn.clone()),
+                    async move {
+                        let _done = forwarder_done;
+                        let source = &conn_dgram_recv;
+                        let depth_probe = dgram_recv_tx.clone();
+                        let depth_probe = &depth_probe;
+                        run_client_datagram_forwarder(
+                            move || async move {
+                                source.receive_datagram().await.ok().map(|dgram| {
+                                    let depth = CLIENT_DATAGRAM_RECV_CAPACITY
+                                        .saturating_sub(depth_probe.capacity());
+                                    client_recv_payload(dgram, depth)
+                                })
+                            },
+                            dgram_recv_tx,
+                            recv_rx,
+                            cm_recv,
+                            datagram_budget_bytes,
+                            recv_closed,
+                            recv_notify,
+                        )
+                        .await;
+                    },
+                );
 
-            spawn_client_stream_tasks(
-                &conn,
-                &cm,
-                make_budget,
-                max_streams_bidi,
-                max_streams_uni,
-                open_bi_rx,
-                open_uni_rx,
-                accept_bi_rx,
-                accept_uni_rx,
-                &ended_rx,
-            );
+                spawn_client_stream_tasks(
+                    &conn,
+                    &cm,
+                    make_budget,
+                    max_streams_bidi,
+                    max_streams_uni,
+                    open_bi_rx,
+                    open_uni_rx,
+                    accept_bi_rx,
+                    accept_uni_rx,
+                    &ended_rx,
+                );
 
-            let (close_code, close_reason) = tokio::select! {
-                close_err = conn_closed.closed() => {
-                    let info = crate::resolve_close_info(&conn_closed, &close_err).await;
-                    cm.log(crate::client_log::ClientLogEvent::SessionEnded {
-                        reason: info.1.as_deref(),
-                    });
-                    info
-                }
-                _ = close_rx.changed() => {
-                    let (code, reason) = close_rx.borrow().clone();
-                    conn_closed.close_session(code, &reason);
-                    (Some(code), Some(reason))
-                }
+                terminal.close = Some(tokio::select! {
+                    close_err = conn_closed.closed() => {
+                        let info = crate::resolve_close_info(&conn_closed, &close_err).await;
+                        cm.log(crate::client_log::ClientLogEvent::SessionEnded {
+                            reason: info.1.as_deref(),
+                        });
+                        info
+                    }
+                    _ = close_rx.changed() => {
+                        let (code, reason) = close_rx.borrow().clone();
+                        conn_closed.close_session(code, &reason);
+                        (Some(code), Some(reason))
+                    }
+                });
+                cm.latch_transport_drops(&conn_closed);
+                terminal.settle(forwarder_exited).await;
             };
-            cm.latch_transport_drops(&conn_closed);
-            settle_client_receive_accounting_after_close(
-                &dgram_recv_rx,
-                &cm,
-                &closed_flag,
-                &lifecycle_notify,
-                forwarder_exited,
-                || {
-                    finalize_client_terminal_state(
-                        &id,
-                        &closed_flag,
-                        &lifecycle_notify,
-                        close_code,
-                        close_reason,
-                        on_closed.as_ref(),
-                    );
-                },
-            )
-            .await;
-            ended_tx.send_replace(true);
-            transport.release();
-            let _ = tokio::time::timeout(CONNECTION_GONE_WAIT, conn_closed.closed()).await;
-            transport.gone.mark();
+            if catch_task_panic("client session", session).await.is_none() {
+                terminal.settle_after_panic().await;
+            }
         });
 
         handle

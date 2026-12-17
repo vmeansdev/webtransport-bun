@@ -17,11 +17,14 @@ mod session_ops;
 mod session_streams;
 mod session_task;
 mod session_transport;
+mod terminal;
 mod tls;
 mod tls_pinning;
 
 #[cfg(test)]
 mod client_tests;
+#[cfg(test)]
+mod terminal_tests;
 
 pub use close_flush::flush_client_closes;
 pub(crate) use close_flush::ClientEndpoint;
@@ -60,7 +63,7 @@ use datagrams::{
 };
 use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
 use registry::{
-    finalize_client_terminal_state, handle_connect_callback_status, insert_registry_entry,
+    connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
     report_client_registry_recovery, CLIENT_HANDLE_REGISTRY, CLIENT_POOL,
     CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
 };

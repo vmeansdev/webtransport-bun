@@ -1768,7 +1768,7 @@ async fn the_single_read_lane_is_the_max_one_extraction() {
 
 /// Binds a loopback client endpoint, connects it to a fresh server, and
 /// returns the connection with the client's local port and the server side.
-async fn loopback_client_connection() -> (
+pub(super) async fn loopback_client_connection() -> (
     wtransport::Connection,
     super::ClientEndpoint,
     u16,

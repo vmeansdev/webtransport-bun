@@ -332,3 +332,24 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
     ));
     assert_eq!(replacement.active_refs.load(Ordering::SeqCst), 1);
 }
+
+/// A connect that is dropped or panics while it waits must give its reference
+/// back, or the entry counts as busy for ever.
+#[tokio::test]
+async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
+    use std::sync::{atomic::Ordering, Arc};
+    let pool = Arc::new(super::ClientPoolManager::new());
+    let key = key(None, false, true);
+    // Bound and silent, so the handshake cannot finish.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/", silent.local_addr().unwrap());
+    let connect = pool.acquire_connect(key.clone(), &url, 60_000, || {
+        let config = crate::client::insecure_loopback_client_config()?;
+        Ok(wtransport::Endpoint::client(config)?)
+    });
+    let wait = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(wait, connect).await.is_err());
+    let entries = pool.entries.lock().unwrap();
+    let refs = entries[&key].active_refs.load(Ordering::SeqCst);
+    assert_eq!(refs, 0, "the dropped connect released its reference");
+}
