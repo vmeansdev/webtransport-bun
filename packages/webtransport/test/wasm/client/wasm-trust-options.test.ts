@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import * as pool from "../../../src/wasm/client/wasm-endpoint-pool.js";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	E_INVALID_ARGUMENT,
@@ -55,6 +57,7 @@ const stubUdp: UdpTransport = {
 /** Just enough engine to construct and close an endpoint, recording which constructor ran. */
 function recordingWasm(endpointError?: string) {
 	const calls: string[] = [];
+	const supplied: unknown[] = [];
 	const wasm = {
 		wt_new_endpoint_with_options: () => {
 			calls.push("accept-any");
@@ -63,6 +66,7 @@ function recordingWasm(endpointError?: string) {
 			);
 		},
 		wt_new_client_with_options: (json: string) => {
+			supplied.push(JSON.parse(json));
 			const { caPem } = JSON.parse(json) as { caPem?: string };
 			calls.push(caPem === undefined ? "pinned" : "ca");
 			return JSON.stringify({ eid: 2 });
@@ -74,7 +78,7 @@ function recordingWasm(endpointError?: string) {
 		wt_close_endpoint: () => {},
 		wt_free_endpoint: () => {},
 	} as unknown as WasmModule;
-	return { wasm, calls };
+	return { wasm, calls, supplied };
 }
 
 describe("wasm client trust options", () => {
@@ -86,7 +90,9 @@ describe("wasm client trust options", () => {
 				);
 				expect(error).toBeInstanceOf(WebTransportError);
 				expect(error.code).toBe(E_INVALID_ARGUMENT);
-				expect(error.message).toContain(key);
+				expect(error.message, "exact invalid trust key").toMatch(
+					new RegExp(`\\b${key}\\b`),
+				);
 			});
 		}
 	}
@@ -103,7 +109,7 @@ describe("wasm client trust options", () => {
 
 	test("the endpoint trust path follows presence, not truthiness", () => {
 		const build = (trust: { certHashesBase64?: string; caPem?: string }) => {
-			const { wasm, calls } = recordingWasm();
+			const { wasm, calls, supplied } = recordingWasm();
 			makeManagedEndpoint({
 				wasm,
 				udp: stubUdp,
@@ -114,6 +120,14 @@ describe("wasm client trust options", () => {
 				events: {} as WasmSessionEvents,
 				...trust,
 			}).close();
+			if (trust.certHashesBase64 !== undefined)
+				expect(supplied, "forward exact pin").toEqual([
+					expect.objectContaining({ certHashesBase64: trust.certHashesBase64 }),
+				]);
+			if (trust.caPem !== undefined)
+				expect(supplied, "forward exact CA").toEqual([
+					expect.objectContaining({ caPem: trust.caPem }),
+				]);
 			return calls;
 		};
 		expect(build({})).toEqual(["accept-any"]);
@@ -235,7 +249,9 @@ describe.skipIf(!wasmAvailable)(
 							(error: WebTransportError) => error,
 						);
 						expect(failure?.code).toBe(E_INVALID_ARGUMENT);
-						expect(failure?.message).toContain(key);
+						expect(failure?.message, "exact rejected trust key").toMatch(
+							new RegExp(`\\b${key}\\b`),
+						);
 					}
 				}
 			}
@@ -375,6 +391,7 @@ describe("WASM connection configuration snapshot", () => {
 			},
 		};
 		const stop = new Error("stop before opening endpoint");
+		const key = spyOn(pool, "wasmPoolKey");
 		const create = spyOn(WasmTransportManager, "create").mockImplementation(
 			() => {
 				throw stop;
@@ -399,8 +416,15 @@ describe("WASM connection configuration snapshot", () => {
 			expect(args[1]).toBe(stubUdp);
 			expect(args[9]).toBe("original");
 			expect(reads).toBe(1);
+			expect(
+				key.mock.calls.map(([input]) => input.tlsFingerprint),
+				"pool key uses initial CA digest",
+			).toEqual([
+				`ca:${createHash("sha256").update("original").digest("hex")}`,
+			]);
 		} finally {
 			create.mockRestore();
+			key.mockRestore();
 		}
 	});
 });

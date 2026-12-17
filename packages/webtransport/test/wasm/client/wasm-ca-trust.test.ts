@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { E_TLS } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
@@ -146,6 +147,12 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 	test("distinct CA fixtures produce distinct pooled trust identities", async () => {
 		const first = generateTestCaChain(wasm, "localhost");
 		const second = generateTestCaChain(wasm, "other.example");
+		expect(await wasmCaFingerprint(first.caPem), "SHA-256 of first CA").toBe(
+			createHash("sha256").update(first.caPem).digest("hex"),
+		);
+		expect(await wasmCaFingerprint(second.caPem), "SHA-256 of second CA").toBe(
+			createHash("sha256").update(second.caPem).digest("hex"),
+		);
 		const firstKey = wasmPoolKey({
 			scheme: "https",
 			host: "localhost",
@@ -212,6 +219,7 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 	test("completes a handshake and echoes over a CA-verified chain", async () => {
 		const chain = generateTestCaChain(wasm, "localhost");
 		const echo: number[] = [];
+		let echoedBytes = 0;
 		let serverRef: WasmEndpoint | null = null;
 		let clientRef: WasmEndpoint | null = null;
 		const pair = caTrustedPair(
@@ -221,15 +229,24 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 				// A peer stream opens paused until the host takes it.
 				onStreamOpened: (_conn, _session, stream) =>
 					serverRef?.streamResume(stream),
-				onStreamData: (_conn, stream, data) => {
-					if (data.length > 0) serverRef?.streamWrite(stream, data);
+				onStreamData: (_conn, stream, data, _fin, token) => {
+					try {
+						if (data.length > 0 && serverRef)
+							echoedBytes += serverRef.streamWrite(stream, data);
+					} finally {
+						if (token) serverRef?.releaseHostReservation(token);
+					}
 				},
 			},
 			{
 				onStreamOpened: (_conn, _session, stream) =>
 					clientRef?.streamResume(stream),
-				onStreamData: (_conn, _stream, data) => {
-					echo.push(...data);
+				onStreamData: (_conn, _stream, data, _fin, token) => {
+					try {
+						echo.push(...data);
+					} finally {
+						if (token) clientRef?.releaseHostReservation(token);
+					}
 				},
 			},
 		);
@@ -241,9 +258,21 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 			const stream = pair.client.openStream(pair.conn, 0n, true);
 			expect(stream).toBeGreaterThan(0);
 			const bytes = new TextEncoder().encode("ca-verified");
-			pair.client.streamWrite(stream, bytes);
+			expect(
+				pair.client.streamWrite(stream, bytes.slice()),
+				"client write reports full challenge",
+			).toBe(bytes.length);
 			expect(await until(() => echo.length >= bytes.length)).toBe(true);
 			expect(echo).toEqual(Array.from(bytes));
+			expect(echoedBytes, "server write reports full echo").toBe(bytes.length);
+			expect(
+				JSON.parse(pair.server.governorSnapshot()),
+				"server releases every CA stream token",
+			).toMatchObject({ hostTokensActive: 0, queuedBytesGlobal: 0 });
+			expect(
+				JSON.parse(pair.client.governorSnapshot()),
+				"client releases every CA stream token",
+			).toMatchObject({ hostTokensActive: 0, queuedBytesGlobal: 0 });
 		} finally {
 			pair.client.close();
 			pair.server.close();
@@ -299,7 +328,7 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 				"unified client trusting the issuing CA",
 			);
 			await withTimeout(trusted.ready, 5000, "CA-verified ready");
-			trusted.manager.close();
+			await withTimeout(trusted.manager.close(), 5000, "trusted client close");
 
 			await expect(
 				withTimeout(

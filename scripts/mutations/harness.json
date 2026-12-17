@@ -4855,6 +4855,78 @@
     "connectWasm rejects",
     "connect names invalid session count"
   ],
+  "2534": [
+    "packages/webtransport/src/wasm/client/wasm-endpoint-pool.ts",
+    "\"SHA-256\",",
+    "\"SHA-384\",",
+    "packages/webtransport/test/wasm/client/wasm-ca-trust.test.ts",
+    "distinct CA fixtures",
+    "SHA-256 of first CA"
+  ],
+  "2535": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-ops.ts",
+    "\n\t\treturn n;\n\t}\n\n\ttakeStreamWriteError",
+    "\n\t\treturn n-1;\n\t}\n\n\ttakeStreamWriteError",
+    "packages/webtransport/test/wasm/client/wasm-ca-trust.test.ts",
+    "completes a handshake and echoes",
+    "client write reports full challenge"
+  ],
+  "2536": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.fin,\n\t\t\t\t\t\tdecoded.hostToken,",
+    "decoded.fin,\n\t\t\t\t\t\tundefined,",
+    "packages/webtransport/test/wasm/client/wasm-ca-trust.test.ts",
+    "completes a handshake and echoes",
+    "server releases every CA stream token"
+  ],
+  "2537": [
+    "packages/webtransport/src/wasm/client/connect.ts",
+    "? await wasmCaFingerprint(opts.caPem)",
+    "? await wasmCaFingerprint(\"wrong\")",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "the manager receives",
+    "pool key uses initial CA digest"
+  ],
+  "2538": [
+    "packages/webtransport/src/wasm/client/connect.ts",
+    "caFingerprint !== undefined ? `ca:${caFingerprint}` : \"accept-any\",",
+    "\"accept-any\",",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "the manager receives",
+    "pool key uses initial CA digest"
+  ],
+  "2539": [
+    "packages/webtransport/src/wasm/client/connect-options.ts",
+    "${key} must be a non-empty string",
+    "${key}Other must be a non-empty string",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "certHashBase64 blank",
+    "exact invalid trust key"
+  ],
+  "2540": [
+    "packages/webtransport/src/wasm/client/connect-options.ts",
+    "${key} must be a non-empty string",
+    "${key}Other must be a non-empty string",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "null trust material never dial",
+    "exact rejected trust key"
+  ],
+  "2541": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "\n\t\t\tparams.certHashesBase64,",
+    "\n\t\t\t\"other\",",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "the endpoint trust path",
+    "forward exact pin"
+  ],
+  "2542": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "\n\t\t\tparams.caPem,",
+    "\n\t\t\t\"other\",",
+    "packages/webtransport/test/wasm/client/wasm-trust-options.test.ts",
+    "the endpoint trust path",
+    "forward exact CA"
+  ],
   "2551": [
     "packages/webtransport/test/cross-engine/null-options.test.ts",
     "const error = await refusal(() => call(server()));",
