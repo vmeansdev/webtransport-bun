@@ -233,11 +233,13 @@ async fn wait_for_datagram_backpressure_slot(
     lifecycle_closed: Arc<std::sync::atomic::AtomicBool>,
 ) -> std::result::Result<(), &'static str> {
     reserve_datagram_capacity(
-        &metrics,
-        &sm,
-        &session_notify,
-        &lifecycle_closed,
-        &limits(),
+        DatagramCapacity {
+            metrics: &metrics,
+            session_metrics: &sm,
+            session_notify: &session_notify,
+            lifecycle_closed: &lifecycle_closed,
+            limits: &limits(),
+        },
         reserved,
         deadline,
         None,
@@ -438,11 +440,13 @@ async fn datagram_backpressure_global_release_wakes_other_session_waiter() {
         async move {
             let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
             reserve_datagram_capacity(
-                &metrics,
-                &sm,
-                &notify,
-                &closed,
-                &limits,
+                DatagramCapacity {
+                    metrics: &metrics,
+                    session_metrics: &sm,
+                    session_notify: &notify,
+                    lifecycle_closed: &closed,
+                    limits: &limits,
+                },
                 100,
                 Instant::now() + Duration::from_millis(500),
                 None,
@@ -536,11 +540,13 @@ async fn datagram_backpressure_close_before_wait_registration_returns_closed() {
     let result = timeout(
         Duration::from_millis(50),
         reserve_datagram_capacity(
-            &metrics,
-            &sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
             1,
             Instant::now() + Duration::from_millis(500),
             None,
@@ -575,11 +581,13 @@ async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
     let result = timeout(
         Duration::from_millis(200),
         reserve_datagram_capacity(
-            &metrics,
-            &sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
             1,
             started + Duration::from_millis(100),
             None,
@@ -642,11 +650,13 @@ async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
     let result = timeout(
         Duration::from_millis(200),
         reserve_datagram_capacity(
-            &metrics,
-            &waiter_sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &waiter_sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
             1,
             started + Duration::from_millis(100),
             None,
@@ -693,11 +703,13 @@ async fn datagram_send_larger_than_session_budget_fails_queue_full_without_waiti
     let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     let result = reserve_datagram_capacity(
-        &metrics,
-        &sm,
-        &notify,
-        &closed,
-        &parking_limits(100, 500),
+        DatagramCapacity {
+            metrics: &metrics,
+            session_metrics: &sm,
+            session_notify: &notify,
+            lifecycle_closed: &closed,
+            limits: &parking_limits(100, 500),
+        },
         101,
         Instant::now() + Duration::from_millis(500),
         None,
@@ -720,11 +732,13 @@ async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it() 
 
     let park = |bytes| {
         reserve_datagram_capacity(
-            &metrics,
-            &sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
             bytes,
             deadline,
             None,
@@ -789,11 +803,13 @@ async fn parked_datagram_sends_take_budget_in_call_order_and_the_cap_refuses_the
         let observed = metrics.clone();
         sends.push(tokio::spawn(async move {
             let reserved = reserve_datagram_capacity(
-                &metrics,
-                &sm,
-                &notify,
-                &closed,
-                &limits,
+                DatagramCapacity {
+                    metrics: &metrics,
+                    session_metrics: &sm,
+                    session_notify: &notify,
+                    lifecycle_closed: &closed,
+                    limits: &limits,
+                },
                 25,
                 deadline,
                 Some(&place),
@@ -835,11 +851,13 @@ async fn parked_datagram_send_releases_its_waiting_bytes_once_it_reserves() {
     let limits = parking_limits(100, 500);
 
     let send = reserve_datagram_capacity(
-        &metrics,
-        &sm,
-        &notify,
-        &closed,
-        &limits,
+        DatagramCapacity {
+            metrics: &metrics,
+            session_metrics: &sm,
+            session_notify: &notify,
+            lifecycle_closed: &closed,
+            limits: &limits,
+        },
         60,
         Instant::now() + Duration::from_millis(500),
         None,
@@ -1044,11 +1062,13 @@ async fn check_parked_release(ms: u64, close: bool, expected: Result<(), Datagra
     let place = SendLinePlace::join(&sm, &notify);
     {
         let mut send = std::pin::pin!(reserve_datagram_capacity(
-            &metrics,
-            &sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits
+            },
             1,
             deadline,
             Some(&place),
@@ -1107,11 +1127,13 @@ async fn exhausted_batch_deadline_still_permits_immediate_capacity() {
     metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
     let reserve = |bytes| {
         reserve_datagram_capacity(
-            &metrics,
-            &sm,
-            &notify,
-            &closed,
-            &limits,
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
             bytes,
             expired,
             Some(&place),

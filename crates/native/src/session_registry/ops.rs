@@ -162,6 +162,18 @@ pub struct DatagramSendState {
     pub lifecycle_closed: Arc<AtomicBool>,
 }
 
+impl DatagramSendState {
+    pub fn capacity(&self) -> super::DatagramCapacity<'_> {
+        super::DatagramCapacity {
+            metrics: &self.metrics,
+            session_metrics: &self.session_metrics,
+            session_notify: &self.capacity_notify,
+            lifecycle_closed: &self.lifecycle_closed,
+            limits: &self.limits,
+        }
+    }
+}
+
 pub fn get_datagram_send_state(session_id: &str) -> Option<DatagramSendState> {
     with_live(session_id, send_state_of)
 }

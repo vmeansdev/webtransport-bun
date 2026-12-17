@@ -179,24 +179,16 @@ async fn send_datagram_on_state(
         session_metrics: sm,
         limits,
         capacity_notify: datagram_capacity_notify,
-        lifecycle_closed,
+        ..
     } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
         return Err(napi::Error::from_reason("E_QUEUE_FULL"));
     }
     let sz_u64 = sz as u64;
-    session_registry::reserve_datagram_capacity(
-        metrics,
-        sm,
-        datagram_capacity_notify,
-        lifecycle_closed,
-        limits,
-        sz_u64,
-        deadline,
-        place,
-        || fits_path(conn, sz),
-    )
+    session_registry::reserve_datagram_capacity(state.capacity(), sz_u64, deadline, place, || {
+        fits_path(conn, sz)
+    })
     .await
     .map_err(|err| match err {
         session_registry::DatagramCapacityError::Closed => {

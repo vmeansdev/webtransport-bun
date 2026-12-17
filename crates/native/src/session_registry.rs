@@ -65,6 +65,16 @@ pub enum DatagramCapacityError {
     QueueFull,
 }
 
+/// The budgets and wakes one session's datagram sends reserve against.
+#[derive(Clone, Copy)]
+pub struct DatagramCapacity<'a> {
+    pub metrics: &'a Arc<ServerMetrics>,
+    pub session_metrics: &'a Arc<SessionMetrics>,
+    pub session_notify: &'a Arc<Notify>,
+    pub lifecycle_closed: &'a Arc<AtomicBool>,
+    pub limits: &'a crate::limits::Limits,
+}
+
 /// Reserve datagram queue credit without losing capacity or lifecycle wakes.
 ///
 /// A send that cannot reserve at once parks, but only while the payload bytes
@@ -73,18 +83,20 @@ pub enum DatagramCapacityError {
 /// never counts a wait. Sends take budget in [`DatagramSendLine`] order: a send
 /// with a `place` waits for the front, one without goes ahead only while no
 /// send is waiting and otherwise joins the back on its first wait.
-#[allow(clippy::too_many_arguments)]
 pub async fn reserve_datagram_capacity(
-    metrics: &Arc<ServerMetrics>,
-    session_metrics: &Arc<SessionMetrics>,
-    session_notify: &Arc<Notify>,
-    lifecycle_closed: &Arc<AtomicBool>,
-    limits: &crate::limits::Limits,
+    capacity: DatagramCapacity<'_>,
     reserved: u64,
     deadline: Instant,
     place: Option<&SendLinePlace>,
     fits_path: impl Fn() -> bool,
 ) -> std::result::Result<(), DatagramCapacityError> {
+    let DatagramCapacity {
+        metrics,
+        session_metrics,
+        session_notify,
+        lifecycle_closed,
+        limits,
+    } = capacity;
     let mut joined = None;
     let mut first = !place.is_some_and(|p| p.parked_at_call);
     loop {
