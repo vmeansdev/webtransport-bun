@@ -21,7 +21,7 @@ impl WtEndpoint {
                 .get_mut(&h)
                 .and_then(|s| s.capsules.get_mut(&sid))
             {
-                Some(asm) => asm.next(),
+                Some(asm) => asm.next_capsule(),
                 None => return,
             };
             match popped {
