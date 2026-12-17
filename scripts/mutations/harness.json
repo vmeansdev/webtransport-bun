@@ -8398,5 +8398,45 @@
     "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
     "R5E34 pool requires",
     "pool missing counts"
+  ],
+  "3360": [
+    "scripts/verify-shipped-addon.ts",
+    "entries.get(name)",
+    "[...entries].find(([key]) => new RegExp(\"^\"+name+\"$\").test(key))?.[1]",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "lookalike checksum must fail"
+  ],
+  "3361": [
+    "scripts/verify-shipped-addon.ts",
+    "if (entries.has(match[2]))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "duplicate checksum must fail"
+  ],
+  "3362": [
+    "scripts/verify-shipped-addon.ts",
+    " {2}([a-zA-Z",
+    " +([a-zA-Z",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "malformed checksum must fail"
+  ],
+  "3363": [
+    "scripts/verify-shipped-addon.ts",
+    "if (actual !== expected)",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "wrong addon bytes must fail"
+  ],
+  "3364": [
+    "scripts/checks/doc-truth/runtime-contract.ts",
+    "if (/available_parallelism/.test(block))",
+    "if (/available_parallelism/.test(block) && !block.includes(\".worker_threads(std::thread::available_parallelism()\"))",
+    "packages/webtransport/test/repo-gates/internal-doc-truth.test.ts",
+    "a scheduler worker count derived from the host",
+    "host scheduler worker detection"
   ]
 }

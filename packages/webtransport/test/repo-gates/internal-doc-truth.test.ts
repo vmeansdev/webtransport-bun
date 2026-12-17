@@ -429,7 +429,24 @@ describe("documentation truth policy", () => {
 		);
 	});
 
-	it("rejects a worker count derived at runtime instead of hardcoded", () => {
+	it("rejects a scheduler worker count derived from the host", () => {
+		const result = runPolicy((_fixture, root) => {
+			const path = join(root, "crates", "native", "src", "lib.rs");
+			writeFileSync(
+				path,
+				readFileSync(path, "utf8").replace(
+					".worker_threads(server_worker_threads())",
+					".worker_threads(std::thread::available_parallelism().unwrap().get())",
+				),
+			);
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr, "host scheduler worker detection").toContain(
+			"RUNTIME must not derive its worker count from the host",
+		);
+	});
+
+	it("rejects host sizing elsewhere in the runtime builder", () => {
 		const result = runPolicy((_fixture, root) => {
 			const path = join(root, "crates", "native", "src", "lib.rs");
 			writeFileSync(

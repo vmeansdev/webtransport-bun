@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdtempSync,
@@ -365,6 +366,74 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	for (const [job, folder, name] of [
+		["parity", "shipped-prebuilds", "webtransport-native.linux-x64-gnu.node"],
+		["interop", "shipped-prebuilds", "webtransport-native.linux-x64-gnu.node"],
+		[
+			"native-browsers",
+			"native-browser",
+			"webtransport-native.darwin-arm64.node",
+		],
+	] as const) {
+		it(`verifies the exact shipped addon before exporting it for ${job}`, () => {
+			const steps = parseWorkflow(RELEASE_WORKFLOW).jobs?.[job]?.steps ?? [];
+			const verify = requiredStep(steps, (step) =>
+				String(step.run).includes("bun scripts/verify-shipped-addon.ts"),
+			);
+			expect(commands(steps[verify]?.run)).toEqual([
+				"set -euo pipefail",
+				`dir="$RUNNER_TEMP/${folder}"`,
+				`name=${name}`,
+				...(job === "native-browsers" ? [] : ['test -f "$dir/$name"']),
+				'bun scripts/verify-shipped-addon.ts "$dir" "$name"',
+				'echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"',
+			]);
+			const dir = mkdtempSync(join(tmpdir(), "shipped addon "));
+			try {
+				const digest = createHash("sha256").update("verified").digest("hex");
+				const line = `${digest}  ${name}\n`;
+				const run = (manifest: string) => {
+					writeFileSync(join(dir, "SHA256SUMS"), manifest);
+					return spawnSync(
+						process.execPath,
+						["scripts/verify-shipped-addon.ts", dir, name],
+						{
+							cwd: PROJECT_ROOT,
+							encoding: "utf8",
+							timeout: 5000,
+						},
+					);
+				};
+				writeFileSync(join(dir, name), "verified");
+				const valid = run(line);
+				expect(valid.status, valid.stderr).toBe(0);
+				const other = "webtransport-native.win32-x64-msvc.node";
+				writeFileSync(join(dir, other), "verified");
+				const combined = run(line.replace(name, other) + line);
+				expect(combined.status, combined.stderr).toBe(0);
+				const duplicate = run(line + line);
+				expect(duplicate.status, "duplicate checksum must fail").toBe(1);
+				expect(duplicate.stderr).toContain("duplicate addon checksum entry");
+				const malformed = run(line.replace("  ", " "));
+				expect(malformed.status, "malformed checksum must fail").toBe(1);
+				expect(malformed.stderr).toContain("invalid addon checksum entry");
+				const decoy = name.replace(".", "X");
+				writeFileSync(join(dir, decoy), "verified");
+				const substituted = run(line.replace(name, decoy));
+				expect(substituted.status, "lookalike checksum must fail").toBe(1);
+				expect(substituted.stderr).toContain(
+					"missing exact addon checksum entry",
+				);
+				writeFileSync(join(dir, name), "changed");
+				const tampered = run(line);
+				expect(tampered.status, "wrong addon bytes must fail").toBe(1);
+				expect(tampered.stderr).toContain("shipped addon digest mismatch");
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		});
+	}
+
 	it("runs all six native browsers in bounded pairs and keeps failures and evidence independent", () => {
 		const job = parseWorkflow(RELEASE_WORKFLOW).jobs?.["native-browsers"];
 		expect(job).toMatchObject({
@@ -396,7 +465,7 @@ describe("GitHub Actions release policy", () => {
 			"set -euo pipefail",
 			'dir="$RUNNER_TEMP/native-browser"',
 			"name=webtransport-native.darwin-arm64.node",
-			'(cd "$dir" && grep -E "^[0-9a-f]{64}  $name\\$" SHA256SUMS | shasum -a 256 -c -)',
+			'bun scripts/verify-shipped-addon.ts "$dir" "$name"',
 			'echo "WEBTRANSPORT_NATIVE_ADDON_PATH=$dir/$name" >> "$GITHUB_ENV"',
 		]);
 		const first = requiredStep(steps, (step) => step.id === "installed");
