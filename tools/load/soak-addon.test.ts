@@ -83,6 +83,59 @@ function resealEnvelope(segment: SegmentArtifact): SegmentArtifact {
 	return segment;
 }
 
+type ChildLoad = SegmentArtifact["mainLoad"];
+
+// Independent wire fixture matching the reference binary's fixed stdout rows.
+// Recompute only when intentionally changing the underlying operation totals.
+function recordChild(
+	load: ChildLoad,
+	edits: Partial<NonNullable<ChildLoad["accounting"]>> = {},
+) {
+	const mode = load.observedReconnects ? "reconnect" : "load";
+	const sessions = load.sessionsOk + load.sessionsErr;
+	const a = {
+		sessions,
+		suites: load.sessionsOk,
+		probeSends: load.sessionsOk,
+		refusedStreams: 0,
+		datagramAttempts: load.datagramsSent + load.datagramsErr,
+		datagramSuccesses: load.datagramsSent,
+		datagramFailures: load.datagramsErr,
+		streamAttempts: load.streamsOpened + load.streamsErr,
+		streamSuccesses: load.streamsOpened,
+		streamFailures: load.streamsErr,
+		loadStreams: load.streamsOpened - 4 * load.sessionsOk,
+		...edits,
+	};
+	load.accounting = a;
+	const rx = load.datagramsReceived * 16;
+	const summary = {
+		mode,
+		requiredOperationClasses: load.requiredOperationClasses,
+		observedOperationCounts: load.observedOperationCounts,
+		observedReconnects: load.observedReconnects,
+		datagramsReceived: load.datagramsReceived,
+		datagramBytesSent: 0,
+		datagramBytesReceived: rx,
+	};
+	load.stdout =
+		[
+			"load-client: arrival=uniform tick_hz=64 latency_stamp=false",
+			`load-client: mode=${mode} url=https://127.0.0.1:4333 sessions=${sessions} duration=1s datagrams/s=4 streams/s=2 payload_bytes=0 hold_ms=1000 skip_probes=false budgets(session=250, datagram=5000, stream=2000)`,
+			"load-client: summary " + JSON.stringify(summary),
+			`load-client: sessions ok=${load.sessionsOk} err=${load.sessionsErr}`,
+			"load-client: skipped ticks=0",
+			"load-client: clock expired=0 late=0 maxLagNs=0 maxSubmitNs=0",
+			`load-client: datagrams sent=${load.datagramsSent} err=${load.datagramsErr}`,
+			`load-client: datagrams received=${load.datagramsReceived} bytes tx=0 rx=${rx}`,
+			`load-client: streams opened=${load.streamsOpened} err=${load.streamsErr}`,
+			`load-client: load streams opened=${a.loadStreams}`,
+			`load-client: accounting sessions=${a.sessions} suites=${a.suites} probeSends=${a.probeSends} refusedStreams=${a.refusedStreams} datagrams=${a.datagramAttempts}/${a.datagramSuccesses}/${a.datagramFailures} streams=${a.streamAttempts}/${a.streamSuccesses}/${a.streamFailures}`,
+			"load-client: PASS",
+		].join("\n") + "\n";
+	return load;
+}
+
 function segment(
 	index: number,
 	overrides: Partial<SegmentArtifact> = {},
@@ -119,9 +172,9 @@ function segment(
 			payloadDeliveryResolved: "arraybuffer",
 			diagnosticsEnabled: false,
 			diagnostics: null,
-			datagramsSent: 10,
-			datagramsReceived: 10,
-			deliveryRatio: 1,
+			datagramsSent: 1000,
+			datagramsReceived: 800,
+			deliveryRatio: 0.8,
 		},
 		toolchain: {
 			bun: "1.3.14",
@@ -142,11 +195,11 @@ function segment(
 			"cert-rotation",
 		],
 		observedOperationCounts: {
-			"datagram-echo": 3,
-			"uni-echo": 3,
-			"bidi-echo": 3,
-			"stream-reset": 2,
-			"stop-sending": 2,
+			"datagram-echo": 100,
+			"uni-echo": 100,
+			"bidi-echo": 100,
+			"stream-reset": 100,
+			"stop-sending": 100,
 			"idle-peers": 1,
 			overload: 1,
 			"reconnect-churn": 1,
@@ -182,12 +235,13 @@ function segment(
 			exitCode: 0,
 			stdout: "load-client: PASS",
 			stderr: "",
-			sessionsOk: 10,
+			sessionsOk: 100,
+			accounting: null,
 			sessionsErr: 0,
-			datagramsSent: 10,
+			datagramsSent: 1000,
 			datagramsErr: 0,
-			datagramsReceived: 10,
-			streamsOpened: 10,
+			datagramsReceived: 800,
+			streamsOpened: 400,
 			streamsErr: 0,
 			passLineSeen: true,
 			requiredOperationClasses: [
@@ -198,11 +252,11 @@ function segment(
 				"stop-sending",
 			],
 			observedOperationCounts: {
-				"datagram-echo": 3,
-				"uni-echo": 3,
-				"bidi-echo": 3,
-				"stream-reset": 2,
-				"stop-sending": 2,
+				"datagram-echo": 100,
+				"uni-echo": 100,
+				"bidi-echo": 100,
+				"stream-reset": 100,
+				"stop-sending": 100,
 			},
 			observedReconnects: 0,
 		},
@@ -271,6 +325,29 @@ function withPhaseEvidence(doc: SegmentArtifact) {
 			};
 		},
 	);
+	const setup = (load: ChildLoad, count: number) => {
+		load.sessionsOk = count;
+		load.streamsOpened = 4 * count;
+		for (const key of load.requiredOperationClasses)
+			load.observedOperationCounts[key] = count;
+		recordChild(load);
+	};
+	setup(doc.mainLoad, doc.mainLoad.sessionsOk);
+	for (const phase of doc.phaseRecords)
+		if (phase.load) {
+			phase.load.datagramsReceived = 0;
+			const sessions = doc.rates.sessions;
+			const count =
+				phase.name === "overload"
+					? Math.max(50, Math.floor(sessions * 0.6))
+					: phase.name === "idle-peers"
+						? Math.max(20, Math.floor(sessions * 0.2))
+						: phase.name === "reconnect-churn"
+							? Math.max(40, Math.floor(sessions * 0.35)) + 1
+							: Math.max(30, Math.floor(sessions * 0.25));
+			phase.load.datagramsSent = count;
+			setup(phase.load, count);
+		}
 	return refreshTrend(doc);
 }
 function refreshTrend(doc: SegmentArtifact) {
@@ -353,10 +430,18 @@ function h7Segment(overrides: Record<string, unknown> = {}): SegmentArtifact {
 	const base = segment(1, {
 		startedAtMs: H7_STARTED_AT_MS,
 		durationSeconds: H7_DURATION_SECONDS,
-	}) as unknown as Record<string, unknown>;
-	const mainLoad = base.mainLoad as Record<string, unknown>;
+	});
+	const mainLoad = base.mainLoad;
 	return withPhaseEvidence({
 		...base,
+		observedOperationCounts: {
+			...base.observedOperationCounts,
+			"datagram-echo": 500,
+			"uni-echo": 500,
+			"bidi-echo": 500,
+			"stream-reset": 500,
+			"stop-sending": 500,
+		},
 		segmentCount: 1,
 		previousFinalHash: null,
 		durationSeconds: H7_DURATION_SECONDS,
@@ -400,6 +485,7 @@ function h7Segment(overrides: Record<string, unknown> = {}): SegmentArtifact {
 		},
 		mainLoad: {
 			...mainLoad,
+			sessionsOk: 500,
 			datagramsSent: 1_000_000,
 			datagramsReceived: 990_000,
 		},
@@ -494,96 +580,85 @@ function runAggregate(input: string, output: string) {
 
 describe("soak campaign integrity", () => {
 	test("runLoadClient parses structured operation evidence", async () => {
-		const summaryJson = JSON.stringify({
-			requiredOperationClasses: [
-				"datagram-echo",
-				"uni-echo",
-				"bidi-echo",
-				"stream-reset",
-				"stop-sending",
-			],
-			observedOperationCounts: {
-				"datagram-echo": 3,
-				"uni-echo": 2,
-				"bidi-echo": 2,
-				"stream-reset": 1,
-				"stop-sending": 1,
-			},
-		});
-		const script = [
-			`console.log(${JSON.stringify(`load-client: summary ${summaryJson}`)});`,
-			'console.log("load-client: sessions ok=2 err=0");',
-			'console.log("load-client: datagrams sent=4 err=0");',
-			'console.log("load-client: streams opened=4 err=0");',
-			'console.log("load-client: PASS");',
-		].join("\n");
-
-		const result = await import("./soak-addon.ts").then(({ runLoadClient }) =>
-			runLoadClient(
-				"structured-summary",
-				[process.execPath, "-e", script],
-				1_000,
-			),
-		);
-		const structured = result as {
-			requiredOperationClasses: string[];
-			observedOperationCounts: Record<string, number>;
-		};
-
-		expect(structured.requiredOperationClasses).toEqual([
+		const load = segment(1).mainLoad;
+		const result = await printed(load.stdout);
+		expect(result.passLineSeen).toBe(true);
+		expect(result.requiredOperationClasses).toEqual([
 			"datagram-echo",
 			"uni-echo",
 			"bidi-echo",
 			"stream-reset",
 			"stop-sending",
 		]);
-		expect(structured.observedOperationCounts).toEqual({
-			"datagram-echo": 3,
-			"uni-echo": 2,
-			"bidi-echo": 2,
-			"stream-reset": 1,
-			"stop-sending": 1,
+		expect(result.observedOperationCounts).toEqual({
+			"datagram-echo": 100,
+			"uni-echo": 100,
+			"bidi-echo": 100,
+			"stream-reset": 100,
+			"stop-sending": 100,
 		});
+		expect(result.accounting).toEqual(load.accounting);
 	});
 
-	test("runLoadClient parses structured reconnect evidence", async () => {
-		const summaryJson = JSON.stringify({
-			requiredOperationClasses: [
-				"datagram-echo",
-				"uni-echo",
-				"bidi-echo",
-				"stream-reset",
-				"stop-sending",
+	async function printed(stdout: string) {
+		const { runLoadClient } = await import("./soak-addon.ts");
+		return runLoadClient(
+			"structured-summary",
+			[
+				process.execPath,
+				"-e",
+				`if(process.env.LOAD_SOAK_ACCOUNTING==="1")process.stdout.write(${JSON.stringify(stdout)})`,
 			],
-			observedOperationCounts: {
-				"datagram-echo": 3,
-				"uni-echo": 2,
-				"bidi-echo": 2,
-				"stream-reset": 1,
-				"stop-sending": 1,
-			},
-			observedReconnects: 4,
-		});
-		const script = [
-			`console.log(${JSON.stringify(`load-client: summary ${summaryJson}`)});`,
-			'console.log("load-client: sessions ok=2 err=0");',
-			'console.log("load-client: datagrams sent=4 err=0");',
-			'console.log("load-client: streams opened=4 err=0");',
-			'console.log("load-client: PASS");',
-		].join("\n");
-
-		const result = await import("./soak-addon.ts").then(({ runLoadClient }) =>
-			runLoadClient(
-				"structured-reconnect-summary",
-				[process.execPath, "-e", script],
-				1_000,
-			),
+			2000,
 		);
-		const structured = result as {
-			observedReconnects: number;
-		};
+	}
 
-		expect(structured.observedReconnects).toBe(4);
+	test("runLoadClient parses structured reconnect evidence", async () => {
+		const result = await printed(segment(1).phaseRecords[3]!.load!.stdout);
+		expect(result.observedReconnects).toBe(1);
+	});
+
+	test("soak rejects absent, aliased or contradictory child evidence", async () => {
+		const valid = segment(1).mainLoad.stdout;
+		for (const [label, invalid] of [
+			[
+				"missing total stream line",
+				valid.replace(/^load-client: streams opened=.*\n/m, ""),
+			],
+			[
+				"aliased load stream line",
+				valid.replace("streams opened=400", "load streams opened=400"),
+			],
+			[
+				"duplicate total",
+				valid.replace(
+					"load-client: PASS",
+					"load-client: streams opened=400 err=0\nload-client: PASS",
+				),
+			],
+			["contradictory status", valid + "load-client: FAIL\n"],
+			["duplicate pass", valid + "load-client: PASS\n"],
+			[
+				"missing terminal report",
+				valid.replace(/^load-client: accounting.*\n/m, ""),
+			],
+			[
+				"mismatched receipt",
+				valid.replace('"datagramsReceived":800', '"datagramsReceived":7'),
+			],
+			["missing datagram error", valid.replace("sent=1000 err=0", "sent=10")],
+			["incomplete classes", valid.replace('"uni-echo",', "")],
+			[
+				"missing pass verdict",
+				valid.replace("load-client: PASS", "load-client: FAIL"),
+			],
+			[
+				"unsafe clock",
+				valid.replace("maxLagNs=0", "maxLagNs=9007199254740992"),
+			],
+		] as const) {
+			expect((await printed(invalid)).passLineSeen, label).toBe(false);
+		}
 	});
 
 	test("computeSegmentObservedOperationCounts uses actual reconnect counts", () => {
@@ -655,6 +730,199 @@ describe("soak campaign integrity", () => {
 			"load-proportional ceiling",
 		);
 		expect(() => check({ rssCeilMb: 0 })).toThrow("load-proportional ceiling");
+	});
+
+	test("soak replay enforces disjoint admission, datagram and stream boundaries", () => {
+		const replay = (edit: (load: ChildLoad) => void, phase = 1) => {
+			const doc = h7Segment();
+			const load = doc.phaseRecords[phase]!.load!;
+			edit(load);
+			return aggregateSegments([seal(doc)]).status;
+		};
+		const admissions = (errors: number) => (load: ChildLoad) => {
+			load.sessionsOk = 300 - errors;
+			load.sessionsErr = errors;
+			for (const key of load.requiredOperationClasses)
+				load.observedOperationCounts[key] = load.sessionsOk;
+			recordChild(load);
+		};
+		expect(replay(admissions(30)), "10 percent of 300 admissions").toBe("pass");
+		expect(() => replay(admissions(31)), "31 of 300 admissions").toThrow(
+			"failed soak child: overload",
+		);
+		const datagrams = (errors: number) => (load: ChildLoad) => {
+			// All probes were sent. Failed echoes count once, not as sent plus failed.
+			load.datagramsSent = 2000;
+			load.datagramsReceived = 1500;
+			load.datagramsErr = errors;
+			load.observedOperationCounts["datagram-echo"] = load.sessionsOk - errors;
+			recordChild(load, {
+				datagramAttempts: 2000,
+				datagramSuccesses: 2000 - errors,
+			});
+		};
+		expect(replay(datagrams(100)), "100 of 2000 datagram outcomes").toBe(
+			"pass",
+		);
+		expect(
+			() => replay(datagrams(101)),
+			"101 of 2000 datagram outcomes",
+		).toThrow("failed soak child: overload");
+		const afterOpen =
+			(attempts: number, errors: number) => (load: ChildLoad) => {
+				load.streamsOpened = attempts;
+				load.streamsErr = errors;
+				recordChild(load, {
+					streamAttempts: attempts,
+					streamSuccesses: attempts - errors,
+				});
+			};
+		expect(replay(afterOpen(3100, 1860)), "60 percent after open").toBe("pass");
+		expect(
+			() => replay(afterOpen(3100, 1861)),
+			"overload overlapping failures",
+		).toThrow("failed soak child: overload");
+		expect(replay(afterOpen(600, 30), 4), "5 percent after open").toBe("pass");
+		expect(
+			() => replay(afterOpen(600, 31), 4),
+			"rotation overlapping failures",
+		).toThrow("failed soak child: cert-rotation");
+		const beforeOpen = (load: ChildLoad) => {
+			load.streamsOpened = 570;
+			load.streamsErr = 30;
+			recordChild(load);
+		};
+		expect(replay(beforeOpen, 4), "30 failures before opening").toBe("pass");
+	});
+
+	test("soak replay rejects missing or irreconcilable operation counts", () => {
+		const check = (edit: (load: ChildLoad) => void) => {
+			const doc = h7Segment();
+			const child = doc.phaseRecords[1]!.load!;
+			edit(child);
+			return aggregateSegments([seal(doc)]);
+		};
+		expect(
+			() =>
+				check((load) => {
+					load.accounting = null;
+				}),
+			"missing persisted outcomes",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) => {
+					load.stdout = "";
+				}),
+			"missing raw child",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) => {
+					load.streamsOpened++;
+				}),
+			"resealed opening mismatch",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) => {
+					load.accounting!.streamAttempts++;
+				}),
+			"resealed terminal mismatch",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { sessions: 0 })),
+			"missing session denominator",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { suites: 0 })),
+			"missing successful suites",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { streamAttempts: 0 })),
+			"missing stream denominator",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { datagramAttempts: 0 })),
+			"missing datagram denominator",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) =>
+					recordChild(load, {
+						streamFailures: 1,
+						streamAttempts: load.streamsOpened + 1,
+					}),
+				),
+			"unreported stream error",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) =>
+					recordChild(load, {
+						datagramFailures: 1,
+						datagramAttempts: load.datagramsSent + 1,
+					}),
+				),
+			"unreported datagram error",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { probeSends: 299 })),
+			"echo without send",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) =>
+					recordChild(load, {
+						loadStreams: 1,
+						streamAttempts: 1201,
+						streamSuccesses: 1201,
+					}),
+				),
+			"openings below successful probes",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { streamAttempts: 1201 })),
+			"unbalanced stream outcomes",
+		).toThrow("failed soak child: overload");
+		expect(
+			() => check((load) => recordChild(load, { datagramAttempts: 301 })),
+			"unbalanced datagram outcomes",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) =>
+					recordChild(load, { streamAttempts: 1201, streamSuccesses: 1201 }),
+				),
+			"fabricated workload successes",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) => {
+					load.sessionsErr = 1;
+					recordChild(load, { sessions: 300 });
+					load.stdout = load.stdout.replace(
+						"sessions=301 duration",
+						"sessions=300 duration",
+					);
+				}),
+			"missing attempted session",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) =>
+					recordChild(load, { datagramAttempts: 301, datagramSuccesses: 301 }),
+				),
+			"unbalanced probe sends",
+		).toThrow("failed soak child: overload");
+		expect(
+			() =>
+				check((load) => {
+					load.sessionsOk = 301;
+					recordChild(load, { suites: 300, probeSends: 300, loadStreams: 0 });
+				}),
+			"suite count below admissions",
+		).toThrow("failed soak child: overload");
 	});
 
 	test("R5E28 reconstructs phases, child exits and trend from resealed evidence", () => {
@@ -748,7 +1016,7 @@ describe("soak campaign integrity", () => {
 			check((d) => {
 				d.phaseRecords[1]!.load!.sessionsErr = -1;
 			}),
-		).toThrow("failed soak child: overload");
+		).toThrow("failed soak child: overload invalid counter");
 		expect(() =>
 			check((d) => {
 				d.phaseRecords[2]!.load!.durationMs = 0;
@@ -763,20 +1031,25 @@ describe("soak campaign integrity", () => {
 			check((d) => {
 				d.phaseRecords[3]!.load!.observedOperationCounts["uni-echo"] = 0.5;
 			}),
-		).toThrow("failed soak child: reconnect-churn");
+		).toThrow(
+			"failed soak child: reconnect-churn invalid operation count for uni-echo",
+		);
 		expect(
 			check((d) => {
-				d.phaseRecords[1]!.load!.streamsErr = 15;
+				d.phaseRecords[1]!.load!.streamsErr = 1800;
+				recordChild(d.phaseRecords[1]!.load!);
 			}).status,
 		).toBe("pass");
 		expect(() =>
 			check((d) => {
-				d.phaseRecords[1]!.load!.streamsErr = 16;
+				d.phaseRecords[1]!.load!.streamsErr = 1801;
+				recordChild(d.phaseRecords[1]!.load!);
 			}),
 		).toThrow("failed soak child: overload");
 		expect(() =>
 			check((d) => {
-				d.phaseRecords[4]!.load!.streamsErr = 1;
+				d.phaseRecords[4]!.load!.streamsErr = 27;
+				recordChild(d.phaseRecords[4]!.load!);
 			}),
 		).toThrow("failed soak child: cert-rotation");
 		expect(() =>
@@ -1972,7 +2245,9 @@ describe("h7 hosted evidence contract", () => {
 		];
 		for (const [label, override, pattern] of cases) {
 			const { aggregatePath, segmentPath } = (
-				label === "non-finite ratio" ? writeMalformedH7Pair : writeH7Pair
+				label === "non-finite ratio" || label === "no datagrams sent"
+					? writeMalformedH7Pair
+					: writeH7Pair
 			)("delivery", h7Segment(override));
 			expect(
 				() => verifyH7Hosted(aggregatePath, segmentPath, H7_EXPECTATIONS),
@@ -2195,14 +2470,14 @@ describe("h7 hosted evidence contract", () => {
 			),
 		).not.toThrow();
 
-		for (const sent of [1, 999_999]) {
+		for (const sent of [100_000, 999_999]) {
 			const belowFloor = writeH7Pair(
 				"tp-low",
 				h7Segment({
 					mainLoad: {
 						...h7Segment().mainLoad,
 						datagramsSent: sent,
-						datagramsReceived: sent,
+						datagramsReceived: sent - 500,
 					},
 					h7Delivery: {
 						datagramBatchRequested: "64",
@@ -2212,8 +2487,8 @@ describe("h7 hosted evidence contract", () => {
 						diagnosticsEnabled: false,
 						diagnostics: null,
 						datagramsSent: sent,
-						datagramsReceived: sent,
-						deliveryRatio: 1,
+						datagramsReceived: sent - 500,
+						deliveryRatio: (sent - 500) / sent,
 					},
 				}),
 			);
@@ -3144,6 +3419,7 @@ describe("binds delivery evidence to main load", () => {
 		const valid = h7Segment();
 		valid.h7Delivery.datagramsReceived = 950_000;
 		valid.mainLoad.datagramsReceived = 950_000;
+		recordChild(valid.mainLoad);
 		valid.h7Delivery.deliveryRatio = 0.95;
 		const pair = writeH7Pair("ratio-edge", seal(valid));
 		expect(() =>
@@ -3191,7 +3467,8 @@ describe("binds delivery evidence to main load", () => {
 		const first = segment(1);
 		first.mainLoad.datagramsSent = Number.MAX_SAFE_INTEGER;
 		first.h7Delivery.datagramsSent = Number.MAX_SAFE_INTEGER;
-		first.h7Delivery.deliveryRatio = 10 / Number.MAX_SAFE_INTEGER;
+		first.h7Delivery.deliveryRatio = 800 / Number.MAX_SAFE_INTEGER;
+		recordChild(first.mainLoad);
 		seal(first);
 		expect(() =>
 			aggregateSegments([

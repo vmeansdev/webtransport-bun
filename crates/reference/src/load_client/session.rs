@@ -31,12 +31,9 @@ async fn refused_after_accept(conn: &wtransport::Connection) -> bool {
     }
 }
 
-/// Move a session counted at `connect()` from ok to refused.
-///
-/// At capacity the server accepts the CONNECT and then closes the connection
-/// with E_LIMIT_EXCEEDED, so `connect()` can return before that close lands.
-/// Every path that sees the session end has to come through here, or the
-/// overload gate reads the refusal as an admission beyond the cap.
+/// A capacity refusal can arrive after CONNECT succeeded. Every terminal
+/// branch must reclassify that attempt exactly once to avoid charging it as
+/// both an admitted connection and a refusal.
 pub(super) fn count_refused_after_accept(counters: &Counters, detail: &dyn std::fmt::Display) {
     counters.sessions_ok.fetch_sub(1, Ordering::Relaxed);
     counters.sessions_err.fetch_add(1, Ordering::Relaxed);
@@ -233,6 +230,7 @@ pub(super) async fn run_session(
             }
             _ = st_ticker.tick(), if streams_per_sec > 0 && elapsed < duration => {
                 if Instant::now() >= end { continue; }
+                if let Some(stats) = &counters.soak { stats.streams.begin(); }
                 let result = if stream_sequence.is_multiple_of(2) {
                     let payload = format!("{LOAD_UNI_PREFIX}{}", next_probe_id()).into_bytes();
                     match conn.open_uni().await {
@@ -272,9 +270,11 @@ pub(super) async fn run_session(
                         Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
                     }
                 };
+                if let Some(stats) = &counters.soak { stats.streams.finish(result.is_ok()); }
                 stream_sequence = stream_sequence.wrapping_add(1);
                 if let Err(e) = result {
                     if refused_after_accept(&conn).await {
+                        if let Some(stats) = &counters.soak { stats.refused_streams.fetch_add(1, Ordering::Relaxed); }
                         count_refused_after_accept(counters, &e);
                         return;
                     }

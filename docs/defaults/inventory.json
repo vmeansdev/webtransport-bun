@@ -2643,16 +2643,15 @@
     "sha256": "0a94878f3cbd6d5f6aeacebaefecaf27fcaece52bd7e082e240c4ab7b56281c5"
   },
   "crates/reference/src/load_client/probes.rs": {
-    "sha256": "36fcedab28ed021a57f22a82fead29d46666290fc9b784052c391c1dbbfd1c42",
+    "sha256": "e4bdb966ee9309f1c17a015b2a4ba460e4e308e92ba250c97830b466f7aed8b2",
     "candidates": [
       "let received = tokio::time::timeout(probe_timeout(), conn.receive_datagram()).await??;",
       "let mut recv = tokio::time::timeout(probe_timeout(), conn.accept_uni()).await??;"
     ]
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "a3397a2947df604daec40c6ba00de44722e3056f12ada4bd92380a45a2da1b0e",
+    "sha256": "ef8b9cc07b15d3a74c043151d8090b0ed6c33d16ed53c6b086d2153c9b73ba99",
     "candidates": [
-      "let counters = Arc::new(Counters::default());",
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
       "index: 1,",
@@ -2660,7 +2659,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "56c5bc0ea4f838cc545ab1c1219d9042af2599e8409db4f8a5fb2b81ff634128",
+    "sha256": "b0f79339f9168ee5c03d2bf703b5450444e68bc4d9f7da385823d43c95b78bf0",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
@@ -2669,10 +2668,15 @@
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "39594a1c973fd8df1d364e01f35f5abf53339f0caa11b5bcb3c3dd9fdbae57ea"
+    "sha256": "6b49b640342d8e6746724e97c9d64d539cc0fd57e9221165ba52533ce2ea4e3f",
+    "candidates": [
+      "..Default::default()",
+      "soak: Some(SoakStats::default()),",
+      "..Default::default()"
+    ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "61e26de2e068afee272966102a96dafbd9507e8ac7a97307dd223c9f80fbc850",
+    "sha256": "f2ca5fb3cb171fdd0097d0fef56756c94f93c595b7b6e12c37d5255403f48486",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2685,7 +2689,9 @@
       "let counters = Counters::default();",
       "datagrams_per_sec: 0,",
       "streams_per_sec: 0,",
-      "payload_bytes: 0,"
+      "payload_bytes: 0,",
+      "let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};",
+      "streams_per_sec:1, payload_bytes:0, latency:None,"
     ]
   },
   "crates/reference/src/main.rs": {
@@ -7967,7 +7973,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "aed71c234bec6c6e6f7e5ddbef5fca63b54e1763d34327e91cfebc0d9cebbf22",
+    "sha256": "c6ee7db43bf5a1cdcaaf6d12101eb4b6818b43dfcbffd0b984a319d2e4d4e215",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -7975,15 +7981,17 @@
       "const VALIDATOR = join(ROOT, \"scripts\", \"validate-soak-inputs.sh\");",
       "peakSessions: 0,",
       "peakStreams: 0,",
+      "refusedStreams: 0,",
+      "datagramBytesSent: 0,",
       "overrides.startedAtMs ?? (index === 1 ? 1000 : 21_601_500);",
       "const durationSeconds = overrides.durationSeconds ?? 21600;",
       "version: 1,",
       "segmentCount: 2,",
       "datagramBatchResolved: 64,",
       "diagnosticsEnabled: false,",
-      "datagramsSent: 10,",
-      "datagramsReceived: 10,",
-      "deliveryRatio: 1,",
+      "datagramsSent: 1000,",
+      "datagramsReceived: 800,",
+      "deliveryRatio: 0.8,",
       "overload: 1,",
       "maxSessionErrors: 10,",
       "maxDatagramErrors: 100,",
@@ -8003,12 +8011,12 @@
       "queuedBytesGlobal: 0,",
       "timedOut: false,",
       "exitCode: 0,",
-      "sessionsOk: 10,",
+      "sessionsOk: 100,",
       "sessionsErr: 0,",
-      "datagramsSent: 10,",
+      "datagramsSent: 1000,",
       "datagramsErr: 0,",
-      "datagramsReceived: 10,",
-      "streamsOpened: 10,",
+      "datagramsReceived: 800,",
+      "streamsOpened: 400,",
       "streamsErr: 0,",
       "passLineSeen: true,",
       "observedReconnects: 0,",
@@ -8057,9 +8065,9 @@
       "datagramsSent: 1_000_000,",
       "datagramsReceived: 990_000,",
       "deliveryRatio: 0.99,",
+      "sessionsOk: 500,",
       "datagramsSent: 1_000_000,",
       "datagramsReceived: 990_000,",
-      "observedReconnects: 4,",
       "startedAtMs: 0,",
       "endedAtMs: 1,",
       "pass: true,",
@@ -8068,6 +8076,13 @@
       "endedAtMs: 2,",
       "pass: true,",
       "observedReconnects: 3,",
+      "datagramAttempts: 2000,",
+      "datagramSuccesses: 2000 - errors,",
+      "streamFailures: 1,",
+      "datagramFailures: 1,",
+      "loadStreams: 1,",
+      "streamAttempts: 1201,",
+      "streamSuccesses: 1201,",
       "fd: 4,",
       "sockets: 1,",
       "sessionsActive: 0,",
@@ -8095,7 +8110,6 @@
       "endedAtMs: 2_000,",
       "datagramBatchResolved: 64,",
       "diagnosticsEnabled: false,",
-      "deliveryRatio: 1,",
       "overload: 1,",
       "timeout: 10000,",
       "ceiling: 1024,",
@@ -8482,7 +8496,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "459983ebd7ef595c06a5d40bb76f08f674ed7c0c369cc6ee719a0ba6c488b1d3",
+    "sha256": "57a84c2f79ffa532c96a34ae42fa1d95366d4d02938418391046b61f9da637d4",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -8543,8 +8557,25 @@
       ": (sorted.at(mid) ?? 0);",
       "committedSamples.map((sample) => sample.committedMb ?? 0),",
       "(sample) => sample.committedMb ?? 0,",
-      "return match ? Number.parseInt(match[1] ?? \"0\", 10) : 0;",
-      "observedReconnects: 0,",
+      "lines[1] ?? \"\",",
+      "const summaryLine = lines[2] ?? \"\";",
+      "lines[3] ?? \"\",",
+      "const skipped = /^load-client: skipped ticks=(\\d+)$/.exec(lines[4] ?? \"\");",
+      "lines[5] ?? \"\",",
+      "lines[6] ?? \"\",",
+      "lines[7] ?? \"\",",
+      "lines[8] ?? \"\",",
+      "const load = /^load-client: load streams opened=(\\d+)$/.exec(lines[9] ?? \"\");",
+      "lines[10] ?? \"\",",
+      "datagramBytesSent: 0,",
+      "...(report ?? {",
+      "sessionsOk: 0,",
+      "sessionsErr: 0,",
+      "datagramsSent: 0,",
+      "datagramsErr: 0,",
+      "datagramsReceived: 0,",
+      "streamsOpened: 0,",
+      "streamsErr: 0,",
       "observedReconnects: 0,",
       "const streamErrorRateLimit = options.streamErrorRateLimit ?? 0.05;",
       "if ((summary.observedOperationCounts[operationClass] ?? 0) <= 0) {",

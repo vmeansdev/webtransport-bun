@@ -334,3 +334,50 @@ fn future_uniform_phase_contributes_the_first_timer_slot() {
         assert!(grid.deadline() >= end);
     }
 }
+
+#[tokio::test]
+async fn soak_probe_and_workload_terminal_outcomes() {
+    use wtransport::{Endpoint, Identity, ServerConfig};
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let server = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_default(0)
+                .with_identity(Identity::self_signed(["localhost"]).unwrap())
+                .build(),
+        ).unwrap();
+        let client = Endpoint::client(super::socket::client_config()).unwrap();
+        let url = format!("https://127.0.0.1:{}", server.local_addr().unwrap().port());
+        let dial = || async {
+            let (conn,peer)=tokio::join!(client.connect(&url),async {
+                server.accept().await.await.unwrap().accept().await.unwrap()
+            });
+            (conn.unwrap(),peer)
+        };
+        let (conn,peer)=dial().await;
+        let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};
+        let stats=counters.soak.as_ref().unwrap();
+        // An echo lost after submission and all four stream probes refused.
+        tokio::join!(super::run_probe_suite(&conn,&counters), async {
+            let packet=peer.receive_datagram().await.unwrap();
+            assert!(packet.starts_with(b"probe:datagram-echo:"));
+            peer.close(1u32.into(),b"probe rejected");
+        });
+        assert_eq!(counters.datagrams_sent.load(Ordering::Relaxed),1);
+        assert_eq!(counters.datagrams_err.load(Ordering::Relaxed),1);
+        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=1 probeSends=1 refusedStreams=0 datagrams=1/0/1 streams=4/0/4", "probe outcomes after submission");
+        let (conn,peer)=dial().await;
+        let mut grid=schedule(1_000_000, Instant::now());
+        grid.burst=0;
+        tokio::join!(super::run_session(conn, Duration::from_secs(1), super::SessionLoad {
+            stream_phase:Duration::ZERO, clock:None, datagrams_per_sec:0, reader:None, schedule:grid,
+            streams_per_sec:1, payload_bytes:0, latency:None,
+        }, &counters),async {
+            let mut reader=peer.accept_uni().await.unwrap();
+            let mut buf=[0;128];
+            let mut payload=Vec::new();
+            while let Some(n)=reader.read(&mut buf).await.unwrap() {payload.extend_from_slice(&buf[..n]);}
+            assert!(payload.starts_with(b"load:uni:"));
+        });
+        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=1 probeSends=1 refusedStreams=0 datagrams=1/0/1 streams=5/1/4", "successful workload FIN counted once");
+    }).await.expect("bounded soak outcome controls");
+}

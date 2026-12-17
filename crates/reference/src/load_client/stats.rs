@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Default)]
 pub(super) struct Counters {
+    pub(super) soak: Option<SoakStats>,
     pub(super) sessions_ok: AtomicU64,
     pub(super) sessions_err: AtomicU64,
     pub(super) expired: AtomicU64,
@@ -24,6 +25,29 @@ pub(super) struct Counters {
     pub(super) stream_reset_ok: AtomicU64,
     pub(super) stop_sending_ok: AtomicU64,
     pub(super) reconnects_ok: AtomicU64,
+}
+
+impl Counters {
+    pub(super) fn for_run() -> Self {
+        Self {
+            soak: (std::env::var("LOAD_SOAK_ACCOUNTING").as_deref() == Ok("1"))
+                .then(SoakStats::default),
+            ..Default::default()
+        }
+    }
+    pub(super) fn print_timing(&self) {
+        println!(
+            "load-client: skipped ticks={}",
+            self.skipped.load(Ordering::Relaxed)
+        );
+        println!(
+            "load-client: clock expired={} late={} maxLagNs={} maxSubmitNs={}",
+            self.expired.load(Ordering::Relaxed),
+            self.late_sends.load(Ordering::Relaxed),
+            self.max_lag_ns.load(Ordering::Relaxed),
+            self.max_submit_ns.load(Ordering::Relaxed)
+        );
+    }
 }
 
 pub(super) fn load_summary_json(mode: ClientMode, counters: &Counters) -> String {
@@ -66,6 +90,10 @@ pub(super) fn record_datagram(
     payload_bytes: usize,
     success: bool,
 ) {
+    if let Some(stats) = &counters.soak {
+        stats.datagrams.begin();
+        stats.datagrams.finish(success);
+    }
     if success {
         *sent += 1;
         counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
@@ -74,5 +102,87 @@ pub(super) fn record_datagram(
             .fetch_add(payload_bytes as u64, Ordering::Relaxed);
     } else {
         counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+// Soak-only terminal accounting is separate from historical send/open gauges.
+// Opening a stream and then failing FIN is one failed operation, not two.
+#[derive(Default)]
+pub(super) struct Outcomes {
+    attempts: AtomicU64,
+    completed: AtomicU64,
+    failed: AtomicU64,
+}
+
+impl Outcomes {
+    pub(super) fn begin(&self) {
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn finish(&self, success: bool) {
+        let bucket = if success {
+            &self.completed
+        } else {
+            &self.failed
+        };
+        bucket.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn report(&self, name: &str) -> String {
+        format!(
+            "{name}={}/{}/{}",
+            self.attempts.load(Ordering::Relaxed),
+            self.completed.load(Ordering::Relaxed),
+            self.failed.load(Ordering::Relaxed)
+        )
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SoakStats {
+    pub(super) sessions: AtomicU64,
+    pub(super) probes: AtomicU64,
+    pub(super) probe_sends: AtomicU64,
+    pub(super) refused_streams: AtomicU64,
+    pub(super) streams: Outcomes,
+    pub(super) datagrams: Outcomes,
+}
+
+impl SoakStats {
+    pub(super) fn report(&self) -> String {
+        format!(
+            "load-client: accounting sessions={} suites={} probeSends={} refusedStreams={} {} {}",
+            self.sessions.load(Ordering::Relaxed),
+            self.probes.load(Ordering::Relaxed),
+            self.probe_sends.load(Ordering::Relaxed),
+            self.refused_streams.load(Ordering::Relaxed),
+            self.datagrams.report("datagrams"),
+            self.streams.report("streams")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn soak_outcomes_count_terminal_status_once() {
+        let counters = Counters {
+            soak: Some(SoakStats::default()),
+            ..Default::default()
+        };
+        let stats = counters.soak.as_ref().unwrap();
+        let mut sent = 0;
+        record_datagram(&counters, &mut sent, 0, true);
+        record_datagram(&counters, &mut sent, 0, false);
+        for (opened, finished) in [(true, true), (true, false), (false, false)] {
+            stats.streams.begin();
+            if opened {
+                counters.streams_opened.fetch_add(1, Ordering::Relaxed);
+            }
+            stats.streams.finish(finished);
+        }
+        assert_eq!(counters.streams_opened.load(Ordering::Relaxed), 2);
+        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=2/1/1 streams=3/1/2", "disjoint terminal outcomes");
     }
 }

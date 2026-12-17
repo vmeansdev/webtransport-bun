@@ -330,6 +330,7 @@ export type Sample = {
 };
 
 type LoadClientSummary = {
+	accounting: SoakAccounting | null;
 	name: string;
 	startedAtMs: number;
 	endedAtMs: number;
@@ -584,17 +585,6 @@ function zeroOperationCounts<T extends string>(
 	keys: readonly T[],
 ): OperationCounts<T> {
 	return Object.fromEntries(keys.map((key) => [key, 0])) as OperationCounts<T>;
-}
-
-function normalizeLoadOperationCounts(
-	value: Partial<Record<LoadOperationClass, number>> | undefined,
-): OperationCounts<LoadOperationClass> {
-	const normalized = zeroOperationCounts(REQUIRED_LOAD_OPERATION_CLASSES);
-	for (const key of REQUIRED_LOAD_OPERATION_CLASSES) {
-		const raw = value?.[key];
-		normalized[key] = Number.isFinite(raw) ? Math.max(0, Number(raw)) : 0;
-	}
-	return normalized;
 }
 
 function normalizeSegmentOperationCounts(
@@ -921,58 +911,237 @@ export function evaluateTrendAndRecovery(
 	};
 }
 
-function parseSummaryCounter(text: string, pattern: RegExp): number {
-	const match = text.match(pattern);
-	return match ? Number.parseInt(match[1] ?? "0", 10) : 0;
+type SoakAccounting = {
+	sessions: number;
+	suites: number;
+	probeSends: number;
+	refusedStreams: number;
+	datagramAttempts: number;
+	datagramSuccesses: number;
+	datagramFailures: number;
+	streamAttempts: number;
+	streamSuccesses: number;
+	streamFailures: number;
+	loadStreams: number;
+};
+
+// Keep failed children available for diagnostics. A successful child must
+// have one complete, unambiguous transcript, both live and after resealing.
+function parseSoakTranscript(stdout: string) {
+	if (typeof stdout !== "string") return null;
+	const lines = stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+	if (lines.length !== 12 || lines[11] !== "load-client: PASS") return null;
+	if (
+		lines[0] !== "load-client: arrival=uniform tick_hz=64 latency_stamp=false"
+	)
+		return null;
+	const header =
+		/^load-client: mode=(load|reconnect) url=\S+ sessions=(\d+) duration=(\d+)s datagrams\/s=(\d+) streams\/s=(\d+) payload_bytes=0 hold_ms=1000 skip_probes=false budgets\(session=(\d+), datagram=(\d+), stream=(\d+)\)$/.exec(
+			lines[1] ?? "",
+		);
+	if (!header) return null;
+	const mode = header[1];
+	if (!Number(header[2]) || !Number(header[3])) return null;
+	const summaryLine = lines[2] ?? "";
+	if (!summaryLine.startsWith("load-client: summary ")) return null;
+	let summary: {
+		observedOperationCounts?: Partial<OperationCounts<LoadOperationClass>>;
+		observedReconnects?: number;
+	};
+	try {
+		summary = JSON.parse(summaryLine.slice("load-client: summary ".length));
+	} catch {
+		return null;
+	}
+	const observed = summary?.observedOperationCounts;
+	const observedReconnects = summary?.observedReconnects;
+	if (typeof observedReconnects !== "number") return null;
+	const observedOperationCounts = Object.fromEntries(
+		REQUIRED_LOAD_OPERATION_CLASSES.map((key) => [key, observed?.[key]]),
+	) as OperationCounts<LoadOperationClass>;
+	const sessions = /^load-client: sessions ok=(\d+) err=(\d+)$/.exec(
+		lines[3] ?? "",
+	);
+	const skipped = /^load-client: skipped ticks=(\d+)$/.exec(lines[4] ?? "");
+	const clock =
+		/^load-client: clock expired=(\d+) late=(\d+) maxLagNs=(\d+) maxSubmitNs=(\d+)$/.exec(
+			lines[5] ?? "",
+		);
+	const sent = /^load-client: datagrams sent=(\d+) err=(\d+)$/.exec(
+		lines[6] ?? "",
+	);
+	const received =
+		/^load-client: datagrams received=(\d+) bytes tx=0 rx=(\d+)$/.exec(
+			lines[7] ?? "",
+		);
+	const streams = /^load-client: streams opened=(\d+) err=(\d+)$/.exec(
+		lines[8] ?? "",
+	);
+	const load = /^load-client: load streams opened=(\d+)$/.exec(lines[9] ?? "");
+	const totals =
+		/^load-client: accounting sessions=(\d+) suites=(\d+) probeSends=(\d+) refusedStreams=(\d+) datagrams=(\d+)\/(\d+)\/(\d+) streams=(\d+)\/(\d+)\/(\d+)$/.exec(
+			lines[10] ?? "",
+		);
+	if (
+		!sessions ||
+		!skipped ||
+		!clock ||
+		!sent ||
+		!received ||
+		!streams ||
+		!load ||
+		!totals
+	)
+		return null;
+	const numeric = [
+		...header.slice(2),
+		...[
+			sessions,
+			skipped,
+			clock,
+			sent,
+			received,
+			streams,
+			load,
+			totals,
+		].flatMap((m) => m.slice(1)),
+	];
+	if (
+		numeric.some(
+			(text) =>
+				!Number.isSafeInteger(Number(text)) || String(Number(text)) !== text,
+		)
+	)
+		return null;
+	if (
+		![observedReconnects, ...Object.values(observedOperationCounts)].every(
+			(n) => Number.isSafeInteger(n) && n >= 0,
+		)
+	)
+		return null;
+	const requiredOperationClasses = [...REQUIRED_LOAD_OPERATION_CLASSES];
+	const datagramsReceived = Number(received[1]);
+	if (
+		summaryLine !==
+		"load-client: summary " +
+			JSON.stringify({
+				mode,
+				requiredOperationClasses,
+				observedOperationCounts,
+				observedReconnects,
+				datagramsReceived,
+				datagramBytesSent: 0,
+				datagramBytesReceived: Number(received[2]),
+			})
+	)
+		return null;
+	const accounting: SoakAccounting = {
+		sessions: Number(totals[1]),
+		suites: Number(totals[2]),
+		probeSends: Number(totals[3]),
+		refusedStreams: Number(totals[4]),
+		datagramAttempts: Number(totals[5]),
+		datagramSuccesses: Number(totals[6]),
+		datagramFailures: Number(totals[7]),
+		streamAttempts: Number(totals[8]),
+		streamSuccesses: Number(totals[9]),
+		streamFailures: Number(totals[10]),
+		loadStreams: Number(load[1]),
+	};
+	const sessionsOk = Number(sessions[1]),
+		sessionsErr = Number(sessions[2]);
+	const datagramsErr = Number(sent[2]),
+		streamsErr = Number(streams[2]);
+	if (
+		(mode === "load" &&
+			(accounting.sessions !== Number(header[2]) ||
+				observedReconnects !== 0)) ||
+		(mode === "reconnect" &&
+			(observedReconnects <= 0 ||
+				observedReconnects >= sessionsOk ||
+				sessionsOk - observedReconnects > Number(header[2]))) ||
+		sessionsErr > Number(header[6]) ||
+		datagramsErr > Number(header[7]) ||
+		streamsErr > Number(header[8])
+	)
+		return null;
+	return {
+		sessionsOk,
+		sessionsErr,
+		datagramsSent: Number(sent[1]),
+		datagramsErr,
+		datagramsReceived,
+		streamsOpened: Number(streams[1]),
+		streamsErr,
+		requiredOperationClasses,
+		observedOperationCounts,
+		observedReconnects,
+		accounting,
+	};
 }
 
-function parseStructuredSummary(text: string): {
-	requiredOperationClasses: LoadOperationClass[];
-	observedOperationCounts: OperationCounts<LoadOperationClass>;
-	observedReconnects: number;
-} {
-	const match = text.match(/^load-client:\s+summary\s+(.+)$/m);
-	if (!match?.[1]) {
-		return {
-			requiredOperationClasses: [...REQUIRED_LOAD_OPERATION_CLASSES],
-			observedOperationCounts: zeroOperationCounts(
-				REQUIRED_LOAD_OPERATION_CLASSES,
-			),
-			observedReconnects: 0,
-		};
+function terminalAccounting(
+	load: LoadClientSummary,
+	streamLimit: number,
+): boolean {
+	const raw = parseSoakTranscript(load.stdout);
+	if (!raw || !load.accounting) return false;
+	for (const key of Object.keys(raw) as (keyof typeof raw)[]) {
+		if (load[key] === undefined || sha256Hex(load[key]) !== sha256Hex(raw[key]))
+			return false;
 	}
-	try {
-		const parsed = JSON.parse(match[1]) as {
-			requiredOperationClasses?: string[];
-			observedOperationCounts?: Partial<Record<LoadOperationClass, number>>;
-			observedReconnects?: number;
-		};
-		const required = REQUIRED_LOAD_OPERATION_CLASSES.filter((key) =>
-			parsed.requiredOperationClasses?.includes(key),
-		);
-		return {
-			requiredOperationClasses:
-				required.length > 0 ? required : [...REQUIRED_LOAD_OPERATION_CLASSES],
-			observedOperationCounts: normalizeLoadOperationCounts(
-				parsed.observedOperationCounts,
-			),
-			observedReconnects:
-				typeof parsed.observedReconnects === "number" &&
-				Number.isFinite(parsed.observedReconnects) &&
-				parsed.observedReconnects > 0
-					? Math.floor(parsed.observedReconnects)
-					: 0,
-		};
-	} catch (error) {
-		console.warn("soak-addon: failed to parse load-client summary:", error);
-		return {
-			requiredOperationClasses: [...REQUIRED_LOAD_OPERATION_CLASSES],
-			observedOperationCounts: zeroOperationCounts(
-				REQUIRED_LOAD_OPERATION_CLASSES,
-			),
-			observedReconnects: 0,
-		};
-	}
+	const a = raw.accounting;
+	const {
+		sessionsOk,
+		sessionsErr,
+		datagramsSent,
+		datagramsErr,
+		streamsOpened,
+		streamsErr,
+		observedOperationCounts: counts,
+	} = raw;
+	if (
+		!sessionsOk ||
+		a.sessions !== sessionsOk + sessionsErr ||
+		a.suites > a.sessions ||
+		a.refusedStreams > a.suites - sessionsOk ||
+		Object.values(counts).some((n) => n > a.suites)
+	)
+		return false;
+	const echoed = counts["datagram-echo"];
+	if (
+		!a.datagramAttempts ||
+		a.datagramAttempts !== a.datagramSuccesses + a.datagramFailures ||
+		a.datagramFailures !== datagramsErr ||
+		a.probeSends < echoed ||
+		a.probeSends > a.suites ||
+		a.datagramSuccesses !== datagramsSent - a.probeSends + echoed ||
+		raw.datagramsReceived > datagramsSent - echoed ||
+		a.datagramFailures < a.suites - echoed ||
+		a.datagramFailures / a.datagramAttempts > 0.05
+	)
+		return false;
+	const probeSuccess =
+		counts["uni-echo"] +
+		counts["bidi-echo"] +
+		counts["stream-reset"] +
+		counts["stop-sending"];
+	const probeAttempts = a.suites * 4;
+	const probeOpened = streamsOpened - a.loadStreams;
+	if (
+		!a.streamAttempts ||
+		a.streamAttempts !== a.streamSuccesses + a.streamFailures ||
+		a.streamFailures !== streamsErr + a.refusedStreams ||
+		probeOpened < probeSuccess ||
+		probeOpened > probeAttempts ||
+		a.streamAttempts < probeAttempts ||
+		a.loadStreams > a.streamAttempts - probeAttempts ||
+		a.streamSuccesses < probeSuccess ||
+		a.streamSuccesses - probeSuccess > a.loadStreams ||
+		a.streamFailures / a.streamAttempts > streamLimit
+	)
+		return false;
+	return true;
 }
 
 function summarizeLoadClient(
@@ -984,7 +1153,7 @@ function summarizeLoadClient(
 	stdout: string,
 	stderr: string,
 ): LoadClientSummary {
-	const structuredSummary = parseStructuredSummary(stdout);
+	const report = parseSoakTranscript(stdout);
 	return {
 		name,
 		startedAtMs,
@@ -994,17 +1163,22 @@ function summarizeLoadClient(
 		exitCode,
 		stdout,
 		stderr,
-		sessionsOk: parseSummaryCounter(stdout, /sessions ok=(\d+)/),
-		sessionsErr: parseSummaryCounter(stdout, /sessions ok=\d+ err=(\d+)/),
-		datagramsSent: parseSummaryCounter(stdout, /datagrams sent=(\d+)/),
-		datagramsErr: parseSummaryCounter(stdout, /datagrams sent=\d+ err=(\d+)/),
-		datagramsReceived: parseSummaryCounter(stdout, /datagrams received=(\d+)/),
-		streamsOpened: parseSummaryCounter(stdout, /streams opened=(\d+)/),
-		streamsErr: parseSummaryCounter(stdout, /streams opened=\d+ err=(\d+)/),
-		passLineSeen: /\bload-client:\s+PASS\b/.test(stdout),
-		requiredOperationClasses: structuredSummary.requiredOperationClasses,
-		observedOperationCounts: structuredSummary.observedOperationCounts,
-		observedReconnects: structuredSummary.observedReconnects,
+		passLineSeen: report !== null,
+		...(report ?? {
+			accounting: null,
+			sessionsOk: 0,
+			sessionsErr: 0,
+			datagramsSent: 0,
+			datagramsErr: 0,
+			datagramsReceived: 0,
+			streamsOpened: 0,
+			streamsErr: 0,
+			requiredOperationClasses: [...REQUIRED_LOAD_OPERATION_CLASSES],
+			observedOperationCounts: zeroOperationCounts(
+				REQUIRED_LOAD_OPERATION_CLASSES,
+			),
+			observedReconnects: 0,
+		}),
 	};
 }
 
@@ -1063,6 +1237,13 @@ function assertLoadSlo(
 		pass = false;
 	}
 	const streamErrorRateLimit = options.streamErrorRateLimit ?? 0.05;
+	if (!terminalAccounting(summary, streamErrorRateLimit)) {
+		notes.push(
+			summary.name +
+				" missing or inconsistent terminal accounting or excessive operation errors",
+		);
+		pass = false;
+	}
 	if (streamErrorRate > streamErrorRateLimit) {
 		notes.push(
 			`${summary.name} stream error rate ${(streamErrorRate * 100).toFixed(2)}% > ${(streamErrorRateLimit * 100).toFixed(0)}%`,
@@ -1292,8 +1473,9 @@ function verifyObservedLoad(
 	load: LoadClientSummary,
 	start: number,
 	end: number,
-	overload = false,
+	phase = "main",
 ) {
+	const overload = phase === "overload";
 	if (
 		load.timedOut !== false ||
 		load.passLineSeen !== true ||
@@ -1319,7 +1501,7 @@ function verifyObservedLoad(
 		!counters.every((n) => Number.isSafeInteger(n) && n >= 0) ||
 		load.datagramsReceived > load.datagramsSent
 	)
-		return false;
+		throw new Error("failed soak child: " + phase + " invalid counter");
 	if (
 		load.requiredOperationClasses?.length !==
 		REQUIRED_LOAD_OPERATION_CLASSES.length
@@ -1332,7 +1514,9 @@ function verifyObservedLoad(
 			!Number.isSafeInteger(count) ||
 			count <= 0
 		)
-			return false;
+			throw new Error(
+				"failed soak child: " + phase + " invalid operation count for " + key,
+			);
 	}
 	return assertLoadSlo(load, [], {
 		streamErrorRateLimit: overload ? 0.6 : 0.05,
@@ -1386,8 +1570,6 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 	];
 	if (plan?.length !== expected.length || records?.length !== expected.length)
 		throw new Error("incomplete soak phase list");
-	if (!verifyObservedLoad(mainLoad, segment.startedAtMs, segment.endedAtMs))
-		throw new Error("main load failed its SLO");
 	let previous = segment.startedAtMs;
 	for (const [index, name] of expected.entries()) {
 		const phase = records[index];
@@ -1408,12 +1590,7 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 		const load = phase.load;
 		if (
 			!load ||
-			!verifyObservedLoad(
-				load,
-				phase.startedAtMs,
-				phase.endedAtMs,
-				name === "overload",
-			)
+			!verifyObservedLoad(load, phase.startedAtMs, phase.endedAtMs, name)
 		)
 			throw new Error("failed soak child: " + name);
 		if (
@@ -1427,6 +1604,10 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 		if (counts[key] !== segment.observedOperationCounts[key])
 			throw new Error("soak operation count differs from source: " + key);
 	}
+	if (mainLoad.datagramsSent === 0)
+		throw new Error("segment recorded no datagrams sent");
+	if (!verifyObservedLoad(mainLoad, segment.startedAtMs, segment.endedAtMs))
+		throw new Error("main load failed its SLO");
 	checkSoakMemoryPolicy(thresholds, segment.rates?.sessions);
 	let last = segment.startedAtMs;
 	for (const { ts_ms: time } of samples) {
@@ -2298,7 +2479,7 @@ export async function runLoadClient(
 		cwd: ROOT,
 		stdout: "pipe",
 		stderr: "pipe",
-		env: { ...process.env, RUST_BACKTRACE: "1" },
+		env: { ...process.env, RUST_BACKTRACE: "1", LOAD_SOAK_ACCOUNTING: "1" },
 	});
 	const stdoutCapture = captureOutput(child.stdout);
 	const stderrCapture = captureOutput(child.stderr);

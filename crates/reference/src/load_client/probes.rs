@@ -26,6 +26,9 @@ async fn run_datagram_echo_probe(
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let payload = format!("{PROBE_DATAGRAM_PREFIX}{}", next_probe_id()).into_bytes();
     conn.send_datagram(&payload)?;
+    if let Some(stats) = &counters.soak {
+        stats.probe_sends.fetch_add(1, Ordering::Relaxed);
+    }
     counters.datagrams_sent.fetch_add(1, Ordering::Relaxed);
     let received = tokio::time::timeout(probe_timeout(), conn.receive_datagram()).await??;
     if received.as_ref() != payload.as_slice() {
@@ -109,9 +112,23 @@ async fn run_stop_sending_probe(
 }
 
 pub(super) async fn run_probe_suite(conn: &wtransport::Connection, counters: &Counters) {
-    if let Err(e) = run_datagram_echo_probe(conn, counters).await {
+    if let Some(stats) = &counters.soak {
+        stats.probes.fetch_add(1, Ordering::Relaxed);
+        stats.datagrams.begin();
+    }
+    let datagram = run_datagram_echo_probe(conn, counters).await;
+    if let Some(stats) = &counters.soak {
+        stats.datagrams.finish(datagram.is_ok());
+    }
+    if let Err(e) = datagram {
         counters.datagrams_err.fetch_add(1, Ordering::Relaxed);
         eprintln!("load-client: datagram probe failed: {e}");
+    }
+    if let Some(stats) = &counters.soak {
+        // Joined probe suites always attempt all four operations.
+        for _ in 0..4 {
+            stats.streams.begin();
+        }
     }
     for result in [
         run_uni_echo_probe(conn, counters).await,
@@ -119,6 +136,9 @@ pub(super) async fn run_probe_suite(conn: &wtransport::Connection, counters: &Co
         run_bidi_reset_probe(conn, counters).await,
         run_stop_sending_probe(conn, counters).await,
     ] {
+        if let Some(stats) = &counters.soak {
+            stats.streams.finish(result.is_ok());
+        }
         if let Err(e) = result {
             counters.streams_err.fetch_add(1, Ordering::Relaxed);
             eprintln!("load-client: stream probe failed: {e}");

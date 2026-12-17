@@ -24,7 +24,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     } = options;
     let config = super::socket::client_config();
     let endpoint = Arc::new(Endpoint::client(config)?);
-    let counters = Arc::new(Counters::default());
+    let counters = Arc::new(Counters::for_run());
     let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));
     // One anchor for the whole run, captured before any session exists. In tick
     // mode every session lands on this same grid — that is the thundering herd.
@@ -64,6 +64,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 let handle = tokio::spawn(async move {
+                    if let Some(stats) = &counters.soak {
+                        stats.sessions.fetch_add(1, Ordering::Relaxed);
+                    }
                     match endpoint.connect(&url).await {
                         Ok(conn) => {
                             counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
@@ -163,17 +166,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         load_summary_json(mode, counters.as_ref())
     );
     println!("load-client: sessions ok={} err={}", ok, err);
-    println!(
-        "load-client: skipped ticks={}",
-        counters.skipped.load(Ordering::Relaxed)
-    );
-    println!(
-        "load-client: clock expired={} late={} maxLagNs={} maxSubmitNs={}",
-        counters.expired.load(Ordering::Relaxed),
-        counters.late_sends.load(Ordering::Relaxed),
-        counters.max_lag_ns.load(Ordering::Relaxed),
-        counters.max_submit_ns.load(Ordering::Relaxed)
-    );
+    counters.print_timing();
     println!("load-client: datagrams sent={} err={}", dg_sent, dg_err);
     println!(
         "load-client: datagrams received={} bytes tx={} rx={}",
@@ -194,6 +187,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         );
     }
 
+    if let Some(stats) = &counters.soak {
+        println!("{}", stats.report());
+    }
     let pass = ok > 0
         && err <= budgets.max_session_errors
         && dg_err <= budgets.max_datagram_errors
@@ -266,6 +262,9 @@ async fn run_reconnect_worker(
     let mut successful_connects = 0u64;
 
     while Instant::now() < deadline {
+        if let Some(stats) = &counters.soak {
+            stats.sessions.fetch_add(1, Ordering::Relaxed);
+        }
         match endpoint.connect(&url).await {
             Ok(conn) => {
                 counters.sessions_ok.fetch_add(1, Ordering::Relaxed);

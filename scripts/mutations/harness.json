@@ -8902,5 +8902,221 @@
     "wtransport-proto",
     "frame::cancellation_tests::extension_buffer_transactions_and_control_placement",
     "initial extension async"
+  ],
+  "3480": [
+    "tools/load/soak-addon.ts",
+    "a.streamFailures / a.streamAttempts > streamLimit",
+    "a.streamFailures / (streamsOpened + a.streamFailures) > streamLimit",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "overload overlapping failures"
+  ],
+  "3481": [
+    "tools/load/soak-addon.ts",
+    "a.streamFailures / a.streamAttempts > streamLimit",
+    "a.streamFailures / a.streamAttempts > 0.6",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "rotation overlapping failures"
+  ],
+  "3482": [
+    "tools/load/soak-addon.ts",
+    "a.datagramFailures / a.datagramAttempts > 0.05",
+    "a.datagramFailures / (datagramsSent + a.datagramFailures) > 0.05",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "101 of 2000 datagram outcomes"
+  ],
+  "3483": [
+    "tools/load/soak-addon.ts",
+    "sessionErrorRate > 0.1",
+    "sessionErrorRate > 0.11",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "31 of 300 admissions"
+  ],
+  "3484": [
+    "tools/load/soak-addon.ts",
+    "a.streamFailures / a.streamAttempts > streamLimit",
+    "a.streamFailures / a.streamAttempts >= streamLimit",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "failed soak child: overload"
+  ],
+  "3485": [
+    "tools/load/soak-addon.ts",
+    "a.datagramFailures / a.datagramAttempts > 0.05",
+    "a.datagramFailures / a.datagramAttempts >= 0.05",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "failed soak child: overload"
+  ],
+  "3486": [
+    "tools/load/soak-addon.ts",
+    "sessionErrorRate > 0.1",
+    "sessionErrorRate >= 0.1",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces disjoint",
+    "failed soak child: overload"
+  ],
+  "3487": [
+    "tools/load/soak-addon.ts",
+    "a.streamAttempts !== a.streamSuccesses + a.streamFailures",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "unbalanced stream outcomes"
+  ],
+  "3488": [
+    "tools/load/soak-addon.ts",
+    "a.datagramAttempts !== a.datagramSuccesses + a.datagramFailures",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "unbalanced datagram outcomes"
+  ],
+  "3489": [
+    "tools/load/soak-addon.ts",
+    "a.streamFailures !== streamsErr + a.refusedStreams",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "unreported stream error"
+  ],
+  "3490": [
+    "tools/load/soak-addon.ts",
+    "a.datagramFailures !== datagramsErr",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "unreported datagram error"
+  ],
+  "3491": [
+    "tools/load/soak-addon.ts",
+    "probeOpened < probeSuccess",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "openings below successful probes"
+  ],
+  "3492": [
+    "tools/load/soak-addon.ts",
+    "sha256Hex(load[key]) !== sha256Hex(raw[key])",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "resealed opening mismatch"
+  ],
+  "3493": [
+    "tools/load/soak-addon.ts",
+    "lines.length !== 12 || ",
+    "",
+    "tools/load/soak-addon.test.ts",
+    "soak rejects absent, aliased",
+    "contradictory status"
+  ],
+  "3494": [
+    "tools/load/soak-addon.ts",
+    "^load-client: streams opened=",
+    "^load-client: (?:load )?streams opened=",
+    "tools/load/soak-addon.test.ts",
+    "soak rejects absent, aliased",
+    "aliased load stream line"
+  ],
+  "3495": [
+    "tools/load/soak-addon.ts",
+    "summaryLine !==",
+    "false && summaryLine !==",
+    "tools/load/soak-addon.test.ts",
+    "soak rejects absent, aliased",
+    "mismatched receipt"
+  ],
+  "3496": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(Number(text))",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak rejects absent, aliased",
+    "unsafe clock"
+  ],
+  "3497": [
+    "tools/load/soak-addon.ts",
+    "lines[11] !== \"load-client: PASS\"",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak rejects absent, aliased",
+    "missing pass verdict"
+  ],
+  "3498": [
+    "tools/load/soak-addon.ts",
+    "a.streamSuccesses - probeSuccess > a.loadStreams",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "fabricated workload successes"
+  ],
+  "3499": [
+    "tools/load/soak-addon.ts",
+    "a.refusedStreams > a.suites - sessionsOk",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "suite count below admissions"
+  ],
+  "3500": [
+    "tools/load/soak-addon.ts",
+    "a.sessions !== sessionsOk + sessionsErr",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "missing attempted session"
+  ],
+  "3501": [
+    "tools/load/soak-addon.ts",
+    "a.datagramSuccesses !== datagramsSent - a.probeSends + echoed",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay rejects missing or irreconcilable",
+    "unbalanced probe sends"
+  ],
+  "3502": [
+    "crates/reference/src/load_client/probes.rs",
+    "stats.datagrams.finish(datagram.is_ok());",
+    "stats.datagrams.finish(true);",
+    "load-client",
+    "tests::soak_probe_and_workload_terminal_outcomes",
+    "probe outcomes after submission"
+  ],
+  "3503": [
+    "crates/reference/src/load_client/probes.rs",
+    "stats.streams.finish(result.is_ok());",
+    "stats.streams.finish(true);",
+    "load-client",
+    "tests::soak_probe_and_workload_terminal_outcomes",
+    "probe outcomes after submission"
+  ],
+  "3504": [
+    "crates/reference/src/load_client/session.rs",
+    "stats.streams.finish(result.is_ok());",
+    "stats.streams.finish(false);",
+    "load-client",
+    "tests::soak_probe_and_workload_terminal_outcomes",
+    "successful workload FIN counted once"
+  ],
+  "3505": [
+    "crates/reference/src/load_client/session.rs",
+    "stats.streams.begin();",
+    "stats.streams.begin(); stats.streams.begin();",
+    "load-client",
+    "tests::soak_probe_and_workload_terminal_outcomes",
+    "successful workload FIN counted once"
+  ],
+  "3506": [
+    "crates/reference/src/load_client/stats.rs",
+    "stats.datagrams.finish(success);",
+    "stats.datagrams.finish(true);",
+    "load-client",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
+    "disjoint terminal outcomes"
   ]
 }

@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "74cb936bcbdfce534cdb8f277d418f394f4a5ccafec18fed7094853298209570",
-    "reason": "Carry configured offered rate to each direct clock registration without changing the configured workload."
+    "digest": "ef31e841b550ef2cf72a622d55e63e7281224867faf9f25ada948b1b46a6286f",
+    "reason": "Record attempted sessions and expose a separate terminal report for soak replay after producer shutdown."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "070cd48e4a29f57652979865fa28ff61bf3cba5193f7789bbd693fbb2f9cb288",
-    "reason": "Model the disabled datagram fixture explicitly with its zero rate."
+    "digest": "8880399067c6337994be1e783ec1f13bc948388663e25a2de2b58af8bc8cbf71",
+    "reason": "Compare actual probe and workload completions with independent terminal counters on loopback."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "43f468f48484d3568a4a0ad93aafc4ea97a0db3fc8df1b179200b7f7b0052832",
-    "reason": "Reseal stricter and looser memory controls and isolate session-rate mismatch from proportional peak checks."
+    "digest": "0595404fe2c73b9e1ab30fedb552cb384b714051d326e94436aa06d4375d1a18",
+    "reason": "Verify complete transcript boundaries and independent disjoint operation rates in sealed and live controls."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "ac72733622438e4cae01cf5f9730582a2baa84d1fec288645328e48f1c021530",
-    "reason": "Require live and replayed memory policies to respect the existing peak formula and both default growth limits."
+    "digest": "e3ce69a4af99c07904eb8c578418bb9dfdb36e6e4d198de8bb064156d51e621c",
+    "reason": "Require reconciled operation attempts and terminal counts alongside existing SLOs in live and replayed soak data."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "9f9ad1bd5e02a98f9d0ce3b20eafbc7b885ed8eda57a91637d868844efef402b",
-    "reason": "Use the same empty vector for zero payload without a separate allocation branch."
+    "digest": "b6bfcf8e808873ee25dafe704840569699ce080a44097a801ba5d002cdec52f6",
+    "reason": "Classify failed finishes separately from stream opens and account for post-accept reclassification."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -728,5 +728,15 @@
     "decision": "no-default",
     "digest": "6bbf6ee3b52393e28adfd243b6623b2b5fcb2368757b7b61b892d98057a5f9da",
     "reason": "Record the local framing changes and preserve existing resource policy during upstream updates."
+  },
+  "file/crates/reference/src/load_client/probes.rs": {
+    "decision": "no-default",
+    "digest": "06d1f44f2e7d1ed96c46f5ae3d958cc742eb1016f818775070a748650f78b5ff",
+    "reason": "Measure completed echo and stream probes independently of the earlier send and open counters during soak."
+  },
+  "file/crates/reference/src/load_client/stats.rs": {
+    "decision": "no-default",
+    "digest": "ee9402c78ff61640c30415d49dde60e5526869e6afb1d4d699507827d66b11b0",
+    "reason": "Add opt-in independent soak operation totals without altering the shipped transport or load defaults."
   }
 }
