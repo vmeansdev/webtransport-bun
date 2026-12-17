@@ -6477,7 +6477,7 @@
     "sha256": "66e569cdb9078c2a36cf6e3a5d817b89ec072ff75792bfaf93eeafc6c8ba9266"
   },
   "tools/load/bench-bandwidth-proof.test.ts": {
-    "sha256": "19a246acda5746813af4b307092371c4a1e60711c33b0007443d4e867d74adf9",
+    "sha256": "069c709d91b0f325b89644a4831891dd99f5044bb7311c247a7034797d229a34",
     "candidates": [
       "clientSent: 3,",
       "clientErr: 1,",
@@ -6491,19 +6491,28 @@
       "dg: 4,",
       "st: 0,",
       "maxErr: 2,",
-      "skipProbes: true,"
+      "skipProbes: true,",
+      "serverRx: 2,",
+      "serverRxBytes: 4,",
+      "echoSent: 0,",
+      "echoErr: 0,",
+      "serverRx: 2,",
+      "serverRxBytes: 4,",
+      "echoSent: 1,",
+      "echoErr: 1,"
     ]
   },
   "tools/load/bench-bandwidth-proof.ts": {
-    "sha256": "7eb1ac0f685defa1372bbdbde1208fe8d1592fb0d8a9092990778d368c9c0458",
+    "sha256": "a4973b18625b56e6adfa1ee74a069bf779083498ba706422741d85fcae16f019",
     "candidates": [
       "st: 0,",
       "maxStreamErrors: 1000000000,",
-      "skipProbes: true,"
+      "skipProbes: true,",
+      "failure ??= new Error(\"bandwidth receiver failed\", { cause: error });"
     ]
   },
   "tools/load/bench-bandwidth.ts": {
-    "sha256": "6a4395c85d37ce132d0087b48f29387b3f84911bd966146ac26677fc2c2b3352",
+    "sha256": "f1906b4fa1afe43d0d77de286da2e8e18e60a4f1535bb5de8f45cacc3877d408",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",

@@ -7478,5 +7478,85 @@
     "packages/webtransport/test/cross-engine/engine-parity-datagrams.test.ts",
     "a client datagram send that does not fit",
     "client writer errors on refused datagram"
+  ],
+  "3152": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "const echo = requested !== \"0\";",
+    "const echo = requested === \"1\";",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "default composite"
+  ],
+  "3153": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "requested !== undefined && requested !== \"0\" && requested !== \"1\"",
+    "false",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "unknown mode"
+  ],
+  "3154": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "const echo = requested !== \"0\";",
+    "const echo = true;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "explicit receive-only"
+  ],
+  "3155": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "if (!echo) continue;",
+    "if(false)continue;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "no receive-only reply"
+  ],
+  "3156": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "counters.serverRxBytes += packet.byteLength;",
+    "counters.serverRxBytes++;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "ingress without echo"
+  ],
+  "3157": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "clientReceived !== 0 ||",
+    "false ||",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "unexpected downstream traffic"
+  ],
+  "3158": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "const echo = requested !== \"0\";",
+    "const echo = requested===undefined;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "explicit composite"
+  ],
+  "3159": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "await session.sendDatagram(packet);",
+    "await session.sendDatagram(packet.slice(1));",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "ordered echo payloads"
+  ],
+  "3160": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "counters.echoErr++;",
+    "counters.echoSent++;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "failed echo distinguished"
+  ],
+  "3161": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "failure ??= new Error(\"bandwidth receiver failed\", { cause: error });",
+    "void error;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "receiver errors stop publication"
   ]
 }

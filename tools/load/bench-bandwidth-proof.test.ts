@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import {
+	bandwidthReceiver,
 	bandwidthResult,
 	buildBandwidthClient,
 	collectBandwidth,
 } from "./bench-bandwidth-proof.ts";
+import { boundedBench } from "./bench-lifecycle.ts";
 import { readLoadTranscript } from "./client-transcript.ts";
 
 const url = "https://127.0.0.1:4333";
@@ -152,4 +154,62 @@ test("bandwidth cross-checks bytes and budgets while retaining overload observat
 		() => original(clean.replace("tx=0", "tx=1").replace('Sent":0', 'Sent":1')),
 		"default zero byte accounting",
 	).toThrow("datagram budget or byte count");
+});
+test("bandwidth receive-only never sends while echo records send outcomes", async () => {
+	const first = Uint8Array.of(9, 8, 7);
+	const last = Uint8Array.of(1);
+	const attempts: Uint8Array[] = [];
+	const session = {
+		async *incomingDatagrams() {
+			yield first;
+			yield last;
+		},
+		async sendDatagram(packet: Uint8Array) {
+			attempts.push(packet);
+			if (packet === last) throw Error("failed send");
+		},
+	};
+	expect(bandwidthReceiver(undefined).echo, "default composite").toBe(true);
+	expect(() => bandwidthReceiver("false"), "unknown mode").toThrow(
+		"BENCH_ECHO",
+	);
+	const receive = bandwidthReceiver("0");
+	expect(receive.echo, "explicit receive-only").toBe(false);
+	receive.onSession(session);
+	await boundedBench(receive.finish(), 500, "receive fixture");
+	expect(attempts, "no receive-only reply").toEqual([]);
+	expect(receive.counters, "ingress without echo").toEqual({
+		serverRx: 2,
+		serverRxBytes: 4,
+		echoSent: 0,
+		echoErr: 0,
+	});
+	expect(() => receive.verify(0)).not.toThrow();
+	expect(() => receive.verify(1), "unexpected downstream traffic").toThrow(
+		"unexpected echo",
+	);
+	const composite = bandwidthReceiver("1");
+	expect(composite.echo, "explicit composite").toBe(true);
+	composite.onSession(session);
+	await boundedBench(composite.finish(), 500, "echo fixture");
+	expect(attempts, "ordered echo payloads").toEqual([first, last]);
+	expect(composite.counters, "failed echo distinguished").toEqual({
+		serverRx: 2,
+		serverRxBytes: 4,
+		echoSent: 1,
+		echoErr: 1,
+	});
+	expect(() => composite.verify(1)).not.toThrow();
+	const failed = bandwidthReceiver("0");
+	failed.onSession({
+		...session,
+		async *incomingDatagrams() {
+			yield first;
+			throw Error("broken receive");
+		},
+	});
+	await expect(
+		boundedBench(failed.finish(), 500, "failed fixture"),
+		"receiver errors stop publication",
+	).rejects.toThrow("bandwidth receiver failed");
 });

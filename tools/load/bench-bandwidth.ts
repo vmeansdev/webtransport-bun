@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { createServer } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 import {
+	bandwidthReceiver,
 	bandwidthResult,
 	buildBandwidthClient,
 	collectBandwidth,
@@ -170,12 +171,8 @@ async function main(): Promise<void> {
 	const tls = generateLocalhostCert();
 	if (!tls) throw new Error("failed to generate localhost cert");
 
-	// Counters the datagram echo handler feeds; snapshotted per step.
-	let serverRx = 0;
-	let serverRxBytes = 0;
-	let echoSent = 0;
-	let echoErr = 0;
-
+	const receiver = bandwidthReceiver(process.env.BENCH_ECHO);
+	const counters = receiver.counters;
 	const peakRate = Math.max(...RATES);
 	const aggregatePeak = SESSIONS * peakRate;
 	const server = createServer({
@@ -196,20 +193,7 @@ async function main(): Promise<void> {
 			datagramsPerSec: aggregatePeak * 4,
 			datagramsBurst: aggregatePeak * 8,
 		},
-		onSession: (session) => {
-			void (async () => {
-				for await (const datagram of session.incomingDatagrams()) {
-					serverRx += 1;
-					serverRxBytes += datagram.byteLength;
-					try {
-						await session.sendDatagram(datagram);
-						echoSent += 1;
-					} catch {
-						echoErr += 1;
-					}
-				}
-			})().catch(() => {});
-		},
+		onSession: receiver.onSession,
 	});
 	const steps: StepResult[] = [];
 	try {
@@ -230,10 +214,10 @@ async function main(): Promise<void> {
 			console.log(
 				`bench-bandwidth: step ${index + 1}/${RATES.length} rate=${rate}/s/session target=${targetMbps.toFixed(0)}Mbps`,
 			);
-			const rx0 = serverRx;
-			const rxBytes0 = serverRxBytes;
-			const echo0 = echoSent;
-			const echoErr0 = echoErr;
+			const rx0 = counters.serverRx;
+			const rxBytes0 = counters.serverRxBytes;
+			const echo0 = counters.echoSent;
+			const echoErr0 = counters.echoErr;
 			const cpuMs0 = serverCpuMs();
 			const udp0 = readUdpStats();
 			const startedAt = Date.now();
@@ -311,9 +295,10 @@ async function main(): Promise<void> {
 				rate,
 				PAYLOAD_BYTES,
 			);
-			const stepRx = serverRx - rx0;
-			const stepRxBytes = serverRxBytes - rxBytes0;
-			const stepEcho = echoSent - echo0;
+			receiver.verify(clientReceived);
+			const stepRx = counters.serverRx - rx0;
+			const stepRxBytes = counters.serverRxBytes - rxBytes0;
+			const stepEcho = counters.echoSent - echo0;
 			const step: StepResult = {
 				perSessionRate: rate,
 				targetMbps,
@@ -325,7 +310,7 @@ async function main(): Promise<void> {
 				serverRx: stepRx,
 				serverRxBytes: stepRxBytes,
 				echoSent: stepEcho,
-				echoErr: echoErr - echoErr0,
+				echoErr: counters.echoErr - echoErr0,
 				offeredMbps: (clientBytesTx * 8) / elapsedSec / 1e6,
 				serverRxMbps: (stepRxBytes * 8) / elapsedSec / 1e6,
 				echoDeliveredMbps: (clientBytesRx * 8) / elapsedSec / 1e6,
@@ -351,6 +336,7 @@ async function main(): Promise<void> {
 		}
 	} finally {
 		await cleanupBench([() => server.close()]);
+		await cleanupBench([() => receiver.finish()]);
 	}
 
 	const result = {
@@ -362,6 +348,7 @@ async function main(): Promise<void> {
 			bunVersion: Bun.version,
 		},
 		config: {
+			echo: receiver.echo,
 			sessions: SESSIONS,
 			payloadBytes: PAYLOAD_BYTES,
 			stepSeconds: STEP_SECONDS,

@@ -142,3 +142,56 @@ export function bandwidthResult(
 		sessionsErr: t.err,
 	};
 }
+
+// H7's receive-only and echo ladders are different measurements. Keep the
+// historical echo default only for a caller who leaves the knob unset.
+export function bandwidthReceiver(requested: string | undefined) {
+	if (requested !== undefined && requested !== "0" && requested !== "1")
+		throw Error("BENCH_ECHO must be 0 or 1");
+	const echo = requested !== "0";
+	const counters = { serverRx: 0, serverRxBytes: 0, echoSent: 0, echoErr: 0 };
+	const active = new Set<Promise<void>>();
+	let failure: Error | undefined;
+	async function consume(session: {
+		incomingDatagrams(): AsyncIterable<Uint8Array>;
+		sendDatagram(value: Uint8Array): Promise<void>;
+	}) {
+		for await (const packet of session.incomingDatagrams()) {
+			counters.serverRx++;
+			counters.serverRxBytes += packet.byteLength;
+			if (!echo) continue;
+			try {
+				await session.sendDatagram(packet);
+				counters.echoSent++;
+			} catch {
+				counters.echoErr++;
+			}
+		}
+	}
+	return {
+		echo,
+		counters,
+		onSession(session: Parameters<typeof consume>[0]) {
+			const task = consume(session)
+				.catch((error) => {
+					failure ??= new Error("bandwidth receiver failed", { cause: error });
+				})
+				.finally(() => active.delete(task));
+			active.add(task);
+		},
+		verify(clientReceived: number) {
+			if (failure) throw failure;
+			if (
+				!echo &&
+				(clientReceived !== 0 ||
+					counters.echoSent !== 0 ||
+					counters.echoErr !== 0)
+			)
+				throw Error("unexpected echo in receive-only ladder");
+		},
+		async finish() {
+			await Promise.all(active);
+			if (failure) throw failure;
+		},
+	};
+}

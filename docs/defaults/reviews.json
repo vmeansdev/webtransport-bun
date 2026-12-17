@@ -611,13 +611,13 @@
   },
   "file/tools/load/bench-bandwidth-proof.test.ts": {
     "decision": "no-default",
-    "digest": "28830cbe5b3677e6942b7bc90034a685dda3411a89cd2c30b9c04a8e2fd03d3c",
-    "reason": "Reject failed builds, malformed clients and incomplete or absent bandwidth observations."
+    "digest": "2c57fcbeb4812915ff235f61487f87f6aecadd7f8965b831010ab09bd799b2ae",
+    "reason": "Verify receive-only arm has zero downstream traffic and stale echo failures invalidate evidence."
   },
   "file/tools/load/bench-bandwidth-proof.ts": {
     "decision": "no-default",
-    "digest": "bacf313ae4cadf2fa84309433b65d92ec4df890b3f8c433b69704e3b6ba92802",
-    "reason": "Require build success and drain both client pipes alongside periodic sampling."
+    "digest": "2b63355439dfa8a9e9ea1cd51cca4db2116b4cc96328750fdd3184f9ce31dd56",
+    "reason": "Confirm effective echo mode with explicit input validation and reject reverse traffic in receive-only runs."
   },
   "file/tools/load/bench-lifecycle.ts": {
     "decision": "no-default",
@@ -626,8 +626,8 @@
   },
   "file/tools/load/bench-bandwidth.ts": {
     "decision": "no-default",
-    "digest": "a4e383aec53f831328770dde3028c0aed6b21a2af1e5a9742b01f36f9e6a1f4a",
-    "reason": "Bind bandwidth evidence to the exact client transcript and complete resource cleanup."
+    "digest": "5107bd875bcc0772b24200b5251f845561e9231c2529bc7677614c17eb0a1a45",
+    "reason": "Honor explicit BENCH_ECHO arms and record the selected mode while preserving default behavior."
   },
   "file/crates/native/src/session_registry/ops.rs": {
     "decision": "no-default",
