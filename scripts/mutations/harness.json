@@ -13396,7 +13396,7 @@
     "if success {\n        *sent",
     "if !success {\n        *sent",
     "load-client",
-    "soak_outcomes_count_terminal_status_once",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
     "success advances local count"
   ],
   "4363": [
@@ -13404,7 +13404,7 @@
     "stats.datagrams.finish(success);",
     "stats.datagrams.finish(!success);",
     "load-client",
-    "soak_outcomes_count_terminal_status_once",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
     "success terminal accounting"
   ],
   "4364": [
@@ -13412,7 +13412,7 @@
     "fetch_add(payload_bytes as u64,",
     "fetch_add(0,",
     "load-client",
-    "soak_outcomes_count_terminal_status_once",
+    "stats::tests::soak_outcomes_count_terminal_status_once",
     "count only accepted bytes"
   ],
   "4400": [
