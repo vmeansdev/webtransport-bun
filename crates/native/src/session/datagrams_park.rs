@@ -11,8 +11,8 @@ pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<
 
 /// A server `sendDatagram` from the call to its outcome.
 pub(crate) enum DatagramSend {
-    /// Settled at the call: sent (`None`) or refused with a code.
-    Settled(Option<&'static str>),
+    /// Settled at the call: sent or refused.
+    Settled(std::result::Result<(), SendRefusal>),
     /// Waiting for budget, in its session's send line since the call.
     Parked(Box<ParkedDatagramSend>),
 }
@@ -30,7 +30,7 @@ pub(crate) struct ParkedDatagramSend {
 /// than the order their futures first run in.
 pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return DatagramSend::Settled(Some("E_SESSION_CLOSED"));
+        return DatagramSend::Settled(Err(SendRefusal::SessionClosed));
     };
     // Counted here rather than at the binding: this is the parking path, so
     // the counter reads as "datagrams that needed an N-API promise", which is
@@ -38,11 +38,11 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
     let started = Instant::now();
     match try_send_datagram_on_state(&state, bytes) {
-        Some(WOULD_BLOCK) => {}
+        Err(SendRefusal::WouldBlock) => {}
         settled => return DatagramSend::Settled(settled),
     }
     if !fits_path(&state.0, bytes.len()) {
-        return DatagramSend::Settled(Some("E_QUEUE_FULL"));
+        return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
     let mut place = session_registry::SendLinePlace::join(&state.2, &state.4);
     if place
@@ -53,7 +53,7 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
         )
         .is_err()
     {
-        return DatagramSend::Settled(Some("E_QUEUE_FULL"));
+        return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
     let deadline = started + Duration::from_millis(state.3.backpressure_timeout_ms);
     DatagramSend::Parked(Box::new(ParkedDatagramSend {
@@ -66,8 +66,8 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
 impl DatagramSend {
     pub(crate) async fn finish(self, bytes: &[u8]) -> Result<()> {
         match self {
-            Self::Settled(None) => Ok(()),
-            Self::Settled(Some(code)) => Err(napi::Error::from_reason(code)),
+            Self::Settled(Ok(())) => Ok(()),
+            Self::Settled(Err(refusal)) => Err(napi::Error::from_reason(refusal.code())),
             Self::Parked(parked) => {
                 let ParkedDatagramSend {
                     state,
@@ -192,7 +192,7 @@ async fn send_datagram_on_state(
     let start = std::time::Instant::now();
     let result = conn
         .send_datagram(bytes)
-        .map_err(|error| napi::Error::from_reason(send_refusal_code(&error)));
+        .map_err(|error| napi::Error::from_reason(SendRefusal::from_transport(&error).code()));
     metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
     result?;
     metrics.datagram_enqueue_histogram.observe(start.elapsed());

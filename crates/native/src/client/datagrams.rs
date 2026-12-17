@@ -2,6 +2,7 @@
 
 use super::{until_ended, ClientLinePlace, ClientMetrics, ClientSendLine, SessionTransport};
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
+use crate::session::SendRefusal;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -150,38 +151,38 @@ impl ClientDatagramSendState {
 
     /// The non-parking twin of [`send_one`](Self::send_one).
     ///
-    /// `None` means queued. A full channel is the one condition the parking
-    /// path would have waited out, so it — and only it — reports
-    /// `E_WOULD_BLOCK` for the caller to retry on the promise path.
-    pub(super) fn try_send_one(&self, bytes: &[u8]) -> Option<&'static str> {
+    /// A full channel is the one condition the parking path would have waited
+    /// out, so it — and only it — reports `WouldBlock` for the caller to retry
+    /// on the promise path.
+    pub(super) fn try_send_one(&self, bytes: &[u8]) -> std::result::Result<(), SendRefusal> {
         if self.closed.load(Ordering::Relaxed) {
-            return Some("E_SESSION_CLOSED");
+            return Err(SendRefusal::SessionClosed);
         }
         if self.is_oversized(bytes.len()) {
-            return Some("E_QUEUE_FULL");
+            return Err(SendRefusal::QueueFull);
         }
         // Behind a waiting send this one waits too, so it cannot overtake it.
         if !self.line.is_empty() {
-            return Some(crate::session::WOULD_BLOCK);
+            return Err(SendRefusal::WouldBlock);
         }
         let sz = bytes.len() as u64;
         if !try_reserve_client_queued_bytes(&self.client_metrics, self.datagram_budget_bytes, sz) {
-            return Some("E_QUEUE_FULL");
+            return Err(SendRefusal::QueueFull);
         }
         match self.tx.try_send(bytes.to_vec()) {
-            Ok(()) => None,
+            Ok(()) => Ok(()),
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.client_metrics
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
-                Some(crate::session::WOULD_BLOCK)
+                Err(SendRefusal::WouldBlock)
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 self.client_metrics
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
                 crate::report_channel_failure("client datagram enqueue");
-                Some("E_SESSION_CLOSED")
+                Err(SendRefusal::SessionClosed)
             }
         }
     }

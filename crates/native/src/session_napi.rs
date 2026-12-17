@@ -116,7 +116,8 @@ impl SessionHandle {
     #[napi(js_name = "trySendDatagram")]
     pub fn try_send_datagram(&self, data: Buffer) -> Option<String> {
         crate::session::try_send_datagram_for_session(&self.id, data.as_ref())
-            .map(|code| code.to_string())
+            .err()
+            .map(|refusal| refusal.code().to_string())
     }
 
     #[napi(ts_return_type = "Promise<void>")]

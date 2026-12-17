@@ -59,16 +59,13 @@ pub(crate) enum MirrorFailure {
 }
 
 impl MirrorFailure {
-    /// Map a per-target error code from the send path onto the wire enum.
-    ///
-    /// Anything unrecognized is `QueueFull` rather than a panic: an unmapped
-    /// code must degrade to "this target did not take it", never take the whole
-    /// broadcast down.
-    pub(crate) fn from_code(code: &str) -> Self {
-        match code {
-            "E_SESSION_CLOSED" => Self::SessionClosed,
-            crate::session::WOULD_BLOCK => Self::WouldBlock,
-            _ => Self::QueueFull,
+    /// The wire value for a target's refusal on the send path.
+    pub(crate) fn from_refusal(refusal: crate::session::SendRefusal) -> Self {
+        use crate::session::SendRefusal;
+        match refusal {
+            SendRefusal::SessionClosed => Self::SessionClosed,
+            SendRefusal::WouldBlock => Self::WouldBlock,
+            SendRefusal::QueueFull => Self::QueueFull,
         }
     }
 }
@@ -196,19 +193,18 @@ pub(crate) fn split_at_cap(len: usize) -> usize {
 
 /// Fan one payload out over `targets`, attempting every one of them.
 ///
-/// `send_one` returns `None` when the target took the payload and `Some(code)`
-/// when it did not. It is called exactly once per in-cap target, in list order,
+/// `send_one` says whether the target took the payload. It is called exactly once per in-cap target, in list order,
 /// with no wait between them — the loop is the whole call.
 pub(crate) fn fan_out<F>(targets_len: usize, mut send_one: F) -> MirrorOutcome
 where
-    F: FnMut(usize) -> Option<&'static str>,
+    F: FnMut(usize) -> std::result::Result<(), crate::session::SendRefusal>,
 {
     let take = split_at_cap(targets_len);
     let mut outcome = MirrorOutcome::default();
     for index in 0..take {
         match send_one(index) {
-            None => outcome.sent += 1,
-            Some(code) => outcome.record(index, MirrorFailure::from_code(code)),
+            Ok(()) => outcome.sent += 1,
+            Err(refusal) => outcome.record(index, MirrorFailure::from_refusal(refusal)),
         }
     }
     for index in take..targets_len {

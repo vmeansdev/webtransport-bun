@@ -7825,11 +7825,11 @@
   ],
   "3171": [
     "crates/native/src/session/datagrams_send.rs",
-    "pub(crate) const WOULD_BLOCK: &str = \"E_WOULD_BLOCK\";",
-    "pub(crate) const WOULD_BLOCK: &str = \"E_WOULD_BLOCK_BAD\";",
+    "Self::WouldBlock => \"E_WOULD_BLOCK\",",
+    "Self::WouldBlock => \"E_WOULD_BLOCK_BAD\",",
     "native",
-    "session::tests::loopback_covers_datagram_stream_and_stats_paths",
-    "a send with no budget must decline"
+    "datagram_mirror::tests::each_refusal_keeps_its_wire_id_and_code",
+    "E_WOULD_BLOCK"
   ],
   "3172": [
     "crates/native/src/session/datagrams_recv.rs",

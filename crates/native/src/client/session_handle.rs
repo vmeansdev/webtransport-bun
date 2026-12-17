@@ -122,7 +122,10 @@ impl ClientSessionHandle {
         let Some(state) = self.datagram_send_state() else {
             return Some("E_SESSION_CLOSED".to_string());
         };
-        state.try_send_one(data.as_ref()).map(str::to_string)
+        state
+            .try_send_one(data.as_ref())
+            .err()
+            .map(|refusal| refusal.code().to_string())
     }
 
     #[napi(ts_return_type = "Promise<DatagramBatchResult>")]

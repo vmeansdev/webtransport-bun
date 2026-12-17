@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::datagram_mirror::MirrorOutcome;
-use crate::session::WOULD_BLOCK;
+use crate::session::SendRefusal::{SessionClosed, WouldBlock};
 
 /// Largest clump the schedule will pace as one unit.
 ///

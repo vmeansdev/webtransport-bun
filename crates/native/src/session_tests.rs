@@ -815,7 +815,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
 
     assert_eq!(
         try_send_datagram_for_session(id, &over),
-        Some("E_QUEUE_FULL"),
+        Err(SendRefusal::QueueFull),
         "non-parking send"
     );
     let parked = send_datagram_for_session(id, &over).await.unwrap_err();
@@ -837,7 +837,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     assert!(
         matches!(
             begin_datagram_send(id, &over),
-            super::datagrams_park::DatagramSend::Settled(Some("E_QUEUE_FULL"))
+            super::datagrams_park::DatagramSend::Settled(Err(SendRefusal::QueueFull))
         ),
         "refused at the call, behind a waiting send"
     );
@@ -861,7 +861,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     );
 
     assert_eq!(state.2.queued_bytes.load(Ordering::Relaxed), 0);
-    assert_eq!(try_send_datagram_for_session(id, b"last"), None);
+    assert_eq!(try_send_datagram_for_session(id, b"last"), Ok(()));
     for expected in [b"first".as_slice(), b"last"] {
         let got = tokio::time::timeout(Duration::from_secs(5), session.conn.receive_datagram())
             .await
@@ -1390,16 +1390,16 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(
         try_send_datagram_for_session(&id, b"sync-ping"),
-        None,
+        Ok(()),
         "a send with budget must be served without a promise"
     );
     assert_eq!(
         try_send_datagram_for_session(&id, &oversized),
-        Some("E_QUEUE_FULL")
+        Err(SendRefusal::QueueFull)
     );
     assert_eq!(
         try_send_datagram_for_session("missing-loopback", b"x"),
-        Some("E_SESSION_CLOSED")
+        Err(SendRefusal::SessionClosed)
     );
     assert_eq!(
         metrics
@@ -1537,7 +1537,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .is_ok());
     assert_eq!(
         try_send_datagram_for_session(&client_id, b"a"),
-        Some("E_WOULD_BLOCK"),
+        Err(SendRefusal::WouldBlock),
         "a send with no budget must decline rather than block the JS thread"
     );
     let async_sends_before_fallback = metrics
@@ -2437,7 +2437,7 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     // A send made after the batch's place was taken goes behind it.
     assert_eq!(
         try_send_datagram_for_session(&id, b"later"),
-        Some("E_WOULD_BLOCK")
+        Err(SendRefusal::WouldBlock)
     );
     let result = send_datagram_batch_for_session(
         &id,
@@ -2450,7 +2450,7 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     )
     .await;
     assert_eq!((result.sent, result.code.as_deref()), (2, None));
-    assert_eq!(try_send_datagram_for_session(&id, b"later"), None);
+    assert_eq!(try_send_datagram_for_session(&id, b"later"), Ok(()));
     assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 3);
     session_registry::close_session(&id, 0, "done");
 }

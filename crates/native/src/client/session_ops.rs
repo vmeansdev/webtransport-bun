@@ -19,9 +19,9 @@ impl ClientSessionHandle {
         // that has to wait takes its place now, so waiting sends keep the
         // order they were made in, and one that need not wait goes at once.
         let parked = match self.datagram_send_state() {
-            None => Err(Some("E_SESSION_CLOSED")),
+            None => Err(Err(crate::session::SendRefusal::SessionClosed)),
             Some(state) => match state.try_send_one(data.as_ref()) {
-                Some(crate::session::WOULD_BLOCK) => {
+                Err(crate::session::SendRefusal::WouldBlock) => {
                     let place = ClientSendLine::join(&state.line);
                     Ok((state, place, data.to_vec()))
                 }
@@ -31,7 +31,7 @@ impl ClientSessionHandle {
         env.spawn_future(async move {
             let (state, place, bytes) = match parked {
                 Ok(parked) => parked,
-                Err(settled) => return Ok(settled.map(str::to_string)),
+                Err(settled) => return Ok(settled.err().map(|refusal| refusal.code().to_string())),
             };
             let deadline = tokio::time::Instant::now()
                 + tokio::time::Duration::from_millis(state.backpressure_timeout_ms);

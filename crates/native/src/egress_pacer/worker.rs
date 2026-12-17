@@ -23,7 +23,7 @@ pub(crate) fn submit(
             Ok(queue) => queue,
             // A poisoned pacer must not take the broadcast down: refuse
             // everything and let the caller fall back per target.
-            Err(_) => return crate::datagram_mirror::fan_out(targets.len(), |_| Some(WOULD_BLOCK)),
+            Err(_) => return crate::datagram_mirror::fan_out(targets.len(), |_| Err(WouldBlock)),
         };
         let by_count = if queue.recovering {
             0
@@ -88,7 +88,7 @@ pub(crate) fn submit(
     pacer.wake.notify_one();
     for job in orphans {
         for target in &job.targets {
-            record_report(job.owner_server_id, target, WOULD_BLOCK);
+            record_report(job.owner_server_id, target, WouldBlock);
         }
     }
 
@@ -99,9 +99,9 @@ pub(crate) fn submit(
     // caller past the cap can never reach a panic across N-API.
     crate::datagram_mirror::fan_out(targets.len(), |index| {
         if decisions.get(index).copied().unwrap_or(false) {
-            None
+            Ok(())
         } else {
-            Some(WOULD_BLOCK)
+            Err(WouldBlock)
         }
     })
 }
@@ -150,11 +150,11 @@ fn run(cfg: PacerConfig) -> WorkerExit {
         let Some(state) =
             crate::session_registry::get_datagram_send_state_for_owner(id, job.owner_server_id)
         else {
-            record_report(job.owner_server_id, id, "E_SESSION_CLOSED");
+            record_report(job.owner_server_id, id, SessionClosed);
             return;
         };
-        if let Some(code) = crate::session::try_send_datagram_on_state(&state, &job.payload) {
-            record_report(job.owner_server_id, id, code);
+        if let Err(refusal) = crate::session::try_send_datagram_on_state(&state, &job.payload) {
+            record_report(job.owner_server_id, id, refusal);
         }
     })
 }

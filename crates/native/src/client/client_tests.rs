@@ -1951,16 +1951,19 @@ async fn the_client_send_line_serves_places_in_join_order() {
 async fn a_client_send_made_while_one_waits_goes_behind_it() {
     let (state, _rx) = line_send_state(4);
     let place = super::ClientSendLine::join(&state.line);
-    assert_eq!(state.try_send_one(b"x"), Some(crate::session::WOULD_BLOCK));
+    assert_eq!(
+        state.try_send_one(b"x"),
+        Err(crate::session::SendRefusal::WouldBlock)
+    );
     drop(place);
-    assert_eq!(state.try_send_one(b"x"), None);
+    assert_eq!(state.try_send_one(b"x"), Ok(()));
 }
 
 #[tokio::test]
 async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
     let (state, mut rx) = line_send_state(1);
     let state = Arc::new(state);
-    assert_eq!(state.try_send_one(&[0]), None);
+    assert_eq!(state.try_send_one(&[0]), Ok(()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let places: Vec<_> = (1u8..=5)
         .map(|tag| (tag, super::ClientSendLine::join(&state.line)))
@@ -2484,11 +2487,14 @@ async fn a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_ou
     };
     assert_eq!(&*next().await, b"first");
 
-    assert_eq!(state.try_send_one(&over), Some("E_QUEUE_FULL"));
+    assert_eq!(
+        state.try_send_one(&over),
+        Err(crate::session::SendRefusal::QueueFull)
+    );
     let refused = state.send_one(over, deadline, None).await.unwrap_err();
     assert_eq!(refused.reason, "E_QUEUE_FULL");
     assert_eq!(queued(), 0);
-    assert_eq!(state.try_send_one(b"last"), None);
+    assert_eq!(state.try_send_one(b"last"), Ok(()));
     assert_eq!(&*next().await, b"last");
     assert_eq!(
         state.client_metrics.datagrams_out.load(Ordering::Relaxed),

@@ -82,9 +82,13 @@ pub(super) static REPORTS_DROPPED: AtomicU64 = AtomicU64::new(0);
 /// including the ones that lose the entry, which is what makes
 /// `drained + mirrorReportsDropped == deferredFailures` a falsifier for the
 /// reporting path rather than a hope.
-pub(super) fn record_report(owner_server_id: u64, target: &str, code: &'static str) {
+pub(super) fn record_report(
+    owner_server_id: u64,
+    target: &str,
+    refusal: crate::session::SendRefusal,
+) {
     DEFERRED_FAILURES.fetch_add(1, Ordering::Relaxed);
-    let failure = crate::datagram_mirror::MirrorFailure::from_code(code);
+    let failure = crate::datagram_mirror::MirrorFailure::from_refusal(refusal);
     let Ok(mut ring) = reports().lock() else {
         // A poisoned ring loses the entry; saying so keeps the identity above
         // true instead of quietly breaking it.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::SendRefusal;
 
 fn cfg(pps: u64, clump: usize) -> PacerConfig {
     PacerConfig {
@@ -162,10 +163,10 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     let owner = 0x5eed_0001;
     let other = 0x5eed_0002;
 
-    record_report(owner, "a", "E_SESSION_CLOSED");
-    record_report(other, "not-mine", "E_SESSION_CLOSED");
-    record_report(owner, "b", "E_WOULD_BLOCK");
-    record_report(owner, "c", "E_QUEUE_FULL");
+    record_report(owner, "a", SendRefusal::SessionClosed);
+    record_report(other, "not-mine", SendRefusal::SessionClosed);
+    record_report(owner, "b", SendRefusal::WouldBlock);
+    record_report(owner, "c", SendRefusal::QueueFull);
 
     // Every drain in this test adds to this, whichever owner it was for, so
     // the closing identity counts what actually left the ring.
@@ -201,7 +202,7 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     // Overflow: one past capacity drops exactly one, oldest, and says so.
     let dropped_before = reports_dropped();
     for index in 0..MIRROR_REPORTS_CAP + 1 {
-        record_report(owner, &format!("t{index}"), "E_SESSION_CLOSED");
+        record_report(owner, &format!("t{index}"), SendRefusal::SessionClosed);
     }
     assert_eq!(
         reports_dropped() - dropped_before,

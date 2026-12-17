@@ -44,7 +44,7 @@ const SERVER: &[Contract] = &[
     ("close", "WtResult<()>", "self.close_impl", ""),
     ("drain", "WtResult<()>", "", "drain_session"),
     ("go_away", "WtResult<()>", "", "send_goaway"),
-    ("try_send_datagram", "Option<String>", "", "try_send_datagram_for_session"),
+    ("try_send_datagram", "Option<String>", "", "?.err try_send_datagram_for_session refusal.code"),
     ("enable_bidi_discard", "", "", "enable_bidi_discard"),
     ("enable_uni_discard", "", "", "enable_uni_discard"),
     ("metrics_snapshot", METRICS, "self.metrics_snapshot_impl", ""),
@@ -89,7 +89,7 @@ const CLIENT_DATAGRAMS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
-    ("send_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err E_SESSION_CLOSED state.try_send_one join Err { return now ?.err await state.send_one }"),
+    ("send_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err Err state.try_send_one join Err { return settled.err refusal.code now ?.err await state.send_one }"),
     ("send_datagram_batch_inner", OBJECT, "env.spawn_future", "prepare_batch self.datagram_send_state join { return new E_SESSION_CLOSED now ?.saturating_sub await send_prepared { await state.send_one } }"),
     ("read_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_one }"),
     ("read_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_batch }"),

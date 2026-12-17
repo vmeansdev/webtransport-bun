@@ -1,4 +1,5 @@
-use super::{pacer, record_report, Job, WOULD_BLOCK};
+use super::{pacer, record_report, Job};
+use crate::session::SendRefusal::WouldBlock;
 
 /// Clears `thread_running` if the pacer thread leaves any way other than the
 /// idle exit — a panic in a send, or a poisoned lock.
@@ -36,12 +37,12 @@ impl Drop for ExitGuard {
         drop(queue);
         if let Some(job) = self.active.take() {
             for id in job.targets.iter().skip(self.completed) {
-                record_report(job.owner_server_id, id, WOULD_BLOCK);
+                record_report(job.owner_server_id, id, WouldBlock);
             }
         }
         for job in waiting {
             for id in &job.targets {
-                record_report(job.owner_server_id, id, WOULD_BLOCK);
+                record_report(job.owner_server_id, id, WouldBlock);
             }
         }
         let mut queue = pacer().queue.lock().unwrap_or_else(|e| e.into_inner());
