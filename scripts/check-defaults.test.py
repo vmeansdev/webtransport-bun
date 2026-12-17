@@ -36,6 +36,20 @@ class Register(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 gate["check_entries"]([item], sources)
 
+    def test_introduction_does_not_hide_later_drift(self):
+        # The PR may contain the introduction and subsequent product edits.
+        # Use the audited parent so this check is independent of branch names.
+        git = gate["git"]
+        self.assertIn(gate["INTRODUCTION"], git("rev-list", "HEAD").decode().splitlines())
+        baseline = gate["START"]
+        current = decode(git("show", gate["INTRODUCTION"] + ":docs/defaults/inventory.json"))
+        initial = decode(git("show", gate["INTRODUCTION"] + ":docs/defaults/registry.json"))
+        notes = {}
+        gate["check_baseline"](baseline, current, initial, notes)
+        current["crates/native/src/unknown.rs"] = {"sha256": "0"*64}
+        with self.assertRaisesRegex(ValueError, "unknown.rs"):
+            gate["check_baseline"](baseline, current, initial, notes)
+
     def test_duplicates(self):
         with self.assertRaises(ValueError):
             gate["check_entries"]([entries[0]] * 2, sources)

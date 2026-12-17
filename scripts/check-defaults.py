@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 START = "59dc99adff6015f5791025292459b6bca470238a"
+INTRODUCTION = "98ff61046739da9a94cdb04fa8d529ae136a2291"
 ROOT = "docs/defaults/"
 GUARDS = {".github/workflows/test.yml", "scripts/check-defaults.py",
           "scripts/check-defaults.test.py"}
@@ -191,29 +192,15 @@ def check_baseline(base, snapshot, entries, notes):
     def prior(name):
         return decode(git("show", base + ":" + ROOT + name + ".json"))
     if not git("ls-tree", base, "--", ROOT):
-        # The existing branch and its ancestors can introduce this registry
-        # only with the exact production content audited at START.
+        # Audit the immutable introduction, then check every later difference
+        # against that same registry even on a PR spanning both changes.
         git("merge-base", "--is-ancestor", base, START)
-        git("merge-base", "--is-ancestor", START, "HEAD")
-        originals = {}
-        for record in git("ls-tree", "-r", "-z", START).split(b"\0"):
-            if not record:
-                continue
-            meta, name = record.decode().split("\t", 1)
-            if covered(name) and name not in GUARDS:
-                originals[name] = meta.split()[2]
-        current = {name: raw for name, raw in files().items() if name not in GUARDS}
-        require(originals.keys() == current.keys(), "bootstrap file set changed")
-        with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE) as blobs:
-            for name, oid in originals.items():
-                blobs.stdin.write((oid + "\n").encode())
-                blobs.stdin.flush()
-                _, kind, length = blobs.stdout.readline().split()
-                require(kind == b"blob" and blobs.stdout.read(int(length)) == current[name]
-                        and blobs.stdout.read(1) == b"\n", f"bootstrap source drift: {name}")
-            blobs.stdin.close()
-        return
+        git("merge-base", "--is-ancestor", START, INTRODUCTION)
+        git("merge-base", "--is-ancestor", INTRODUCTION, "HEAD")
+        changed = git("diff", "--no-renames", "--name-only", "-z", START, INTRODUCTION)
+        for name in changed.decode().split("\0"):
+            require(not covered(name) or name in GUARDS, f"bootstrap source drift: {name}")
+        base = INTRODUCTION
     compare(index(prior("inventory"), prior("registry")), index(snapshot, entries),
             notes, prior("reviews"))
 

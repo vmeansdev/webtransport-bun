@@ -1,1 +1,212 @@
-{}
+{
+  "file/.github/workflows/test.yml": {
+    "decision": "no-default",
+    "digest": "d76789e9d9aaaaa1e7e3bb3356348d97c43f2a87df001ed1633245105027c180",
+    "reason": "Run protocol, example and QPACK tests with the manifest gate, leaving application configuration unchanged."
+  },
+  "file/crates/native/src/client_stream/send_admission_server.rs": {
+    "decision": "no-default",
+    "digest": "62e3be533c249b455442e133809933d4810e1fb342fd61425806af8b17b90600",
+    "reason": "Assert waiter identity and queue state inside the admission unit test only."
+  },
+  "file/crates/native/src/histogram.rs": {
+    "decision": "no-default",
+    "digest": "fd519fd1bd59c3e706eb8a3659e1118dcf9924183aa573ae43412c96821a6795",
+    "reason": "Publish coherent cumulative counts and nanosecond sums in two banks at existing bucket edges. No latency thresholds changed."
+  },
+  "file/crates/native/src/metrics.rs": {
+    "decision": "no-default",
+    "digest": "d292e809b6ae7604811ba0d9fcc83b96de4da72b8025997d0679b279fae4a4c4",
+    "reason": "Expose internal high-water and cap-specific admission counters to the evidence collector only."
+  },
+  "file/crates/native/src/metrics_tests.rs": {
+    "decision": "no-default",
+    "digest": "5729d4512aa44afa07b9ebb63c172daf46ff67ab5a8e16fdbbaa44b1e2dc7469",
+    "reason": "Check simultaneous histogram publication and exact nanosecond accounting under observation."
+  },
+  "file/crates/native/src/server/drain.rs": {
+    "decision": "no-default",
+    "digest": "c49cca07b046fe9d1c37c020b4548e85997fa1983ad6c6cc90d09326ebe178a7",
+    "reason": "Require detached accept work to finish within the existing drain watchdog, without changing its duration."
+  },
+  "file/crates/native/src/server_accept/handshake.rs": {
+    "decision": "no-default",
+    "digest": "3f6d3f0f982f0b7b4a4e0c28a07b08deac2bcd3bbb7ee0cf36aa0e06b8aa1e8e",
+    "reason": "Count refusals and accepted reservations at the existing maxSessions comparison, before CONNECT."
+  },
+  "file/crates/native/src/server_metrics.rs": {
+    "decision": "no-default",
+    "digest": "d2c97b93da9d0cc8f05f3b0628269fe8db407aa97fa0d02a1ad02731974559cb",
+    "reason": "Provide atomic storage for the admission audit without changing any limits or initialization policy."
+  },
+  "file/crates/native/src/server_metrics/snapshot.rs": {
+    "decision": "no-default",
+    "digest": "4636687501718f9074d0d02ea7f3837eb37cfff8ca2b7aa78dd8a92bf1dfd580",
+    "reason": "Export a consistent drop sum from the returned reason fields and add internal reservation readback."
+  },
+  "file/crates/native/src/server_metrics_tests.rs": {
+    "decision": "no-default",
+    "digest": "729aef13cd8aa9f8a9b6382af387f641438931e7788c7c9459f8cdd2fd9c59e4",
+    "reason": "Distinguish reasons, refill transitions and intermediate occupancy in metrics unit fixtures."
+  },
+  "file/crates/native/src/server_tests.rs": {
+    "decision": "no-default",
+    "digest": "b23f73458c9de940dff88d5cdfbab5521998311dd29cd9b09f04a5d780f0e845",
+    "reason": "Exercise accept-task shutdown, slot reuse and virtual-time watchdog cadence in isolated tests."
+  },
+  "file/crates/reference/src/admission.rs": {
+    "decision": "no-default",
+    "digest": "b6b32e3bab2c967a8af46a0256478af6c29c570d92cc39d020fb26b223188c84",
+    "reason": "Reference-only fixture acquires a permit before CONNECT when explicitly configured, with bounded probe echo buffers."
+  },
+  "file/crates/reference/src/g6_server/sessions.rs": {
+    "decision": "no-default",
+    "digest": "9f693455feaa3159d85834ab1d2389be9e80c1e219ade28443d0afa75f2f5157",
+    "reason": "Compute reflector dwell using only local monotonic instants, preserving wire shape and load."
+  },
+  "file/crates/reference/src/g6_server_tests.rs": {
+    "decision": "no-default",
+    "digest": "8f44d5b2df3ff9c0f1ce2a06df0861f369849588620b68a1259ff9ac05b28efb",
+    "reason": "Check separate client timestamp, local dwell and send timestamp with deliberately different clock origins."
+  },
+  "file/crates/reference/src/latency_probe_tests.rs": {
+    "decision": "no-default",
+    "digest": "4b66ab5961ba9a5cfb3153595f90a1ea527a4ebf777c098c7f32ea491730c371",
+    "reason": "Test negative latency classification and independent bin-edge arithmetic in the reference tool."
+  },
+  "file/crates/reference/src/load_client/deadline_tests.rs": {
+    "decision": "no-default",
+    "digest": "a1cfcf5e9c9801e7e83b4e442d30ebaa1cf15e12c38d4405b32c964e0a50874a",
+    "reason": "Exercise skipped deadlines, cancellation, submission time and spacing at the original scheduler parameters."
+  },
+  "file/crates/reference/src/load_client/join_tests.rs": {
+    "decision": "no-default",
+    "digest": "058c62c1fa10e39bf0613251dc43b380bb63215326d85404144d2ae7a84ab73f",
+    "reason": "Inject failed, stalled and cancelled producers in bounded test-only tasks to verify reporting integrity."
+  },
+  "file/crates/reference/src/load_client/pacing.rs": {
+    "decision": "no-default",
+    "digest": "8d1ab619af391bedcba7900d9e63d2f4f076667f7df323bb78a9c9de658aad50",
+    "reason": "Include a still-future shifted timer slot within the requested interval without changing requested cadence."
+  },
+  "file/crates/reference/src/load_client/run.rs": {
+    "decision": "no-default",
+    "digest": "e5901b4ccc59a9ccefdc0bc0fe8eadeefc52d31805def7312a379e134406b0ad",
+    "reason": "Observe every task outcome during bounded shutdown and invalidate incomplete evidence before serialization."
+  },
+  "file/crates/reference/src/load_client_tests.rs": {
+    "decision": "no-default",
+    "digest": "99672da9c7aa4fd83cd4c52ab3ca4d16aa89633409088ea2e10b9613b96ddbe2",
+    "reason": "Pin actual timer-phase eligibility and drive window statistics using deterministic fixtures."
+  },
+  "file/crates/reference/src/main.rs": {
+    "decision": "no-default",
+    "digest": "da98cf1161eeac593027919974a8eb4d477f25a0423f43dd2c71526f28825beb",
+    "reason": "Enable reference overload accounting and loopback metrics only with explicit REF_MAX_SESSIONS."
+  },
+  "file/crates/reference/src/mmo_client/recording.rs": {
+    "decision": "no-default",
+    "digest": "dcaf2a0cae85d54d2d4ce499de883139cbf5e86adfe81c2b6c3d91f254b63575",
+    "reason": "Record genuine zero-duration reflected samples without changing the offered MMO traffic."
+  },
+  "file/crates/reference/src/mmo_client_tests.rs": {
+    "decision": "no-default",
+    "digest": "cb3990c58b83da0afb171d17b8550df5f22ebabd0efbba31504be36a7ee53870",
+    "reason": "Require zero-dwell observations and independently attributable counters in synthetic MMO records."
+  },
+  "file/packages/webtransport/src/native/server/server-internals.ts": {
+    "decision": "no-default",
+    "digest": "b86ecba1cfc77f24e182183d1b2145daf4944dc31ed8089b0fe252957d0b1ec9",
+    "reason": "Restrict admission diagnostics to the testing surface and omit them from public snapshots."
+  },
+  "file/scripts/check-defaults.py": {
+    "decision": "no-default",
+    "digest": "8475476aff54963f8dedfb01f9446ce92ffe00dbe32c454f9d1dbb94200696a8",
+    "reason": "Compare a branch spanning registry introduction against its immutable introductory inventory and check every later change."
+  },
+  "file/tools/load/distributed-scale.test.ts": {
+    "decision": "no-default",
+    "digest": "3ba6001ca13d8f9ebc0da5cc04e7602d893796e188deef87246bd0f008ce6f44",
+    "reason": "Exercise real hung process handling, bounded close and setup versus workload measurements on separate ports."
+  },
+  "file/tools/load/distributed-scale.ts": {
+    "decision": "no-default",
+    "digest": "f6436a440664eafc8635aebed4f613891574afc85c5f204b32840d885c8ac6cd",
+    "reason": "Separate operation-class setup from sustained workload counts and exercise the real close and child control paths."
+  },
+  "file/tools/load/latency-instrumentation.test.ts": {
+    "decision": "no-default",
+    "digest": "ed10171c0ae26c33ad76b860cb7ccd787e288e0f7ba27d7bcfa20840a93360d9",
+    "reason": "Use a skewed fixture whose percentile changes if unrecorded observations alter the denominator."
+  },
+  "file/tools/load/load-addon.ts": {
+    "decision": "no-default",
+    "digest": "562abb019bb37b0279c6fc127856f324580199a0dd9c8a2b0c1833489d974d30",
+    "reason": "Share the existing probe echo implementation without launching a campaign when imported."
+  },
+  "file/tools/load/load-profiles-addon.test.ts": {
+    "decision": "no-default",
+    "digest": "0d522dceeeaeab7ef3261383634019edb88eef33bb50a88e216f76cd6b0aaf8b",
+    "reason": "Reject silent client crashes, starvation, missing FIN and underdrive using controlled profile reports."
+  },
+  "file/tools/load/load-profiles-addon.ts": {
+    "decision": "no-default",
+    "digest": "a7fbfcadeb06fc1aa8731f1c9f8036f4c7849340e19f4ddbbd9985bc7efebc8e",
+    "reason": "Preserve existing profile rates and budgets while checking eligibility, policy attribution, delivery and companion integrity."
+  },
+  "file/tools/load/overload-addon.ts": {
+    "decision": "no-default",
+    "digest": "a1ae263c0082d034eebcdb600f50eec19773fbb1a5dec9ae4950e738ed480a1e",
+    "reason": "Use actual protocol probes and check post-overload service at the original 20 attempts and five-session cap."
+  },
+  "file/tools/load/overload-evidence.test.ts": {
+    "decision": "no-default",
+    "digest": "0702e94ee519a3374f575c1320873d7015c51680f9a9c851054a14fc778b30a9",
+    "reason": "Exercise false positive controls for child failure, transient excess and unreleased permits."
+  },
+  "file/tools/load/overload-evidence.ts": {
+    "decision": "no-default",
+    "digest": "368422c98da7817336255c0200d95c2dab4d2266a4e60e7f19f9d5c7ad9b54a8",
+    "reason": "Reconcile client and server evidence then require a successful single-client canary on the same instance."
+  },
+  "file/tools/load/overload-session.ts": {
+    "decision": "no-default",
+    "digest": "5f96acf0a5420c82179b275aef4cdd324792cbef318a80611063ce01f96e36eb",
+    "reason": "Require structured accounting for ten reference attempts and verify a recovery client before cleanup."
+  },
+  "file/tools/load/scale-latency.ts": {
+    "decision": "no-default",
+    "digest": "557c670f1b0fe23514b86c06afa187738728e3cdeedcb075d52d765ba4e72aa0",
+    "reason": "Reject impossible histogram sums at nanosecond precision including finite bounds and overflow bins."
+  },
+  "file/tools/load/scale-residency.test.ts": {
+    "decision": "no-default",
+    "digest": "61829639577e0c8872d5186213df10bc2445919e58f6b363c2e9c600b123a217",
+    "reason": "Reject impossible cold and ready baselines and partial target occupancy in residency fixtures."
+  },
+  "file/tools/load/scale-residency.ts": {
+    "decision": "no-default",
+    "digest": "5e25a2c3c2b643532c389e1d76c43e48b4d4d2f14cb52a70597d7f444c5f5382",
+    "reason": "Require a complete steady-session cohort and internally consistent peak samples before memory qualification."
+  },
+  "file/crates/reference/src/g6_protocol.rs": {
+    "decision": "no-default",
+    "digest": "4ee76b5bc15bbdf616ae8ec9962af75bb7e9b250426efcc91d50636b32a19a8a",
+    "reason": "Check the precise every-eighth action cadence and use distinct clock values in the recorded ACK fixture."
+  },
+  "file/scripts/check-defaults.test.py": {
+    "decision": "no-default",
+    "digest": "7ec743c4f651d57fcc5ae1f874b425784a2c2be54a13f4577c3f797e1006b0dd",
+    "reason": "Exercise an immutable introduction baseline and reject a later unexplained source addition in the same comparison."
+  },
+  "file/crates/native/src/rate_limit/acquire.rs": {
+    "decision": "no-default",
+    "digest": "207f56a3b67c521c5adace470a08ec86cebfa07aab39c8c895d8a9825dd55664",
+    "reason": "Reject an explicitly zero IP or prefix cap before retaining a key, preserving refusal behavior and configured defaults."
+  },
+  "file/crates/native/src/rate_limit_tests.rs": {
+    "decision": "no-default",
+    "digest": "208d46bcb87fb2af88568e39bbc9eff96804e36a6d9f5bd71cecafae3e846378",
+    "reason": "Check that a denied zero-cap admission cannot leave an address or prefix key behind."
+  }
+}
