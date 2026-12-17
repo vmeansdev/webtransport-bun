@@ -8985,7 +8985,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
-    "sha256": "c8b920063fc5a46a39acd746fbce45514705a570d383088b2780556cb5170dbf",
+    "sha256": "304dd13e386b698673df56ca813a8cc72dbb8871f132ed2c19daaa0e3fc8bfb4",
     "candidates": [
       "let candidate = config.max_ack_delay.unwrap_or(self.peer_max_ack_delay);",
       "const MAX_RTT_ERROR: f32 = 0.2;",
@@ -9035,7 +9035,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "d6ea227654c94172143974cbecaf194249b5896cb0660ed015877064c9a4632f",
+    "sha256": "1238c621207581e3f6b1d34d0b35a914a746427b3422bc7d55f8fc3d5ad6c46c",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
@@ -9540,7 +9540,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "a709eae7582640abd509770596014a24ee7604ca39f5683e0d754e863ee8e27a",
+    "sha256": "e9664c3e9268ce46a448ee865c8bdb71a538d388c4e52ac64e76cbf662a7c8f7",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",

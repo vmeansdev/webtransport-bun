@@ -3685,6 +3685,11 @@ impl Connection {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_ack_request(&self) -> (Option<u64>, Duration) {
+        (self.ack_frequency.last_sequence(), self.ack_frequency.max_ack_delay)
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_write_limit(&self) -> u64 {
         self.streams.write_limit()
     }

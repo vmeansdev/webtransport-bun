@@ -526,8 +526,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
     "decision": "no-default",
-    "digest": "f56a80fe05e512fdcbd6055accbb49aaf53bc3347fdabab8a895e31c7aac514e",
-    "reason": "Verify maximum requested ACK delay against peer minimum and RTT-derived cap with independent boundary examples."
+    "digest": "7d415be216891ea8ecd6b60d055afdecc4f9dc7f17e8da4d104822634770036e",
+    "reason": "Expose the received request sequence under cfg(test) only. No wire or ACK policy changes."
   },
   "file/vendor/quinn-proto-fork/src/congestion/cubic.rs": {
     "decision": "no-default",
@@ -576,8 +576,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
     "decision": "no-default",
-    "digest": "ca0d42fd20107931f191538d053ee5142680b965439df0706e042c6f6223695e",
-    "reason": "Add test-only observations for peer state assertions with no changes to connection settings or wire behavior."
+    "digest": "18e7e93a8b37bc706ae8b89e28659934b831afbc19b95fdf52165a17a66e7032",
+    "reason": "Expose the received request delay and sequence together for the deterministic test peer only."
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "25d7bf66258b0bee28bb19092a893d96f4863fef0c27440e8495fb4c18d470fc",
-    "reason": "Bound writes by fixture credit and require positive progress until Blocked in every synchronous credit loop. No runtime policy changes."
+    "digest": "b5f6e91da5970cfd51154d37bb592e6449ebc7da9b0ac28b26cc0fb3ab657f52",
+    "reason": "Validate the initial ACK request and every adaptive update and require exact indexed GSO delivery on the no-loss test path."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

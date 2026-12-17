@@ -5062,6 +5062,11 @@ fn ack_frequency_update_max_delay() {
     let _guard = subscribe();
     let (mut pair, client_ch, server_ch) = setup_ack_frequency_test(Duration::from_millis(200));
 
+    let (initial, delay) = pair.server_conn_mut(server_ch).test_ack_request();
+    assert_eq!(initial, Some(0), "initial ACK sequence");
+    let mut previous_delay = delay.as_micros() as u64;
+    assert_eq!(previous_delay, 25_000, "initial ACK delay floor");
+
     // Ack frequency was sent initially
     assert_eq!(
         pair.server_conn_mut(server_ch)
@@ -5110,17 +5115,25 @@ fn ack_frequency_update_max_delay() {
             _ => None,
         })
         .collect();
-    let update = updates.last().expect("adaptive request");
-    assert!(update.sequence.into_inner() > 0, "adaptive ACK sequence");
-    assert_eq!(
-        update.ack_eliciting_threshold.into_inner(),
-        10,
-        "adaptive ACK threshold"
-    );
-    assert!(
-        (25_001..=200_000).contains(&update.request_max_ack_delay.into_inner()),
-        "adaptive ACK delay"
-    );
+    assert!(!updates.is_empty(), "adaptive request");
+    for (i, update) in updates.iter().enumerate() {
+        assert_eq!(
+            update.sequence.into_inner(),
+            i as u64 + 1,
+            "adaptive ACK sequence"
+        );
+        assert_eq!(
+            update.ack_eliciting_threshold.into_inner(),
+            10,
+            "adaptive ACK threshold"
+        );
+        let delay = update.request_max_ack_delay.into_inner();
+        assert!(
+            delay > previous_delay && delay <= 200_000,
+            "adaptive ACK delay"
+        );
+        previous_delay = delay;
+    }
 }
 
 fn stream_chunks(mut recv: RecvStream) -> Vec<u8> {
@@ -5315,12 +5328,18 @@ fn datagram_gso() {
     info!("sending");
     const DATAGRAM_LEN: usize = 1024;
     const DATAGRAMS: usize = 10;
-    for _ in 0..DATAGRAMS {
+    for id in 0..DATAGRAMS {
         pair.client_datagrams(client_ch)
-            .send(Bytes::from_static(&[0; DATAGRAM_LEN]), false)
+            .send(Bytes::from(vec![id as u8; DATAGRAM_LEN]), false)
             .unwrap();
     }
     pair.drive();
+    // This deterministic path has neither loss nor reordering.
+    for expected in 0..DATAGRAMS {
+        let data = pair.server_datagrams(server_ch).recv().expect("GSO peer payload");
+        assert_eq!(data.as_ref(), &[expected as u8; DATAGRAM_LEN], "GSO body");
+    }
+    assert_eq!(pair.server_datagrams(server_ch).recv(), None, "GSO tail");
     let final_ios = pair.client_conn_mut(client_ch).stats().udp_tx.ios;
     let final_bytes = pair.client_conn_mut(client_ch).stats().udp_tx.bytes;
     assert_eq!(final_ios - initial_ios, 1);

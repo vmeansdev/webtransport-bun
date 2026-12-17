@@ -21,6 +21,12 @@ pub(super) struct AckFrequencyState {
 }
 
 impl AckFrequencyState {
+    #[cfg(test)]
+    pub(super) fn last_sequence(&self) -> Option<u64> {
+        self.last_ack_frequency_frame
+    }
+
+
     pub(super) fn new(default_max_ack_delay: Duration) -> Self {
         Self {
             in_flight_ack_frequency_frame: None,

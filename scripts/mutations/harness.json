@@ -16135,6 +16135,54 @@
     "H7 dispatch rejects heap debugging",
     "H7 heap refusal cause"
   ],
+  "5030": [
+    "vendor/quinn-proto-fork/src/frame.rs",
+    "buf.write(self.sequence);",
+    "buf.write(if self.sequence.into_inner()==0 {VarInt::from(1u32)}else{self.sequence});",
+    "quinn-proto",
+    "tests::ack_frequency_update_max_delay",
+    "initial ACK sequence"
+  ],
+  "5031": [
+    "vendor/quinn-proto-fork/src/frame.rs",
+    "buf.write(self.sequence);",
+    "buf.write(if self.sequence.into_inner()>0 {VarInt::from(42u32)}else{self.sequence});",
+    "quinn-proto",
+    "tests::ack_frequency_update_max_delay",
+    "adaptive ACK sequence"
+  ],
+  "5032": [
+    "vendor/quinn-proto-fork/src/frame.rs",
+    "buf.write(self.request_max_ack_delay);",
+    "buf.write(if self.sequence.into_inner()==0 {VarInt::from(24000u32)}else{self.request_max_ack_delay});",
+    "quinn-proto",
+    "tests::ack_frequency_update_max_delay",
+    "initial ACK delay floor"
+  ],
+  "5033": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "let x = self.incoming.pop_front()?.data;",
+    "let x = self.incoming.pop_front()?.data;if x.len()==1024 {return Some(Bytes::from_static(&[0;1024]))}",
+    "quinn-proto",
+    "tests::datagram_gso",
+    "GSO body"
+  ],
+  "5034": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "let x = self.incoming.pop_front()?.data;",
+    "let x = self.incoming.pop_front()?.data;if x.len()==1024 {return None}",
+    "quinn-proto",
+    "tests::datagram_gso",
+    "GSO peer payload"
+  ],
+  "5035": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "Ok(self.write_source(&mut ByteSlice::from_slice(data))?.bytes)",
+    "Ok(9000)",
+    "quinn-proto",
+    "tests::idle_holders_do_not_dilute_connection_credit_share",
+    "exceeded fixture credit"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
