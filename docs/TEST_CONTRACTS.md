@@ -1193,3 +1193,7 @@ after the workload, alongside active sessions, streams and queued bytes.
 - Validate campaign inputs unconditionally after checkout and before toolchain setup or dependency installation. Strip the ACTUAL_HEAD test seam from the validator environment. Bind each dispatch input to the validator and the applicable segment environment.
 - Preserve original compiler identities when publishing. For CC and CXX publish the first version line and SHA-256 of the complete original banner.
 - Require successful completion of the native-backed knob probe before consuming its JSON. Record requested and resolved values, diagnostics and delivery counts and ratio. Record the native build identity with qualification evidence.
+
+- Mutation workflow WASM setup must run for exactly the WASM fixture and both engine-pair shards. Its executable block must install the target, system tools and pinned binding CLI. Reject unsupported conditions and comment-only commands.
+- All neighbor probes in one ledger must identify the same native binary and candidate revision. Verify this with a complete ledger containing one valid but different digest.
+- Independently install and import valid and missing-export package fixtures. The missing export must report the expected module-resolution error.

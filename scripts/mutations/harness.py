@@ -70,6 +70,10 @@ def probe(number, work, output, revision, env, run):
     if suite == "wasm":
         command = ["cargo", "test", "--locked", "--manifest-path", "crates/wasm/Cargo.toml",
                    "--features", "dev-insecure", "--lib", "--", pattern, "--exact"]
+    python = suite == "scripts/mutations/aggregate_checks.py"
+    if python:
+        command = ["python3", "-B", "-m", "unittest", pattern]
+        env = dict(env, PYTHONPATH=str(work / "scripts/mutations"))
     shell = suite.endswith(".test.sh") or suite == "scripts/test-codeql-transfer.sh"
     if shell:
         command = ["bash", suite]
@@ -83,7 +87,17 @@ def probe(number, work, output, revision, env, run):
             code = run(command, work, env, log, 180 if rust else 35)
             codes[phase] = code
             text = log.read_text(errors="replace")
-            phases[phase] = evaluate(code, text, pattern, message, rust, shell)
+            if python:
+                name = pattern.rsplit(".", 1)[-1]
+                if code == 0 and "Ran 1 test" in text and "\nOK" in text:
+                    phases[phase] = "pass"
+                elif (code == 1 and f"FAIL: {name} " in text and "FAILED (failures=1)" in text
+                      and message in text.split("Traceback", 1)[-1]):
+                    phases[phase] = "detected"
+                else:
+                    phases[phase] = "wrong-failure"
+            else:
+                phases[phase] = evaluate(code, text, pattern, message, rust, shell)
             if file.read_text() != source:
                 raise RuntimeError(f"{number}: source changed under test")
     finally:

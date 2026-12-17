@@ -108,7 +108,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 2350)
+        self.assertEqual(len(results), 2357)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 
@@ -202,3 +202,59 @@ class AggregateChecks(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(ValueError, "unknown mutation ID"):
             aggregate(REVISION, self.directories)
+
+    def test_native_digest_drift(self):
+        self.rows[5524]["native_sha256"] = "b" * 64
+        self.write()
+        with self.assertRaisesRegex(ValueError, "neighbors native build identity drift"):
+            aggregate(REVISION, self.directories)
+
+    def test_executable_wasm_setup(self):
+        import re
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/mutations.yml").read_text()
+        expected = {"wasm-fixtures", "engine-pairs", "engine-pairs-b"}
+
+        def condition(expression):
+            terms = expression.split("||")
+            names = []
+            for term in terms:
+                match = re.fullmatch(r"\s*matrix\.shard\s*==\s*'([a-z0-9-]+)'\s*", term)
+                if not match:
+                    raise ValueError("unsupported shard condition")
+                names.append(match.group(1))
+            if len(names) != len(set(names)) or set(names) != expected:
+                raise ValueError("incorrect shard condition")
+
+        def verify(text):
+            steps = re.split(r"(?m)(?=^      - )", text)
+            matches = [step for step in steps if "scripts/install-wasm-ubuntu.sh" in step]
+            self.assertEqual(len(matches), 1, "WASM setup contract")
+            lines = matches[0].splitlines()
+            header = re.fullmatch(r"      - if:\s*(.+)", lines[0])
+            self.assertIsNotNone(header, "WASM setup contract")
+            try:
+                condition(header.group(1))
+            except ValueError as exc:
+                self.fail(f"WASM setup contract: {exc}")
+            self.assertEqual(lines[1].strip(), "run: |", "WASM setup contract")
+            commands = []
+            for line in lines[2:]:
+                if not line.strip():
+                    continue
+                if not line.startswith("          "):
+                    break
+                command = line[10:]
+                if command.startswith("#"):
+                    continue
+                commands.append(command)
+            self.assertEqual(commands, ["rustup target add wasm32-unknown-unknown",
+                                        "bash scripts/install-wasm-ubuntu.sh",
+                                        "cargo install wasm-bindgen-cli --version 0.2.121 --locked"], "WASM setup contract")
+
+        verify(workflow)
+        condition(" matrix.shard=='engine-pairs-b' || matrix.shard == 'wasm-fixtures' || matrix.shard=='engine-pairs' ")
+        for bad in ("false && matrix.shard == 'wasm-fixtures'", "matrix.shard == 'engine-pairs'",
+                    "matrix.shard == 'wasm-fixtures' || matrix.shard == 'wasm-fixtures'"):
+            with self.assertRaises(ValueError):
+                condition(bad)

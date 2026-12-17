@@ -18254,5 +18254,61 @@
     "native",
     "async_ops::tests::registration_map_owns_returned_block",
     "registration map owns block"
+  ],
+  "5557": [
+    ".github/workflows/mutations.yml",
+    "if: matrix.shard == 'wasm-fixtures' || matrix.shard == 'engine-pairs' || matrix.shard == 'engine-pairs-b'",
+    "if: false && (matrix.shard == 'wasm-fixtures' || matrix.shard == 'engine-pairs' || matrix.shard == 'engine-pairs-b')",
+    "scripts/mutations/aggregate_checks.py",
+    "aggregate_checks.AggregateChecks.test_executable_wasm_setup",
+    "WASM setup contract"
+  ],
+  "5558": [
+    ".github/workflows/mutations.yml",
+    "if: matrix.shard == 'wasm-fixtures' || matrix.shard == 'engine-pairs' || matrix.shard == 'engine-pairs-b'",
+    "if: false",
+    "scripts/mutations/aggregate_checks.py",
+    "aggregate_checks.AggregateChecks.test_executable_wasm_setup",
+    "WASM setup contract"
+  ],
+  "5559": [
+    ".github/workflows/mutations.yml",
+    "          rustup target add wasm32-unknown-unknown\n",
+    "          # rustup target add wasm32-unknown-unknown\n",
+    "scripts/mutations/aggregate_checks.py",
+    "aggregate_checks.AggregateChecks.test_executable_wasm_setup",
+    "WASM setup contract"
+  ],
+  "5560": [
+    ".github/workflows/mutations.yml",
+    "          bash scripts/install-wasm-ubuntu.sh\n",
+    "          # bash scripts/install-wasm-ubuntu.sh\n",
+    "scripts/mutations/aggregate_checks.py",
+    "aggregate_checks.AggregateChecks.test_executable_wasm_setup",
+    "WASM setup contract"
+  ],
+  "5561": [
+    "scripts/mutations/aggregate.py",
+    "if len({evidence[n][\"native_sha256\"] for n in range(5523, 5545)}) != 1:",
+    "if False:",
+    "scripts/mutations/aggregate_checks.py",
+    "aggregate_checks.AggregateChecks.test_native_digest_drift",
+    "ValueError not raised"
+  ],
+  "5562": [
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "exports: entry,",
+    "exports: \"./missing.js\",",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "fixture archive imports its export",
+    "valid export must import successfully"
+  ],
+  "5563": [
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "exports: entry,",
+    "exports: \"./index.js\",",
+    "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
+    "fixture archive rejects a missing export",
+    "missing export must fail import"
   ]
 }
