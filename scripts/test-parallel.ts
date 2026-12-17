@@ -36,6 +36,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Glob } from "bun";
 import { mergeLcov } from "./lcov-merge.js";
+import { parseJunit } from "./packaging/parity-evidence/junit.ts";
 import { runAttempt } from "./test-attempt.js";
 
 const argv = process.argv.slice(2);
@@ -105,25 +106,22 @@ function counts(xml: string, paths: string[]) {
 	let tests = 0,
 		skipped = 0,
 		failed = 0;
-	if (!xml.trimEnd().endsWith("</testsuites>")) return;
-	for (const [tag] of xml.matchAll(/^ {2}<testsuite [^>]+>/gm)) {
-		const file = / file="([^"]+)"/.exec(tag)?.[1];
-		const n = Number(/ tests="(\d+)"/.exec(tag)?.[1]);
-		const skip = Number(/ skipped="(\d+)"/.exec(tag)?.[1]);
-		const fail = Number(/ failures="(\d+)"/.exec(tag)?.[1]);
-		if (
-			!file ||
-			!pending.delete(
-				fileIdentity(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
-			) ||
-			!(n > 0 && skip + fail <= n)
-		)
-			return;
-		tests += n;
-		skipped += skip;
-		failed += fail;
+	let todo = 0;
+	try {
+		for (const suite of parseJunit(xml, true)) {
+			if (
+				!pending.delete(fileIdentity(suite.file.replaceAll("\\", "/"))) ||
+				suite.tests === 0
+			)
+				return;
+			tests += suite.tests;
+			skipped += suite.skipped;
+			failed += suite.failed;
+			todo += suite.cases.filter((c) => c.status === "todo").length;
+		}
+	} catch {
+		return;
 	}
-	const todo = [...xml.matchAll(/<skipped message="TODO"/g)].length;
 	if (pending.size || todo > skipped) return;
 	return {
 		tests: tests - skipped - failed,

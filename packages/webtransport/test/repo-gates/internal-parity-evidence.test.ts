@@ -126,6 +126,109 @@ describe("parity evidence", () => {
 		);
 	});
 
+	it("R5E34 rejects unbalanced or conflicting JUnit before parity promotion", () => {
+		const healthy = run("native", allPass());
+		const xml = healthy.report;
+		const file = SUITES[0] as string;
+		const valid = backendEvidence(healthy, SUITES);
+		expect(valid.passed).toBe(true);
+		const reject = (change: string, cause: string, control: string) => {
+			expect(change, control).not.toBe(xml);
+			const result = backendEvidence({ ...healthy, report: change }, SUITES);
+			expect(result.passed, control).toBe(false);
+			expect(result.problems[0], control).toContain(
+				`report did not parse: junit: ${cause}`,
+			);
+		};
+		reject(
+			xml.replace("</testsuites>", ""),
+			"unbalanced document",
+			"missing root close",
+		);
+		reject(xml.replace(" />", ">"), "unbalanced testcase", "missing case close");
+		reject(
+			xml.replace(" />", " /></testcase>"),
+			"unbalanced element",
+			"surplus case close",
+		);
+		reject(
+			xml.replace(
+				"</testsuites>",
+				`<testsuite file="${file}" tests="1"><testcase name="duplicate" /></testsuite></testsuites>`,
+			),
+			"missing or duplicate file",
+			"duplicate file report",
+		);
+		reject(
+			xml.replace('tests="2"', 'tests="2" failures="1"'),
+			"contradictory failures",
+			"reported failure not reflected in cases",
+		);
+		reject(
+			xml.replace('tests="2"', 'tests="3"'),
+			"contradictory tests",
+			"missing declared test",
+		);
+		reject(
+			xml.replace('tests="2"', 'tests="2" skipped="1"'),
+			"contradictory skipped",
+			"unreported skipped test",
+		);
+		reject(
+			xml.replace(" />", "><failure/><skipped/></testcase>"),
+			"invalid or repeated case outcome",
+			"failure hidden by skip",
+		);
+		reject(
+			xml.replace(" />", "><skipped/><error/></testcase>"),
+			"invalid or repeated case outcome",
+			"duplicate outcome",
+		);
+		reject(
+			xml.replace('tests="2"', 'tests="1" tests="2"'),
+			"duplicate attribute",
+			"ambiguous count",
+		);
+		reject(
+			xml.replace('tests="2"', 'tests="2" errors="1"'),
+			"reported errors",
+			"unaccounted suite error",
+		);
+		reject(
+			xml.replace("</testsuites>", "</testsuites><testsuites/>"),
+			"duplicate root",
+			"second report",
+		);
+		reject(
+			xml.replace("</testsuites>", "<failure/></testsuites>"),
+			"invalid or repeated case outcome",
+			"failure outside case",
+		);
+		reject(
+			xml.replace("</testsuites>", "</testsuites>extra"),
+			"unbalanced document",
+			"trailing content",
+		);
+		reject(
+			xml.replace('name="bun test"', 'name="bun test" tests="0"'),
+			"contradictory tests",
+			"root count",
+		);
+	});
+	it("R5E34 pool requires explicit file counts and actual cases", () => {
+		const xml =
+			'<testsuites><testsuite file="a.test.ts" tests="1" failures="0" skipped="0"><testcase name="case" /></testsuite></testsuites>';
+		expect(parseJunit(xml, true)[0]?.passed).toBe(1);
+		expect(
+			() => parseJunit(xml.replace(' skipped="0"', ""), true),
+			"pool missing counts",
+		).toThrow("missing file counts");
+		expect(
+			() => parseJunit(xml.replace('<testcase name="case" />', ""), true),
+			"pool missing case",
+		).toThrow("contradictory tests");
+	});
+
 	it("passes when every backend ran every suite green, and the record satisfies its content schema", () => {
 		const native = run("native", allPass());
 		const ev = evidence([native, run("wasm", allPass())]);

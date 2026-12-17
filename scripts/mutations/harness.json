@@ -8286,5 +8286,117 @@
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "discard_count_impl: argument forwarding"
+  ],
+  "3340": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "!root || stack.length ||",
+    "!root ||",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "missing root close"
+  ],
+  "3341": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "!file || parent !== \"testsuite\"",
+    "!file",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "missing case close"
+  ],
+  "3342": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "end(tag);\n\t\t\tcontinue;",
+    "if(tag!==\"testcase\" || top()?.tag===\"testcase\") end(tag);\n\t\t\tcontinue;",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "surplus case close"
+  ],
+  "3343": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "!attrs.file || names.has(attrs.file)",
+    "!attrs.file",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "duplicate file report"
+  ],
+  "3344": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "declared !== undefined && String(frame[key]) !== declared",
+    "key !== \"failures\" && declared !== undefined && String(frame[key]) !== declared",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "reported failure not reflected in cases"
+  ],
+  "3345": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "declared !== undefined && String(frame[key]) !== declared",
+    "key !== \"tests\" && declared !== undefined && String(frame[key]) !== declared",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "missing declared test"
+  ],
+  "3346": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "declared !== undefined && String(frame[key]) !== declared",
+    "key !== \"skipped\" && declared !== undefined && String(frame[key]) !== declared",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "unreported skipped test"
+  ],
+  "3347": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "open.status !== \"passed\"",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "failure hidden by skip"
+  ],
+  "3348": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "Object.hasOwn(attrs, key)",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "ambiguous count"
+  ],
+  "3349": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "frame.attrs.errors !== undefined",
+    "false",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "unaccounted suite error"
+  ],
+  "3350": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "root || parent",
+    "parent",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "second report"
+  ],
+  "3351": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "stack.length || body.slice(offset).trim()",
+    "stack.length",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "trailing content"
+  ],
+  "3352": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "verifyCounts(frame);",
+    "if(tag===\"testsuite\") verifyCounts(frame);",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 rejects unbalanced",
+    "root count"
+  ],
+  "3353": [
+    "scripts/packaging/parity-evidence/junit.ts",
+    "requireFileCounts &&",
+    "false &&",
+    "packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts",
+    "R5E34 pool requires",
+    "pool missing counts"
   ]
 }
