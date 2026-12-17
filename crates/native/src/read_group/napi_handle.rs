@@ -27,7 +27,7 @@ impl ToNapiValue for GroupBatch {
     /// Entries are taken off the queue **one at a time** and each payload is
     /// dropped — releasing its buffer and any receive reservation — as soon
     /// as its JavaScript copy exists, so at any moment at most one entry is
-    /// held twice. The crossing also stops at [`GROUP_CROSSING_MAX_BYTES`]
+    /// held twice. The crossing also stops at `GROUP_CROSSING_MAX_BYTES`
     /// (`take_for_crossing`); what is left stays queued, under its
     /// reservations, for the next `next()`.
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {

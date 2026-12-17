@@ -4,7 +4,8 @@
 //! [`StoresServerSessions`] (server stateful tickets). This module owns both
 //! roles behind one in-memory type so Rust loopback tests can resume with
 //! early data today. JS hosts hydrate/dump via opaque vault blobs
-//! ([`export_client_tickets`] / [`import_client_tickets`]) — durable IndexedDB
+//! ([`InMemoryTicketStore::export_client_tickets`] /
+//! [`InMemoryTicketStore::import_client_tickets`]) — durable IndexedDB
 //! serialization of rustls session values remains out of scope.
 //!
 //! Anti-replay (stateful path): server tickets are single-use via
@@ -96,7 +97,7 @@ impl InMemoryTicketStore {
     }
 
     /// Drain all TLS 1.3 client tickets (+ kx hint) for `server_name` into an
-    /// opaque process-local vault blob for JS [`TicketStoreHost`] persistence.
+    /// opaque process-local vault blob for JS `TicketStoreHost` persistence.
     ///
     /// Full `Tls13ClientSessionValue` serialization is not public in rustls;
     /// the blob is an in-process vault key (not durable across wasm reloads).

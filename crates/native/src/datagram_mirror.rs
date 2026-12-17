@@ -140,7 +140,7 @@ impl DatagramMirrorAdmission {
 pub struct MirrorReportEntry {
     /// The session id, as the caller wrote it in its target list.
     pub target: String,
-    /// A [`MirrorFailure`] as its wire `u8`, decoded through the same
+    /// A `MirrorFailure` as its wire `u8`, decoded through the same
     /// TypeScript table the synchronous envelope uses.
     pub code: u8,
 }

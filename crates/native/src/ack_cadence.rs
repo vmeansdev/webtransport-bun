@@ -13,7 +13,7 @@
 //! the client to relax how often *it* acks the server; nothing here changes
 //! how the server acks the client.
 //!
-//! [`WEBTRANSPORT_NATIVE_ACK_CADENCE`] selects the mode; `default` (also the
+//! `WEBTRANSPORT_NATIVE_ACK_CADENCE` selects the mode; `default` (also the
 //! value when unset) is byte-for-byte today's behaviour, `relaxed` widens
 //! `max_ack_delay` to 100 ms and configures ACK_FREQUENCY with an
 //! ack-eliciting threshold of 10. Registered campaign knob, exactly like

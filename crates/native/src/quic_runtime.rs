@@ -7,9 +7,9 @@
 //! tasks on a handful of workers) the reader gets one `RECV_TIME_BOUND` slice
 //! per scheduler round and inbound datagrams age in the kernel queue.
 //!
-//! [`SplitRuntime`] routes that first spawn onto a dedicated single-thread
+//! `SplitRuntime` routes that first spawn onto a dedicated single-thread
 //! runtime owned by the server, and everything after it onto the shared
-//! [`crate::RUNTIME`], so the reader never waits behind connection work. The
+//! `crate::RUNTIME`, so the reader never waits behind connection work. The
 //! `shared` mode is byte-for-byte today's behaviour (`TokioRuntime` on the
 //! shared runtime) and stays the default; the knob exists for campaign A/B
 //! measurement, exactly like `WEBTRANSPORT_NATIVE_SERVER_WORKERS`.

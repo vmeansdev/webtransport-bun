@@ -8,7 +8,7 @@
 //! (pacing, r102; thinner ACKs, r103) both made the ack tail worse. This
 //! module attacks the syscall count instead: connection drivers hand their
 //! transmits to a per-socket ring, and one flusher thread per socket drains
-//! the ring with `sendmmsg`, up to [`configured_batch`] datagrams per call.
+//! the ring with `sendmmsg`, up to `configured_batch` datagrams per call.
 //!
 //! Contract with quinn (`AsyncUdpSocket::try_send`): the driver treats any
 //! error other than `WouldBlock` as fatal for the connection, and `WouldBlock`

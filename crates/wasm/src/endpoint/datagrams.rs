@@ -171,7 +171,7 @@ impl WtEndpoint {
     /// Like native, the payload must fit the session's and the endpoint's
     /// queued-byte budgets at the moment of sending; it holds no reservation
     /// past this call. When it does not fit the call fails with
-    /// [`DATAGRAM_BUDGET_FULL`] so the host can wait for capacity.
+    /// `DATAGRAM_BUDGET_FULL` so the host can wait for capacity.
     pub fn send_datagram(&mut self, conn_id: u32, session_id: u64, payload: &[u8]) -> bool {
         if datagram_payload_exceeds_caps(
             payload.len(),
