@@ -181,8 +181,8 @@ pub(crate) fn send_datagram_mirror_for_owner(
 /// schedule by name and got the burst instead would have no way to tell.
 pub(crate) fn send_datagram_mirror_paced_for_owner(
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> Option<crate::datagram_mirror::MirrorOutcome> {
     let cfg = crate::egress_pacer::config()?;
@@ -201,8 +201,8 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
 pub(crate) fn send_datagram_mirror_paced_with(
     cfg: &crate::egress_pacer::PacerConfig,
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> crate::datagram_mirror::MirrorOutcome {
     metrics

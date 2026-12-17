@@ -120,7 +120,7 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     let owner = u64::MAX - 104;
     let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
     pacer().queue.lock().unwrap().thread_running = true;
-    let outcome = submit(&cfg(12, 1), owner, &targets, &[1, 2]);
+    let outcome = submit(&cfg(12, 1), owner, targets.to_vec(), vec![1, 2]);
     let (job, pending, bytes) = {
         let mut queue = pacer().queue.lock().unwrap();
         queue.thread_running = false;
@@ -423,7 +423,7 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     }
     let failures_before = THREAD_START_FAILURES.load(Ordering::Relaxed);
     let targets: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), owner, &targets, &[9; 16]);
+    let outcome = submit(&cfg(30_000, 32), owner, targets.clone(), vec![9; 16]);
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
@@ -443,7 +443,12 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
     let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
     let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), u64::MAX - 102, &targets, &[0; 8]);
+    let outcome = submit(
+        &cfg(30_000, 32),
+        u64::MAX - 102,
+        targets.clone(),
+        vec![0; 8],
+    );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0);
@@ -469,16 +474,16 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
     let over_cap = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &targets,
-        &[7; 8],
+        targets.clone(),
+        vec![7; 8],
         &metrics,
     );
     let pair = ["a".to_string(), "b".to_string()];
     let small = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &pair,
-        &[7; 8],
+        pair.to_vec(),
+        vec![7; 8],
         &metrics,
     );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
@@ -627,8 +632,8 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         let metrics = crate::server_metrics::ServerMetrics::default();
         let outcome = crate::session::send_datagram_mirror_paced_for_owner(
             42,
-            &["unknown".into()],
-            b"paced",
+            vec!["unknown".into()],
+            b"paced".to_vec(),
             &metrics,
         );
         if mode == "default" {

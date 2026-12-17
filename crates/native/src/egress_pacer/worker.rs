@@ -11,11 +11,12 @@ use super::*;
 pub(crate) fn submit(
     cfg: &PacerConfig,
     owner_server_id: u64,
-    targets: &[String],
-    payload: &[u8],
+    targets: Vec<String>,
+    payload: Vec<u8>,
 ) -> MirrorOutcome {
     SUBMITS.fetch_add(1, Ordering::Relaxed);
-    let in_cap = crate::datagram_mirror::split_at_cap(targets.len());
+    let offered = targets.len();
+    let in_cap = crate::datagram_mirror::split_at_cap(offered);
     let pacer = pacer();
 
     let (decisions, admitted, orphans) = {
@@ -23,7 +24,7 @@ pub(crate) fn submit(
             Ok(queue) => queue,
             // A poisoned pacer must not take the broadcast down: refuse
             // everything and let the caller fall back per target.
-            Err(_) => return crate::datagram_mirror::fan_out(targets.len(), |_| Err(WouldBlock)),
+            Err(_) => return crate::datagram_mirror::fan_out(offered, |_| Err(WouldBlock)),
         };
         let by_count = if queue.recovering {
             0
@@ -37,11 +38,10 @@ pub(crate) fn submit(
             QUEUED_BYTES_MAX,
         );
         let decisions = admit_per_index(0, in_cap, room as u64);
-        let accepted: Vec<String> = decisions
-            .iter()
-            .enumerate()
-            .filter(|(_, admit)| **admit)
-            .map(|(index, _)| targets[index].clone())
+        let accepted: Vec<String> = targets
+            .into_iter()
+            .zip(&decisions)
+            .filter_map(|(target, admit)| admit.then_some(target))
             .collect();
         let admitted = accepted.len();
         if admitted > 0 {
@@ -50,7 +50,7 @@ pub(crate) fn submit(
             queue.jobs.push_back(Job {
                 owner_server_id,
                 targets: accepted,
-                payload: Arc::new(payload.to_vec()),
+                payload: Arc::new(payload),
                 bytes: job_bytes,
             });
         }
@@ -97,7 +97,7 @@ pub(crate) fn submit(
     // `fan_out` only asks about in-cap indices and records the over-cap tail
     // as TooManyTargets itself; the lookup is still bounds-checked so a raw
     // caller past the cap can never reach a panic across N-API.
-    crate::datagram_mirror::fan_out(targets.len(), |index| {
+    crate::datagram_mirror::fan_out(offered, |index| {
         if decisions.get(index).copied().unwrap_or(false) {
             Ok(())
         } else {

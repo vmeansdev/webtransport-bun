@@ -122,12 +122,12 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
     let q = &pacer().queue;
     q.lock().unwrap().thread_running = true;
     q.lock().unwrap().recovering = true;
-    let during = submit(&cfg, 70, &["late".into()], &[9]);
+    let during = submit(&cfg, 70, vec!["late".into()], vec![9]);
     assert_eq!(during.codes, [3], "admission during cleanup");
     assert!(q.lock().unwrap().jobs.is_empty());
     q.lock().unwrap().recovering = false;
     let ids = ["done1", "done2", "done3", "failed", "tail"].map(String::from);
-    assert_eq!(submit(&cfg, 71, &ids, &[1]).sent, 5);
+    assert_eq!(submit(&cfg, 71, ids.to_vec(), vec![1]).sent, 5);
     let mut seen = Vec::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_with(cfg, |_, id| {
@@ -136,7 +136,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
                 // Three completed, only the first clump released. Refill
                 // those two positions from another owner before unwinding.
                 assert_eq!(
-                    submit(&cfg, 72, &["queued1".into(), "queued2".into()], &[2]).sent,
+                    submit(&cfg, 72, vec!["queued1".into(), "queued2".into()], vec![2]).sent,
                     2
                 );
                 assert_eq!(q.lock().unwrap().pending_targets, 5);
@@ -167,7 +167,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         "waiting owner reporting"
     );
     assert_eq!(DEFERRED_FAILURES.load(Ordering::Relaxed), 4);
-    assert_eq!(submit(&cfg, 73, &ids, &[3]).sent, 5);
+    assert_eq!(submit(&cfg, 73, ids.to_vec(), vec![3]).sent, 5);
     let deadline = Instant::now() + Duration::from_secs(3);
     while q.lock().unwrap().pending_bytes != 0 {
         assert!(

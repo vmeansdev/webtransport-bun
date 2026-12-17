@@ -151,11 +151,10 @@ impl ServerHandle {
         targets: Vec<String>,
         payload: Uint8Array,
     ) -> crate::datagram_mirror::DatagramMirrorAdmission {
-        let payload = payload.as_ref().to_vec();
         crate::session::send_datagram_mirror_paced_for_owner(
             self.server_id,
-            &targets,
-            &payload,
+            targets,
+            payload.to_vec(),
             &self.metrics,
         )
         .map(crate::datagram_mirror::MirrorOutcome::into_admission_napi)
