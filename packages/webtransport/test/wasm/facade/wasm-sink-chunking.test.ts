@@ -146,10 +146,7 @@ async function withPair<T>(
 			},
 		});
 	} finally {
-		manager.close();
-		server.close();
-		clientUdp.close();
-		serverUdp.close();
+		await Promise.all([manager.close(), server.close()]);
 	}
 }
 
@@ -245,6 +242,16 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 	});
 
 	test("maxFrameBytes above the per-record cap is rejected at open", () => {
+		expect(
+			() =>
+				openWasmReadSink(new StubStream(), {
+					ringBytes: RING_64K,
+					framing: framing(16_353),
+				}),
+			"one byte beyond the record cap",
+		).toThrow(
+			/E_SINK_BAD_OPTIONS: maxFrameBytes 16353 exceeds the 16352 byte cap/,
+		);
 		expect(() =>
 			openWasmReadSink(new StubStream(), {
 				ringBytes: RING_64K,
@@ -320,6 +327,7 @@ describe("wasm sink internal faults (G1)", () => {
 		]);
 		const { records, ended } = await collect(readerFor(handle), 0, 3000);
 		expect(ended).toBe(true);
+		expect(records).toHaveLength(1);
 		const last = records.at(-1);
 		expect(last?.type).toBe("error");
 		expect(last?.code).toBe("E_SINK_INTERNAL");
@@ -492,6 +500,7 @@ for (const signal of ["reset", "session end", "fin"]) {
 			if (signal === "fin") stream._pushData(new Uint8Array(), true);
 			else if (signal === "reset") stream._pushReset(7);
 			else stream._closeFromConnection();
+			expect(method, "one terminal controller signal").toHaveBeenCalledTimes(1);
 		} finally {
 			method.mockRestore();
 		}

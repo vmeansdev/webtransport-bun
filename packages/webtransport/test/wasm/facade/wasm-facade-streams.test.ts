@@ -102,17 +102,18 @@ function scriptedStream(bidi = true): ScriptedStream {
 
 function reservation(
 	bytes: number,
-): WasmPayloadReservation & { released: boolean } {
-	let released = false;
+): WasmPayloadReservation & { released: boolean; readonly calls: number } {
+	let calls = 0;
 	return {
 		bytes,
 		get released() {
-			return released;
+			return calls !== 0;
+		},
+		get calls() {
+			return calls;
 		},
 		release() {
-			if (released) return false;
-			released = true;
-			return true;
+			return ++calls === 1;
 		},
 	};
 }
@@ -218,10 +219,13 @@ function scriptedSession(
 		pushDatagram(data, res) {
 			// Like the real session: a subscriber that did not ask to retain the
 			// reservation has it released as soon as the callback returns.
+			// A failing BYOB delivery can install the nonretaining callback
+			// synchronously. Ownership of this packet was decided on entry.
+			const retained = retainsReservation;
 			try {
-				onDatagram?.(data, res);
+				onDatagram?.(data, retained ? res : undefined);
 			} finally {
-				if (!retainsReservation) res?.release();
+				if (!retained) res?.release();
 			}
 		},
 		closeInfo,
@@ -273,6 +277,7 @@ describe("wasm facade incoming streams", () => {
 		);
 		expect(chunk.value).toEqual(new Uint8Array([1, 2, 3]));
 		expect(payload.released).toBe(true);
+		expect(payload.calls, "one delivery release").toBe(1);
 		expect(incoming.calls).toEqual(["resume", "pause", "resume"]);
 		inner.releaseLock();
 
@@ -282,7 +287,12 @@ describe("wasm facade incoming streams", () => {
 		expect(await value.writable.getStats()).toEqual({ bytesWritten: 1 });
 		expect(await value.readable.getStats()).toEqual({ bytesRead: 3 });
 		await writer.close();
-		expect(incoming.calls.at(-1)).toBe("finish");
+		expect(incoming.calls, "one finish after writing").toEqual([
+			"resume",
+			"pause",
+			"resume",
+			"finish",
+		]);
 	});
 
 	test("cancelling incomingBidirectionalStreams stops and resets queued streams", async () => {
@@ -355,11 +365,14 @@ describe("wasm facade incoming streams", () => {
 
 		const retained = reservation(4);
 		incoming.pushData(new Uint8Array([1, 2, 3, 4]), false, retained);
+		expect(retained.calls).toBe(0);
 		await readable.cancel();
+		expect(retained.calls, "one buffered cancel release").toBe(1);
 		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
 		expect(retained.released).toBe(true);
 		const late = reservation(1);
 		incoming.pushData(Uint8Array.of(7), false, late);
+		expect(late.calls, "one late arrival release").toBe(1);
 		expect(late.released).toBe(true);
 		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
 		expect(() =>
@@ -531,6 +544,10 @@ describe("wasm facade writable lifecycle", () => {
 		incoming.pushReset(77);
 		const error = await read;
 		expect(error).toBeInstanceOf(WebTransportError);
+		expect(error, "preserve peer reset fields").toMatchObject({
+			code: "E_STREAM_RESET",
+			source: "stream",
+		});
 		expect(
 			(error as WebTransportError & { streamErrorCode?: number })
 				.streamErrorCode,
@@ -567,6 +584,11 @@ describe("wasm facade send groups", () => {
 		// The default datagram writable belongs to the implicit group 0.
 		const defaultWriter = facade.datagrams.writable.getWriter();
 		await defaultWriter.write(new Uint8Array([6]));
+		expect(scripted.sent).toEqual([
+			Uint8Array.of(1, 2, 3),
+			Uint8Array.of(4, 5),
+			Uint8Array.of(6),
+		]);
 		defaultWriter.releaseLock();
 		expect(await group.getStats()).toEqual({ bytesSent: 5 });
 	});
@@ -763,7 +785,9 @@ describe("wasm facade datagram readable cancel", () => {
 			}
 			await expect(failure).rejects.toThrow(RangeError);
 			expect(tooLarge.released).toBe(true);
+			expect(tooLarge.calls, "one failed BYOB release").toBe(1);
 			expect(unread.released).toBe(true);
+			expect(unread.calls).toBe(1);
 			const late = reservation(1);
 			scripted.pushDatagram(Uint8Array.of(5), late);
 			expect(late.released).toBe(true);
@@ -777,6 +801,7 @@ describe("wasm facade datagram readable cancel", () => {
 		const empty = reservation(1);
 		scripted.pushDatagram(new Uint8Array(), empty);
 		expect(empty.released).toBe(true);
+		expect(empty.calls, "one empty packet release").toBe(1);
 	});
 
 	test("cancelling the datagram readable releases queued reservations", async () => {
@@ -789,6 +814,7 @@ describe("wasm facade datagram readable cancel", () => {
 		expect(retained.released).toBe(false);
 
 		await facade.datagrams.readable.cancel();
+		expect(retained.calls, "one datagram cancel release").toBe(1);
 		expect(retained.released).toBe(true);
 
 		const late = reservation(2);

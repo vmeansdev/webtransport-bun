@@ -8646,5 +8646,85 @@
     "tools/load/bench-bandwidth-proof.test.ts",
     "bandwidth receive-only never sends",
     "ordered echo payloads"
+  ],
+  "3420": [
+    "packages/webtransport/src/wasm/facade/wt-streams.ts",
+    "stream._activity.touch();\n\t\t\titem.reservation?.release();",
+    "stream._activity.touch();\n item.reservation?.release();item.reservation?.release();",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "delivers an incoming bidi stream",
+    "one delivery release"
+  ],
+  "3421": [
+    "packages/webtransport/src/wasm/facade/wt-writable.ts",
+    "await stream.finish();",
+    "await stream.finish();await stream.finish();",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "delivers an incoming bidi stream",
+    "one finish after writing"
+  ],
+  "3422": [
+    "packages/webtransport/src/wasm/facade/wt-streams.ts",
+    "for (const item of pending) item.reservation?.release();",
+    "for (const item of pending){item.reservation?.release();item.reservation?.release();}",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "cancelling an incoming readable stops",
+    "one buffered cancel release"
+  ],
+  "3423": [
+    "packages/webtransport/src/wasm/facade/wt-streams.ts",
+    "if (cancelled || terminalError) {\n\t\t\t\t\t\t\t\treservation?.release();",
+    "if (cancelled || terminalError) {reservation?.release();reservation?.release();",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "cancelling an incoming readable stops",
+    "one late arrival release"
+  ],
+  "3424": [
+    "packages/webtransport/src/wasm/facade/wt-streams.ts",
+    "E_STREAM_RESET,\n\t\t\t\t\t\t\t\t`",
+    "E_SESSION_CLOSED,\n\t\t\t\t\t\t\t\t`",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "surfaces a peer reset",
+    "preserve peer reset fields"
+  ],
+  "3425": [
+    "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "for (const item of pendingDatagrams) item.reservation?.release();",
+    "for (const item of pendingDatagrams){item.reservation?.release();item.reservation?.release();}",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "cancelling the datagram readable",
+    "one datagram cancel release"
+  ],
+  "3426": [
+    "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "if (readableType === \"bytes\" && data.byteLength === 0) {",
+    "if (readableType === \"bytes\" && data.byteLength === 0) {reservation?.release();",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "empty byte-mode",
+    "one empty packet release"
+  ],
+  "3427": [
+    "packages/webtransport/src/wasm/facade/wt-streams.ts",
+    "controller.error(error);",
+    "try{controller.error(error);}catch{controller.error(error);}",
+    "packages/webtransport/test/wasm/facade/wasm-sink-chunking.test.ts",
+    "closed controller refusing reset",
+    "one terminal controller signal"
+  ],
+  "3428": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "framing.maxFrameBytes > cap",
+    "framing.maxFrameBytes > cap + 1",
+    "packages/webtransport/test/wasm/facade/wasm-sink-chunking.test.ts",
+    "maxFrameBytes above",
+    "one byte beyond the record cap"
+  ],
+  "3429": [
+    "packages/webtransport/src/wasm/facade/wt-datagrams.ts",
+    "if (!held) item.reservation?.release();",
+    "if (!held){item.reservation?.release();item.reservation?.release();}",
+    "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
+    "a terminal arrival error",
+    "one failed BYOB release"
   ]
 }
