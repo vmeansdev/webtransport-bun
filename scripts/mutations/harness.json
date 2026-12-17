@@ -1022,5 +1022,253 @@
     "packages/webtransport/test/repo-gates/internal-interop-cert-prep.test.ts",
     "missing child exit event",
     "fallback termination attempted"
+  ],
+  "1941": [
+    "crates/wasm/src/endpoint/classify.rs",
+    "matches!(self, Self::Request | Self::Response)",
+    "matches!(self, Self::Response)",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::request_data_before_headers_fails_on_wire_even_after_grease",
+    "unexpected frame established a session"
+  ],
+  "1942": [
+    "crates/wasm/src/endpoint/connect_pending.rs",
+    "decode_connect_header(&pending.rx, ConnectPhase::Response)",
+    "decode_connect_header(&pending.rx, ConnectPhase::Other)",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::secondary_response_data_before_final_headers_closes_both_endpoints",
+    "unexpected frame established a session"
+  ],
+  "1943": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "ConnectPhase::Response",
+    "ConnectPhase::Other",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::connect_response_frame_order_before_and_after_success",
+    "unexpected frame established a session"
+  ],
+  "1944": [
+    "crates/wasm/src/endpoint/classify.rs",
+    "h3::frame::HEADERS => matches!(self, Self::Tunnel),",
+    "h3::frame::HEADERS => false,",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::established_connect_rejects_headers_on_wire_in_both_directions",
+    "expected one H3_FRAME_UNEXPECTED connection close"
+  ],
+  "1945": [
+    "crates/wasm/src/endpoint/connect_client.rs",
+    "decode_connect_header(buf, ConnectPhase::Tunnel)",
+    "decode_connect_header(buf, ConnectPhase::Other)",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::established_connect_rejects_headers_on_wire_in_both_directions",
+    "expected one H3_FRAME_UNEXPECTED connection close"
+  ],
+  "1946": [
+    "crates/wasm/src/endpoint/stream_read_one.rs",
+    "kind = ProtocolStream::Extra;",
+    "kind = ProtocolStream::Pending;",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::secondary_promotion_keeps_the_next_protocol_read_in_the_same_pump",
+    "late HEADERS lost after secondary promotion"
+  ],
+  "1947": [
+    "crates/wasm/src/endpoint/classify.rs",
+    "0x0d | h3::frame::WT_BIDI => true,",
+    "0x0d => true,",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::connect_response_frame_order_before_and_after_success",
+    "prohibited tunnel type 65"
+  ],
+  "1948": [
+    "crates/wasm/src/endpoint/connect_server.rs",
+    "} else if st.request_headers_seen {",
+    "} else if false {",
+    "wasm",
+    "endpoint::tests::endpoint_submodule_coverage::initial_request_allows_extensions_and_optimistic_capsules_after_headers",
+    "ordinary request body mistaken for pre-HEADERS DATA"
+  ],
+  "1949": [
+    "crates/native/src/reuseport_steering.rs",
+    "cfg!(target_os = \"linux\")",
+    "!cfg!(target_os = \"linux\")",
+    "native",
+    "server_napi::init::opts::steering_requires_both_reuse_port_and_quic_lb_during_native_parsing",
+    "steering capability must match the target OS"
+  ],
+  "1950": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "return Err(crate::error::from_reason(\"E_BACKPRESSURE_TIMEOUT\"));",
+    "return Err(napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT_EXTRA\"));",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "exact parked write timeout"
+  ],
+  "1951": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "wake_first_ready(&inner.places);",
+    "",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "departure must transfer the available credit immediately"
+  ],
+  "1952": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "Instant::now() + Duration::from_millis(b.backpressure_timeout_ms)",
+    "Instant::now() + Duration::from_millis(b.backpressure_timeout_ms.saturating_sub(1))",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "must not expire early"
+  ],
+  "1953": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "Instant::now() + Duration::from_millis(b.backpressure_timeout_ms)",
+    "Instant::now() + Duration::from_millis(b.backpressure_timeout_ms + 1)",
+    "native",
+    "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
+    "expires at 300ms"
+  ],
+  "1954": [
+    "packages/webtransport/test/cross-engine/blocked-write-connection-loss.test.ts",
+    "const blocked = await blockAll(writers);",
+    "const blocked = await blockAll(writers); await stopPeer(peer);",
+    "packages/webtransport/test/cross-engine/blocked-write-connection-loss.test.ts",
+    "the client dies: the server",
+    "peer must remain alive until the writers block"
+  ],
+  "1955": [
+    "packages/webtransport/test/cross-engine/blocked-write-connection-loss.test.ts",
+    "expectSessionClosed(`${w.name}: blocked write`, outcomes[i]);",
+    "expectSessionClosed(`${w.name}: blocked write`, {...outcomes[i] as object, message:(outcomes[i] as Loose).message});",
+    "packages/webtransport/test/cross-engine/blocked-write-connection-loss.test.ts",
+    "the server dies: the client",
+    "nodeBidi: blocked write must reject with WebTransportError"
+  ],
+  "1956": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "timer = setTimeout(() => {",
+    "if (false) timer = setTimeout(() => {",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "secondary refusal reports",
+    "pending CONNECT arms deadline"
+  ],
+  "1957": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "{ cause: error },",
+    "{ cause: null },",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "ticket persistence",
+    "owned failure preserved as cause"
+  ],
+  "1958": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "Math.min(configured, effective)",
+    "effective",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "raw datagram boundaries",
+    "configured cap after path growth"
+  ],
+  "1959": [
+    "packages/webtransport/src/wasm/facade/wasm-webtransport.ts",
+    "this.#resolveDraining = () => resolve(undefined);",
+    "this.#resolveDraining = () => resolve(undefined); resolve(undefined);",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "WASM draining settles",
+    "local drain pending before close"
+  ],
+  "1960": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "\n\t\t\t\tms,\n",
+    "\n\t\t\t\tms - 1,\n",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "owned transport timeout boundary",
+    "owned transport still pending at 4999ms"
+  ],
+  "1961": [
+    "packages/webtransport/src/wasm/session/session-datagrams.ts",
+    "if (data.byteLength > this.session.maxDatagramSize) {",
+    "if (data.byteLength > this.session.maxDatagramSize + 1) {",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "raw datagram boundaries",
+    "path cap rejects first excess byte"
+  ],
+  "1962": [
+    "packages/webtransport/src/wasm/session/stream-send-half.ts",
+    "sendFin();",
+    "sendFin(); this.settle?.reject(sessionEndedError());",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "close from a datagram",
+    "unacknowledged FIN pending before callback"
+  ],
+  "1963": [
+    "packages/webtransport/src/wasm/session/stream-send-half.ts",
+    "sendFin();",
+    "void sendFin;",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "close from a datagram",
+    "FIN submitted on live stream before teardown"
+  ],
+  "1964": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "\n\t\t\t\tms,\n",
+    "\n\t\t\t\tms + 1,\n",
+    "packages/webtransport/test/wasm/endpoint/wasm-manager-lifecycle.test.ts",
+    "owned transport timeout boundary",
+    "owned transport timed out at 5000ms"
+  ],
+  "1965": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "Math.min(configured, effective)",
+    "Math.min(configured, effective, 999)",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "effective maxDatagramSize",
+    "real session reports negotiated maximum"
+  ],
+  "1966": [
+    "packages/webtransport/src/wasm/session/session-signals.ts",
+    "signals.rejectReady(error);",
+    "(signals.resolveReady as (failure: Error) => void)(error);",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "pre-establishment failure rejects",
+    "ready rejects on failed establishment"
+  ],
+  "1967": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "this.closeRequested = true;",
+    "queueMicrotask(() => { this.closeRequested = true; });",
+    "packages/webtransport/test/wasm/limits/wasm-limits-errors.test.ts",
+    "immediate writes after local close",
+    "same-turn bidi rejected"
+  ],
+  "1968": [
+    "tools/interop/reconnect.ts",
+    "await waitForRelease(reason);",
+    "void waitForRelease(reason);",
+    "tools/interop/tests/reconnect.test.ts",
+    "reconnect waits for each",
+    "+   \"closed second\""
+  ],
+  "1969": [
+    "tools/interop/reconnect.ts",
+    "await waitForRelease(reason);",
+    "void reason;",
+    "tools/interop/tests/reconnect.test.ts",
+    "reconnect stops immediately",
+    "Received promise that resolved"
+  ],
+  "1970": [
+    "crates/reference/src/load_client/run.rs",
+    "tokio::time::sleep_until(deadline).await;",
+    "let _ = deadline;",
+    "load-client",
+    "run::join_tests::reconnect_window_precedes_join_grace",
+    "cleanup began during reconnect load"
+  ],
+  "1971": [
+    "crates/reference/src/load_client/deadline.rs",
+    "park / 2",
+    "park",
+    "load-client",
+    "deadline::tests::long_waits_park_until_the_last_150_microseconds",
+    "coalesced timer must wake before the next slot"
   ]
 }
