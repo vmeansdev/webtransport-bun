@@ -9406,5 +9406,45 @@
     "packages/webtransport/test/unit/direct-sockets.test.ts",
     "bounds pending count",
     "ordered accepted payloads"
+  ],
+  "3570": [
+    "vendor/wtransport-fork/wtransport/src/zerortt.rs",
+    "Self::Off => return true,",
+    "Self::Off => return false,",
+    "early-data",
+    "fresh_client_falls_back_to_full_handshake",
+    "fresh fallback must be confirmed"
+  ],
+  "3571": [
+    "vendor/wtransport-fork/wtransport/src/zerortt.rs",
+    "Self::Off => return true,",
+    "Self::Off => return false,",
+    "early-data",
+    "enabling_0rtt_leaves_1rtt_behaviour_intact",
+    "ordinary connection must be confirmed"
+  ],
+  "3572": [
+    "vendor/wtransport-fork/wtransport/src/zerortt.rs",
+    "Self::Rejected => return false,",
+    "Self::Rejected => return true,",
+    "early-data",
+    "rejected_0rtt_falls_back_on_the_same_connection",
+    "the early data should have been rejected"
+  ],
+  "3573": [
+    "vendor/wtransport-fork/wtransport/src/endpoint.rs",
+    "self.connect_impl(options.into_options(), true).await",
+    "self.connect_impl(options.into_options(), false).await",
+    "early-data",
+    "resumed_connection_establishes_the_session_in_0rtt",
+    "server should have read the session request before the handshake completed"
+  ],
+  "3574": [
+    "vendor/wtransport-fork/wtransport/src/endpoint.rs",
+    "self.connect_impl(options.into_options(), true).await",
+    "self.connect_impl(options.into_options(), false).await",
+    "early-data",
+    "replayed_0rtt_flight_does_not_establish_a_second_session",
+    "captured request must be early"
   ]
 }

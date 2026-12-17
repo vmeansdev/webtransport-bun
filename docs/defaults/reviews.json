@@ -748,5 +748,10 @@
     "decision": "no-default",
     "digest": "2850443a6e3e68804e10df59cae4c9141810d604d7f872435afc5ac0777a74ff",
     "reason": "Include exact byte-source exhaustion and every chunk boundary in tests. No change to write scheduling or send limits."
+  },
+  "file/vendor/wtransport-fork/wtransport/tests/zero_rtt.rs": {
+    "decision": "no-default",
+    "digest": "cd2749052cda53a0be9a01287f7dc2068593c8b31f33937062ccb9132cf9f353",
+    "reason": "Observe TLS ticket insertion and consumption and actual early requests instead of assuming resumption after a delay. Test-only store delegates to rustls without altering shipped security policy."
   }
 }

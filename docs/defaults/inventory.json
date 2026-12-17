@@ -10293,10 +10293,11 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/tests/zero_rtt.rs": {
-    "sha256": "5335966f775105ff3ea9ddafcab556aa8c8f8b09e6785721766f55d37828c7d2",
+    "sha256": "f47bbda97e9577cb3fadb450af8e81dd5a4330acb2694600d7665f94e2d7827f",
     "candidates": [
       "zero_rtt: true,",
-      "..Default::default()"
+      "..Default::default()",
+      "available: tokio::sync::watch::channel(0).0,"
     ]
   }
 }

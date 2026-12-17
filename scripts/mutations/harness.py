@@ -53,6 +53,10 @@ def probe(number, work, output, revision, env, run):
     rust = path.endswith(".rs")
     command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
+    if suite == "early-data":
+        command = ["cargo", "test", "--locked", "--manifest-path", "vendor/wtransport-fork/Cargo.toml",
+                   "-p", "wtransport", "--features", "dangerous-configuration,self-signed,quinn",
+                   "--test", "zero_rtt", "--", pattern, "--exact"]
     if suite == "wtransport-proto":
         command = ["cargo", "test", "--locked", "--manifest-path", "vendor/wtransport-fork/Cargo.toml",
                    "-p", "wtransport-proto", "--features", "async", "--lib", "--", pattern, "--exact"]
