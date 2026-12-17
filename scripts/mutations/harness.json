@@ -10495,6 +10495,38 @@
     "use the server_id label",
     "operations exporter labels"
   ],
+  "3820": [
+    "scripts/release-evidence/cli/upload.ts",
+    "if (refused.length > 0)\n\t\tthrow new Error(",
+    "if (refused.length > 0) console.log(new TextDecoder().decode(entryBytes.values().next().value));\n\tif (refused.length > 0)\n\t\tthrow new Error(",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload refuses hand-authored",
+    "asset stdout disclosure"
+  ],
+  "3821": [
+    "scripts/release-evidence/cli/upload.ts",
+    "if (refused.length > 0)\n\t\tthrow new Error(",
+    "if (refused.length > 0) console.error(new TextDecoder().decode(entryBytes.values().next().value));\n\tif (refused.length > 0)\n\t\tthrow new Error(",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload refuses hand-authored",
+    "asset stderr disclosure"
+  ],
+  "3822": [
+    "scripts/release-evidence/cli/upload.ts",
+    "if (refused.length > 0)\n\t\tthrow new Error(",
+    "if (refused.length > 0) console.log(new TextDecoder().decode(extraFiles[0].data));\n\tif (refused.length > 0)\n\t\tthrow new Error(",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload refuses hand-authored",
+    "fragment stdout encoded disclosure"
+  ],
+  "3823": [
+    "scripts/release-evidence/cli/upload.ts",
+    "if (refused.length > 0)\n\t\tthrow new Error(",
+    "if (refused.length > 0) console.error(new TextDecoder().decode(extraFiles[0].data));\n\tif (refused.length > 0)\n\t\tthrow new Error(",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-upload.test.ts",
+    "upload refuses hand-authored",
+    "fragment stderr encoded disclosure"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

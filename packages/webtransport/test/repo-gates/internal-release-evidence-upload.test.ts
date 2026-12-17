@@ -139,8 +139,17 @@ describe("release evidence lifecycle", () => {
 			expect(upload.stderr, what).toContain(
 				"refusing to publish evidence that fails verification",
 			);
-			expect(upload.stderr).not.toContain(FAKE_TOKEN);
-			expect(upload.stdout).not.toContain(FAKE_TOKEN);
+			for (const [channel, output] of [
+				["stderr", upload.stderr],
+				["stdout", upload.stdout],
+			] as const) {
+				for (const sensitive of [FAKE_TOKEN, payload, ...payload.split("\n")]) {
+					expect(
+						output,
+						what + " asset " + channel + " disclosure",
+					).not.toContain(sensitive);
+				}
+			}
 			expect(upload.stderr, what).toContain(reasons[what] as string);
 			const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 			expect(calls, what).not.toContain("release upload");
@@ -210,8 +219,19 @@ describe("release evidence lifecycle", () => {
 		expect(refused.stderr).toContain(
 			"encoded payload hides credential-shaped value",
 		);
-		expect(refused.stderr).not.toContain(FAKE_TOKEN);
-		expect(refused.stdout).not.toContain(FAKE_TOKEN);
+		for (const [channel, output] of [
+			["stderr", refused.stderr],
+			["stdout", refused.stdout],
+		] as const) {
+			expect(
+				output,
+				"fragment " + channel + " plaintext disclosure",
+			).not.toContain(FAKE_TOKEN);
+			expect(
+				output,
+				"fragment " + channel + " encoded disclosure",
+			).not.toContain(fragment.entries[0].producer.workflow);
+		}
 		const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 		expect(calls).not.toContain("release upload");
 		expect(calls).not.toContain("release create");
