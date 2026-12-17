@@ -209,6 +209,7 @@ async function countersAcrossServerClose(
 async function stalledHandshake(engine: Engine) {
 	const limits = { handshakeTimeoutMs: 500 };
 	let server: { metricsSnapshot(): Record<string, unknown> };
+	let discardedReply = false;
 	let dial: () => Promise<unknown>;
 	let close: () => Promise<void>;
 	if (engine === "native") {
@@ -221,7 +222,13 @@ async function stalledHandshake(engine: Engine) {
 		});
 		server = native;
 		let forwarded = false;
-		const back = await Bun.udpSocket({ socket: { data() {} } });
+		const back = await Bun.udpSocket({
+			socket: {
+				data() {
+					discardedReply = true;
+				},
+			},
+		});
 		const front = await Bun.udpSocket({
 			hostname: "127.0.0.1",
 			port: 0,
@@ -271,7 +278,12 @@ async function stalledHandshake(engine: Engine) {
 				forwarded = true;
 				inner.send(data, dest);
 			},
-			onPacket: (cb) => inner.onPacket(cb),
+			// Match the native return path. A server close at the same
+			// deadline must not race the client's independent timeout.
+			onPacket: () =>
+				inner.onPacket(() => {
+					discardedReply = true;
+				}),
 		};
 		const managers: { close(): void }[] = [];
 		dial = async () => {
@@ -306,6 +318,9 @@ async function stalledHandshake(engine: Engine) {
 			await dialed,
 			"stalled client must hit its own handshake deadline",
 		).toMatchObject({ error: { code: "E_HANDSHAKE_TIMEOUT" } });
+		expect(discardedReply, "stalled relay discarded a server response").toBe(
+			true,
+		);
 		return {
 			inFlightWhileWaiting,
 			inFlightAfter: read("handshakesInFlight"),

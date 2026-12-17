@@ -3007,6 +3007,22 @@
     "a refused TLS update",
     "refusal rejects"
   ],
+  "2391": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "data() {\n\t\t\t\t\tdiscardedReply = true;",
+    "data() {\n\t\t\t\t\tdiscardedReply = false;",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "handshakeTimeoutMs counts",
+    "stalled relay discarded a server response"
+  ],
+  "2392": [
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "inner.onPacket(() => {\n\t\t\t\t\tdiscardedReply = true;",
+    "inner.onPacket(() => {\n\t\t\t\t\tdiscardedReply = false;",
+    "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
+    "handshakeTimeoutMs counts",
+    "stalled relay discarded a server response"
+  ],
   "2401": [
     "crates/wasm/src/endpoint/events.rs",
     "if self.events.len() >= MAX_PENDING_EVENTS {",
