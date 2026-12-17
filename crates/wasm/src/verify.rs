@@ -102,9 +102,6 @@ impl PinnedCertVerifier {
 
     /// Parse a comma-separated list of base64 SHA-256 hashes (the same string
     /// `wt_generate_cert` / `wt_new_server` hand out as `hashBase64`).
-    // Called from the wasm-only bridge and from tests; unused in the native
-    // non-test lib build.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     pub(crate) fn parse_hashes(csv: &str) -> Result<Vec<[u8; 32]>, String> {
         use base64::Engine as _;
         let mut out = Vec::new();
