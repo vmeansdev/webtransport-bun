@@ -17287,6 +17287,38 @@
     "reject mixed charge before choosing the median",
     "median by charged memory in order"
   ],
+  "5360": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "fn on_packet_acked(&mut self, now: Instant, info: SentPacket) {\n        self.remove_in_flight(&info);",
+    "fn on_packet_acked(&mut self, now: Instant, info: SentPacket) {\n        // retain acknowledged in-flight bytes",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "congestion_window() > TARGET"
+  ],
+  "5361": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "assert_eq!(pair.client_send(client_ch, s).write(&[42; 1024]), Ok(1024));",
+    "assert_eq!(1024usize, 1024);",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "ACKs observed after post-recovery write"
+  ],
+  "5362": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "expected.extend_from_slice(&[42; 1024]);\n    pair.drive();",
+    "expected.extend_from_slice(&[42; 1024]);\n    // omit post-recovery drive",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "ACKs observed after post-recovery write"
+  ],
+  "5363": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "assert_eq!(pair.client_send(client_ch, s).write(&[42; 1024]), Ok(1024));",
+    "assert_eq!(pair.client_send(client_ch, s).write(&[43; 1024]), Ok(1024));",
+    "quinn-proto",
+    "tests::congested_tail_loss",
+    "reassembled payload"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

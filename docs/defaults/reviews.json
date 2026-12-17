@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "9589872d4dacde9fdd743853470c2ebe3b13d8c1dcb0235dbf40332b0a2b4aca",
-    "reason": "Drive the actual first no-GSO probe timeout and observe ACK expiry at the first packet deadline in simulated time."
+    "digest": "39de1a9eca00cbc8f7183378d07da8dea07ebafef8a2ed1bcb4ca10a8553545f",
+    "reason": "Exercise a post-recovery write, observe its ACK and verify exact stream payload in the Quinn congestion fixture."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

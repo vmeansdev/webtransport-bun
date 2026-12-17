@@ -9667,7 +9667,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "08fab019772e58366702877de55a6770db059d2eb696cfeb633b764779d666ac",
+    "sha256": "8aa8bab6c1780f4c8e06c5f182d9c273ff11d3969f17110faf2b803c7d33dc9f",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",

@@ -123,6 +123,10 @@ def kind(number):
             return "rust-totals"
         if suite in ('quinn-proto',) and (4508 <= number <= 4509 or 4916 <= number <= 4918 or 5030 <= number <= 5035):
             return "rust-ack-6"
+        if suite == 'quinn-proto' and number in (5360, 5361):
+            return 'rust-ack-0'
+        if suite == 'quinn-proto' and number in (5362, 5363):
+            return 'rust-ack-1'
         if suite in ('quinn-proto',) and 4500 <= number <= 4507:
             return "rust-ack-5"
         if suite in ('quinn-proto',) and 4492 <= number <= 4499:

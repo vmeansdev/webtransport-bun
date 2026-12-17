@@ -3318,10 +3318,17 @@ fn congested_tail_loss() {
     info!("recovering");
     pair.drive();
     assert!(pair.client_conn_mut(client_ch).congestion_window() > TARGET);
-    pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
     assert!(
         pair.client_conn_mut(client_ch).congestion_window() > depleted,
         "ACK credit recovered"
+    );
+    let ack_before = pair.client_conn_mut(client_ch).stats().frame_rx.acks;
+    assert_eq!(pair.client_send(client_ch, s).write(&[42; 1024]), Ok(1024));
+    expected.extend_from_slice(&[42; 1024]);
+    pair.drive();
+    assert!(
+        pair.client_conn_mut(client_ch).stats().frame_rx.acks > ack_before,
+        "ACKs observed after post-recovery write"
     );
     verify_stream_payload(pair.server_recv(server_ch, s), &expected, false);
 }
