@@ -134,6 +134,10 @@ for (const connected of [true, false])
 					: DirectSocketsUdpTransport.bind("0.0.0.0", 0));
 				try {
 					expect(socket.localPort).toBe(connected ? undefined : 8888);
+					expect(
+						Object.hasOwn(bindings[0]!, "localPort"),
+						"ephemeral port key omitted",
+					).toBe(false);
 					expect(bindings).toEqual([
 						connected
 							? { remoteAddress: "::1", remotePort: 443 }
@@ -147,27 +151,33 @@ for (const connected of [true, false])
 						remoteAddress: "127.0.0.1",
 						remotePort: 7000,
 					});
-					expect(await withTimeout(packet.promise, 1000, "UDP packet")).toEqual(
-						{
-							data,
-							source: connected
-								? { address: "::1", port: 443 }
-								: { address: "127.0.0.1", port: 7000 },
-						},
-					);
+					expect(
+						await withTimeout(packet.promise, 1000, "UDP packet"),
+						"original incoming datagram",
+					).toEqual({
+						data: Uint8Array.of(1, 2),
+						source: connected
+							? { address: "::1", port: 443 }
+							: { address: "127.0.0.1", port: 7000 },
+					});
 					socket.send(data, { address: "127.0.0.1", port: 7000 });
 					await Promise.resolve();
 					expect(writes).toBe(0);
 					ready.resolve();
 					expect(await withTimeout(sent.promise, 1000, "UDP send")).toEqual(
 						connected
-							? { data }
-							: { data, remoteAddress: "127.0.0.1", remotePort: 7000 },
+							? { data: Uint8Array.of(1, 2) }
+							: {
+									data: Uint8Array.of(1, 2),
+									remoteAddress: "127.0.0.1",
+									remotePort: 7000,
+								},
 					);
 					if (connected) controller.close();
 					else controller.error(Error("socket ended"));
 					await Bun.sleep(1);
 					expect(readable.locked).toBe(false);
+					expect(writes, "one UDP submission").toBe(1);
 				} finally {
 					ready.resolve();
 					await withTimeout(socket.close(), 1000, "UDP close");

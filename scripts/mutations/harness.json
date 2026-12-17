@@ -9446,5 +9446,53 @@
     "early-data",
     "replayed_0rtt_flight_does_not_establish_a_second_session",
     "captured request must be early"
+  ],
+  "3580": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "localPort === 0 ? { localAddress } :",
+    "localPort === 0 ? { localAddress,localPort:undefined } :",
+    "packages/webtransport/test/unit/bridge-contracts.test.ts",
+    "per-packet.*waits for capacity",
+    "ephemeral port key omitted"
+  ],
+  "3581": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "this.cb?.(value.data, source);",
+    "value.data[0]=42;this.cb?.(value.data, source);",
+    "packages/webtransport/test/unit/bridge-contracts.test.ts",
+    "fixed.*waits for capacity",
+    "original incoming datagram"
+  ],
+  "3582": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "await writer.write(pending.message);",
+    "await writer.write(pending.message); await writer.write(pending.message);",
+    "packages/webtransport/test/unit/bridge-contracts.test.ts",
+    "fixed.*waits for capacity",
+    "one UDP submission"
+  ],
+  "3583": [
+    "packages/webtransport/src/native/streams/stream-bidi.ts",
+    "this.#nativeHandle?.reset?.(sendResetCode(err));",
+    "this.#nativeHandle?.stopSending?.(0);this.#nativeHandle?.reset?.(sendResetCode(err));",
+    "packages/webtransport/test/unit/bidi-send-failure.test.ts",
+    "a direct bidi send failure",
+    "failed write leaves receive side running"
+  ],
+  "3584": [
+    "packages/webtransport/src/shared/options/close-info.ts",
+    "MAX_CLOSE_REASON_BYTES = 1024",
+    "MAX_CLOSE_REASON_BYTES = 1025",
+    "packages/webtransport/test/unit/contract-boundaries.test.ts",
+    "close dictionary permits empty",
+    "reject exactly 1025 UTF-8 bytes"
+  ],
+  "3585": [
+    "packages/webtransport/src/shared/stream-idle.ts",
+    "this.engage();\n\t\tconst close = sink.close.bind(sink);",
+    "return sink;\n\t\tconst close = sink.close.bind(sink);",
+    "packages/webtransport/test/unit/contract-boundaries.test.ts",
+    "idle threshold includes",
+    "sink alone prevents idle"
   ]
 }
