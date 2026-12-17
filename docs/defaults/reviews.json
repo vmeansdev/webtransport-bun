@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "7cc191a4e6a169a52c41690798f31e907a6058d24df8fa1f24f33f410cc8a9b8",
-    "reason": "All 10 test-matrix toolchain pins moved to 1.100.1; per-arch matrix and negative pin checks unchanged."
+    "digest": "d1b1664369a8c35695a531ad04a05f7fe27b6e1b8cd663d9660c2c996dea758a",
+    "reason": "Linux runs all seven WASM, vendored and fuzz commands in a required parallel job. The same compiler, platform coverage, collector checks and execution limit apply."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",

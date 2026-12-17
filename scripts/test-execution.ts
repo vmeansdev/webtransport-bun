@@ -19,8 +19,9 @@ const linux = "runner.os == 'Linux'";
 const pkg =
 	/^packages\/webtransport\/test\/(?!wasm\/)(?:.+\.test|helpers\/.+)\.ts$/;
 const fork = (match: RegExp, command: string): Target[] => [
-	{ match, command, job: "test", condition: "runner.os != 'Windows'" },
+	{ match, command, job: "test", condition: "runner.os == 'macOS'" },
 	{ match, command, job: "windows-forks" },
+	{ match, command, job: "linux-rust-checks" },
 ];
 export const targets: Target[] = [
 	{
@@ -101,8 +102,7 @@ export const targets: Target[] = [
 	},
 	{
 		match: /^crates\/wasm\//,
-		job: "test",
-		condition: linux,
+		job: "linux-rust-checks",
 		command: "cargo test --manifest-path crates/wasm/Cargo.toml",
 	},
 	...fork(
@@ -115,8 +115,7 @@ export const targets: Target[] = [
 	),
 	{
 		match: /^vendor\/wtransport-fork\/wtransport-proto\//,
-		job: "test",
-		condition: linux,
+		job: "linux-rust-checks",
 		command:
 			"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async",
 	},

@@ -556,6 +556,58 @@ jobs:
         # Run the fork's flow-control and stream scheduling tests on each OS.
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 
+  linux-rust-checks:
+    name: Linux Rust fmt/clippy/test gates
+    # The Linux leg of the test job timed out at 600s on cold shared-runner
+    # starts. The OS-independent Rust gates — WASM crate fmt/clippy/tests, the
+    # vendored fork suites including wtransport-proto async, and the fuzz
+    # target check — run here unconditionally with a downloads-only cache so
+    # they never queue behind the OS matrix paying dependency compiles.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - name: Cache cargo downloads
+        # Keyed exactly on the lockfiles and the pinned compiler with no
+        # restore prefix; build output is always rebuilt from this checkout.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: cargo fmt --check (wasm crate)
+        # crates/wasm is not a workspace member, so the workspace steps skip it.
+        run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
+      - name: cargo clippy (wasm crate)
+        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
+      - name: cargo test (wasm crate)
+        run: cargo test --manifest-path crates/wasm/Cargo.toml
+      - name: cargo test (vendored wtransport fork)
+        # The fork is a separate workspace and its socket driver is OS-specific.
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        # Run the fork's flow-control and stream scheduling tests on each OS.
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo test (vendored wtransport-proto with product async support)
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async
+      - name: cargo check (fuzz targets)
+        # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
+        # so without this a change that breaks a fuzz target lands unnoticed.
+        run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -623,33 +675,14 @@ jobs:
           cargo audit --file crates/wasm/Cargo.lock
       - name: cargo clippy
         run: cargo clippy --workspace -- -D clippy::all
-      - name: cargo fmt --check (wasm crate)
-        # crates/wasm is not a workspace member, so the workspace steps skip it.
-        # Format, clippy and unit tests for wasm are OS-independent; run once on Linux.
-        if: runner.os == 'Linux'
-        run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
-      - name: cargo clippy (wasm crate)
-        if: runner.os == 'Linux'
-        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
-      - name: cargo test (wasm crate)
-        if: runner.os == 'Linux'
-        run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
         # The fork is a separate workspace and its socket driver is OS-specific.
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
       - name: cargo test (vendored quinn-proto fork)
         # Run the fork's flow-control and stream scheduling tests on each OS.
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
-      - name: cargo test (vendored wtransport-proto with product async support)
-        if: runner.os == 'Linux'
-        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async
-      - name: cargo check (fuzz targets)
-        # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
-        # so without this a change that breaks a fuzz target lands unnoticed.
-        if: runner.os == 'Linux'
-        run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
@@ -1034,7 +1067,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, linux-rust-checks, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04

@@ -18,6 +18,10 @@ import {
 	normalizePathEnv,
 } from "../../../../scripts/rust-toolchain-bind.ts";
 import {
+	executionManifest,
+	targets,
+} from "../../../../scripts/test-execution.ts";
+import {
 	createPolicyRunner,
 	LOCAL_CI_SCRIPT,
 	mutatePublishWorkflow,
@@ -655,7 +659,7 @@ describe("GitHub Actions release policy", () => {
 		]) {
 			const step = job?.steps?.find((step) => step.run === `cargo ${command}`);
 			expect(step).toBeDefined();
-			expect(step?.if).toBe("runner.os != 'Windows'");
+			expect(step?.if).toBe("runner.os == 'macOS'");
 			const windows = parseWorkflow(TEST_WORKFLOW).jobs?.["windows-forks"];
 			expect(windows).toMatchObject({ "runs-on": "windows-latest" });
 			expect(windows).not.toHaveProperty("if");
@@ -1050,6 +1054,7 @@ describe("GitHub Actions release policy", () => {
 		const expr = (inner: string) => `$${"{{"} ${inner} }}`;
 		expect(collector?.needs).toEqual([
 			"test",
+			"linux-rust-checks",
 			"windows-forks",
 			"wasm",
 			"wasm-i686",
@@ -1123,6 +1128,498 @@ describe("GitHub Actions release policy", () => {
 					`bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name ${record}`,
 				),
 			);
+		}
+	});
+
+	const linuxRustCommands = [
+		"cargo fmt --manifest-path crates/wasm/Cargo.toml --check",
+		"cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all",
+		"cargo test --manifest-path crates/wasm/Cargo.toml",
+		"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn",
+		"cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml",
+		"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async",
+		"cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins",
+	] as const;
+
+	const linuxRustSuites = new Map<string, string>([
+		[
+			"wtransport-fork",
+			"vendor/wtransport-fork/wtransport/tests/session_close.rs",
+		],
+		["quinn-proto-fork", "vendor/quinn-proto-fork/src/tests/mod.rs"],
+		[
+			"wtransport-proto-async",
+			"vendor/wtransport-fork/wtransport-proto/src/frame/cancellation_tests.rs",
+		],
+		["wasm-crate", "crates/wasm/src/bridge_tests.rs"],
+	]);
+
+	const COLLECTOR_GATE_COMMAND =
+		'jq -e \'length > 0 and all(.[]; . == "success")\' <<< "$JOB_RESULTS"';
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null;
+	}
+
+	function mutatedTestWorkflow(
+		mutate: (jobs: Record<string, Record<string, unknown>>) => void,
+	): string {
+		const document = parseWorkflow(TEST_WORKFLOW) as {
+			jobs?: Record<string, Record<string, unknown>>;
+		};
+		const jobs = document.jobs;
+		if (!jobs) throw new Error("Missing jobs in .github/workflows/test.yml");
+		mutate(jobs);
+		return JSON.stringify(document);
+	}
+
+	function linuxRustJob(jobs: Record<string, Record<string, unknown>>): {
+		job: Record<string, unknown>;
+		steps: Array<Record<string, unknown>>;
+	} {
+		const job = jobs["linux-rust-checks"];
+		if (!job) {
+			throw new Error(
+				"Missing linux-rust-checks job in .github/workflows/test.yml",
+			);
+		}
+		const steps = job["steps"];
+		if (!Array.isArray(steps)) {
+			throw new Error("linux-rust-checks job must define steps");
+		}
+		return { job, steps: steps as Array<Record<string, unknown>> };
+	}
+
+	function requireStepAt(
+		steps: Array<Record<string, unknown>>,
+		index: number,
+		label: string,
+	): Record<string, unknown> {
+		const step = steps[index];
+		if (!step) throw new Error(`Missing ${label} step in linux-rust-checks`);
+		return step;
+	}
+
+	// The shared gate assertion for all seven Linux Rust commands. It runs on
+	// the original workflow and on every mutated one, so command coverage,
+	// unconditional blocking execution and error forgiveness are enforced for
+	// every step, not only for the ones that back suite aliases.
+	function requireLinuxRustChecks(document: string): void {
+		const workflow = parseWorkflow(document);
+		const jobs = workflow.jobs as
+			| Record<string, Record<string, unknown>>
+			| undefined;
+		const job = jobs?.["linux-rust-checks"];
+		if (!job) {
+			throw new Error(
+				"Missing linux-rust-checks job in .github/workflows/test.yml",
+			);
+		}
+		if ("if" in job || job["continue-on-error"] === true) {
+			throw new Error(
+				"linux-rust-checks job must run unconditionally without error forgiveness",
+			);
+		}
+		if (job["runs-on"] !== "ubuntu-24.04") {
+			throw new Error("linux-rust-checks must run on ubuntu-24.04");
+		}
+		if (job["timeout-minutes"] !== 10) {
+			throw new Error("linux-rust-checks must keep the 10-minute timeout");
+		}
+		const permissions = job["permissions"];
+		if (
+			!isRecord(permissions) ||
+			Object.keys(permissions).length !== 1 ||
+			permissions["contents"] !== "read"
+		) {
+			throw new Error(
+				"linux-rust-checks must keep least-privilege contents read permissions",
+			);
+		}
+		const defaults = job["defaults"];
+		if (
+			!isRecord(defaults) ||
+			!isRecord(defaults["run"]) ||
+			defaults["run"]["shell"] !== "bash"
+		) {
+			throw new Error(
+				"linux-rust-checks must run through the reviewed bash default shell",
+			);
+		}
+		const steps = job["steps"];
+		if (!Array.isArray(steps)) {
+			throw new Error("linux-rust-checks job must define steps");
+		}
+		const gateSteps = steps as Array<Record<string, unknown>>;
+		for (const command of linuxRustCommands) {
+			const matches = gateSteps.filter((step) => step.run === command);
+			if (matches.length !== 1) {
+				throw new Error(
+					`Missing blocking command in test/linux-rust-checks: ${command}`,
+				);
+			}
+			const step = matches[0];
+			if (!step) {
+				throw new Error(
+					`Missing blocking command in test/linux-rust-checks: ${command}`,
+				);
+			}
+			if ("if" in step || "continue-on-error" in step || "shell" in step) {
+				throw new Error(
+					`Command must stay an unconditional blocking step in test/linux-rust-checks: ${command}`,
+				);
+			}
+		}
+		if (
+			gateSteps.filter((step) => typeof step.run === "string").length !==
+			linuxRustCommands.length
+		) {
+			throw new Error(
+				"linux-rust-checks must contain exactly the seven Rust gate commands",
+			);
+		}
+	}
+
+	function requireCollectorGate(document: string): void {
+		const workflow = parseWorkflow(document);
+		const job = workflow.jobs?.["linux-rust-checks"];
+		if (!job) {
+			throw new Error(
+				"Missing linux-rust-checks job in .github/workflows/test.yml",
+			);
+		}
+		const collector = workflow.jobs?.["release-evidence"];
+		if (!collector) {
+			throw new Error(
+				"Missing release-evidence collector job in .github/workflows/test.yml",
+			);
+		}
+		const needs = collector.needs;
+		if (!Array.isArray(needs) || !needs.includes("linux-rust-checks")) {
+			throw new Error(
+				"release-evidence collector must gate on linux-rust-checks",
+			);
+		}
+	}
+
+	it("runs the seven Linux Rust gates unconditionally in linux-rust-checks", () => {
+		requireLinuxRustChecks(TEST_WORKFLOW);
+		const jobs = parseWorkflow(TEST_WORKFLOW).jobs as Record<
+			string,
+			Record<string, unknown>
+		>;
+		const { steps } = linuxRustJob(jobs);
+		const checkout = requiredStep(steps, (step) =>
+			String(step.uses ?? "").startsWith("actions/checkout@"),
+		);
+		const checkoutStep = requireStepAt(steps, checkout, "checkout");
+		expect(checkoutStep.uses).toBe(
+			"actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+		);
+		expect(TEST_WORKFLOW).toContain(
+			"uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0\n        with:\n          persist-credentials: false",
+		);
+		expect(checkoutStep.with).toEqual({ "persist-credentials": false });
+		const toolchain = requiredStep(steps, (step) =>
+			String(step.uses ?? "").startsWith("dtolnay/rust-toolchain@"),
+		);
+		const toolchainStep = requireStepAt(steps, toolchain, "rust-toolchain");
+		expect(toolchainStep.uses).toBe(
+			"dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4",
+		);
+		expect(toolchainStep.with).toEqual({
+			toolchain: RELEASE_TOOLCHAIN.rust[0],
+			components: "rustfmt, clippy",
+		});
+		const cache = requiredStep(steps, (step) =>
+			String(step.uses ?? "").startsWith("actions/cache@"),
+		);
+		const cacheStep = requireStepAt(steps, cache, "cache");
+		expect(cacheStep.uses).toBe(
+			"actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+		);
+		expect(TEST_WORKFLOW).toContain(
+			"uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0",
+		);
+		const cacheWith = cacheStep.with;
+		if (!isRecord(cacheWith)) {
+			throw new Error(
+				"linux-rust-checks cache step must configure key and paths",
+			);
+		}
+		expect(cacheWith).not.toHaveProperty("restore-keys");
+		expect(String(cacheWith["key"])).toBe(
+			"cargo-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}",
+		);
+		const downloads = String(cacheWith["path"]);
+		for (const path of [
+			"~/.cargo/registry/index",
+			"~/.cargo/registry/cache",
+			"~/.cargo/git/db",
+		]) {
+			expect(downloads).toContain(path);
+		}
+		expect(downloads).not.toContain("target");
+	});
+
+	it("binds every moved suite to linux-rust-checks and keeps vendored suites on all OSes", () => {
+		const rules = targets.filter((rule) =>
+			Array.from(linuxRustSuites.values()).some((path) =>
+				rule.match.test(path),
+			),
+		);
+		const plans = executionManifest(
+			linuxRustSuites,
+			rules,
+			() => TEST_WORKFLOW,
+		);
+		for (const suite of ["wtransport-fork", "quinn-proto-fork"]) {
+			const jobs = plans.get(suite)?.map((row) => row.job);
+			if (!jobs) throw new Error(`Missing execution plan for ${suite}`);
+			expect(jobs).toEqual(["test", "windows-forks", "linux-rust-checks"]);
+		}
+		// The async feature test only ever ran on Linux, so it is enforced
+		// solely by the new dedicated Linux job now.
+		const asyncJobs = plans
+			.get("wtransport-proto-async")
+			?.map((row) => row.job);
+		if (!asyncJobs) {
+			throw new Error("Missing execution plan for wtransport-proto-async");
+		}
+		expect(asyncJobs).toEqual(["linux-rust-checks"]);
+		const wasmJobs = plans.get("wasm-crate")?.map((row) => row.job);
+		if (!wasmJobs) throw new Error("Missing execution plan for wasm-crate");
+		expect(wasmJobs).toEqual(["wasm-i686", "linux-rust-checks"]);
+		// The main-matrix vendored steps stay macOS-only: Linux moved to
+		// linux-rust-checks and Windows stays covered by windows-forks.
+		const testSteps = parseWorkflow(TEST_WORKFLOW).jobs?.["test"]?.steps ?? [];
+		expect(
+			testSteps.find((step) => step.run === linuxRustCommands[3])?.if,
+		).toBe("runner.os == 'macOS'");
+		expect(
+			testSteps.find((step) => step.run === linuxRustCommands[4])?.if,
+		).toBe("runner.os == 'macOS'");
+		expect(
+			testSteps.some((step) =>
+				String(step.run ?? "").includes("wtransport-proto --features async"),
+			),
+		).toBe(false);
+		const windowsSteps =
+			parseWorkflow(TEST_WORKFLOW).jobs?.["windows-forks"]?.steps ?? [];
+		expect(
+			windowsSteps.filter(
+				(step) =>
+					step.run === linuxRustCommands[3] ||
+					step.run === linuxRustCommands[4],
+			).length,
+		).toBe(2);
+	});
+
+	it("fails closed when the linux-rust-checks gate drifts", () => {
+		requireLinuxRustChecks(TEST_WORKFLOW);
+		requireCollectorGate(TEST_WORKFLOW);
+		const dropStep = (command: string): string =>
+			mutatedTestWorkflow((jobs) => {
+				const { job, steps } = linuxRustJob(jobs);
+				job["steps"] = steps.filter((step) => step.run !== command);
+			});
+		const driftStep = (
+			find: string,
+			mutateStep: (step: Record<string, unknown>) => void,
+		): string =>
+			mutatedTestWorkflow((jobs) => {
+				const { steps } = linuxRustJob(jobs);
+				const step = steps.find((candidate) => candidate.run === find);
+				if (!step) throw new Error(`Missing step for command: ${find}`);
+				mutateStep(step);
+			});
+		const mutateJob = (
+			mutateJob: (job: Record<string, unknown>) => void,
+		): string =>
+			mutatedTestWorkflow((jobs) => mutateJob(linuxRustJob(jobs).job));
+		for (const command of linuxRustCommands) {
+			expect(() => requireLinuxRustChecks(dropStep(command))).toThrow(
+				`Missing blocking command in test/linux-rust-checks: ${command}`,
+			);
+			expect(() =>
+				requireLinuxRustChecks(
+					driftStep(command, (step) => {
+						step["if"] = "always()";
+					}),
+				),
+			).toThrow(
+				`Command must stay an unconditional blocking step in test/linux-rust-checks: ${command}`,
+			);
+			expect(() =>
+				requireLinuxRustChecks(
+					driftStep(command, (step) => {
+						step["continue-on-error"] = true;
+					}),
+				),
+			).toThrow(
+				`Command must stay an unconditional blocking step in test/linux-rust-checks: ${command}`,
+			);
+		}
+		expect(() =>
+			requireLinuxRustChecks(
+				mutatedTestWorkflow((jobs) => {
+					delete jobs["linux-rust-checks"];
+				}),
+			),
+		).toThrow("Missing linux-rust-checks job in .github/workflows/test.yml");
+		expect(() =>
+			requireLinuxRustChecks(
+				mutateJob((job) => {
+					job["continue-on-error"] = true;
+				}),
+			),
+		).toThrow(
+			"linux-rust-checks job must run unconditionally without error forgiveness",
+		);
+		expect(() =>
+			requireLinuxRustChecks(
+				mutateJob((job) => {
+					job["if"] = "always()";
+				}),
+			),
+		).toThrow(
+			"linux-rust-checks job must run unconditionally without error forgiveness",
+		);
+		// Feature drift: a renamed feature flag would silently stop covering async.
+		expect(() =>
+			requireLinuxRustChecks(
+				driftStep(linuxRustCommands[5], (step) => {
+					step.run = String(step.run).replace(
+						"--features async",
+						"--features sync",
+					);
+				}),
+			),
+		).toThrow(
+			`Missing blocking command in test/linux-rust-checks: ${linuxRustCommands[5]}`,
+		);
+		// Flag drift: dropping --locked would check fuzz against an unpinned graph.
+		expect(() =>
+			requireLinuxRustChecks(
+				driftStep(linuxRustCommands[4], (step) => {
+					step.run = String(step.run).replace("--locked ", "");
+				}),
+			),
+		).toThrow(
+			`Missing blocking command in test/linux-rust-checks: ${linuxRustCommands[4]}`,
+		);
+
+		// The real execution manifest keeps enforcing the suite-bound commands.
+		const rustRules = targets.filter(
+			(rule) => rule.job === "linux-rust-checks",
+		);
+		const execute = (document: string) =>
+			executionManifest(linuxRustSuites, rustRules, () => document);
+		execute(TEST_WORKFLOW);
+		const missingJob = mutatedTestWorkflow((jobs) => {
+			delete jobs["linux-rust-checks"];
+		});
+		expect(() => execute(missingJob)).toThrow(
+			"Missing blocking execution in test/linux-rust-checks",
+		);
+		expect(() => execute(dropStep(linuxRustCommands[2]))).toThrow(
+			`Missing blocking execution in test/linux-rust-checks: ${linuxRustCommands[2]}`,
+		);
+		expect(() => execute(dropStep(linuxRustCommands[5]))).toThrow(
+			`Missing blocking execution in test/linux-rust-checks: ${linuxRustCommands[5]}`,
+		);
+		expect(() =>
+			execute(
+				driftStep(linuxRustCommands[5], (step) => {
+					step["continue-on-error"] = true;
+				}),
+			),
+		).toThrow(
+			`Missing blocking execution in test/linux-rust-checks: ${linuxRustCommands[5]}`,
+		);
+		expect(() =>
+			execute(
+				mutateJob((job) => {
+					job["continue-on-error"] = true;
+				}),
+			),
+		).toThrow("Missing blocking execution in test/linux-rust-checks");
+		expect(() => requireCollectorGate(missingJob)).toThrow(
+			"Missing linux-rust-checks job in .github/workflows/test.yml",
+		);
+		expect(() =>
+			requireCollectorGate(
+				mutatedTestWorkflow((jobs) => {
+					const collector = jobs["release-evidence"];
+					if (!collector) {
+						throw new Error("Missing release-evidence collector job");
+					}
+					const needs = collector["needs"];
+					if (!Array.isArray(needs)) {
+						throw new Error("release-evidence collector needs must be a list");
+					}
+					collector["needs"] = needs.filter(
+						(name) => name !== "linux-rust-checks",
+					);
+				}),
+			),
+		).toThrow("release-evidence collector must gate on linux-rust-checks");
+	});
+
+	it("rejects failure, cancelled and skipped lanes in the real collector gate", () => {
+		requireCollectorGate(TEST_WORKFLOW);
+		const collector = parseWorkflow(TEST_WORKFLOW).jobs?.["release-evidence"];
+		if (!collector) {
+			throw new Error(
+				"Missing release-evidence collector job in .github/workflows/test.yml",
+			);
+		}
+		expect(collector.if).toBe("always()");
+		const gateStep = collector.steps?.[0];
+		if (!gateStep) {
+			throw new Error("Missing collector gate step in release-evidence");
+		}
+		expect(gateStep["name"]).toBe(
+			"Require successful matrix and compatibility checks",
+		);
+		expect(gateStep.env).toEqual({
+			JOB_RESULTS: "${{ toJSON(needs.*.result) }}",
+		});
+		// Never execute arbitrary YAML-authored shell: only the exact fixed
+		// reviewed command may reach bash.
+		const script = gateStep.run;
+		if (typeof script !== "string" || script !== COLLECTOR_GATE_COMMAND) {
+			throw new Error(
+				"collector gate command drifted from the fixed reviewed command",
+			);
+		}
+		const cases: Array<[string, number]> = [
+			['["success", "success"]', 0],
+			['["success", "failure"]', 1],
+			['["success", "cancelled"]', 1],
+			['["success", "skipped"]', 1],
+			["[]", 1],
+		];
+		const canRun = existsSync("/bin/bash") && Bun.which("jq") !== null;
+		if (process.platform === "linux" && !canRun) {
+			throw new Error(
+				"Linux CI must be able to run the fixed collector gate command with jq",
+			);
+		}
+		if (!canRun) {
+			// No /bin/bash or jq (Windows): the exact command and its jq
+			// dependency are still asserted above; execution is Linux/macOS.
+			expect(process.platform).toBe("win32");
+			return;
+		}
+		for (const [results, expected] of cases) {
+			const run = spawnSync("/bin/bash", ["-c", script], {
+				env: { ...process.env, JOB_RESULTS: results },
+				encoding: "utf8",
+				timeout: 10_000,
+			});
+			expect(run.error).toBeUndefined();
+			expect(run.status).toBe(expected);
 		}
 	});
 
