@@ -6,10 +6,13 @@
 
 // Use glibc plus separately mapped UDP receive batches on Linux arm64 and x64
 // and mimalloc on other targets.
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    target_env = "gnu"
+#[cfg(not(any(
+    miri,
+    all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64"),
+        target_env = "gnu"
+    )
 )))]
 use mimalloc::MiMalloc as NativeAllocator;
 #[cfg(all(
@@ -19,11 +22,15 @@ use mimalloc::MiMalloc as NativeAllocator;
 ))]
 mod arm64_allocator;
 #[cfg(all(
+    not(miri),
     target_os = "linux",
     any(target_arch = "aarch64", target_arch = "x86_64"),
     target_env = "gnu"
 ))]
 use arm64_allocator::NativeAllocator;
+// Miri cannot call into C allocators.
+#[cfg(miri)]
+use std::alloc::System as NativeAllocator;
 
 #[cfg(not(test))]
 #[global_allocator]
