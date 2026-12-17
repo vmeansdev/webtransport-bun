@@ -181,8 +181,8 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "2de355c33c5ea660616e826cd0eba27da8eac622bc984b64ecff9ac39b7a2955",
-    "reason": "Reject surplus and absent timing counts in the per-port calibration evidence."
+    "digest": "ae9b34eebc0cb68d006ab7edae3f348e2fdf4b2c82081c97ca8c2a0ffe2cf6cd",
+    "reason": "Use independent admission expectations and separate malformed overload counters in fixtures without touching scale gate thresholds."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
