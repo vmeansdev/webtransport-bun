@@ -1,4 +1,5 @@
 use super::latency_probe::monotonic_ns;
+use super::reconnect::run_reconnect_worker;
 use super::*;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -25,6 +26,20 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     let config = super::socket::client_config();
     let endpoint = Arc::new(Endpoint::client(config)?);
     let counters = Arc::new(Counters::for_run());
+    if counters.diagnostics.is_some() {
+        super::schedule_diagnostics::validate(
+            mode,
+            arrival,
+            latency_stamp,
+            payload_bytes,
+            datagrams_per_sec,
+            streams_per_sec,
+            duration,
+            ramp,
+            skip_probes,
+            std::env::var_os("LOAD_READER_TOKEN").is_some(),
+        )?;
+    }
     let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));
     // One anchor for the whole run, captured before any session exists. In tick
     // mode every session lands on this same grid — that is the thundering herd.
@@ -81,6 +96,7 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                                 conn,
                                 duration,
                                 SessionLoad {
+                                    diagnostic_index: i,
                                     clock,
                                     datagrams_per_sec,
                                     stream_phase: if !ramp.is_zero() && streams_per_sec > 0 {
@@ -130,6 +146,9 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             let joined = wait_for_handles(handles).await;
             if let Some(driver) = driver {
                 driver.finish()?;
+            }
+            if let Some(diagnostics) = &counters.diagnostics {
+                diagnostics.write(num_sessions, &counters)?;
             }
             joined?;
         }
@@ -250,48 +269,6 @@ async fn reap(
         return Err(format!("load-client: incomplete tasks: overdue={overdue} panicked={panics} cancelled={cancelled} pending={pending}"));
     }
     Ok(())
-}
-
-async fn run_reconnect_worker(
-    endpoint: Arc<Endpoint<wtransport::endpoint::endpoint_side::Client>>,
-    url: String,
-    deadline: Instant,
-    reconnect_hold: Duration,
-    counters: Arc<Counters>,
-) {
-    let mut successful_connects = 0u64;
-
-    while Instant::now() < deadline {
-        if let Some(stats) = &counters.soak {
-            stats.sessions.fetch_add(1, Ordering::Relaxed);
-        }
-        match endpoint.connect(&url).await {
-            Ok(conn) => {
-                counters.sessions_ok.fetch_add(1, Ordering::Relaxed);
-                if successful_connects > 0 {
-                    counters.reconnects_ok.fetch_add(1, Ordering::Relaxed);
-                }
-                successful_connects = successful_connects.saturating_add(1);
-                run_probe_suite(&conn, counters.as_ref()).await;
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let hold = reconnect_hold.min(remaining);
-                if !hold.is_zero() {
-                    tokio::time::sleep(hold).await;
-                }
-                conn.close(0u32.into(), b"reconnect churn cycle complete");
-                let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.closed()).await;
-            }
-            Err(e) => {
-                counters.sessions_err.fetch_add(1, Ordering::Relaxed);
-                eprintln!("load-client: reconnect connect failed: {e}");
-                let backoff =
-                    RECONNECT_ERROR_BACKOFF.min(deadline.saturating_duration_since(Instant::now()));
-                if !backoff.is_zero() {
-                    tokio::time::sleep(backoff).await;
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

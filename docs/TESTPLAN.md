@@ -454,7 +454,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2390 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2401 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -696,6 +696,7 @@ failure fails the suite.
 | 5557–5563 | Verify executable WASM setup conditions and commands, native identity consistency, and distinct valid and missing package exports. |
 | 5545–5556 | Verify per-owner registration identity, exact operation counts and drops, absent lookups and busy-owner retention and removal. |
 | 5565–5596 | Endpoint pool key normalization, admission, error classification, accounting and identity-preserving cleanup. |
+| 5597–5607 | Timer diagnostic hook omission and duplication, terminal reason, elapsed time and cleanup witness. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -766,8 +767,8 @@ The original limits and release promotion rules remain unchanged.
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 2388 IDs, including 389,
-390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2379. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 2399 IDs, including 389,
+390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2390. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
@@ -786,3 +787,7 @@ recorded effects, pure decisions or checked backing storage. The runner
 builds the addon from a separate snapshot without these substitutions.
 The evidence covers the decision and its tested observable effects.
 It does not require allowing an invalid memory access or double release.
+
+## Optional timer diagnostics
+
+Set LOAD_SCHEDULE_DIAGNOSTICS to a new output file to record per-session JSON lines for the uniform, one-datagram-per-wake timer arm. The diagnostic requires whole seconds, exact nanosecond periods, streams enabled, no ramp, probes, reader token, payload padding or latency stamps. Unsupported modes fail. Each row distinguishes pre-window skips, nominal and actual window slots, consumed and late ticks, API attempts, accepted and failed submissions, in-window skips and remaining slots. Stream rows separate opens, writes, FIN outcomes, intended and actual kinds, cancellations and skipped ticks. API acceptance does not prove wire delivery. The report is written after joins and reconciled with independent counters and terminal slot state. Compare server receipt independently. The opt-in arm has instrumentation overhead and does not change stock scoring or establish full JS capacity. Direct-clock and burst arms require separate accounting.

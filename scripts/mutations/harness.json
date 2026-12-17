@@ -18318,5 +18318,93 @@
     "native",
     "client_log::tests::session_log_cannot_send_after_channel_owner_drops",
     "no post-session-end event may reach the callback"
+  ],
+  "5597": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.datagram_result(outcome.is_ok());",
+    "",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5598": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.datagram_result(outcome.is_ok());",
+    "diagnostic.datagram_result(outcome.is_ok()); diagnostic.datagram_result(outcome.is_ok());",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5599": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);",
+    "",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5600": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);",
+    "diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni); diagnostic.stream_begin(due, start + stream_phase, stream_interval, now, is_uni);",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5601": [
+    "crates/reference/src/load_client/session.rs",
+    "match conn.open_uni().await {\n                        Ok(opening) => match opening.await {\n                            Ok(mut send) => {\n                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);\n                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);\n                                diagnostic.stream_opened();\n                                #[cfg(test)]\n                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;\n                                match send.write_all(&payload).await {\n                                    Ok(()) => {\n                                        diagnostic.stream_written();\n                                        #[cfg(test)]\n                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;\n                                        match send.finish().await {\n                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),\n                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                        }\n                                    },\n                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                }\n                            }\n                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                        },\n                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                    }\n                ",
+    "match conn.open_uni().await {\n                        Ok(opening) => match opening.await {\n                            Ok(mut send) => {\n                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);\n                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);\n                                diagnostic.stream_opened();\n                                #[cfg(test)]\n                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;\n                                match send.write_all(&payload).await {\n                                    Ok(()) => {\n                                        \n                                        #[cfg(test)]\n                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;\n                                        match send.finish().await {\n                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),\n                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                        }\n                                    },\n                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                }\n                            }\n                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                        },\n                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                    }\n                ",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5602": [
+    "crates/reference/src/load_client/session.rs",
+    "match conn.open_uni().await {\n                        Ok(opening) => match opening.await {\n                            Ok(mut send) => {\n                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);\n                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);\n                                diagnostic.stream_opened();\n                                #[cfg(test)]\n                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;\n                                match send.write_all(&payload).await {\n                                    Ok(()) => {\n                                        diagnostic.stream_written();\n                                        #[cfg(test)]\n                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;\n                                        match send.finish().await {\n                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),\n                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                        }\n                                    },\n                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                }\n                            }\n                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                        },\n                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                    }\n                ",
+    "match conn.open_uni().await {\n                        Ok(opening) => match opening.await {\n                            Ok(mut send) => {\n                                counters.streams_opened.fetch_add(1, Ordering::Relaxed);\n                                counters.load_streams_opened.fetch_add(1, Ordering::Relaxed);\n                                diagnostic.stream_opened();\n                                #[cfg(test)]\n                                super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterOpen).await;\n                                match send.write_all(&payload).await {\n                                    Ok(()) => {\n                                        diagnostic.stream_written(); diagnostic.stream_written();\n                                        #[cfg(test)]\n                                        super::schedule_diagnostics::test_gate(counters, super::schedule_diagnostics::GatePoint::AfterWrite).await;\n                                        match send.finish().await {\n                                            Ok(()) => Ok::<(), Box<dyn std::error::Error + Send + Sync>>(()),\n                                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                        }\n                                    },\n                                    Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                                }\n                            }\n                            Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                        },\n                        Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),\n                    }\n                ",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5603": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.finish(end_reason, schedule, start.elapsed());",
+    "",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "left: Cancelled"
+  ],
+  "5604": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.finish(end_reason, schedule, start.elapsed());",
+    "diagnostic.finish(end_reason, schedule, start.elapsed()); diagnostic.finish(end_reason, schedule, start.elapsed());",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
+  ],
+  "5605": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.finish(end_reason, schedule, start.elapsed());",
+    "diagnostic.finish(super::schedule_diagnostics::EndReason::WindowElapsed, schedule, start.elapsed());",
+    "load-client",
+    "schedule_diagnostics::tests::real_peer_close_is_not_a_completed_window",
+    "EndReason::PeerClosed | EndReason::ReceiveFailed"
+  ],
+  "5606": [
+    "crates/reference/src/load_client/schedule_report.rs",
+    "            && self.drive_elapsed_ns >= self.duration_ns\n",
+    "",
+    "load-client",
+    "schedule_diagnostics::tests::real_peer_close_is_not_a_completed_window",
+    "a deadline label cannot replace elapsed drive time"
+  ],
+  "5607": [
+    "crates/reference/src/load_client/session.rs",
+    "diagnostic.cleanup_complete();",
+    "",
+    "load-client",
+    "schedule_diagnostics::tests::actual_session_hooks_reconcile_and_report_window_end",
+    "timer report must reconcile"
   ]
 }

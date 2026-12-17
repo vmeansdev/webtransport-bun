@@ -2580,7 +2580,7 @@
     ]
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "3a201d7ec59ce15319622f794ca3bf3c5c4dddb1ddb3ff434514cec53238f04c",
+    "sha256": "9a01bfdc824d8b8bd78d30d3c5f007c35b8080d8084d132e395f871781fb88b9",
     "candidates": [
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
     ]
@@ -2667,8 +2667,11 @@
       "let mut recv = tokio::time::timeout(probe_timeout(), conn.accept_uni()).await??;"
     ]
   },
+  "crates/reference/src/load_client/reconnect.rs": {
+    "sha256": "b2409ecc81d536dd37ead18af6d6b7755baaf199a8b73c19af1b50608018b6a0"
+  },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "ef8b9cc07b15d3a74c043151d8090b0ed6c33d16ed53c6b086d2153c9b73ba99",
+    "sha256": "4b93fad8dd729952057474969d30207ad608d75f64ba49dca0bb33bedbbe2b3b",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -2676,17 +2679,83 @@
       "let mut handles = Vec::with_capacity(num_sessions);"
     ]
   },
+  "crates/reference/src/load_client/schedule_diagnostics.rs": {
+    "sha256": "d594ca84497561bd7e0eebe0f4de18ea4501e5c53599a3940c6ae6af2b430437"
+  },
+  "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
+    "sha256": "19af4095e6d2f006cdc2b79aa871689a29a10449a8d7f1c41babe9fe9ff8da98",
+    "candidates": [
+      "anchor_ns: 0,",
+      "period_ns: 10_000_000,",
+      "burst: 1,",
+      "index: 1,",
+      "let c = Counters::default();",
+      "let c = Counters::default();",
+      "..Default::default()",
+      "diagnostic_index: 0,",
+      "datagrams_per_sec: 100,",
+      "streams_per_sec: 2,",
+      "payload_bytes: 0,",
+      "diagnostic_index: 0,",
+      "datagrams_per_sec: 100,",
+      "streams_per_sec: 2,",
+      "payload_bytes: 0,",
+      "..Default::default()",
+      "..Default::default()",
+      "let counters = Counters::default();"
+    ]
+  },
+  "crates/reference/src/load_client/schedule_report.rs": {
+    "sha256": "10c5f468bad7d60ff4e75d23c7ffedffb7f8c20c0486230549bc0c0ba289c949",
+    "candidates": [
+      "finished: false,",
+      "cleanup_complete: false,",
+      "drive_elapsed_ns: 0,",
+      "duplicate_finish: false,",
+      "dg_ticks: 0,",
+      "dg_late: 0,",
+      "dg_after_end: 0,",
+      "dg_attempts: 0,",
+      "dg_accepted: 0,",
+      "dg_failed: 0,",
+      "dg_skipped: 0,",
+      "stream_next_index: 0,",
+      "stream_skipped: 0,",
+      "stream_consumed: 0,",
+      "stream_late: 0,",
+      "stream_discarded_at_deadline: 0,",
+      "stream_outside_window: 0,",
+      "stream_attempts: 0,",
+      "stream_opened: 0,",
+      "stream_written: 0,",
+      "intended_uni: 0,",
+      "intended_bidi: 0,",
+      "actual_uni: 0,",
+      "actual_bidi: 0,",
+      "stream_completed: 0,",
+      "stream_failed_open: 0,",
+      "stream_failed_write: 0,",
+      "stream_failed_fin: 0,",
+      "stream_cancelled: 0,"
+    ]
+  },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "cd1a106665ba95dca7111f5de7db84b32140c0547580fe22656f0f939e0d1a28",
+    "sha256": "87296cbc1d7429dd3c4f0f2b92bc0d3df2ea6d43e5a1d4eb94f0c4052874ed31"
+  },
+  "crates/reference/src/load_client/session_admission.rs": {
+    "sha256": "f8b475ab2213275a0d5991e848636d212d7ab106266cac839378dbc5a77f14f7",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
+  },
+  "crates/reference/src/load_client/session_receive.rs": {
+    "sha256": "b3d29ea13bb3b164132d4e414d30a9bdd1e5839431a86be89be22e4390145b8d"
   },
   "crates/reference/src/load_client/socket.rs": {
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "ed727cdc89c8ce00cf070fa1dd44e94cb625dd4677cd8d3aa80904b95f782cd4",
+    "sha256": "429c0469c6e5b929edd170a6119d844ba77b397051d1f73cf3799300d8cb0df9",
     "candidates": [
       "..Default::default()",
       "soak: Some(SoakStats::default()),",
@@ -2700,7 +2769,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "0f18748a75e445347a9a30b1a6494cd5cd010d75a92339b27d213701a88e6b1e",
+    "sha256": "68d075a5a00937446177a90c58f7a4c52bb26933fe9e4e6f534ebbbd5cfb00ba",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2711,6 +2780,7 @@
       "let counters = Counters::default();",
       "let counters = Counters::default();",
       "let counters = Counters::default();",
+      "diagnostic_index: 0,",
       "datagrams_per_sec: 0,",
       "streams_per_sec: 0,",
       "payload_bytes: 0,",

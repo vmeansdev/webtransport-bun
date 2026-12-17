@@ -10,10 +10,18 @@ mod latency_probe;
 mod pacing;
 #[path = "load_client/probes.rs"]
 mod probes;
+#[path = "load_client/reconnect.rs"]
+mod reconnect;
 #[path = "load_client/run.rs"]
 mod run;
+#[path = "load_client/schedule_diagnostics.rs"]
+mod schedule_diagnostics;
 #[path = "load_client/session.rs"]
 mod session;
+#[path = "load_client/session_admission.rs"]
+mod session_admission;
+#[path = "load_client/session_receive.rs"]
+mod session_receive;
 #[path = "load_client/socket.rs"]
 mod socket;
 #[path = "load_client/stats.rs"]
@@ -30,6 +38,8 @@ use pacing::*;
 use probes::*;
 use run::*;
 use session::*;
+#[cfg(test)]
+use session_admission::count_refused_after_accept;
 use stats::*;
 use std::time::Duration;
 

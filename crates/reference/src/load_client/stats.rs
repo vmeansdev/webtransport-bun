@@ -3,6 +3,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Default)]
 pub(super) struct Counters {
+    #[cfg(test)]
+    pub(super) test_stream_gate:
+        Option<std::sync::Arc<super::schedule_diagnostics::TestStreamGate>>,
+    pub(super) diagnostics: Option<super::schedule_diagnostics::Diagnostics>,
     pub(super) soak: Option<SoakStats>,
     pub(super) sessions_ok: AtomicU64,
     pub(super) sessions_err: AtomicU64,
@@ -30,6 +34,7 @@ pub(super) struct Counters {
 impl Counters {
     pub(super) fn for_run() -> Self {
         Self {
+            diagnostics: super::schedule_diagnostics::Diagnostics::from_env(),
             soak: (std::env::var("LOAD_SOAK_ACCOUNTING").as_deref() == Ok("1"))
                 .then(SoakStats::default),
             ..Default::default()

@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "ef31e841b550ef2cf72a622d55e63e7281224867faf9f25ada948b1b46a6286f",
-    "reason": "Record attempted sessions and expose a separate terminal report for soak replay after producer shutdown."
+    "digest": "3eb0e89f7d62b94d928d9ed52b64a117d3538efcffbc2b72c8dffac07f860ae4",
+    "reason": "Validate optional diagnostics and record after joined workers; preserve reconnect behavior."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "18c5d721198c382716b850b8ddd5850ccf4b09ee45d691f5cb91d305cd1d8f6c",
-    "reason": "Address reader quota tests through pacing after moving the helper for source structure."
+    "digest": "26cc51e29a6a8df785d923832419519fbc876c5db05a01d444690beda40bec63",
+    "reason": "Supply diagnostic session indices in existing load fixtures."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "a159bc27d1645e7730788c82de346cdcb86f74d424eb8c5a83ea1bc9dfb02981",
-    "reason": "Use the pacing module to guard successful reader sequence count before each timer submission."
+    "digest": "9884e535e59b5a8d47b8e13a53b6572ee947ad4250e5a49bd39d9b308cb55b46",
+    "reason": "Record timer events and cleanup without changing shipped scheduling defaults."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "6072d2c3bfd1e58b7cc23649201809e4fb2a7ba1c0b30d56100e02234fb74c3e",
-    "reason": "Exercise two distinct accepted payloads around an error to reject counter overwrite, leaving live client budgets unchanged."
+    "digest": "54e9b093b05162009a546ef2ad8907aaaa4ff9ebb9712d806a1055d0b3b0a833",
+    "reason": "Store optional diagnostic state alongside existing load counters."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "8b7c40abd301e20f108acea6cd35bea8688ee66096d4766fc339759f6b58f7b8",
-    "reason": "Sort stream timer module registration after socket and stats per rustfmt. Continue revalidating load generation on the revised generator."
+    "digest": "7bdbe6d8bce9a1c0d5aeb7462745977a25fb37c5ae231ce8a40a63ae977bfab2",
+    "reason": "Register optional schedule diagnostics and relocated session helpers."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -993,5 +993,35 @@
     "decision": "no-default",
     "digest": "a050656b31e649de0351b13affee61a76df859b60cd1d1beaf6e68196036fb65",
     "reason": "Verify endpoint pooling test or mutation routing and evidence. No shipped defaults or resource policy changes."
+  },
+  "file/crates/reference/src/load_client/schedule_report.rs": {
+    "decision": "no-default",
+    "digest": "3d8eab798b97469d88e9274335ea77a8154ca72e51651809659e5674981b3c3a",
+    "reason": "Represent and reconcile opt-in timer report fields."
+  },
+  "file/crates/reference/src/load_client/session_admission.rs": {
+    "decision": "no-default",
+    "digest": "8b7f1ef63c6d6a183786b89ba76042f237b718bed9b235b0097c5f5dec3654a6",
+    "reason": "Move existing admission refusal handling into a focused helper."
+  },
+  "file/crates/reference/src/load_client/schedule_diagnostics.rs": {
+    "decision": "no-default",
+    "digest": "3c28df1332b82e03f328a2e77cc757078ae9d871a023877210cc763fdafa5426",
+    "reason": "Collect bounded opt-in scheduler events without changing shipped defaults."
+  },
+  "file/crates/reference/src/load_client/reconnect.rs": {
+    "decision": "no-default",
+    "digest": "69638713e73b00a60ea523e9188623ff8a4e8cc3cfdbdb14f3dab012a7dadf78",
+    "reason": "Move the reconnect worker unchanged into a focused helper."
+  },
+  "file/crates/reference/src/load_client/session_receive.rs": {
+    "decision": "no-default",
+    "digest": "9e46b2cdd4aec83ddd3d76c41e3b03712f4a2eff54f4a8e5a696fe4913d017a6",
+    "reason": "Move existing receive accounting into a focused helper."
+  },
+  "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
+    "decision": "no-default",
+    "digest": "fc48923ac7664205d87236e4ca6e1344cb9a1619cb758e4d25343167c6dea411",
+    "reason": "Exercise timer accounting and cleanup with an explicit causal failure diagnostic."
   }
 }
