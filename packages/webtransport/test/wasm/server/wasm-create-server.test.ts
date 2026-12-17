@@ -221,15 +221,15 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("ephemeral"));
 
-			await waitFor(
+			const echoed = await waitFor<Uint8Array | null>(
 				() => dgram,
 				(value) => value !== null,
 				5000,
 				5,
 				"ephemeral-port datagram echo",
 			);
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"ephemeral",
+			expect(echoed, "exact ephemeral UDP bytes").toEqual(
+				new TextEncoder().encode("ephemeral"),
 			);
 
 			await clientMgr.close();
@@ -322,7 +322,9 @@ describe("wasm createServer plug-and-play", () => {
 		};
 		try {
 			const ephemeral = await DirectSocketsUdpTransport.bind("127.0.0.1", 0);
-			expect(seen.at(-1)).toEqual({ localAddress: "127.0.0.1" });
+			expect(seen.at(-1), "omit localPort on ephemeral bind").toStrictEqual({
+				localAddress: "127.0.0.1",
+			});
 			expect(ephemeral.localPort).toBe(51234);
 			await ephemeral.close();
 
@@ -381,7 +383,7 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			await client.sendDatagram(new TextEncoder().encode("pnp-dg"));
 
-			await waitFor(
+			const echoed = await waitFor<Uint8Array | null>(
 				() => dgram,
 				(value) => value !== null,
 				3000,
@@ -389,8 +391,8 @@ describe("wasm createServer plug-and-play", () => {
 				"datagram echo",
 			);
 
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"pnp-dg",
+			expect(echoed, "exact relay datagram bytes").toEqual(
+				new TextEncoder().encode("pnp-dg"),
 			);
 
 			await clientMgr.close();

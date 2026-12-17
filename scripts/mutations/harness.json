@@ -3743,6 +3743,30 @@
     "endpoint::tests::tls_zero_rtt::client_ticket_vault_fails_closed_without_store_host_or_valid_blob",
     "hostless import must not select localhost"
   ],
+  "2431": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==101?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "port 0 over Bun UDP",
+    "exact ephemeral UDP bytes"
+  ],
+  "2432": [
+    "packages/webtransport/src/wasm/endpoint/event-dispatch.ts",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload,",
+    "decoded.sessionId,\n\t\t\t\t\t\tdecoded.payload[0]!==112?decoded.payload:Uint8Array.of(0xef,0xbb,0xbf,...decoded.payload),",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "injectable bind: datagram echo",
+    "exact relay datagram bytes"
+  ],
+  "2433": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "localPort === 0 ? { localAddress }",
+    "localPort === 0 ? { localAddress, localPort: undefined }",
+    "packages/webtransport/test/wasm/server/wasm-create-server.test.ts",
+    "Direct Sockets bind",
+    "omit localPort on ephemeral bind"
+  ],
   "2441": [
     "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
     "new Uint8Array(REPLY).fill(5)",
