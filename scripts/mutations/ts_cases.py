@@ -12,7 +12,7 @@ TARGETS = {
     1701: (SRC + "native/facade/web-streams-node.ts", None, "size !== null && size < 0 ? -length : size"),
     1607: (SRC + "wasm/facade/wt-streams.ts", None, "const handover: CapturedWasmChunk[] = pending.splice(0);"),
     1608: (SRC + "native/facade/web-streams-node-writable.ts", None, "throw toWebTransportError(err, strictW3CErrors);"),
-    1609: (SRC + "wasm/facade/wt-writable.ts", None, "\t\t\t\t\tthrow named(error);"),
+    1609: (SRC + "wasm/facade/wt-writable.ts", "await stream.writeAll(bytes);\n\t\t\t\t\t} catch (error) {\n\t\t\t\t\t\tthrow named(error);", "throw named(error);"),
     1610: (SRC + "shared/send-scheduler.ts", None, "task.run().then(task.resolve, task.reject);"),
     275: ("packages/webtransport/src/native/recv/read-group-diag.ts", None,
           "!sinks.has(key) && !feeding.has(key)"),
@@ -69,7 +69,7 @@ def instrument(work, ids):
         elif number == 1607:
             replacement = anchor + f" if ({active}) for (const chunk of handover) stats.delivered(chunk.data.byteLength);"
         elif number in (1608, 1609):
-            replacement = f"if ({active}) progress.bytesWritten += length; " + anchor
+            replacement = anchor.replace(expression, f"if ({active}) progress.bytesWritten += length; " + expression)
         elif number == 1610:
             # Replay a handed-off write only when its own priority changes.
             # Ordinary dispatch and unrelated policy changes remain untouched.
