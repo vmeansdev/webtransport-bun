@@ -17319,6 +17319,206 @@
     "tests::congested_tail_loss",
     "reassembled payload"
   ],
+  "5370": [
+    ".github/workflows/soak-long.yml",
+    "if ! [[ \"$PREVIOUS_FINAL_HASH\" =~ ^[0-9a-f]{64}$ ]]; then",
+    "if false; then",
+    "tools/load/soak-workflow-probes.test.ts",
+    "predecessor hash validation and export",
+    "predecessor hash validation and export"
+  ],
+  "5371": [
+    ".github/workflows/soak-long.yml",
+    "WEBTRANSPORT_DATAGRAM_BATCH=$INPUT_DATAGRAM_BATCH",
+    "WEBTRANSPORT_DATAGRAM_BATCH=64",
+    "tools/load/soak-workflow-probes.test.ts",
+    "soak batch reaches process",
+    "soak batch reaches process"
+  ],
+  "5372": [
+    ".github/workflows/soak-long.yml",
+    "SOAK_RSS_CEIL_MB=$INPUT_RSS_CEILING_MB",
+    "SOAK_RSS_CEIL_MB=1750",
+    "tools/load/soak-workflow-probes.test.ts",
+    "soak RSS ceiling reaches process",
+    "soak RSS ceiling reaches process"
+  ],
+  "5373": [
+    ".github/workflows/soak-long.yml",
+    "            ARTIFACT_ID=\"$(\n              gh api --paginate \"repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100\" |",
+    "            ARTIFACT_ID=\"$(\n              printf '{\"artifacts\":[]}\\n' |",
+    "tools/load/soak-workflow-probes.test.ts",
+    "download locates predecessor artifact",
+    "predecessor download succeeds"
+  ],
+  "5374": [
+    ".github/workflows/soak-long.yml",
+    "              gh api --paginate \"repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100\" |\n                jq -rs --arg name \"$ARTIFACT_NAME\" \\\n                  '[.[] | .artifacts[] | select(.name == $name and .expired == false)",
+    "              gh api --paginate \"repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100\" |\n                jq -rs --arg name \"$ARTIFACT_NAME\" \\\n                  '[.[] | .artifacts[] | select(.expired == false)",
+    "tools/load/soak-workflow-probes.test.ts",
+    "download excludes unrelated and expired artifacts",
+    "wrong artifact: api repos/offline/test/actions/artifacts/9/zip"
+  ],
+  "5375": [
+    ".github/workflows/soak-long.yml",
+    "select(.name == $name and .expired == false)] | sort_by(.created_at) | reverse | .[0].id // empty'\n            )",
+    "select(.name == $name and .expired == false)] | sort_by(.created_at) | reverse | .[-1].id // empty'\n            )",
+    "tools/load/soak-workflow-probes.test.ts",
+    "download selects newest matching artifact",
+    "wrong artifact: api repos/offline/test/actions/artifacts/6/zip"
+  ],
+  "5376": [
+    ".github/workflows/soak-long.yml",
+    ".observedOperationCounts.\"stop-sending\" > 0",
+    ".observedOperationCounts.\"stop-sending\" >= 0",
+    "tools/load/soak-workflow-probes.test.ts",
+    "5376 segment shell rejects invalid evidence",
+    "5376 invalid evidence rejected before verifier"
+  ],
+  "5377": [
+    ".github/workflows/soak-long.yml",
+    ".baselineMetrics.sockets >= 0",
+    ".baselineMetrics.sockets >= -1",
+    "tools/load/soak-workflow-probes.test.ts",
+    "5377 segment shell rejects invalid evidence",
+    "5377 invalid evidence rejected before verifier"
+  ],
+  "5400": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"probe\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replay probe traffic",
+    "function did not throw"
+  ],
+  "5401": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"drain-all\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replay drain-all traffic",
+    "function did not throw"
+  ],
+  "5402": [
+    "tools/load/verify-warmup.ts",
+    "workloadFailures.length === 0",
+    "c.workloadMode === \"single-reader\" || workloadFailures.length === 0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replay single-reader traffic",
+    "function did not throw"
+  ],
+  "5403": [
+    "tools/load/verify-warmup.ts",
+    "(c.workloadMode === \"probe\" ? client.okSessions : 0)",
+    "0",
+    "tools/load/verify-warmup.test.ts",
+    "warmup excludes probe setup from scheduled traffic",
+    "function did not throw"
+  ],
+  "5404": [
+    "tools/load/verify-warmup.ts",
+    "validPortCounts(\n\t\t\t\ts.serverDatagramsReceivedByPort,\n\t\t\t\ts.serverDatagramsReceived,\n\t\t\t\tc.datagramsPerSec > 0,\n\t\t\t)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays server port accounting",
+    "invalid server traffic accounting"
+  ],
+  "5405": [
+    "tools/load/verify-warmup.ts",
+    "validPortCounts(\n\t\t\t\ts.serverStreamsAcceptedByPort,\n\t\t\t\ts.serverStreamsAccepted,\n\t\t\t\tc.streamsPerSec > 0,\n\t\t\t)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays server port accounting",
+    "invalid server traffic accounting"
+  ],
+  "5406": [
+    "tools/load/verify-warmup.ts",
+    "snapshots.length === ports.length",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays raw latency snapshots",
+    "invalid latency snapshots"
+  ],
+  "5407": [
+    "tools/load/verify-warmup.ts",
+    "equal(s.latencyByPort?.[key], replay.evidence)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays raw latency snapshots",
+    "function did not throw"
+  ],
+  "5408": [
+    "tools/load/verify-warmup.ts",
+    "scalar === replay.worst",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays raw latency snapshots",
+    "function did not throw"
+  ],
+  "5409": [
+    "tools/load/verify-warmup.ts",
+    "[\"observed\", \"absent\", \"empty\"].includes(entry.status)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup excludes inactive latency requirements",
+    "function did not throw"
+  ],
+  "5410": [
+    "tools/load/verify-warmup.ts",
+    "(replay.worst === null || replay.worst <= limit)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "function did not throw"
+  ],
+  "5411": [
+    "tools/load/verify-warmup.ts",
+    "c.p99HandshakeMs <= 300",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "function did not throw"
+  ],
+  "5412": [
+    "tools/load/verify-warmup.ts",
+    "c.p99DatagramEnqueueMs <= 10",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "function did not throw"
+  ],
+  "5413": [
+    "tools/load/verify-warmup.ts",
+    "c.p99StreamOpenMs <= 20",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup enforces latency boundaries",
+    "function did not throw"
+  ],
+  "5414": [
+    "tools/load/distributed-scale.ts",
+    "if (perServerRatio < minDeliveryRatio) {\n\t\t\t\tfailures.push(\n\t\t\t\t\t`server datagram delivery ratio for port",
+    "if (false) {\n\t\t\t\tfailures.push(\n\t\t\t\t\t`server datagram delivery ratio for port",
+    "tools/load/verify-warmup.test.ts",
+    "warmup rejects masked port delivery",
+    "function did not throw"
+  ],
+  "5415": [
+    "tools/load/distributed-scale.ts",
+    "if (perServerRatio < minDeliveryRatio) {\n\t\t\t\tfailures.push(\n\t\t\t\t\t`server stream delivery ratio for port",
+    "if (false) {\n\t\t\t\tfailures.push(\n\t\t\t\t\t`server stream delivery ratio for port",
+    "tools/load/verify-warmup.test.ts",
+    "warmup rejects masked port delivery",
+    "function did not throw"
+  ],
+  "5416": [
+    "tools/load/verify-warmup.ts",
+    "counts.every((n) => Number.isSafeInteger(n) && n >= 0)",
+    "true",
+    "tools/load/verify-warmup.test.ts",
+    "warmup replays server port accounting",
+    "function did not throw"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

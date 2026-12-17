@@ -257,6 +257,12 @@ def kind(number):
             return "rust-admission"
         if suite == "native":
             return "rust-fixtures"
+        if 5400 <= number <= 5409:
+            return "upload"
+        if 5410 <= number <= 5416:
+            return "residency"
+        if 5370 <= number <= 5377:
+            return "upload"
         if 5290 <= number <= 5299:
             return "upload"
         if 5350 <= number <= 5352:

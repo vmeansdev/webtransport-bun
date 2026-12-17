@@ -13,6 +13,7 @@ import {
 } from "./distributed-scale.ts";
 import { checkPrimary } from "./client-transcript.ts";
 import { partition } from "./linux-residency.ts";
+import { portLatency } from "./scale-latency.ts";
 
 type Artifact = ReturnType<typeof buildArtifactDocument>;
 function requireEvidence(ok: unknown, message: string): asserts ok {
@@ -31,6 +32,9 @@ function checkCampaign(a: Artifact) {
 			c.minLiveSessions <= c.sessions &&
 			c.maxRecoveryRssRatio <= 1.25 &&
 			c.maxRssMb <= 1024 &&
+			c.p99HandshakeMs <= 300 &&
+			c.p99DatagramEnqueueMs <= 10 &&
+			c.p99StreamOpenMs <= 20 &&
 			c.maxStreamErrorRate === 0 &&
 			c.minSuccessRate === 1,
 		"invalid comparison configuration",
@@ -160,16 +164,96 @@ function checkCampaign(a: Artifact) {
 			);
 		}
 	}
-	if (c.workloadMode === "single-reader") {
+	const counts = [
+		s.serverDatagramSends,
+		s.serverDatagramsReceived,
+		s.serverBidiStreamsOpened,
+		s.serverUniStreamsOpened,
+		s.serverStreamsAccepted,
+	];
+	const ports = endpoints.map((endpoint) => endpoint.port);
+	const validPortCounts = (
+		values: Record<string, number>,
+		total: number,
+		active: boolean,
+	) =>
+		values != null &&
+		typeof values === "object" &&
+		(active
+			? equal(Object.keys(values).sort(), ports.map(String).sort())
+			: Object.keys(values).every((port) =>
+					ports.map(String).includes(port),
+				)) &&
+		Object.values(values).every((n) => Number.isSafeInteger(n) && n >= 0) &&
+		Number.isSafeInteger(Object.values(values).reduce((a, b) => a + b, 0)) &&
+		Object.values(values).reduce((a, b) => a + b, 0) === total;
+	requireEvidence(
+		counts.every((n) => Number.isSafeInteger(n) && n >= 0) &&
+			validPortCounts(
+				s.serverDatagramsReceivedByPort,
+				s.serverDatagramsReceived,
+				c.datagramsPerSec > 0,
+			) &&
+			validPortCounts(
+				s.serverStreamsAcceptedByPort,
+				s.serverStreamsAccepted,
+				c.streamsPerSec > 0,
+			),
+		"invalid server traffic accounting",
+	);
+	const workloadFailures = evaluateWorkloadEvidence({
+		...s,
+		workloadMode: c.workloadMode,
+		datagramsPerSec: c.datagramsPerSec,
+		streamsPerSec: c.streamsPerSec,
+		minDeliveryRatio: c.minDeliveryRatio,
+	});
+	requireEvidence(
+		workloadFailures.length === 0,
+		c.workloadMode === "single-reader"
+			? "invalid reader workload evidence"
+			: "invalid workload evidence",
+	);
+	const snapshots = s.latencySnapshotsByPort;
+	requireEvidence(
+		Array.isArray(snapshots) &&
+			snapshots.length === ports.length &&
+			snapshots.every(
+				(snapshot) =>
+					snapshot &&
+					ports.includes(snapshot.port) &&
+					["handshake", "datagramEnqueue", "streamOpen"].every((key) =>
+						Object.hasOwn(snapshot, key),
+					),
+			) &&
+			new Set(snapshots.map((snapshot) => snapshot.port)).size === ports.length,
+		"invalid latency snapshots",
+	);
+	for (const [key, scalar, limit, required] of [
+		["handshake", s.p99HandshakeMs, c.p99HandshakeMs, true],
+		[
+			"datagramEnqueue",
+			s.p99DatagramEnqueueMs,
+			c.p99DatagramEnqueueMs,
+			c.datagramsPerSec > 0,
+		],
+		["streamOpen", s.p99StreamOpenMs, c.p99StreamOpenMs, c.streamsPerSec > 0],
+	] as const) {
+		const replay = portLatency(
+			ports,
+			ports.map(
+				(port) => snapshots.find((snapshot) => snapshot.port === port)?.[key],
+			),
+		);
 		requireEvidence(
-			evaluateWorkloadEvidence({
-				...s,
-				workloadMode: c.workloadMode,
-				datagramsPerSec: c.datagramsPerSec,
-				streamsPerSec: c.streamsPerSec,
-				minDeliveryRatio: c.minDeliveryRatio,
-			}).length === 0,
-			"invalid reader workload evidence",
+			equal(s.latencyByPort?.[key], replay.evidence) &&
+				scalar === replay.worst &&
+				replay.evidence.every((entry) =>
+					["observed", "absent", "empty"].includes(entry.status),
+				) &&
+				(!required || replay.worst !== null) &&
+				(replay.worst === null || replay.worst <= limit),
+			"invalid latency evidence",
 		);
 	}
 	const w = s.memory.warmup;

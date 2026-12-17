@@ -131,8 +131,8 @@
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "204e3edde1e7aa134795ef59c1cb06fae4a226a78060b923a0769346c91b16c3",
-    "reason": "Reject mixed memory sample types before sorting and retain server endpoint identities in campaign evidence."
+    "digest": "2c42901c92baca5d7d49900fe12d503ff277928fbe5e0ec98bed20ded202f393",
+    "reason": "Retain raw pre-close per-port latency snapshots and reject underdelivery on individual server ports."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "1058ef79970bc244b456dff75722f0024ed3454d02274c4b506fb01c539c5d62",
-    "reason": "Check exact warm and tail memory medians plus the complete recovered phase failure list."
+    "digest": "9be8639f6ed4927e3e226858fc32fcc136775f7b4e496911804619585f192131",
+    "reason": "Exercise the isolated segment verifier against missing operations and negative socket baselines."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
@@ -956,12 +956,17 @@
   },
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
-    "digest": "702dd4675e79d8f6ee36d6ada0077a24311b5319847b06c8f97764a78fa26c9b",
-    "reason": "Validate endpoint identities, complete client transcripts and scheduled workload before comparing warmup memory cohorts."
+    "digest": "94a4efa17d4d8237049ec32c5ede3e0622d70be6f5dbb86c1d638005b4d1c72b",
+    "reason": "Recompute workload and per-port latency evidence from raw observations before accepting matched warmup campaigns."
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "c9813bbf70a7b0000fac96e41f4e743832da552c2138c911a4b453d77d5235cf",
-    "reason": "Exercise coherent alternate traffic so the warmup comparison rejects distinct workload configurations after transcript validation."
+    "digest": "d1f1fec2547597c932b61763f116d0bfc2aca64098e8fb0ce1b2b4107192ca39",
+    "reason": "Replay coherent traffic and malformed per-port histogram fixtures against the unchanged warmup evidence limits."
+  },
+  "file/tools/load/soak-workflow-probes.test.ts": {
+    "decision": "no-default",
+    "digest": "d6d078606c80a6823fae7ae59837387acc88409137a47e50f5733a977a24059a",
+    "reason": "Exercise actual soak workflow shell steps with controlled responses and real jq and SHA-256 tools."
   }
 }

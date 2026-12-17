@@ -729,6 +729,13 @@ export type OverloadEvidence = {
 
 export type RunSummary = {
 	serverEndpoints?: { host: string; port: number }[];
+	/** Raw pre-close snapshots used to independently replay per-port latency. */
+	latencySnapshotsByPort?: {
+		port: number;
+		handshake: MetricsSnapshot["handshakeLatency"];
+		datagramEnqueue: MetricsSnapshot["datagramEnqueueLatency"];
+		streamOpen: MetricsSnapshot["streamOpenLatency"];
+	}[];
 	/** Server latency histograms include setup probes. They cannot establish
 	 * sustained inbound latency or delivery to an application. */
 	trafficAttribution?: {
@@ -3983,6 +3990,12 @@ async function runOneCampaign(
 				datagramEnqueue: enqueue.evidence,
 				streamOpen: opening.evidence,
 			},
+			latencySnapshotsByPort: preCloseSnapshots.map((snapshot, i) => ({
+				port: ports[i]!,
+				handshake: snapshot.handshakeLatency ?? null,
+				datagramEnqueue: snapshot.datagramEnqueueLatency ?? null,
+				streamOpen: snapshot.streamOpenLatency ?? null,
+			})),
 			p99HandshakeMs: p99Handshake,
 			p99DatagramEnqueueMs: p99Datagram,
 			p99StreamOpenMs: p99Stream,

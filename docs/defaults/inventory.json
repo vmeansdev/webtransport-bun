@@ -7162,7 +7162,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "d2f879e1b4b824e51b07a54680bec5174b8f12ea6342e7d9a338579578045abc",
+    "sha256": "f61bca71c8e8cfeebdb438c2b7d28727359ea12181c0d85784c3be10a8046697",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -7312,6 +7312,9 @@
       "maxSessionErrors: 0,",
       "`charged memory did not recover near service-ready baseline (${memory.chargedMetric}): serviceReady=${chargedMb(memory.recoveryBaseline).toFixed(2)}MB final=${chargedMb(memory.postClose).toFixed(2)}MB ratio=${(chargedMb(memory.postClose) / chargedMb(memory.recoveryBaseline)).toFixed(3)} (rss ratio ${memory.serviceReadyRecoveryRatioRss?.toFixed(3) ?? \"n/a\"} recorded as diagnostic)`,",
       "`cold-start residency delta requires review: delta=${memory.coldStartDiagnostic.deltaMb?.toFixed(2) ?? \"n/a\"}MB cap=${memory.coldStartDiagnostic.capMb.toFixed(1)}MB (informational ratio=${memory.coldStartDiagnostic.ratio?.toFixed(3) ?? \"n/a\"})`,",
+      "handshake: snapshot.handshakeLatency ?? null,",
+      "datagramEnqueue: snapshot.datagramEnqueueLatency ?? null,",
+      "streamOpen: snapshot.streamOpenLatency ?? null,",
       "batchRequested: process.env.WEBTRANSPORT_DATAGRAM_BATCH ?? null,",
       "process.env.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS ?? null,",
       "payloadRequested: process.env.WEBTRANSPORT_PAYLOAD_DELIVERY ?? null,",
@@ -8058,7 +8061,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "fc1a52ce5cc8740b301a7a69a741843e88e452d16ba7d81a645495ee3060b2a5",
+    "sha256": "a4aee52d6eac98007bf1d6e13a137a623ae09dde2f914f048816291e9266078b",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8799,6 +8802,15 @@
       "rssFirstMb: samples[0]?.rssMb ?? Math.round(rssMb() * 10) / 10,"
     ]
   },
+  "tools/load/soak-workflow-probes.test.ts": {
+    "sha256": "1df8fde854c02c2d23dd7437b36d7a6e44f594e9d8ab59d313b6b74570f57be0",
+    "candidates": [
+      "timeout: 5000,",
+      "segmentIndex: 1,",
+      "segmentCount: 2,",
+      "durationSeconds: 43200,"
+    ]
+  },
   "tools/load/soak.ts": {
     "sha256": "de08c018d140d6e72cabecf1e11ba45be825dd906ce25c900d735222ac48e461",
     "candidates": [
@@ -8821,8 +8833,16 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "ee8f7ab6252343e57a7aa11980147f6152c73a80ac9587c55b5767b11a207239",
+    "sha256": "8a2ace75c53d4dbde5d57f14e82ef75b71a5170341f06b1200f97de84593e99c",
     "candidates": [
+      "count: 1,",
+      "sumSecs: 0.001,",
+      "count: 1,",
+      "overflow: 0,",
+      "p50Ms: 1,",
+      "p95Ms: 1,",
+      "p99Ms: 1,",
+      "p999Ms: 1,",
       "heapUsedMb: 1,",
       "externalMb: 1,",
       "arrayBuffersMb: 0,",
@@ -8861,6 +8881,12 @@
       "minSourceIdentityCount: 1,",
       "overloadSessionsPerServer: 32,",
       "overloadRecoveryTimeoutMs: 15000,",
+      "p99HandshakeMs: 1,",
+      "p99DatagramEnqueueMs: 1,",
+      "p99StreamOpenMs: 1,",
+      "serverDatagramSends: 1,",
+      "serverBidiStreamsOpened: 1,",
+      "serverUniStreamsOpened: 1,",
       "durationSec: 10,",
       "serverCount: 1,",
       "clientCount: 1,",
@@ -8908,11 +8934,33 @@
       "serverUniStreamsOpened: 1,",
       "p99HandshakeMs: 1,",
       "p99DatagramEnqueueMs: 1,",
-      "p99StreamOpenMs: 1,"
+      "p99StreamOpenMs: 1,",
+      "expected: 1000,",
+      "delivered: 1000,",
+      "max: 999,",
+      "count: 1,",
+      "count: 1,",
+      "datagramStackWarmed: false,",
+      "datagramWarmupSessions: 0,",
+      "datagramWarmupDatagramsReceived: 0,",
+      "streamStackWarmed: false,",
+      "streamWarmupSessions: 0,",
+      "streamWarmupStreamsOpened: 0,",
+      "count: 1,",
+      "sumSecs: 0.301,",
+      "port: 40000,",
+      "count: 1,",
+      "overflow: 0,",
+      "p50Ms: 301,",
+      "p95Ms: 301,",
+      "p99Ms: 301,",
+      "p999Ms: 301,",
+      "count: 1,",
+      "sumSecs: 99,"
     ]
   },
   "tools/load/verify-warmup.ts": {
-    "sha256": "bc13c5a3224f58e0d9a3c1292772299cbb6dd1e7f2e637bcc9385ad1206a0d41",
+    "sha256": "766446bddab73d413d30d7e309583174989165f25af1bedbab5a78f26900f1f9",
     "candidates": [
       "(client.datagramsSent ?? -1) >= (c.datagramsPerSec > 0 ? 1 : 0) &&",
       "(client.streamsOpened ?? -1) >= (c.streamsPerSec > 0 ? 1 : 0),",

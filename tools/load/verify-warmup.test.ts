@@ -5,6 +5,30 @@ import {
 } from "./distributed-scale.ts";
 import { verifyWarmup } from "./verify-warmup.ts";
 
+// A one-observation native histogram with an inclusive 1 ms bound.
+const histogram = {
+	le: [0.001],
+	cumulativeCount: [1],
+	count: 1,
+	sumSecs: 0.001,
+};
+const latency = (port: number) => ({
+	port,
+	status: "observed" as const,
+	count: 1,
+	overflow: 0,
+	p50Ms: 1,
+	p95Ms: 1,
+	p99Ms: 1,
+	p999Ms: 1,
+});
+const snapshot = (port: number) => ({
+	port,
+	handshake: structuredClone(histogram),
+	datagramEnqueue: structuredClone(histogram),
+	streamOpen: structuredClone(histogram),
+});
+
 // The wire fixture fixes the topology and workload independently of the test host.
 function campaign(sessions: number, pid: number, delta: number) {
 	const sample = (rssMb: number) => ({
@@ -89,6 +113,28 @@ function campaign(sessions: number, pid: number, delta: number) {
 		},
 		summary: {
 			serverEndpoints: [{ host: "0.0.0.0", port: 40000 }],
+			latencySnapshotsByPort: [snapshot(40000)],
+			latencyByPort: {
+				handshake: [latency(40000)],
+				datagramEnqueue: [latency(40000)],
+				streamOpen: [latency(40000)],
+			},
+			p99HandshakeMs: 1,
+			p99DatagramEnqueueMs: 1,
+			p99StreamOpenMs: 1,
+			serverDatagramSends: 1,
+			serverDatagramsReceived: sessions * 950,
+			serverDatagramsReceivedByPort: { "40000": sessions * 950 } as Record<
+				string,
+				number
+			>,
+			serverBidiStreamsOpened: 1,
+			serverUniStreamsOpened: 1,
+			serverStreamsAccepted: sessions * 9.5,
+			serverStreamsAcceptedByPort: { "40000": sessions * 9.5 } as Record<
+				string,
+				number
+			>,
 			sessions,
 			durationSec: 10,
 			serverCount: 1,
@@ -307,13 +353,20 @@ test("unloaded comparison rejects inconsistent evidence", () => {
 			"different traffic",
 			(a) => {
 				a.config.datagramsPerSec++;
+				a.summary.serverDatagramsReceived +=
+					a.config.sessions * a.config.durationSec;
+				a.summary.serverDatagramsReceivedByPort["40000"]! +=
+					a.config.sessions * a.config.durationSec;
 				for (const child of a.summary.clientSummaries) {
 					const extra = child.requestedSessions * a.config.durationSec;
 					const previous = child.datagramsSent;
 					child.datagramsSent += extra;
 					child.stdout = child.stdout
 						.replace("datagrams/s=100", "datagrams/s=101")
-						.replace(`datagrams sent=${previous}`, `datagrams sent=${child.datagramsSent}`);
+						.replace(
+							`datagrams sent=${previous}`,
+							`datagrams sent=${child.datagramsSent}`,
+						);
 				}
 			},
 			"mismatched",
@@ -563,6 +616,9 @@ test("warmup excludes probe setup from scheduled traffic", () => {
 			n = x.config.sessions;
 		c.datagramsSent += n;
 		c.streamsOpened += 4 * n;
+		x.summary.serverDatagramSends = n;
+		x.summary.serverDatagramsReceived += n;
+		x.summary.serverDatagramsReceivedByPort["40000"]! += n;
 		const lines = c.stdout.split("\n");
 		lines[1] = lines[1]!.replace("skip_probes=true", "skip_probes=false");
 		const summary = JSON.parse(lines[2]!.slice("load-client: summary ".length));
@@ -578,50 +634,66 @@ test("warmup excludes probe setup from scheduled traffic", () => {
 	expect(() => verifyWarmup([a, b])).not.toThrow();
 	const c = b.summary.clientSummaries[0]!;
 	c.datagramsSent = 190199;
+	b.summary.serverDatagramsReceived = 190199;
+	b.summary.serverDatagramsReceivedByPort["40000"] = 190199;
 	c.stdout = c.stdout.replace("datagrams sent=200200", "datagrams sent=190199");
 	expect(() => verifyWarmup([a, b])).toThrow("insufficient scheduled");
 });
 
+function twoCampaign(n: number, pid: number) {
+	const a = campaign(n, pid, 0);
+	a.config.serverCount = 2;
+	a.config.clientCount = 2;
+	a.summary.serverCount = 2;
+	a.summary.clientCount = 2;
+	a.summary.serverEndpoints = [
+		{ host: "0.0.0.0", port: 40000 },
+		{ host: "0.0.0.0", port: 40001 },
+	];
+	a.summary.latencySnapshotsByPort.push(snapshot(40001));
+	for (const entries of Object.values(a.summary.latencyByPort))
+		entries.push(latency(40001));
+	const received = a.summary.serverDatagramsReceived / 2;
+	const accepted = a.summary.serverStreamsAccepted / 2;
+	a.summary.serverDatagramsReceivedByPort = {
+		"40000": received,
+		"40001": received,
+	};
+	a.summary.serverStreamsAcceptedByPort = {
+		"40000": accepted,
+		"40001": accepted,
+	};
+	a.summary.memory.warmup.serversWarmed = 2;
+	a.summary.memory.warmup.streamWarmupSessions = 2;
+	a.summary.memory.warmup.streamWarmupStreamsOpened = 2;
+	a.summary.memory.warmup.datagramWarmupSessions = 2;
+	a.summary.memory.warmup.datagramWarmupDatagramsReceived = 2;
+	const template = a.summary.clientSummaries[0]!;
+	a.summary.clientSummaries = [0, 1].map((i) => {
+		const c = structuredClone(template),
+			half = n / 2,
+			port = 40000 + i;
+		c.clientIndex = i;
+		c.serverPort = port;
+		c.requestedSessions = half;
+		c.okSessions = half;
+		c.datagramsSent = half * 1000;
+		c.streamsOpened = half * 10;
+		c.loadStreamsOpened = half * 10;
+		c.stdout = c.stdout
+			.replace(":40000", `:${port}`)
+			.replaceAll(`=${n} duration`, `=${half} duration`)
+			.replace(`sessions ok=${n}`, `sessions ok=${half}`)
+			.replace(`sent=${n * 1000}`, `sent=${half * 1000}`)
+			.replaceAll(`opened=${n * 10}`, `opened=${half * 10}`);
+		return c;
+	});
+	return a;
+}
+
 test("warmup rejects coherent swapped server assignments", () => {
-	function two(n: number, pid: number) {
-		const a = campaign(n, pid, 0);
-		a.config.serverCount = 2;
-		a.config.clientCount = 2;
-		a.summary.serverCount = 2;
-		a.summary.clientCount = 2;
-		a.summary.serverEndpoints = [
-			{ host: "0.0.0.0", port: 40000 },
-			{ host: "0.0.0.0", port: 40001 },
-		];
-		a.summary.memory.warmup.serversWarmed = 2;
-		a.summary.memory.warmup.streamWarmupSessions = 2;
-		a.summary.memory.warmup.streamWarmupStreamsOpened = 2;
-		a.summary.memory.warmup.datagramWarmupSessions = 2;
-		a.summary.memory.warmup.datagramWarmupDatagramsReceived = 2;
-		const template = a.summary.clientSummaries[0]!;
-		a.summary.clientSummaries = [0, 1].map((i) => {
-			const c = structuredClone(template),
-				half = n / 2,
-				port = 40000 + i;
-			c.clientIndex = i;
-			c.serverPort = port;
-			c.requestedSessions = half;
-			c.okSessions = half;
-			c.datagramsSent = half * 1000;
-			c.streamsOpened = half * 10;
-			c.loadStreamsOpened = half * 10;
-			c.stdout = c.stdout
-				.replace(":40000", `:${port}`)
-				.replaceAll(`=${n} duration`, `=${half} duration`)
-				.replace(`sessions ok=${n}`, `sessions ok=${half}`)
-				.replace(`sent=${n * 1000}`, `sent=${half * 1000}`)
-				.replaceAll(`opened=${n * 10}`, `opened=${half * 10}`);
-			return c;
-		});
-		return a;
-	}
-	const a = two(4, 1),
-		b = two(200, 2);
+	const a = twoCampaign(4, 1),
+		b = twoCampaign(200, 2);
 	expect(() => verifyWarmup([a, b])).not.toThrow();
 	for (const c of b.summary.clientSummaries) {
 		c.serverPort = c.serverPort === 40000 ? 40001 : 40000;
@@ -707,7 +779,13 @@ test("warmup validates matched reader evidence", () => {
 test("warmup rounds fractional scheduled threshold upward", () => {
 	const a = campaign(4, 1, 0),
 		b = campaign(200, 2, 0);
-	for (const x of [a, b]) x.config.minDeliveryRatio = 0.950001;
+	for (const x of [a, b]) {
+		x.config.minDeliveryRatio = 0.950001;
+		x.summary.serverDatagramsReceived++;
+		x.summary.serverDatagramsReceivedByPort["40000"]!++;
+		x.summary.serverStreamsAccepted++;
+		x.summary.serverStreamsAcceptedByPort["40000"]!++;
+	}
 	const c = b.summary.clientSummaries[0]!;
 	c.datagramsSent = 190001;
 	c.stdout = c.stdout.replace("datagrams sent=200000", "datagrams sent=190001");
@@ -722,4 +800,346 @@ test("warmup requires bound endpoint host", () => {
 		b = campaign(200, 2, 0);
 	b.summary.serverEndpoints[0]!.host = "";
 	expect(() => verifyWarmup([a, b])).toThrow("invalid server endpoints");
+});
+
+// Construct independent wire fixtures for each supported mode. No live traffic.
+function modeCampaign(
+	sessions: number,
+	pid: number,
+	mode: "probe" | "drain-all" | "single-reader",
+) {
+	const x = campaign(sessions, pid, 0);
+	x.config.workloadMode = mode;
+	const c = x.summary.clientSummaries[0]!;
+	if (mode === "probe") {
+		c.datagramsSent += sessions;
+		c.streamsOpened += 4 * sessions;
+		x.summary.serverDatagramSends = sessions;
+		x.summary.serverDatagramsReceived += sessions;
+		x.summary.serverDatagramsReceivedByPort["40000"]! += sessions;
+		const lines = c.stdout.split("\n");
+		lines[1] = lines[1]!.replace("skip_probes=true", "skip_probes=false");
+		const summary = JSON.parse(lines[2]!.slice("load-client: summary ".length));
+		for (const key of Object.keys(summary.observedOperationCounts))
+			summary.observedOperationCounts[key] = sessions;
+		summary.datagramsReceived = sessions;
+		lines[2] = "load-client: summary " + JSON.stringify(summary);
+		lines[6] = `load-client: datagrams sent=${c.datagramsSent} err=0`;
+		lines[7] = `load-client: datagrams received=${sessions} bytes tx=0 rx=0`;
+		lines[8] = `load-client: streams opened=${c.streamsOpened} err=0`;
+		c.stdout = lines.join("\n");
+	} else if (mode === "single-reader") {
+		const line = "reader-final token:0:0 1000";
+		Object.assign(c, { readerFinal: [line] });
+		const lines = c.stdout.split("\n");
+		lines.splice(2, 0, line);
+		c.stdout = lines.join("\n");
+		Object.assign(x.summary, {
+			readerCounts: {
+				"40000": {
+					expected: 1000,
+					delivered: 1000,
+					discarded: c.datagramsSent - 1000,
+					id: "token:0:0",
+					max: 999,
+				},
+			},
+			serverDatagramsReceived: c.datagramsSent,
+			serverDatagramsReceivedByPort: { "40000": c.datagramsSent },
+			serverStreamsAccepted: c.loadStreamsOpened,
+			serverStreamsAcceptedByPort: { "40000": c.loadStreamsOpened },
+		});
+	}
+	return x;
+}
+
+for (const mode of ["probe", "drain-all", "single-reader"] as const) {
+	test(`warmup replay ${mode} traffic`, () => {
+		const a = modeCampaign(4, 1, mode),
+			b = modeCampaign(200, 2, mode);
+		expect(() => verifyWarmup([a, b]), "valid " + mode).not.toThrow();
+		const missing = structuredClone(b);
+		missing.summary.serverDatagramsReceived = 0;
+		missing.summary.serverDatagramsReceivedByPort["40000"] = 0;
+		expect(() => verifyWarmup([a, missing]), "zero receipt " + mode).toThrow(
+			mode === "single-reader"
+				? "invalid reader workload evidence"
+				: "invalid workload evidence",
+		);
+		const under = structuredClone(b);
+		const setup = mode === "probe" ? 200 : 0;
+		const sent = under.summary.clientSummaries[0]!.datagramsSent - setup;
+		under.summary.serverDatagramsReceived = setup + Math.ceil(sent * 0.95) - 1;
+		under.summary.serverDatagramsReceivedByPort["40000"] =
+			under.summary.serverDatagramsReceived;
+		expect(
+			() => verifyWarmup([a, under]),
+			"below delivery floor " + mode,
+		).toThrow(
+			mode === "single-reader"
+				? "invalid reader workload evidence"
+				: "invalid workload evidence",
+		);
+		const stream = structuredClone(b);
+		stream.summary.serverStreamsAccepted = 0;
+		stream.summary.serverStreamsAcceptedByPort["40000"] = 0;
+		stream.summary.serverBidiStreamsOpened = 0;
+		expect(() => verifyWarmup([a, stream]), "zero streams " + mode).toThrow(
+			mode === "single-reader"
+				? "invalid reader workload evidence"
+				: "invalid workload evidence",
+		);
+		if (mode === "single-reader") {
+			const reader = structuredClone(b);
+			Reflect.deleteProperty(reader.summary, "readerCounts");
+			expect(() => verifyWarmup([a, reader])).toThrow(
+				"invalid reader workload evidence",
+			);
+		}
+	});
+}
+
+test("warmup replays server port accounting", () => {
+	const a = campaign(4, 1, 0),
+		b = campaign(200, 2, 0);
+	expect(() => verifyWarmup([a, b])).not.toThrow();
+	const datagram = structuredClone(b);
+	datagram.summary.serverDatagramsReceived--;
+	expect(() => verifyWarmup([a, datagram])).toThrow(
+		"invalid server traffic accounting",
+	);
+	const stream = structuredClone(b);
+	stream.summary.serverStreamsAcceptedByPort["40000"]!--;
+	expect(() => verifyWarmup([a, stream])).toThrow(
+		"invalid server traffic accounting",
+	);
+	const extra = structuredClone(b);
+	extra.summary.serverDatagramsReceivedByPort["40001"] = 0;
+	expect(() => verifyWarmup([a, extra])).toThrow(
+		"invalid server traffic accounting",
+	);
+	const sends = structuredClone(b);
+	sends.summary.serverDatagramSends = NaN;
+	expect(() => verifyWarmup([a, sends])).toThrow(
+		"invalid server traffic accounting",
+	);
+	const unsafe = structuredClone(b);
+	unsafe.summary.serverStreamsAccepted = NaN;
+	expect(() => verifyWarmup([a, unsafe])).toThrow(
+		"invalid server traffic accounting",
+	);
+});
+
+test("warmup replays raw latency snapshots", () => {
+	const a = campaign(4, 1, 0),
+		b = campaign(200, 2, 0);
+	expect(() => verifyWarmup([a, b])).not.toThrow();
+	const missing = structuredClone(b);
+	missing.summary.latencySnapshotsByPort = [];
+	expect(() => verifyWarmup([a, missing])).toThrow("invalid latency snapshots");
+	const duplicate = structuredClone(b);
+	duplicate.summary.latencySnapshotsByPort.push(
+		structuredClone(duplicate.summary.latencySnapshotsByPort[0]!),
+	);
+	expect(() => verifyWarmup([a, duplicate])).toThrow(
+		"invalid latency snapshots",
+	);
+	const noHandshake = structuredClone(b);
+	Reflect.set(
+		noHandshake.summary.latencySnapshotsByPort[0]!,
+		"handshake",
+		null,
+	);
+	Reflect.set(noHandshake.summary.latencyByPort, "handshake", [
+		{ port: 40000, status: "absent" },
+	]);
+	Reflect.set(noHandshake.summary, "p99HandshakeMs", null);
+	expect(() => verifyWarmup([a, noHandshake])).toThrow(
+		"invalid workload evidence",
+	);
+	const member = structuredClone(b);
+	Reflect.deleteProperty(
+		member.summary.latencySnapshotsByPort[0]!,
+		"handshake",
+	);
+	expect(() => verifyWarmup([a, member])).toThrow("invalid latency snapshots");
+	const scalar = structuredClone(b);
+	scalar.summary.p99HandshakeMs = 0;
+	expect(() => verifyWarmup([a, scalar])).toThrow("invalid latency evidence");
+	const forged = structuredClone(b);
+	forged.summary.latencyByPort.handshake[0]!.p99Ms = 0;
+	expect(() => verifyWarmup([a, forged])).toThrow("invalid latency evidence");
+	const invalid = structuredClone(b);
+	invalid.summary.latencySnapshotsByPort[0]!.handshake.sumSecs = 99;
+	expect(() => verifyWarmup([a, invalid])).toThrow("invalid latency evidence");
+});
+
+test("warmup enforces latency boundaries", () => {
+	const a = campaign(4, 1, 0),
+		b = campaign(200, 2, 0);
+	for (const [key, scalar, ms] of [
+		["handshake", "p99HandshakeMs", 300],
+		["datagramEnqueue", "p99DatagramEnqueueMs", 10],
+		["streamOpen", "p99StreamOpenMs", 20],
+	] as const) {
+		const at = structuredClone(b);
+		const sec = ms / 1000;
+		at.summary.latencySnapshotsByPort[0]![key] = {
+			le: [sec],
+			cumulativeCount: [1],
+			count: 1,
+			sumSecs: sec,
+		};
+		Object.assign(at.summary.latencyByPort[key][0]!, {
+			p50Ms: ms,
+			p95Ms: ms,
+			p99Ms: ms,
+			p999Ms: ms,
+		});
+		at.summary[scalar] = ms;
+		expect(() => verifyWarmup([a, at]), "inclusive " + key).not.toThrow();
+		const over = structuredClone(at);
+		const next = (ms + 1) / 1000;
+		over.summary.latencySnapshotsByPort[0]![key] = {
+			le: [next],
+			cumulativeCount: [1],
+			count: 1,
+			sumSecs: next,
+		};
+		Object.assign(over.summary.latencyByPort[key][0]!, {
+			p50Ms: ms + 1,
+			p95Ms: ms + 1,
+			p99Ms: ms + 1,
+			p999Ms: ms + 1,
+		});
+		over.summary[scalar] = ms + 1;
+		expect(() => verifyWarmup([a, over]), "over limit " + key).toThrow(
+			"invalid latency evidence",
+		);
+	}
+	for (const [key, limit] of [
+		["p99HandshakeMs", 300],
+		["p99DatagramEnqueueMs", 10],
+		["p99StreamOpenMs", 20],
+	] as const) {
+		const relaxed = structuredClone(b);
+		relaxed.config[key] = limit + 1;
+		const relaxedSmall = structuredClone(a);
+		relaxedSmall.config[key] = limit + 1;
+		expect(() => verifyWarmup([relaxedSmall, relaxed]), key).toThrow(
+			"invalid comparison configuration",
+		);
+	}
+});
+
+test("warmup excludes inactive latency requirements", () => {
+	for (const inactive of ["datagramEnqueue", "streamOpen"] as const) {
+		const pair = [campaign(4, 1, 0), campaign(200, 2, 0)];
+		for (const x of pair) {
+			const c = x.summary.clientSummaries[0]!;
+			if (inactive === "datagramEnqueue") {
+				x.config.datagramsPerSec = 0;
+				x.summary.serverDatagramSends = 0;
+				x.summary.serverDatagramsReceived = 0;
+				x.summary.serverDatagramsReceivedByPort = {};
+				Object.assign(x.summary.memory.warmup, {
+					datagramStackWarmed: false,
+					datagramWarmupSessions: 0,
+					datagramWarmupDatagramsReceived: 0,
+				});
+				c.datagramsSent = 0;
+				c.stdout = c.stdout
+					.replace("datagrams/s=100", "datagrams/s=0")
+					.replace(/datagrams sent=\d+/, "datagrams sent=0");
+				Reflect.set(x.summary, "p99DatagramEnqueueMs", null);
+			} else {
+				x.config.streamsPerSec = 0;
+				x.summary.serverStreamsAccepted = 0;
+				x.summary.serverStreamsAcceptedByPort = {};
+				x.summary.serverBidiStreamsOpened = 0;
+				x.summary.serverUniStreamsOpened = 0;
+				Object.assign(x.summary.memory.warmup, {
+					streamStackWarmed: false,
+					streamWarmupSessions: 0,
+					streamWarmupStreamsOpened: 0,
+				});
+				c.streamsOpened = 0;
+				c.loadStreamsOpened = 0;
+				c.stdout = c.stdout
+					.replace("streams/s=1", "streams/s=0")
+					.replaceAll(/opened=\d+/g, "opened=0");
+				Reflect.set(x.summary, "p99StreamOpenMs", null);
+			}
+			Reflect.set(x.summary.latencySnapshotsByPort[0]!, inactive, null);
+			Reflect.set(x.summary.latencyByPort, inactive, [
+				{ port: 40000, status: "absent" },
+			]);
+		}
+		expect(() => verifyWarmup(pair), "inactive " + inactive).not.toThrow();
+		const missing = structuredClone(pair);
+		Reflect.set(
+			missing[1]!.summary.latencySnapshotsByPort[0]!,
+			"handshake",
+			null,
+		);
+		expect(() => verifyWarmup(missing)).toThrow("invalid latency evidence");
+		const over = structuredClone(pair);
+		const x = over[1]!;
+		Reflect.set(x.summary.latencySnapshotsByPort[0]!, inactive, {
+			le: [0.301],
+			cumulativeCount: [1],
+			count: 1,
+			sumSecs: 0.301,
+		});
+		Reflect.set(x.summary.latencyByPort, inactive, [
+			{
+				port: 40000,
+				status: "observed",
+				count: 1,
+				overflow: 0,
+				p50Ms: 301,
+				p95Ms: 301,
+				p99Ms: 301,
+				p999Ms: 301,
+			},
+		]);
+		Reflect.set(
+			x.summary,
+			inactive === "datagramEnqueue"
+				? "p99DatagramEnqueueMs"
+				: "p99StreamOpenMs",
+			301,
+		);
+		expect(() => verifyWarmup(over)).toThrow("invalid latency evidence");
+		const invalid = structuredClone(pair);
+		const bad = invalid[1]!;
+		Reflect.set(bad.summary.latencySnapshotsByPort[0]!, inactive, {
+			le: [0.001],
+			cumulativeCount: [1],
+			count: 1,
+			sumSecs: 99,
+		});
+		Reflect.set(bad.summary.latencyByPort, inactive, [
+			{ port: 40000, status: "invalid" },
+		]);
+		expect(() => verifyWarmup(invalid)).toThrow("invalid latency evidence");
+	}
+});
+
+test("warmup rejects masked port delivery", () => {
+	const a = twoCampaign(4, 1),
+		b = twoCampaign(200, 2);
+	expect(() => verifyWarmup([a, b])).not.toThrow();
+	for (const kind of ["datagram", "stream"] as const) {
+		const bad = structuredClone(b);
+		const counts =
+			kind === "datagram"
+				? bad.summary.serverDatagramsReceivedByPort
+				: bad.summary.serverStreamsAcceptedByPort;
+		counts["40000"]!--;
+		counts["40001"]!++;
+		expect(() => verifyWarmup([a, bad]), kind).toThrow(
+			"invalid workload evidence",
+		);
+	}
 });

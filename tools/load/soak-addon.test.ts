@@ -4476,3 +4476,38 @@ describe("binds delivery evidence to main load", () => {
 		).toThrow("unsafe aggregate datagram totals");
 	});
 });
+
+test("offline isolated verifier redundancy probe", () => {
+	const dir = mkdtempSync(join(tmpdir(), "soak-verifier-"));
+	tempRoots.push(dir);
+	const path = join(dir, "segment.json");
+	const verify = (seg: SegmentArtifact) => {
+		writeFileSync(path, JSON.stringify(seal(seg)));
+		return runBounded("bun", [
+			"tools/load/soak-addon.ts",
+			"verify-segment",
+			path,
+		]);
+	};
+	const clean = verify(segment(1));
+	expect(clean.status, clean.stderr).toBe(0);
+	const missing = segment(1);
+	missing.requiredOperationClasses = missing.requiredOperationClasses.filter(
+		(x) => x !== "stop-sending",
+	);
+	const a = verify(missing);
+	expect(a.status).toBe(1);
+	expect(a.stderr).toContain(
+		"did not require the stop-sending operation class",
+	);
+	const zero = segment(1);
+	zero.observedOperationCounts["stop-sending"] = 0;
+	const b = verify(zero);
+	expect(b.status).toBe(1);
+	expect(b.stderr).toContain("missing required operation class stop-sending");
+	const socket = segment(1);
+	socket.baselineMetrics.sockets = -1;
+	const c = verify(socket);
+	expect(c.status).toBe(1);
+	expect(c.stderr).toContain("invalid baselineMetrics.sockets");
+});
