@@ -53,6 +53,9 @@ def probe(number, work, output, revision, env, run):
     rust = path.endswith(".rs")
     command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
+    if suite == "quinn-proto":
+        command = ["cargo", "test", "--locked", "--manifest-path", "vendor/quinn-proto-fork/Cargo.toml",
+                   "--lib", "--", pattern, "--exact"]
     if suite == "wasm":
         command = ["cargo", "test", "--locked", "--manifest-path", "crates/wasm/Cargo.toml",
                    "--features", "dev-insecure", "--lib", "--", pattern, "--exact"]

@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "eb7f35ff7d6ef398ffb2303bce6703eeed2e186dcb5ccbe243787a961b6da522",
-    "reason": "Record diagnostic-only change preserving header padding requirements."
+    "digest": "25e01bc150bbcaa878d72746d98de14748e62ccb0bee49eb14ed989ed7d95590",
+    "reason": "Record BBR sample eligibility and expiry changes with the referenced algorithm and unchanged window."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -503,5 +503,15 @@
     "decision": "no-default",
     "digest": "0982be830a47b5b7350460da995aec59c81831e4e0b05b42b45ef740714b02a9",
     "reason": "Provide requested rate for counting direct lane opportunities independently of period truncation."
+  },
+  "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
+    "decision": "no-default",
+    "digest": "312bc3c07953c0ffd1e89c1264f2fbc3a38ac8c244472468c293229f9b2aed53",
+    "reason": "Correct stale peak aging and application-limited sample eligibility without choosing a new controller or window."
+  },
+  "file/vendor/quinn-proto-fork/src/congestion/bbr/mod.rs": {
+    "decision": "no-default",
+    "digest": "c8f68507cf3f72a8e8f65ca523c228136a0faaacc2211dd1f303bf23ab4902c9",
+    "reason": "Validate BBR peak replacement through the controller on controlled rounds without changing its tuning."
   }
 }

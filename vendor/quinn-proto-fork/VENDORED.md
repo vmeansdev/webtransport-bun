@@ -91,3 +91,24 @@ Keep the packet padding debug assertion in `src/packet.rs` with a static
 message. The original message formatted the minimum length using the header
 key interface. The size check stays intact and diagnostics no longer format
 any value derived through that interface.
+
+### BBR delivery-rate filter
+
+The local fork corrects the estimator in
+[src/congestion/bbr/bw_estimation.rs](src/congestion/bbr/bw_estimation.rs).
+Quinn 0.11.19 fed it only strictly higher samples from senders with data
+available. A peak could then persist for the lifetime of a slower path.
+The controller follows the packet-round model in
+[draft-cardwell-iccrg-bbr-congestion-control-00 §4.1.1.5](https://datatracker.ietf.org/doc/html/draft-cardwell-iccrg-bbr-congestion-control-00#section-4.1.1.5).
+Every valid non-application-limited sample advances the filter. An
+application-limited sample must match or exceed the estimate. A missing
+measurement interval cannot supply a rate. Keep the existing ten-round
+window and its inclusive age boundary. A peak remains at distance ten
+and expires at eleven when eligible lower samples continue.
+
+This differs from the later two-ProbeBW-cycle estimate in
+[draft-ietf-ccwg-bbr-03](https://datatracker.ietf.org/doc/html/draft-ietf-ccwg-bbr-03).
+On rebase, retain the controller tests for expiry, slower and faster
+application-limited samples, equal-rate refresh and the estimator test
+for simultaneous acknowledgements. This local change affects the
+explicit BBR selection. Cubic remains the default.

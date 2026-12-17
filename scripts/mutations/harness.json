@@ -5327,6 +5327,62 @@
     "never turns",
     "prefix integrity before reset"
   ],
+  "2701": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs",
+    "bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get())",
+    "!app_limited && self.max_filter.get() < bandwidth",
+    "quinn-proto",
+    "congestion::bbr::tests::lower_delivery_rates_age_out_the_peak_in_packet_rounds",
+    "peak outlived ten packet rounds"
+  ],
+  "2702": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs",
+    "bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get())",
+    "bandwidth > 0",
+    "quinn-proto",
+    "congestion::bbr::tests::app_limited_samples_only_update_the_peak_when_at_least_as_fast",
+    "slow app-limited sample aged the peak"
+  ],
+  "2703": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs",
+    "bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get())",
+    "bandwidth > 0 && !app_limited",
+    "quinn-proto",
+    "congestion::bbr::tests::app_limited_samples_only_update_the_peak_when_at_least_as_fast",
+    "faster app-limited rate was discarded"
+  ],
+  "2704": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs",
+    "bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get())",
+    "bandwidth > 0 && (!app_limited || bandwidth > self.max_filter.get())",
+    "quinn-proto",
+    "congestion::bbr::tests::equal_app_limited_sample_refreshes_the_peak_timestamp",
+    "equal app-limited sample did not refresh peak"
+  ],
+  "2705": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs",
+    "bandwidth > 0 && (!app_limited || bandwidth >= self.max_filter.get())",
+    "!app_limited || bandwidth >= self.max_filter.get()",
+    "quinn-proto",
+    "congestion::bbr::bw_estimation::tests::simultaneous_ack_has_no_interval_to_sample",
+    "invalid sample erased the peak"
+  ],
+  "2706": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/min_max.rs",
+    "window: 10,",
+    "window: 9,",
+    "quinn-proto",
+    "congestion::bbr::tests::lower_delivery_rates_age_out_the_peak_in_packet_rounds",
+    "peak expired before round eleven"
+  ],
+  "2707": [
+    "vendor/quinn-proto-fork/src/congestion/bbr/min_max.rs",
+    "window: 10,",
+    "window: 11,",
+    "quinn-proto",
+    "congestion::bbr::tests::lower_delivery_rates_age_out_the_peak_in_packet_rounds",
+    "peak outlived ten packet rounds"
+  ],
   "2751": [
     "tools/load/rss-cycle-repeat.ts",
     "payload?.byteLength !== 1 || payload[0] !== cycle",

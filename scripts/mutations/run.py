@@ -109,8 +109,10 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
-        if suite == "wasm" and 2451 <= number <= 2479:
-            return f"rust-codec-{1 + (number - 2451) // 6}"
+        if suite == "quinn-proto":
+            return "rust-quinn"
+        if suite == "wasm" and 2451 <= number <= 2485:
+            return f"rust-codec-{1 + (number - 2451) // 7}"
         if suite == "wasm":
             return "rust-wasm"
         if suite == "native" and (2266 <= number <= 2270 or 2279 <= number <= 2280 or 2631 <= number <= 2632):
@@ -131,6 +133,8 @@ def kind(number):
             return "rust-fixtures"
         if "/wasm/" in suite or needs_both_engines(suite):
             return "wasm-fixtures"
+        if 2160 <= number <= 2179 or number >= 2551:
+            return "evidence"
         return "harness"
     if number in ADDON:
         return "addon"
@@ -168,7 +172,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -210,15 +214,15 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child", "rust-wire", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
                 # Never compile ownership or ring substitutions into the live addon.
                 work = Path(tmp).resolve() / group
-                snapshot(work, revision, javascript=group in ("addon", "harness", "wasm-fixtures"))
+                snapshot(work, revision, javascript=group in ("addon", "harness", "evidence", "wasm-fixtures"))
                 settings = dict(env)
-                if group == "harness":
+                if group in ("harness", "evidence"):
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                 elif group == "wasm-fixtures":

@@ -8572,7 +8572,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "5ac04c4f477cd05d3b32e6ba137f4231cd596419145b7efecb6174e4a0d3d4eb"
+    "sha256": "7a66b78c2d8e26574e16421378c143348de81e48fe36ebdb79c8455953a795af"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "31429b70f6a12a9f599ded18f6bd22a9bc98e723c37baa68b23f0218592dc105",
@@ -8669,10 +8669,11 @@
     ]
   },
   "vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
-    "sha256": "02eed27edb40e4c12f992f7f683fac238ced0dd153ecb87fdd689654bfb36eb7",
+    "sha256": "6baf5e9b51b61d4d4eaf4c0b5a028ad32920cb55258cfb65447ec775e01a77cb",
     "candidates": [
       ".unwrap_or(0),",
-      ".unwrap_or(0),"
+      ".unwrap_or(0),",
+      "let mut estimate = BandwidthEstimation::default();"
     ]
   },
   "vendor/quinn-proto-fork/src/congestion/bbr/min_max.rs": {
@@ -8686,7 +8687,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/congestion/bbr/mod.rs": {
-    "sha256": "60cf8196e8c17b1ef5228128615c0d0df31cd76cafa47c3c9198ee4b5d0fa9fd",
+    "sha256": "b6e3238dd54e13c835b73d35077905598285bb37a10c4ebf7436921bd2d83ee8",
     "candidates": [
       "max_bandwidth: BandwidthEstimation::default(),",
       "acked_bytes: 0,",
@@ -8720,7 +8721,9 @@
       "const K_ROUND_TRIPS_WITHOUT_GROWTH_BEFORE_EXITING_STARTUP: u8 = 3;",
       "const K_MAX_INITIAL_CONGESTION_WINDOW: u64 = 200;",
       "const PROBE_RTT_BASED_ON_BDP: bool = true;",
-      "const DRAIN_TO_TARGET: bool = true;"
+      "const DRAIN_TO_TARGET: bool = true;",
+      "bbr: Bbr::new(Arc::new(BbrConfig::default()), 1200),",
+      "pn: 0,"
     ]
   },
   "vendor/quinn-proto-fork/src/congestion/cubic.rs": {
