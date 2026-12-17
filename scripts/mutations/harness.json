@@ -10471,6 +10471,30 @@
     "mixed probe delivery excludes setup",
     "setup receipts cannot be negative"
   ],
+  "3810": [
+    "docs/OPERATIONS.md",
+    "metricsToPrometheus(server.metricsSnapshot(), { server_id: \"main\" })",
+    "metricsToPrometheus(server.metricsSnapshot(), { serverId: \"main\" })",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations exporter labels"
+  ],
+  "3811": [
+    "packages/webtransport/src/native/server/prometheus.ts",
+    "metricsToPrometheus(snapshot, { server_id: \"main\" })",
+    "metricsToPrometheus(snapshot, { serverId: \"main\" })",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "JSDoc exporter labels"
+  ],
+  "3812": [
+    "docs/OPERATIONS.md",
+    "metricsToPrometheus(server.metricsSnapshot(), { server_id: \"main\" })",
+    "metricsToPrometheus(server.metricsSnapshot())",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations exporter labels"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

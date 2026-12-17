@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { createDocTruthRunner, PROJECT_ROOT } from "../helpers/doc-truth-setup";
 
 const { runPolicy, cleanup } = createDocTruthRunner();
@@ -138,7 +139,7 @@ describe("operational alert examples", () => {
 			if (label === "service") continue; // application-owned series
 			expect(metrics.includes(`{ ${label}: "main" }`), label).toBe(true);
 		}
-		expect(metrics.includes("serverId")).toBe(false);
+		expect(used.has("server_id"), "alert label inventory").toBe(true);
 		const jsdoc = readFileSync(
 			join(
 				PROJECT_ROOT,
@@ -151,14 +152,64 @@ describe("operational alert examples", () => {
 			),
 			"utf8",
 		);
-		expect(jsdoc).toContain(
-			'metricsToPrometheus(snapshot, { server_id: "main" })',
+		const operations = readFileSync(
+			join(PROJECT_ROOT, "docs", "OPERATIONS.md"),
+			"utf8",
 		);
-		expect(
-			/metricsToPrometheus\([^)]*serverId/.test(
-				readFileSync(join(PROJECT_ROOT, "docs", "OPERATIONS.md"), "utf8"),
-			),
-		).toBe(false);
+		for (const [source, text] of [
+			["JSDoc", jsdoc.replace(/^\s*\* ?/gm, "")],
+			["operations", operations],
+		] as const) {
+			const examples = [
+				...text.matchAll(/```(?:ts|typescript)\s*\n([\s\S]*?)```/g),
+			]
+				.map((m) => m[1] ?? "")
+				.filter((code) => /\bmetricsToPrometheus\s*\(/.test(code));
+			expect(examples.length, source).toBeGreaterThan(0);
+			for (const code of examples) {
+				const file = ts.createSourceFile(
+					"example.ts",
+					code,
+					ts.ScriptTarget.Latest,
+				);
+				let calls = 0;
+				function visit(node: ts.Node) {
+					if (
+						ts.isCallExpression(node) &&
+						node.expression.getText(file) === "metricsToPrometheus"
+					) {
+						const arg = node.arguments[1];
+						calls++;
+						const labels =
+							arg && ts.isObjectLiteralExpression(arg)
+								? arg.properties.map((prop) => {
+										if (
+											!ts.isPropertyAssignment(prop) ||
+											!(
+												ts.isIdentifier(prop.name) ||
+												ts.isStringLiteral(prop.name)
+											)
+										)
+											return "invalid";
+										return prop.name.text;
+									})
+								: [];
+						expect(
+							labels.filter(
+								(key) =>
+									key === "server_id" ||
+									key === "serverId" ||
+									key === "invalid",
+							),
+							source + " exporter labels",
+						).toEqual(["server_id"]);
+					}
+					ts.forEachChild(node, visit);
+				}
+				visit(file);
+				expect(calls, source).toBeGreaterThan(0);
+			}
+		}
 	});
 
 	it("rejects broken relative cross-links in AGENTS.md and docs/", () => {
