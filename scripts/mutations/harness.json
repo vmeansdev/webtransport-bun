@@ -9350,5 +9350,61 @@
     "quinn-proto",
     "connection::spaces::test::dedup_smallest_missing",
     "oldest two tracked slots filled"
+  ],
+  "3560": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "{ cause: error },",
+    "{ cause: new Error(detail) },",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "a socket release rejection reaches",
+    "original socket failure"
+  ],
+  "3561": [
+    "packages/webtransport/src/wasm/transport/udp-close.ts",
+    "${label} failed: ${detail}",
+    "failed: ${detail}",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "a socket release rejection reaches",
+    "socket failure operation"
+  ],
+  "3562": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "remoteAddress: dest.address,",
+    "remoteAddress: \"127.0.0.1\",",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "Direct Sockets bind snapshots queued Buffer views",
+    "bound target snapshot"
+  ],
+  "3563": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "remotePort: dest.port,",
+    "remotePort: 4433,",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "Direct Sockets bind snapshots queued Buffer views",
+    "bound target snapshot"
+  ],
+  "3564": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "await writer.write(pending.message);",
+    "await writer.write(pending.message);if(pending.bytes===1)this.droppedWrites+=1;",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "settled writer failures",
+    "no drop after recovery"
+  ],
+  "3565": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "() => writer?.releaseLock(),",
+    "() => { writer?.releaseLock(); writer?.releaseLock() },",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "a socket that already signalled closed",
+    "writer released once across repeated close"
+  ],
+  "3566": [
+    "packages/webtransport/src/wasm/transport/direct-sockets.ts",
+    "this.pendingWrites.push({ message: msg, bytes: msg.data.byteLength });",
+    "if(this.pendingWrites.length>10)msg.data=this.pendingWrites[1]!.message.data;this.pendingWrites.push({ message: msg, bytes: msg.data.byteLength });",
+    "packages/webtransport/test/unit/direct-sockets.test.ts",
+    "bounds pending count",
+    "ordered accepted payloads"
   ]
 }
