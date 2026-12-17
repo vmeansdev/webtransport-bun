@@ -668,10 +668,13 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
     assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
     let mut accepted = rustls::RootCertStore::empty();
     accepted.add_parsable_certificates(first.iter().cloned());
-    assert_eq!(
-        build_root_cert_store(None).expect("platform store").roots,
-        accepted.roots
-    );
+    let platform = build_root_cert_store(None).expect("platform store");
+    assert_eq!(platform.roots, accepted.roots);
+    // Parsed once: a second connect without a custom CA shares the store.
+    assert!(Arc::ptr_eq(
+        &platform,
+        &build_root_cert_store(None).expect("platform store")
+    ));
     // A custom CA is added beside the platform roots, not instead of them.
     let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
     let ca_pem = identity
