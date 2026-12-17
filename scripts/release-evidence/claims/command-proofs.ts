@@ -81,6 +81,8 @@ type Spec = {
 	file?: unknown;
 	id?: unknown;
 	title?: unknown;
+	line?: unknown;
+	column?: unknown;
 	ok?: unknown;
 	specs?: unknown;
 	suites?: unknown;
@@ -108,17 +110,33 @@ export function playwrightReport(
 	);
 	if (reports.length === 0)
 		return ["no Playwright JSON report (config/suites/stats)"];
-	const problems = requireProvenance(ctx, "a Playwright report");
+	return [
+		...requireProvenance(ctx, "a Playwright report"),
+		...browserExecutionProblems(claimId, reports, spec.minExpected),
+	];
+}
+
+// Used at upload with a fresh --list inventory and at promotion with the
+// reviewed registry. Only promotion has the Actions provenance envelope.
+export function browserExecutionProblems(
+	claimId: string,
+	reports: { name: string; doc: unknown }[],
+	minExpected = 1,
+	discovered?: ReadonlyMap<string, string>,
+): string[] {
+	const problems: string[] = [];
 	const lane = browserCases.get(claimId);
 	if (!lane || reports.length !== 1)
 		return ["expected exactly one registered browser report"];
 	const remaining = new Set(lane.cases.map((item) => JSON.stringify(item)));
 	for (const { name, doc } of reports) {
-		const report = doc as Record<string, unknown>;
+		if (!isObject(doc) || !isObject(doc.stats) || !Array.isArray(doc.suites))
+			return ["missing Playwright execution report"];
+		const report = doc;
 		if (!validBrowserConfig(claimId, report.config))
 			problems.push(`${name}: incorrect browser or server configuration`);
 		const stats = report.stats as Record<string, unknown>;
-		const minExpected = spec.minExpected ?? 1;
+
 		if (
 			!positiveInt(stats.expected) ||
 			(stats.expected as number) < minExpected
@@ -127,7 +145,7 @@ export function playwrightReport(
 		if (stats.unexpected !== 0)
 			problems.push(`${name}: stats.unexpected is not 0`);
 		if (stats.flaky !== 0) problems.push(`${name}: stats.flaky is not 0`);
-		if (Array.isArray(report.errors) && report.errors.length > 0)
+		if (!Array.isArray(report.errors) || report.errors.length > 0)
 			problems.push(`${name}: reporter recorded errors`);
 		const specs: Spec[] = [];
 		collectSpecs(report.suites, specs);
@@ -161,6 +179,24 @@ export function playwrightReport(
 				identities.add(identity);
 				const result = test.results[0];
 				if (
+					discovered &&
+					discovered.get(JSON.stringify([spec.file, spec.title])) !==
+						JSON.stringify([spec.id, spec.line, spec.column])
+				)
+					problems.push(
+						`${name}: execution does not match discovered Playwright identity`,
+					);
+				if (
+					!Number.isSafeInteger(result.workerIndex) ||
+					(result.workerIndex as number) < 0 ||
+					!Number.isSafeInteger(result.parallelIndex) ||
+					(result.parallelIndex as number) < 0 ||
+					typeof result.duration !== "number" ||
+					!Number.isFinite(result.duration) ||
+					result.duration < 0
+				)
+					problems.push(`${name}: invalid Playwright worker or duration`);
+				if (
 					test.projectId !== lane.project ||
 					test.projectName !== lane.project ||
 					!remaining.delete(JSON.stringify([spec.file, spec.title]))
@@ -178,12 +214,30 @@ export function playwrightReport(
 					test.status === "skipped" &&
 					test.expectedStatus === "skipped" &&
 					result.status === "skipped" &&
-					spec.title === "getStats returns connection stats when available"
+					spec.title === "getStats returns connection stats when available" &&
+					[test.annotations, result.annotations].every(
+						(entries) =>
+							Array.isArray(entries) &&
+							entries.length === 1 &&
+							isObject(entries[0]) &&
+							entries[0].type === "skip" &&
+							entries[0].description ===
+								"Browser does not implement WebTransport.getStats",
+					)
 				) {
 					skipped++;
 					continue;
 				}
 				if (
+					[test.annotations, result.annotations].some(
+						(entries) =>
+							!Array.isArray(entries) ||
+							entries.some(
+								(entry) =>
+									isObject(entry) &&
+									["skip", "fixme", "fail"].includes(String(entry.type)),
+							),
+					) ||
 					test.status !== "expected" ||
 					test.expectedStatus !== "passed" ||
 					result.status !== "passed"

@@ -13479,6 +13479,350 @@
     "leave in call order",
     "every public send must follow native success"
   ],
+  "4560": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"SPKI hash matches openssl SPKI hash\"",
+    "\"SPKI hash matches openssl SPKI hash (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4561": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"certificate hash matches openssl DER certificate hash\"",
+    "\"certificate hash matches openssl DER certificate hash (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4562": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"connects and ready resolves\"",
+    "\"connects and ready resolves (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4563": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"round-trip datagrams with binary payload\"",
+    "\"round-trip datagrams with binary payload (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4564": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"bidi stream sends and receives multiple chunks\"",
+    "\"bidi stream sends and receives multiple chunks (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4565": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"renders peer-controlled dashboard data as inert text\"",
+    "\"renders peer-controlled dashboard data as inert text (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4566": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"bidi stream echo via WebTransport\"",
+    "\"bidi stream echo via WebTransport (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4567": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"datagram echo via WebTransport\"",
+    "\"datagram echo via WebTransport (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4568": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"unidirectional stream echo via WebTransport\"",
+    "\"unidirectional stream echo via WebTransport (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4569": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"bidi writer.close before read still preserves close code and reason to server\"",
+    "\"bidi writer.close before read still preserves close code and reason to server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4570": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"client-initiated close code and reason propagate to server\"",
+    "\"client-initiated close code and reason propagate to server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4571": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"close code and reason propagate on server-triggered close\"",
+    "\"close code and reason propagate on server-triggered close (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4572": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"large bidi payload round-trips\"",
+    "\"large bidi payload round-trips (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4573": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"idle timeout closes inactive session\"",
+    "\"idle timeout closes inactive session (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4574": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"H7 batch=4 delivers a unique bounded Chromium burst\"",
+    "\"H7 batch=4 delivers a unique bounded Chromium burst (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4575": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"execution identity is the native addon\"",
+    "\"execution identity is the native addon (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4576": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"reconnect storm: rapid connect/close cycles complete without hang\"",
+    "\"reconnect storm: rapid connect/close cycles complete without hang (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4577": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"mixed stream/datagram concurrency: bidi + uni + datagrams in parallel\"",
+    "\"mixed stream/datagram concurrency: bidi + uni + datagrams in parallel (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4578": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"close with code and reason propagates to client\"",
+    "\"close with code and reason propagates to client (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4579": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"getStats returns connection stats when available\"",
+    "\"getStats returns connection stats when available (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4580": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"stream reset: writable.abort does not crash session\"",
+    "\"stream reset: writable.abort does not crash session (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4581": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"stream reset code round-trips through the WT_APPLICATION_ERROR remap\"",
+    "\"stream reset code round-trips through the WT_APPLICATION_ERROR remap (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent native execution inventory"
+  ],
+  "4582": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"execution identity is WASM under Bun\"",
+    "\"execution identity is WASM under Bun (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4583": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"datagram echo via native WebTransport -> wasm server\"",
+    "\"datagram echo via native WebTransport -> wasm server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4584": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"bidi stream echo via native WebTransport -> wasm server\"",
+    "\"bidi stream echo via native WebTransport -> wasm server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4585": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"unidirectional stream echo via native WebTransport -> wasm server\"",
+    "\"unidirectional stream echo via native WebTransport -> wasm server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4586": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"eight consecutive Chromium reconnects complete against the WASM server\"",
+    "\"eight consecutive Chromium reconnects complete against the WASM server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4587": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"server close code and reason reach Chromium from the wasm server\"",
+    "\"server close code and reason reach Chromium from the wasm server (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4588": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"more client streams than the server's session window all open\"",
+    "\"more client streams than the server's session window all open (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4589": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"stream reset code round-trips from the wasm server through the remap\"",
+    "\"stream reset code round-trips from the wasm server through the remap (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "R5E7 browser identity",
+    "independent WASM execution inventory"
+  ],
+  "4590": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "\"seeded UDP fault matrix recovers without privileged network mutation\"",
+    "\"seeded UDP fault matrix recovers without privileged network mutation (changed)\"",
+    "scripts/check-release-proofs.test.ts",
+    "fault report uses its independently",
+    "independent fault execution inventory"
+  ],
+  "4591": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "(result.workerIndex as number) < 0",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "invalid workerIndex"
+  ],
+  "4592": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "(result.parallelIndex as number) < 0",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "invalid parallelIndex"
+  ],
+  "4593": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "result.duration < 0",
+    "false",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "invalid duration"
+  ],
+  "4594": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "[test.annotations, result.annotations].some(",
+    "[result.annotations].some(",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "case skip contradicts pass"
+  ],
+  "4595": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "[test.annotations, result.annotations].every(",
+    "[result.annotations].every(",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "case must explain skip"
+  ],
+  "4596": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "[test.annotations, result.annotations].some(",
+    "[test.annotations].some(",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "attempt skip contradicts pass"
+  ],
+  "4597": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "[test.annotations, result.annotations].every(",
+    "[test.annotations].every(",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "attempt must explain skip"
+  ],
+  "4598": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "entries[0].type === \"skip\" &&",
+    "true &&",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "fixme cannot qualify"
+  ],
+  "4599": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "entries[0].description ===\n\t\t\t\t\t\t\t\t\"Browser does not implement WebTransport.getStats\"",
+    "true",
+    "scripts/check-release-proofs.test.ts",
+    "browser proof requires worker execution",
+    "only unavailable API may skip"
+  ],
+  "4600": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "discovered &&",
+    "false &&",
+    "scripts/check-release-proofs.test.ts",
+    "browser producer compares actual executions",
+    "different test id"
+  ],
+  "4601": [
+    "tools/interop/verify-evidence.ts",
+    "if (inventory) {",
+    "if (false && inventory) {",
+    "scripts/check-release-proofs.test.ts",
+    "browser producer compares actual executions",
+    "discovery alone is not execution"
+  ],
+  "4602": [
+    "tools/interop/browser-inventory.ts",
+    "JSON.stringify([spec.id, spec.line, spec.column])",
+    "JSON.stringify([spec.id, spec.line, spec.column + 1])",
+    "scripts/check-release-proofs.test.ts",
+    "browser producer compares actual executions",
+    "all WASM executions"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

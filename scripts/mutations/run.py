@@ -231,7 +231,8 @@ def kind(number):
             return "engine-pairs" if number >= 2801 else "wasm-fixtures"
         if 3820 <= number <= 3834 or 3930 <= number <= 3949:
             return "upload"
-        if 3870 <= number <= 3929 or 3950 <= number <= 4009:
+        if (3870 <= number <= 3929 or 3950 <= number <= 4009
+                or 4320 <= number <= 4346 or 4560 <= number <= 4602):
             return "repo-policy"
         if 2160 <= number <= 2179 or number >= 2551:
             return "evidence"

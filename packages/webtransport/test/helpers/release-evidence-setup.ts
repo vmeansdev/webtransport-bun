@@ -11,8 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RegisteredClaim } from "../../../../scripts/release-claims.ts";
-import { browserCases } from "../../../../scripts/release-evidence/claims/browser-cases.ts";
 import { cargoFuzzTargets } from "../../../../tools/fuzz/targets.ts";
+// Independent, reviewed snapshots of the pinned Playwright --list identities.
+// Never regenerate the test oracle from the release validator's registry.
+import browserFixtures from "./release-evidence-browser-cases.json";
 
 export const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 export const CLI = join(PROJECT_ROOT, "scripts", "release-evidence.ts");
@@ -652,9 +654,9 @@ export function fuzzSmoke() {
 
 /** Shape of a real Playwright 1.58 JSON report (sanitized). */
 export function playwrightReport(id = "chromium-native-interop") {
-	const lane = browserCases.get(id);
+	const lane = browserFixtures[id as keyof typeof browserFixtures];
 	if (!lane) throw new Error("unknown browser lane");
-	const location = { file: "interop.pw.ts", line: 12, column: 3 };
+
 	return {
 		config: {
 			configFile: `<repo>/tools/interop/${lane.config}`,
@@ -725,40 +727,44 @@ export function playwrightReport(id = "chromium-native-interop") {
 						file: "interop.pw.ts",
 						line: 5,
 						column: 6,
-						specs: lane.cases.map(([file, title], index) => ({
-							title,
-							ok: true,
-							tags: [],
-							tests: [
-								{
-									timeout: 30000,
-									annotations: [],
-									expectedStatus: "passed",
-									projectId: lane.project,
-									projectName: lane.project,
-									results: [
-										{
-											workerIndex: 0,
-											parallelIndex: 0,
-											status: "passed",
-											duration: 412,
-											errors: [],
-											stdout: [{ text: "datagram echo ok (64 bytes)\n" }],
-											stderr: [],
-											retry: 0,
-											startTime: "2026-10-30T10:54:50.679Z",
-											annotations: [],
-											attachments: [],
-										},
-									],
-									status: "expected",
-								},
-							],
-							id: `4bb17c2992a2b9ccc470-${index.toString(16).padStart(20, "0")}`,
-							file,
-							line: location.line,
-							column: location.column,
-						})),
+						specs: lane.cases.map(
+							({ file, title, id, line, column }, index) => ({
+								title,
+								ok: true,
+								tags: [],
+								tests: [
+									{
+										timeout: 30000,
+										annotations: [],
+										expectedStatus: "passed",
+										projectId: lane.project,
+										projectName: lane.project,
+										results: [
+											{
+												workerIndex: 0,
+												parallelIndex: 0,
+												status: "passed",
+												duration: 412,
+												errors: [],
+												stdout: [{ text: "datagram echo ok (64 bytes)\n" }],
+												stderr: [],
+												retry: 0,
+												startTime: new Date(
+													Date.parse("2026-10-30T10:54:50.679Z") + index * 500,
+												).toISOString(),
+												annotations: [],
+												attachments: [],
+											},
+										],
+										status: "expected",
+									},
+								],
+								id,
+								file,
+								line,
+								column,
+							}),
+						),
 					},
 				],
 			},
@@ -766,7 +772,7 @@ export function playwrightReport(id = "chromium-native-interop") {
 		errors: [],
 		stats: {
 			startTime: "2026-10-30T10:54:49.978Z",
-			duration: 727.4,
+			duration: 1500 + lane.cases.length * 500,
 			expected: lane.cases.length,
 			skipped: 0,
 			unexpected: 0,

@@ -8,6 +8,7 @@ import {
 	nativeGates,
 	playwrightReport,
 } from "../packages/webtransport/test/helpers/release-evidence-setup.ts";
+import { verifyEvidenceFile } from "../tools/interop/verify-evidence.ts";
 import { checkReleaseTargets } from "./packaging/package-artifact/checksums.ts";
 import { npmCacheDir } from "./packaging/package-artifact/config.ts";
 import { sharedEnv } from "./packaging/package-artifact/process-env.ts";
@@ -17,6 +18,7 @@ import {
 	verifySmoke,
 } from "./packaging/package-artifact/smoke.ts";
 import { headCommit } from "./record-identity.ts";
+import { browserExecutionProblems } from "./release-evidence/claims/command-proofs.ts";
 import type { ClaimRegistry } from "./release-evidence/claims/types.ts";
 import { validateClaimProof } from "./release-evidence/claims/validate.ts";
 
@@ -225,10 +227,13 @@ test("R5E7 browser identity rejects partial and contradictory results", () => {
 	const native = playwrightReport();
 	const check = () =>
 		proof("chromium-native-interop", { "interop-evidence.json": native });
-	expect(check()).toBe("");
+	expect(check(), "independent native execution inventory").toBe("");
 	const wasm = (report: unknown) =>
 		proof("chromium-wasm-interop", { "interop-evidence-wasm.json": report });
-	expect(wasm(playwrightReport("chromium-wasm-interop"))).toBe("");
+	expect(
+		wasm(playwrightReport("chromium-wasm-interop")),
+		"independent WASM execution inventory",
+	).toBe("");
 	expect(wasm(native)).toContain("incorrect browser or server configuration");
 	const specs = native.suites[0]?.suites[0]?.specs;
 	const first = specs?.[0]?.tests[0];
@@ -322,3 +327,120 @@ test("R5P4 smoke requires runtime identity and a single terminal marker", () => 
 });
 
 afterAll(() => rmSync(npmCacheDir, { recursive: true, force: true }));
+test("browser proof requires worker execution and runtime skip evidence", () => {
+	const report = playwrightReport();
+	const check = () =>
+		proof("chromium-native-interop", { "interop-evidence.json": report });
+	const specs = report.suites[0]?.suites[0]?.specs;
+	const first = specs?.[0]?.tests[0];
+	const result = first?.results[0];
+	if (!specs || !first || !result) throw Error("missing execution fixture");
+	for (const field of ["workerIndex", "parallelIndex", "duration"] as const) {
+		const saved = result[field];
+		result[field] = -1;
+		expect(check(), `invalid ${field}`).toContain(
+			"invalid Playwright worker or duration",
+		);
+		result[field] = saved;
+	}
+	for (const source of [first, result]) {
+		Object.assign(source, { annotations: [{ type: "skip" }] });
+		expect(
+			check(),
+			source === first
+				? "case skip contradicts pass"
+				: "attempt skip contradicts pass",
+		).toContain("required Playwright case did not pass");
+		source.annotations = [];
+	}
+	const optional = specs.find(
+		(spec) => spec.title === "getStats returns connection stats when available",
+	)?.tests[0];
+	const attempt = optional?.results[0];
+	if (!optional || !attempt) throw Error("missing getStats fixture");
+	const reason = {
+		type: "skip",
+		description: "Browser does not implement WebTransport.getStats",
+	};
+	Object.assign(optional, {
+		status: "skipped",
+		expectedStatus: "skipped",
+		annotations: [reason],
+	});
+	Object.assign(attempt, { status: "skipped", annotations: [reason] });
+	report.stats.expected--;
+	report.stats.skipped++;
+	expect(check(), "feature probe may skip").toBe("");
+	attempt.annotations = [];
+	expect(check(), "attempt must explain skip").toContain(
+		"required Playwright case did not pass",
+	);
+	Object.assign(attempt, { annotations: [reason] });
+	optional.annotations = [];
+	expect(check(), "case must explain skip").toContain(
+		"required Playwright case did not pass",
+	);
+	Object.assign(optional, {
+		annotations: [{ ...reason, description: "disabled" }],
+	});
+	expect(check(), "only unavailable API may skip").toContain(
+		"required Playwright case did not pass",
+	);
+	Object.assign(optional, { annotations: [{ ...reason, type: "fixme" }] });
+	expect(check(), "fixme cannot qualify").toContain(
+		"required Playwright case did not pass",
+	);
+});
+
+test("browser producer compares actual executions with discovered identities", () => {
+	const dir = mkdtempSync(join(tmpdir(), "browser-run-"));
+	try {
+		const path = join(dir, "interop-evidence-wasm.json");
+		const run = playwrightReport("chromium-wasm-interop");
+		const discovered = structuredClone(run);
+		const specs = discovered.suites[0]?.suites[0]?.specs;
+		if (!specs?.[0]) throw Error("missing discovery fixture");
+		for (const spec of specs)
+			for (const entry of spec.tests) entry.results = [];
+		const check = (doc: unknown) => {
+			writeFileSync(path, JSON.stringify(doc));
+			verifyEvidenceFile(path, "interop", () => discovered);
+		};
+		expect(() => check(run), "all WASM executions").not.toThrow();
+		expect(
+			() => check({ config: run.config }),
+			"discovery alone is not execution",
+		).toThrow("missing Playwright execution report");
+		expect(() => check(discovered), "list cannot replace run").toThrow(
+			"missing or retried Playwright execution",
+		);
+		const first = specs[0];
+		const id = first.id;
+		first.id = `${"a".repeat(20)}-${"b".repeat(20)}`;
+		expect(() => check(run), "different test id").toThrow(
+			"execution does not match discovered",
+		);
+		first.id = id;
+		first.line++;
+		expect(() => check(run), "different test location").toThrow(
+			"execution does not match discovered",
+		);
+		first.line--;
+		first.column++;
+		expect(() => check(run), "different test column").toThrow(
+			"execution does not match discovered",
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("fault report uses its independently discovered case", () => {
+	const doc = playwrightReport("fault-matrix");
+	expect(
+		browserExecutionProblems("fault-matrix", [
+			{ name: "fault-matrix-report.json", doc },
+		]),
+		"independent fault execution inventory",
+	).toEqual([]);
+});

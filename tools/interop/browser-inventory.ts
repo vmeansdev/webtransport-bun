@@ -52,7 +52,7 @@ function discover(config: string): unknown {
 export function checkBrowserInventory(
 	path: string,
 	list: (config: string) => unknown = discover,
-): void {
+) {
 	const id = reports.get(basename(path));
 	if (!id) return;
 	const lane = browserCases.get(id);
@@ -74,6 +74,7 @@ export function checkBrowserInventory(
 		project.name !== lane.project
 	)
 		throw new Error("Unexpected Playwright discovery project");
+	const identities = new Map<string, string>();
 	const remaining = new Set(lane.cases.map((pair) => JSON.stringify(pair)));
 	if (remaining.size !== lane.cases.length)
 		throw new Error("Duplicate pinned Playwright case");
@@ -102,6 +103,10 @@ export function checkBrowserInventory(
 					test.results.length !== 0
 				)
 					throw new Error("Unexpected Playwright discovery status or project");
+				identities.set(
+					JSON.stringify([spec.file, spec.title]),
+					JSON.stringify([spec.id, spec.line, spec.column]),
+				);
 				if (!remaining.delete(JSON.stringify([spec.file, spec.title])))
 					throw new Error("Unexpected or duplicate discovered Playwright case");
 			}
@@ -110,4 +115,5 @@ export function checkBrowserInventory(
 	visit(report.suites);
 	if (remaining.size !== 0)
 		throw new Error("Missing discovered Playwright case");
+	return { id, identities };
 }

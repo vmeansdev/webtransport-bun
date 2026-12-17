@@ -1,0 +1,240 @@
+{
+	"chromium-native-interop": {
+		"config": "playwright.config.ts",
+		"project": "chromium-webtransport",
+		"command": "[redacted-host-path]",
+		"cases": [
+			{
+				"id": "444daf4403eae3ac054e-4f364a64f99f21ba00fa",
+				"file": "cert-hash.pw.ts",
+				"title": "SPKI hash matches openssl SPKI hash",
+				"line": 35,
+				"column": 1
+			},
+			{
+				"id": "444daf4403eae3ac054e-50fbe9fcc6a00da54396",
+				"file": "cert-hash.pw.ts",
+				"title": "certificate hash matches openssl DER certificate hash",
+				"line": 45,
+				"column": 1
+			},
+			{
+				"id": "b6b9b0c72eefcfd1f33f-d103408ba219d859caa5",
+				"file": "chromium-client.pw.ts",
+				"title": "connects and ready resolves",
+				"line": 16,
+				"column": 2
+			},
+			{
+				"id": "b6b9b0c72eefcfd1f33f-440900d4458848fdc18e",
+				"file": "chromium-client.pw.ts",
+				"title": "round-trip datagrams with binary payload",
+				"line": 57,
+				"column": 2
+			},
+			{
+				"id": "b6b9b0c72eefcfd1f33f-648739d0d60f7a65b9fa",
+				"file": "chromium-client.pw.ts",
+				"title": "bidi stream sends and receives multiple chunks",
+				"line": 114,
+				"column": 2
+			},
+			{
+				"id": "03bfd59198404fe904ef-3ad451ac1367ff057c43",
+				"file": "compose-dashboard-security.pw.ts",
+				"title": "renders peer-controlled dashboard data as inert text",
+				"line": 13,
+				"column": 1
+			},
+			{
+				"id": "cdd53a3cd39a941f0f27-3d977d7675338de07edf",
+				"file": "echo.pw.ts",
+				"title": "bidi stream echo via WebTransport",
+				"line": 15,
+				"column": 1
+			},
+			{
+				"id": "cdd53a3cd39a941f0f27-c6e473b7171477d1c8be",
+				"file": "echo.pw.ts",
+				"title": "datagram echo via WebTransport",
+				"line": 85,
+				"column": 1
+			},
+			{
+				"id": "cdd53a3cd39a941f0f27-9d5dfe241b09fb6c7b2d",
+				"file": "echo.pw.ts",
+				"title": "unidirectional stream echo via WebTransport",
+				"line": 149,
+				"column": 1
+			},
+			{
+				"id": "25a34621a0fb89ec63b6-05d46be2f48cd0b319a3",
+				"file": "edge-cases.pw.ts",
+				"title": "bidi writer.close before read still preserves close code and reason to server",
+				"line": 112,
+				"column": 2
+			},
+			{
+				"id": "25a34621a0fb89ec63b6-ce0f2b9a8adc02bd0ff5",
+				"file": "edge-cases.pw.ts",
+				"title": "client-initiated close code and reason propagate to server",
+				"line": 232,
+				"column": 2
+			},
+			{
+				"id": "25a34621a0fb89ec63b6-d6fa20ce12b3594fe879",
+				"file": "edge-cases.pw.ts",
+				"title": "close code and reason propagate on server-triggered close",
+				"line": 301,
+				"column": 2
+			},
+			{
+				"id": "25a34621a0fb89ec63b6-139704e6270fef77c201",
+				"file": "edge-cases.pw.ts",
+				"title": "large bidi payload round-trips",
+				"line": 416,
+				"column": 2
+			},
+			{
+				"id": "25a34621a0fb89ec63b6-7e195bc36610a5f9e805",
+				"file": "edge-cases.pw.ts",
+				"title": "idle timeout closes inactive session",
+				"line": 490,
+				"column": 2
+			},
+			{
+				"id": "a1d9e314c7a2850f19cf-132728612599240ebb57",
+				"file": "h7-datagram-batch.pw.ts",
+				"title": "H7 batch=4 delivers a unique bounded Chromium burst",
+				"line": 191,
+				"column": 1
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-49144212907235d2de48",
+				"file": "interop-expanded.pw.ts",
+				"title": "execution identity is the native addon",
+				"line": 37,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-e83cc3d32a954b34955a",
+				"file": "interop-expanded.pw.ts",
+				"title": "reconnect storm: rapid connect/close cycles complete without hang",
+				"line": 61,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-8c09d6a856f24c2bbd5b",
+				"file": "interop-expanded.pw.ts",
+				"title": "mixed stream/datagram concurrency: bidi + uni + datagrams in parallel",
+				"line": 138,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-332a9f4750abe101c37b",
+				"file": "interop-expanded.pw.ts",
+				"title": "close with code and reason propagates to client",
+				"line": 228,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-1a91addca8f17418e0c6",
+				"file": "interop-expanded.pw.ts",
+				"title": "getStats returns connection stats when available",
+				"line": 323,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-912b0ff3f2c6c17e380a",
+				"file": "interop-expanded.pw.ts",
+				"title": "stream reset: writable.abort does not crash session",
+				"line": 377,
+				"column": 2
+			},
+			{
+				"id": "06ad4279e42a33e33dd7-657a8dbc6df3191762aa",
+				"file": "interop-expanded.pw.ts",
+				"title": "stream reset code round-trips through the WT_APPLICATION_ERROR remap",
+				"line": 441,
+				"column": 2
+			}
+		]
+	},
+	"chromium-wasm-interop": {
+		"config": "playwright.wasm.config.ts",
+		"project": "chromium-webtransport-wasm",
+		"command": "WT_IDLE_TIMEOUT_MS=60000 bun run wasm-server.ts",
+		"cases": [
+			{
+				"id": "ebf16ecba1e6da880b33-c000edcb249389ea51c6",
+				"file": "wasm-server.spec.ts",
+				"title": "execution identity is WASM under Bun",
+				"line": 48,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-8a2cc84dd41223dd007f",
+				"file": "wasm-server.spec.ts",
+				"title": "datagram echo via native WebTransport -> wasm server",
+				"line": 72,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-7aac44ee8318ff786663",
+				"file": "wasm-server.spec.ts",
+				"title": "bidi stream echo via native WebTransport -> wasm server",
+				"line": 138,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-fd2dd68a7eea964af923",
+				"file": "wasm-server.spec.ts",
+				"title": "unidirectional stream echo via native WebTransport -> wasm server",
+				"line": 204,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-9cb79070be9518fb3c65",
+				"file": "wasm-server.spec.ts",
+				"title": "eight consecutive Chromium reconnects complete against the WASM server",
+				"line": 277,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-dac0c0178de5a743b196",
+				"file": "wasm-server.spec.ts",
+				"title": "server close code and reason reach Chromium from the wasm server",
+				"line": 329,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-99f5dc705619d7e17322",
+				"file": "wasm-server.spec.ts",
+				"title": "more client streams than the server's session window all open",
+				"line": 388,
+				"column": 1
+			},
+			{
+				"id": "ebf16ecba1e6da880b33-198d50afa30963bf8905",
+				"file": "wasm-server.spec.ts",
+				"title": "stream reset code round-trips from the wasm server through the remap",
+				"line": 482,
+				"column": 1
+			}
+		]
+	},
+	"fault-matrix": {
+		"config": "playwright.fault.config.ts",
+		"project": "chromium-seeded-udp-faults",
+		"command": "bun run prepare-certs.ts && bun run addon-server.ts",
+		"cases": [
+			{
+				"id": "89d0ab52040718e4f404-e3a6d2dc74c9ad5500d4",
+				"file": "fault-matrix.spec.ts",
+				"title": "seeded UDP fault matrix recovers without privileged network mutation",
+				"line": 42,
+				"column": 1
+			}
+		]
+	}
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { existsSync, readFileSync } from "node:fs";
+import { browserExecutionProblems } from "../../scripts/release-evidence/claims/command-proofs.ts";
 import { checkBrowserInventory } from "./browser-inventory.ts";
 import {
 	ABSOLUTE_PATH_PATTERN,
@@ -245,7 +246,18 @@ export function verifyEvidenceFile(
 		verifyDocumentPrivacy(document);
 		if (mode === "interop" || (mode === "auto" && isInteropReport(document)))
 			verifyInteropSchema(document);
-		if (mode === "interop") checkBrowserInventory(path, list);
+		if (mode === "interop") {
+			const inventory = checkBrowserInventory(path, list);
+			if (inventory) {
+				const issues = browserExecutionProblems(
+					inventory.id,
+					[{ name: "report", doc: document }],
+					1,
+					inventory.identities,
+				);
+				if (issues.length) fail(issues.join(", "));
+			}
+		}
 	} catch (error) {
 		const reason = (
 			error instanceof Error ? error.message : String(error)
