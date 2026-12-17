@@ -6887,6 +6887,70 @@
     "abandon datagram",
     "closed iterator must not yield data"
   ],
+  "2901": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.mgr.endpoint.connPeer(this.conn) ?? { ip: \"0.0.0.0\", port: 0 };",
+    "const peer=this.mgr.endpoint.connPeer(this.conn);return peer?{...peer,ip:\"127.0.0.1\"}:{ip:\"0.0.0.0\",port:0};",
+    "packages/webtransport/test/wasm/client/wasm-session-peer.test.ts",
+    "each side reports",
+    "client sees remote server"
+  ],
+  "2902": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(this.mgr.isServer?Uint8Array.of(239,187,191,...data):data);",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "two CONNECTs",
+    "client receives exact echoes"
+  ],
+  "2903": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(!this.mgr.isServer && data.length===11?Uint8Array.of(239,187,191,...data):data);",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "two CONNECTs",
+    "server receives post-close bytes"
+  ],
+  "2904": [
+    "packages/webtransport/src/wasm/session/session.ts",
+    "return this.datagrams.send(data);",
+    "return this.datagrams.send(data.length===300?new Uint8Array(300).fill(42):data);",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "own maxQueuedBytesPerSession",
+    "sibling receives exact bytes"
+  ],
+  "2905": [
+    "packages/webtransport/src/wasm/manager/manager-ops.ts",
+    "\"open_session\", err);\n\t\tthrow err;",
+    "\"open_session\", err);\n\t\tthrow new Error(err.message);",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "openSession fails",
+    "session refusal preserves class"
+  ],
+  "2906": [
+    "packages/webtransport/src/wasm/manager/manager-streams.ts",
+    "throw wasmOperationError(\n\t\t\t\tdetail,",
+    "throw new Error(detail); throw wasmOperationError(\n\t\t\t\tdetail,",
+    "packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+    "own maxStreamsPerSessionBidi",
+    "bidi refusal preserves class"
+  ],
+  "2907": [
+    "packages/webtransport/src/wasm/client/connect-options.ts",
+    "typeof methods?.take !== \"function\" ||",
+    "methods===null ||",
+    "packages/webtransport/test/wasm/client/wasm-ticket-store-option.test.ts",
+    "refuses a ticketStore",
+    "ticketStore requires callable take"
+  ],
+  "2908": [
+    "packages/webtransport/src/wasm/client/connect-options.ts",
+    "typeof methods.put !== \"function\"",
+    "methods.put === undefined",
+    "packages/webtransport/test/wasm/client/wasm-ticket-store-option.test.ts",
+    "refuses a ticketStore",
+    "ticketStore requires callable put"
+  ],
   "2911": [
     "scripts/check-sink-gate.ts",
     "rows.length !== 2",

@@ -9,6 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	connectWasm,
+	connectWasmUnified,
 	createUnifiedClient,
 	createWasmServer,
 	MemoryTicketStoreHost,
@@ -54,6 +55,18 @@ const entryPoints: [string, (opts: Record<string, unknown>) => unknown][] = [
 			connectWasm(noWasm, relay.a, "localhost", undefined, undefined, opts),
 	],
 	[
+		"connectWasmUnified",
+		(opts) =>
+			connectWasmUnified(
+				noWasm,
+				relay.a,
+				"localhost",
+				undefined,
+				undefined,
+				opts,
+			),
+	],
+	[
 		"createUnifiedClient",
 		(opts) =>
 			createUnifiedClient({
@@ -70,6 +83,18 @@ for (const [name, call] of entryPoints) {
 	describe(name, () => {
 		test("refuses a ticketStore that is not a store", async () => {
 			const take = async () => null;
+			const put = async () => {};
+			for (const ticketStore of [{ put }, { take: 5, put }])
+				expect(
+					await refusal(() => call({ enable0Rtt: true, ticketStore })),
+					"ticketStore requires callable take",
+				).toEqual(invalid(NOT_A_STORE));
+			expect(
+				await refusal(() =>
+					call({ enable0Rtt: true, ticketStore: { take, put: 5 } }),
+				),
+				"ticketStore requires callable put",
+			).toEqual(invalid(NOT_A_STORE));
 			for (const ticketStore of [
 				5,
 				"",
