@@ -933,13 +933,15 @@
     ]
   },
   "crates/native/src/histogram.rs": {
-    "sha256": "43a25ebe2e896221173eb4630459e288fb101f72f4db1b8ce926946171ba3cc5",
+    "sha256": "f038d664cd262107488b779ebed3ee6d80da7f9bc7d9a8841022aa99c77dcd6b",
     "candidates": [
       "const NS: [u64; 22] = [",
       "pub const BUCKETS: [f64; NS.len()] = {",
       "let _writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());",
       "let h = LatencyHistogram::default();",
-      "let (tx, rx) = std::sync::mpsc::channel();"
+      "let (tx, rx) = std::sync::mpsc::channel();",
+      "let h = LatencyHistogram::default();",
+      "let h = LatencyHistogram::default();"
     ]
   },
   "crates/native/src/lib.rs": {
@@ -6693,7 +6695,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "a97067b673f3223793758a33d47dc130988d19e6ca3ac8cca9373987ba1fec38",
+    "sha256": "5f3c6d89203ddb3584a3ff3e1e2c2298318b15eb81d65db1e335c09e69c3ba5f",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",

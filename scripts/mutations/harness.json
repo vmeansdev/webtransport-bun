@@ -16359,6 +16359,54 @@
     "tests::ack_frequency_ack_delayed_from_first_of_flight",
     "ACK deadline remains anchored to the first ping"
   ],
+  "5150": [
+    "tools/load/distributed-scale.ts",
+    "discardDatagrams.call(session, ms),",
+    "discardDatagrams.call(session, ms).then(n => { if (n) onDatagram(n); return n; }),",
+    "tools/load/distributed-scale.test.ts",
+    "a stuck native discard",
+    "late native completion must not credit the report"
+  ],
+  "5151": [
+    "tools/load/distributed-scale.ts",
+    "discardUniStreams.call(session, ms),",
+    "Promise.all([discardUniStreams.call(session, ms), discardUniStreams.call(session, ms)]).then(([first]) => first),",
+    "tools/load/distributed-scale.test.ts",
+    "stream drains wait",
+    "both stream directions exactly once"
+  ],
+  "5152": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count, sum as f32 as f64 / 1e9);",
+    "native",
+    "histogram::native_seconds_match_integer_nanosecond_vectors",
+    "half-step export"
+  ],
+  "5153": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count, sum as u64 as f64 / 1e9);",
+    "native",
+    "histogram::native_seconds_match_integer_nanosecond_vectors",
+    "carry survives conversion"
+  ],
+  "5154": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count, sum as f64 * 1e-9);",
+    "native",
+    "histogram::native_seconds_match_integer_nanosecond_vectors",
+    "lower gap neighbor"
+  ],
+  "5155": [
+    "crates/native/src/histogram.rs",
+    "return (cumulative, count, sum as f64 / 1e9);",
+    "return (cumulative, count, (sum.min(9_007_200_000_000_012) as f64) / 1e9);",
+    "native",
+    "histogram::native_seconds_match_integer_nanosecond_vectors",
+    "upper gap neighbor"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

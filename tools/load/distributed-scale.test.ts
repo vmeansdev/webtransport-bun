@@ -3078,18 +3078,28 @@ describe("bounded native discard evidence", () => {
 		const seen: number[] = [];
 		const now = spyOn(Date, "now").mockReturnValue(1000);
 		try {
-			const drain = bulkDiscardCount(
-				"datagram",
+			const session = __TESTING__.createNativeServerSessionForTests({
+				readDatagramBatch: async () => [new Uint8Array([1])],
+				readDatagram: async () => new Uint8Array([1]),
+				sendDatagram: async () => {},
+				discardDatagrams: async () => pending.promise,
+			});
+			const drain = echoProbeAndDrain(
+				session,
 				1010,
-				() => pending.promise,
-			).then((n) => seen.push(n));
+				(n) => seen.push(n),
+				() => {},
+			);
 			await expect(
 				awaitWithTimeout("guard", drain, 1000),
 				"discard timeout must fail the gate",
 			).rejects.toThrow("datagram discard report timed out after 10ms");
 			pending.resolve(7);
-			await Promise.resolve();
-			expect(seen).toEqual([]);
+			// Let all promise reactions run, including the native adapter's handoff.
+			await Bun.sleep(0);
+			expect(seen, "late native completion must not credit the report").toEqual(
+				[1],
+			);
 		} finally {
 			pending.resolve(7);
 			now.mockRestore();
@@ -3152,7 +3162,10 @@ describe("bounded native discard evidence", () => {
 				await Promise.race([result, Bun.sleep(10).then(() => "pending")]),
 				"wait for sibling report",
 			).toBe("pending");
-			expect(seen).toEqual(["bidi", "uni"]);
+			expect(seen.toSorted(), "both stream directions exactly once").toEqual([
+				"bidi",
+				"uni",
+			]);
 			pending.resolve(3);
 			expect(
 				await awaitWithTimeout("stream guard", result, 1000),

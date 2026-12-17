@@ -11,8 +11,8 @@
   },
   "file/crates/native/src/histogram.rs": {
     "decision": "no-default",
-    "digest": "f2a8ea7e8159fe9ee2a890bd9094048168b3e7c4626f5c794b37d9ee901dcbba",
-    "reason": "Assert the published count, cumulative bins and sum before and after a paused writer without changing bucket resolution."
+    "digest": "d44a7e985d2861167fadee704be4e75c57c54c17288c3f9c48fb99384bc81016",
+    "reason": "Verify precision gaps and carried nanosecond totals using fixed independent binary64 vectors in tests."
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",
@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "63d5ea2d1ed99ce972dbd70c758327c5a34e88e73e56d73b76091bea1b6cd21a",
-    "reason": "Check exact timer identity after EOF and pipe errors without changing any workload or drain deadline."
+    "digest": "7adaf9700e4579d7df6470492348371cfccbbd1371a73c462d2a619abb116af1",
+    "reason": "Observe actual late discard callbacks and compare independent stream directions without imposing an ordering contract."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",

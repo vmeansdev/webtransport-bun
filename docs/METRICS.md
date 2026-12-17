@@ -234,6 +234,18 @@ Histograms are emitted as Prometheus `histogram` type (`_bucket`, `_count`, `_su
 
 The distribution keeps every previous boundary. Group by version or restrict aggregation to shared boundaries during a rolling upgrade. Earlier snapshots cannot resolve sub-millisecond values or distinguish 10–20 ms from 20–25 ms and 250–300 ms from 300–500 ms. The distributed harness uses the worst per-port p99 bucket upper bound. An expected port with absent, empty, invalid or overflowing p99 evidence fails the check. A null upper bound beyond the last finite bucket is censored. Each artifact records per-port counts and p50, p95, p99 and p99.9 bounds in milliseconds. These cover the server lifetime through the pre-close snapshot, including probes. Prometheus quantiles can interpolate within a bucket.
 
+For native server snapshots, each observation contributes whole nanoseconds,
+capped at the largest unsigned 64-bit value. Sum those contributions in an
+unsigned 128-bit integer, including observations above the last finite bound.
+Round the total to binary64, then divide by 1,000,000,000 in binary64 to
+obtain `sumSecs`. The scale harness requires a feasible total for the bucket
+populations that produces the reported value by that conversion. Multiplying
+seconds back by one billion can introduce a rounding error. For example,
+4,500,000,000,000,007 ns is valid even though the inverse product lands
+between integers. Adjacent representable totals of 9,007,200,000,000,012
+and 9,007,200,000,000,014 ns leave the intervening binary64 seconds value
+unreachable. This requirement applies to native scale evidence only.
+
 The operational objectives below originated in `5af8e5c8`. The scale harness adopted the same numbers in `87ee9783` and fails when the measured bound exceeds 300, 10 or 20 ms respectively. These thresholds have no established workload-specific calibration.
 
 | Field | Description | SLO target (in-region) |

@@ -140,3 +140,39 @@ fn snapshot_does_not_wait_for_unpublished_observation() {
     assert_eq!(bins[18], 2, "both observations contribute at one second");
     assert_eq!(sum, 1.000_000_123, "published sum includes both durations");
 }
+
+#[test]
+fn native_seconds_match_integer_nanosecond_vectors() {
+    use std::time::Duration;
+    // Fixed IEEE-754 encodings from the integer export contract in METRICS.md.
+    // These intentionally exercise the same representability boundaries as
+    // distributed-scale.test.ts without computing the oracle with snapshot().
+    let bits = |ns| {
+        let h = LatencyHistogram::default();
+        h.observe(Duration::from_nanos(ns));
+        h.snapshot().2.to_bits()
+    };
+    assert_eq!(
+        bits(4_500_000_000_000_007),
+        0x4151_2a88_0000_0008,
+        "half-step export"
+    );
+    assert_eq!(
+        bits(9_007_200_000_000_012),
+        0x4161_2e0c_0000_0006,
+        "lower gap neighbor"
+    );
+    assert_eq!(
+        bits(9_007_200_000_000_014),
+        0x4161_2e0c_0000_0008,
+        "upper gap neighbor"
+    );
+    let h = LatencyHistogram::default();
+    h.observe(Duration::from_nanos(u64::MAX));
+    h.observe(Duration::from_nanos(2050));
+    assert_eq!(
+        h.snapshot().2.to_bits(),
+        0x4211_2e0b_e826_d696,
+        "carry survives conversion"
+    );
+}
