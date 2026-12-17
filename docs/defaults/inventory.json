@@ -5595,11 +5595,17 @@
       "closing ??= (async () => {"
     ]
   },
+  "packages/webtransport/src/sink/wasm-sink-exit.ts": {
+    "sha256": "88429d7dd832f0e499b80d6498f0d622571053bcae80b9a74033966e872a778c",
+    "candidates": [
+      "failure ??= new Error(\"E_SINK_INTERNAL: exit notification failed\", {"
+    ]
+  },
   "packages/webtransport/src/sink/wasm-sink-stream.ts": {
     "sha256": "9730765341dfe2156349bb91c8f9decd4d8d016a288971b6c7615aa5ab6cde6c"
   },
   "packages/webtransport/src/sink/wasm-sink.ts": {
-    "sha256": "9b9dd3a9928185e901ab22834132be4864b90c498e70007144410763c1148979",
+    "sha256": "c0734e4de540e188bb16759c2832dcbd9c33238ab2fceaf0c05de6f17ce43529",
     "candidates": [
       "const DEFAULT_BACKPRESSURE_TIMEOUT_MS = 5000;",
       "const TEXT_ENCODER = new TextEncoder();",

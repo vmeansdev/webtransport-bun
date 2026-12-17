@@ -21,7 +21,7 @@ import {
 	type WasmSinkStream,
 } from "../../src/sink/wasm-sink.js";
 import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
-import { nextWithTimeout, waitFor } from "../helpers/harness.js";
+import { nextWithTimeout, waitFor, withTimeout } from "../helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
 const GOLDEN_HEX =
@@ -600,3 +600,122 @@ for (const overflow of ["block", "drop-newest"] as const) {
 		}
 	});
 }
+
+for (const end of ["close", "reset", "session", "release fault"]) {
+	it(`awaited close joins a blocked producer even after ${end}`, async () => {
+		const stream = new MockWasmStream();
+		const h = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			backpressureTimeoutMs: 3000,
+		});
+		const state = () => Atomics.load(new Int32Array(h.buffer), 68 / 4);
+		const closes: Promise<void>[] = [];
+		let released = 0,
+			stops = 0,
+			blocked = false,
+			wakes = 0;
+		const original = Atomics.waitAsync;
+		const notify = Atomics.notify;
+		let unblock!: () => void;
+		const gate = new Promise<"ok">((resolve) => {
+			unblock = () => resolve("ok");
+		});
+		try {
+			stream.deliver(Uint8Array.of(9));
+			await waitFor(
+				() => stream.resumed,
+				(n) => n > 0,
+			);
+			expect(readerFor(h).next(0)?.payload).toEqual(Uint8Array.of(9));
+			stream.stop = () => {
+				stops++;
+				closes.push(h.close());
+			};
+			Atomics.waitAsync = ((
+				words: Int32Array,
+				index: number,
+				value: number,
+				ms: number,
+			) => {
+				if (words.buffer !== h.buffer) return original(words, index, value, ms);
+				blocked = true;
+				return { async: true, value: gate };
+			}) as typeof Atomics.waitAsync;
+			Atomics.notify = ((words: Int32Array, index: number, count?: number) => {
+				if (words.buffer === h.buffer && index === 32) wakes++;
+				return notify(words, index, count);
+			}) as typeof Atomics.notify;
+			stream.dataCb!(new Uint8Array(65408), false, {
+				release() {
+					released++;
+					closes.push(h.close());
+					if (end === "release fault") throw new Error("release failed");
+				},
+			});
+			await waitFor(() => blocked, Boolean);
+			expect(h.stats().records).toBe(4);
+			if (end === "reset") stream.resetCb!(42);
+			if (end === "session") stream.sessionEndedCb!();
+			let settled = 0;
+			closes.push(h.close(), h.close());
+			for (const promise of closes)
+				void promise.then(
+					() => {
+						settled++;
+					},
+					() => {
+						settled++;
+					},
+				);
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(settled, "close must await active release").toBe(0);
+			expect(state(), "terminal committed before producer exit").toBe(1);
+			expect(wakes, "wake blocked HEAD on terminal").toBe(1);
+			expect(released).toBe(0);
+			unblock();
+			await withTimeout(Promise.all(closes), 1000, "concurrent close");
+			expect(released, "close joined release attempt").toBe(1);
+			expect(stops).toBe(end === "reset" || end === "session" ? 0 : 1);
+			expect(closes.length).toBe(3 + stops);
+			await withTimeout(Promise.all(closes), 1000, "reentrant closes");
+			expect(state(), "producer cleanup reported").toBe(2);
+			expect(h.stats().state).toBe(
+				end === "reset" ? "reset" : end === "session" ? "error" : "closed",
+			);
+			const records = await drainUntilEnded(readerFor(h));
+			expect(records.at(-1)).toMatchObject({
+				streamOffset: 49057n,
+				type: end === "reset" ? "reset" : "error",
+				code:
+					end === "reset"
+						? 42
+						: end === "session"
+							? "E_SESSION_CLOSED"
+							: "E_SINK_CLOSED",
+			});
+		} finally {
+			Atomics.waitAsync = original;
+			Atomics.notify = notify;
+			unblock();
+			await withTimeout(h.close(), 1000, "cleanup");
+		}
+	});
+}
+it("terminal publication failure rejects every close and stops the wire", async () => {
+	const stream = new MockWasmStream();
+	const h = openWasmReadSink(stream, { ringBytes: 65536 });
+	const publish = RingWriter.prototype.pushTerminal;
+	try {
+		RingWriter.prototype.pushTerminal = () => {
+			throw new Error("writer failure");
+		};
+		for (let i = 0; i < 2; i++)
+			await expect(
+				withTimeout(h.close(), 1000, "faulted close"),
+			).rejects.toThrow("E_SINK_INTERNAL: terminal publication failed");
+		expect(stream.stopped).toBe(0);
+	} finally {
+		RingWriter.prototype.pushTerminal = publish;
+	}
+});

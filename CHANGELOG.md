@@ -1302,6 +1302,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Closing a WASM stream sink now wakes a blocked producer and waits for
+  its active reservation release before reporting exit. Concurrent close
+  calls wait for the same cleanup, including after a reset or session end.
+
 - A WASM stream sink now reports the committed wire position even when a
   reset, session end or local close follows a write in the same turn.
   Deliberately dropped records advance the offset once. Blocked writes

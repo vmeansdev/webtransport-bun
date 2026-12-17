@@ -32,6 +32,7 @@ import {
 	wasmRingFlags,
 } from "./sink-ring-writer.js";
 
+import { wasmSinkExit } from "./wasm-sink-exit.js";
 import type { CapturedWasmChunk, WasmSinkStream } from "./wasm-sink-stream.js";
 
 export type { CapturedWasmChunk, WasmSinkStream } from "./wasm-sink-stream.js";
@@ -105,7 +106,7 @@ export function openWasmReadSink(
 	let records = 0;
 	let offset = 0n;
 	const backlog: CapturedWasmChunk[] = [...captured];
-	let draining = false;
+	const exit = wasmSinkExit(writer, i32);
 	let idleWatch: { heartbeat: number; since: number } | null = null;
 
 	// A broken reservation must not prevent release of the remaining backlog
@@ -131,17 +132,20 @@ export function openWasmReadSink(
 		taskState = state;
 		for (const item of backlog) release(item.reservation);
 		backlog.length = 0;
-		const payload =
-			kind === REC_ERROR ? TEXT_ENCODER.encode(code) : new Uint8Array(0);
-		writer.pushTerminal(kind, clockNowNs(wall), offset, payload, aux);
-		writer.setExited();
-		if (stopWire) {
-			try {
-				stream.stop(0);
-			} catch {
-				// Session teardown may already have closed the stream.
-			}
-		}
+		exit.terminal(
+			() => {
+				const payload =
+					kind === REC_ERROR ? TEXT_ENCODER.encode(code) : new Uint8Array(0);
+				return writer.pushTerminal(
+					kind,
+					clockNowNs(wall),
+					offset,
+					payload,
+					aux,
+				);
+			},
+			stopWire ? () => stream.stop(0) : undefined,
+		);
 	};
 
 	/** Push one record, absorbing block-mode fullness via waitAsync on HEAD. */
@@ -229,8 +233,7 @@ export function openWasmReadSink(
 	};
 
 	const drain = async (): Promise<void> => {
-		if (draining) return;
-		draining = true;
+		if (!exit.beginDrain()) return;
 		try {
 			while (backlog.length > 0 && !ended) {
 				const item = backlog.shift();
@@ -244,7 +247,7 @@ export function openWasmReadSink(
 			)?.[1];
 			finish(REC_ERROR, code ?? "E_SINK_INTERNAL", 0, "error", true);
 		} finally {
-			draining = false;
+			exit.endDrain();
 		}
 		if (!ended) stream.resume();
 	};
@@ -284,8 +287,9 @@ export function openWasmReadSink(
 				state: taskState,
 			};
 		},
-		async close(): Promise<void> {
+		close(): Promise<void> {
 			if (!ended) finish(REC_ERROR, "E_SINK_CLOSED", 0, "closed", true);
+			return exit.wait();
 		},
 	};
 }

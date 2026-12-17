@@ -10318,5 +10318,37 @@
     "wtransport-drain",
     "goaway_notifies_the_peer_without_closing_the_session",
     "response FIN after advisory"
+  ],
+  "3760": [
+    "packages/webtransport/src/sink/wasm-sink-exit.ts",
+    "!finished || draining",
+    "!finished",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "awaited close joins a blocked producer even after close",
+    "close must await active release"
+  ],
+  "3761": [
+    "packages/webtransport/src/sink/wasm-sink-exit.ts",
+    "Atomics.notify(words, I32_HEAD);",
+    "void words;",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "awaited close joins a blocked producer even after reset",
+    "wake blocked HEAD on terminal"
+  ],
+  "3762": [
+    "packages/webtransport/src/sink/wasm-sink-exit.ts",
+    "writer.setExited();",
+    "void writer;",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "awaited close joins a blocked producer even after session",
+    "producer cleanup reported"
+  ],
+  "3763": [
+    "packages/webtransport/src/sink/wasm-sink-exit.ts",
+    "await done;",
+    "void done;",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "awaited close joins a blocked producer even after release fault",
+    "close must await active release"
   ]
 }

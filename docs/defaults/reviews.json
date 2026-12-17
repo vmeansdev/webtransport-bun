@@ -791,8 +791,8 @@
   },
   "file/packages/webtransport/src/sink/wasm-sink.ts": {
     "decision": "no-default",
-    "digest": "416887f46c09d78ddadb9599b9e301a830891cb98c014dde376091682809e184",
-    "reason": "Import and re-export the same stream contracts from the new type-only module while preserving synchronous offset accounting and reservation releases."
+    "digest": "2ebecca79f7ddb221046bc288d108b109938608583b779ebc61345f89d5a31af",
+    "reason": "Join terminal publication and reservation cleanup on close, waking blocked waits without changing their fallback timeout."
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",
@@ -853,5 +853,10 @@
     "decision": "no-default",
     "digest": "66e4cc181e4f433083f29efbc2d493d331ac0d7b8ddd60c95a89c652418cebbc",
     "reason": "Check each handoff rejection independently with a live owner and bounded receiver controls."
+  },
+  "file/packages/webtransport/src/sink/wasm-sink-exit.ts": {
+    "decision": "no-default",
+    "digest": "2cae54627cb7c5c5eafe167b9d133d4b75776029a2489c96bc31ff9567335cb5",
+    "reason": "Signal completion only after both terminal callbacks and drain cleanup. No queue size or deadline change."
   }
 }
