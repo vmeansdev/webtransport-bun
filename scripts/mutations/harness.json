@@ -15439,6 +15439,54 @@
     "verify-h7-hosted exits",
     "no success on wrong tag"
   ],
+  "4900": [
+    "tools/load/distributed-scale.ts",
+    "this.#sealed = true;",
+    "this.#sealed = false;",
+    "tools/load/distributed-scale.test.ts",
+    "waits for new work after transient zero",
+    "sealed while pending"
+  ],
+  "4901": [
+    "tools/load/distributed-scale.ts",
+    "if (this.#sealed) throw new Error(\"workload drain registered after seal\");",
+    "if (false) throw new Error(\"workload drain registered after seal\");",
+    "tools/load/distributed-scale.test.ts",
+    "waits for new work after transient zero",
+    "reject late registration"
+  ],
+  "4902": [
+    "tools/load/distributed-scale.ts",
+    "if (this.#pending === 0) return true;",
+    "if (this.#pending >= 0) return true;",
+    "tools/load/distributed-scale.test.ts",
+    "waits for new work after transient zero",
+    "wait for final registration"
+  ],
+  "4903": [
+    "tools/load/distributed-scale.ts",
+    "void task.then(this.#finish, this.#finish);",
+    "void task;",
+    "tools/load/distributed-scale.test.ts",
+    "registers every reaction at submission",
+    "register before settlement"
+  ],
+  "4904": [
+    "tools/load/distributed-scale.ts",
+    "if (this.#pending === 0) return true;",
+    "if (this.#pending === 0) { const extra = setTimeout(()=>{},0); clearTimeout(extra); return true; }",
+    "tools/load/distributed-scale.test.ts",
+    "registers every reaction at submission",
+    "no pending drain work"
+  ],
+  "4905": [
+    "tools/load/distributed-scale.ts",
+    "this.#complete?.(true);",
+    "this.#complete?.(null);",
+    "tools/load/distributed-scale.test.ts",
+    "waits for new work after transient zero",
+    "pending drain finished"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

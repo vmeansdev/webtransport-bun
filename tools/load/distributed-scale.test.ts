@@ -48,10 +48,10 @@ import {
 	runScaleCampaign,
 	type ScaleCampaignConfig,
 	scaleGeneratorCount,
-	settleWorkloadDrains,
 	toAllocatorReliefTelemetry,
 	validateScaleCampaignConfig,
 	verifyWarmupDrains,
+	WorkloadDrains,
 	warmupReceipt,
 	warmupSessionsPerServer,
 	warmupWorkloadPerServer,
@@ -2187,6 +2187,70 @@ test("EOF before a probe cannot create delivery or echo credit", async () => {
 });
 
 describe("workload drain barrier", () => {
+	function settleWorkloadDrains(tasks: Promise<void>[], ms: number) {
+		const drains = new WorkloadDrains();
+		for (const task of tasks) drains.track(task);
+		return drains.sealAndWait(ms);
+	}
+
+	test("waits for new work after transient zero and seals exactly once", async () => {
+		const drains = new WorkloadDrains();
+		drains.track(Promise.resolve());
+		await Promise.resolve();
+		expect(drains.sealed, "registration still open").toBe(false);
+		let finish!: () => void;
+		drains.track(
+			new Promise<void>((resolve) => {
+				finish = resolve;
+			}),
+		);
+		const result = drains.sealAndWait(5000);
+		try {
+			expect(drains.sealed, "sealed while pending").toBe(true);
+			expect(
+				() => drains.track(Promise.resolve()),
+				"reject late registration",
+			).toThrow("registered after seal");
+			await expect(drains.sealAndWait(1)).rejects.toThrow("already sealed");
+			expect(
+				await Promise.race([result, Bun.sleep(1).then(() => "pending")]),
+				"wait for final registration",
+			).toBe("pending");
+		} finally {
+			finish();
+		}
+		expect(await result, "pending drain finished").toBe(true);
+	});
+
+	test("registers every reaction at submission and retains no barrier work at scale", async () => {
+		const drains = new WorkloadDrains();
+		let done = 0;
+		for (let i = 0; i < 20000; i++) {
+			const task = Promise.resolve().then(() => {
+				done++;
+			});
+			if (i === 0 || i === 19999) {
+				const attach = spyOn(task, "then");
+				try {
+					drains.track(task);
+					expect(attach, "register before settlement").toHaveBeenCalledTimes(1);
+				} finally {
+					attach.mockRestore();
+				}
+			} else drains.track(task);
+			if (i % 250 === 249) await Promise.resolve();
+		}
+		await Promise.resolve();
+		expect(done).toBe(20000);
+		const schedule = spyOn(globalThis, "setTimeout");
+		try {
+			expect(await drains.sealAndWait(5000)).toBe(true);
+			expect(schedule, "no pending drain work").not.toHaveBeenCalled();
+		} finally {
+			schedule.mockRestore();
+		}
+	});
+
 	test("returns only completion for empty and fulfilled drains", async () => {
 		expect(await settleWorkloadDrains([], 5000)).toBe(true);
 		expect(await settleWorkloadDrains([Promise.resolve()], 5000)).toBe(true);

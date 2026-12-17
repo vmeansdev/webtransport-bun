@@ -52,6 +52,7 @@ terminated before fixture cleanup. A timed-out child cannot supply a passing res
 - **Coverage**: `.github/workflows/coverage.yml` runs Rust coverage for native + wasm plus Bun lcov coverage for packages (`scripts/test-parallel.ts --coverage-dir`: one process per test file, the wasm suite in one process, the per-process reports merged by `scripts/lcov-merge.ts`), uploads raw artifacts, and enforces `native_floors`, `wasm_floors`, and `bun_floors` with `>=90%` line / `>=90%` function / `>=80%` branch coverage on the risk modules named in Task 14. Native floors target logic modules (`limits.rs`, `server.rs` TLS/drain, `session.rs` capacity/datagram/stream helpers, `spawn_tracked.rs`); bind/retry spawn in `server_spawn.rs` and NAPI wrappers in `*_napi.rs` are unit-tested but intentionally outside floors. The workflow preserves `coverage/native-coverage.json` and `coverage/wasm-coverage.json`, directs Bun at `coverage/bun`, and records the observed Bun 1.4.5 LCOV source in `coverage/bun/path-proof.txt` before normalizing the report to `coverage/bun/lcov.info`. Local runs should report missing `cargo-llvm-cov` / LLVM tooling as blockers rather than fabricating coverage numbers.
 - **Fuzz / property release smoke**: `bun tools/fuzz/release-smoke.ts` verifies the checked-in fixed corpus under `tools/fuzz/corpora/**`, runs the stable always-on parser/property tests, runs the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm/limits/wasm-limits.test.ts`, and writes `.release-evidence/fuzz/release-smoke.json`. Missing `cargo-fuzz` / `llvm-symbolizer` is a release blocker unless you are intentionally recording a tooling-blocked artifact. Every external command in the smoke runner carries an outer watchdog and artifacts timeout state in `commandResults`.
 - **Distributed scale proof**: `bun tools/load/distributed-scale.ts` runs a multi-process, multi-port campaign and writes `.release-evidence/load/distributed-scale-artifact.json`. For 10,000 sessions the default uses ten parallel release-build generators across two ports. A 16-second connection ramp precedes the full 60-second probe workload. Live-set measurements and overload checks start after the ramp. Each ramped generator must offer at least the configured minimum delivery fraction (default 95%) of its scheduled datagrams and streams, excluding connection probes. A successful handshake alone cannot satisfy this check. Run the [private UDP preflight](OPERATIONS.md#private-udp-preflight-for-distributed-tests) before a physical campaign. Generator count does not establish source diversity. `sourceIdentityCount` is derived only from server-observed `session.peer.ip` values; the artifact includes normalized peer identities and `/24` or `/64` prefixes. A loopback-only run cannot satisfy a multi-source requirement and fails with an external-environment marker instead of inferring diversity from child-process count. After the steady live set reaches the exact configured session cap, a separate excess-admission phase must produce nonzero limit/rate shedding and recover to its pre-overload session/task gauge baseline. A transient discard task can finish during recovery only if the active stream count falls correspondingly and all five persistent stream tasks per session remain. The artifact records up to 256 recent recovery samples. The gate then requires final active/task/queue gauges to reach zero and records `peakLiveSessions`, `sourceIdentityCount`, `sourcePrefixCount`, `liveSetHeldMs`, `admissionShedCount`, `overloadEvidence`, `p99HandshakeMs`, `p99DatagramEnqueueMs`, `p99StreamOpenMs`, `peakQueuedBytesGlobal`, `peakRssMb`, `closeDurationMs`, and `finalGauges`. Missing p99 evidence or missing RSS caps is a hard failure.
+  Register each workload drain at submission. Seal registration before grading, reject later admissions, and wait up to 5,000 ms for all pending drains together. A rejection remains a workload error even when the remaining drains finish. A timeout fails the campaign permanently. A completed drain must leave no queued registration work for the evidence boundary.
   Mixed probe mode must also meet the delivery floor across the campaign and on each port. Reconcile raw received totals to the port counters, then subtract one setup echo per successful connection from both submissions and receipts on that port. Count native discard as transport intake only. Earlier probe verdicts without this check require re-evaluation from the raw counts.
 
   The recovery gate uses the charged-memory metric recorded in each artifact. On macOS it reads `phys_footprint` via `proc_pid_rusage`. On Linux it reads `Rss - LazyFree` from `smaps_rollup`, which includes clean, resident executable pages. Other platforms and failed samples use RSS. Each artifact identifies its source in `chargedMetric` and records both raw RSS ratios in `coldStartRecoveryRatioRss` and `serviceReadyRecoveryRatioRss`. On glibc Linux arm64 and x64 the addon uses the system allocator and requests relief with `malloc_trim(0)`. It maps the 3,014,656-byte, byte-aligned UDP batch layout separately so that endpoint teardown returns those pages directly. Run `cargo test -p native --lib arm64_allocator` there and repeat both cycle arms when changing Quinn receive geometry. Other targets route Rust allocations through mimalloc (the macOS system malloc never returns freed small-zone pages; `malloc_zone_pressure_relief` is a measured no-op — see `crates/native/src/native_memory.rs`; caveat: vmmap labels mimalloc arenas "IOAccelerator" via an OS-tag collision), and `releaseNativeMemory()` purges freed pages across the runtime threads as a best-effort, bounded, delivery-safe product API.
@@ -443,7 +444,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2024 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2030 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -644,6 +645,7 @@ failure fails the suite.
 | 4850–4869 | Bound stalled soak pipe cancellation and require subprocess readiness and exit. |
 | 4700–4731 | Reject deficient overload snapshots and verify campaign behavior and WASM workload deltas. |
 | 4760–4777 | Verify send ticket ownership and isolate writer collection controls. |
+| 4900–4905 | Count drains at submission to avoid a twenty-thousand-reaction burst before evidence. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -698,14 +700,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2023 detected mutations and this one equivalent case.
+The combined expected result is 2029 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 2022 IDs, including 389,
-390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2013. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 2028 IDs, including 389,
+390, 535, 3604 (glibc x64 or arm64) and 3720–3724. macOS covers 2019. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

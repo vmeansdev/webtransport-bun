@@ -1229,23 +1229,44 @@ export function recoveredToSteadyBaseline(
 	);
 }
 
-// Each task already records its own failures. Only race a completion flag:
-// the losing timer can otherwise retain one result object per drain through
-// the post-close memory sample, even after drainTasks has been cleared.
-export async function settleWorkloadDrains(
-	tasks: readonly Promise<void>[],
-	timeoutMs: number,
-): Promise<true | null> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			Promise.allSettled(tasks).then(() => true as const),
-			new Promise<null>((resolve) => {
+// Register each drain at submission. Attaching reactions to 20,000 already
+// settled promises at the evidence boundary expands JSC's microtask queue
+// long after the tasks have released their session resources.
+export class WorkloadDrains {
+	#pending = 0;
+	#sealed = false;
+	#complete?: (result: true | null) => void;
+
+	get sealed() {
+		return this.#sealed;
+	}
+
+	readonly #finish = () => {
+		this.#pending--;
+		if (this.#pending === 0) this.#complete?.(true);
+	};
+
+	track(task: Promise<void>) {
+		if (this.#sealed) throw new Error("workload drain registered after seal");
+		this.#pending++;
+		// Each caller records the actual error separately, including late failures.
+		void task.then(this.#finish, this.#finish);
+	}
+
+	async sealAndWait(timeoutMs: number): Promise<true | null> {
+		if (this.#sealed) throw new Error("workload drains already sealed");
+		this.#sealed = true;
+		if (this.#pending === 0) return true;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await new Promise<true | null>((resolve) => {
+				this.#complete = resolve;
 				timer = setTimeout(() => resolve(null), timeoutMs);
-			}),
-		]);
-	} finally {
-		if (timer !== undefined) clearTimeout(timer);
+			});
+		} finally {
+			this.#complete = undefined;
+			if (timer !== undefined) clearTimeout(timer);
+		}
 	}
 }
 
@@ -3173,7 +3194,7 @@ async function runOneCampaign(
 	let finalGauges: FinalGauges = aggregateGauges([]);
 	let nativeOwnerTelemetry = buildNativeOwnerTelemetry([], []);
 	let serversClosed = false;
-	const drainTasks: Promise<void>[] = [];
+	const drains = new WorkloadDrains();
 	const reviewRequired: string[] = [];
 	const allocatorRelief: AllocatorReliefTelemetry[] = [];
 	let warmupTelemetry: RssWarmupTelemetry = {
@@ -3221,6 +3242,13 @@ async function runOneCampaign(
 						sessionCap,
 						config.overloadSessionsPerServer,
 						(session) => {
+							if (drains.sealed) {
+								failures.push(
+									"server session admitted after workload drain seal",
+								);
+								session.close();
+								return;
+							}
 							serverObservedPeerIps.add(session.peer.ip);
 							const port = servers[i]!.address.port;
 							const portKey = String(port);
@@ -3316,7 +3344,7 @@ async function runOneCampaign(
 										await iterator.return?.();
 									}
 								})();
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverDatagramErrors += 1;
 									failures.push(
@@ -3334,7 +3362,7 @@ async function runOneCampaign(
 									drainDeadline,
 									countStream,
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -3352,7 +3380,7 @@ async function runOneCampaign(
 									countDatagram,
 									recordEcho,
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverDatagramErrors += 1;
 									failures.push(
@@ -3372,7 +3400,7 @@ async function runOneCampaign(
 										serverUniStreamsOpened += 1;
 									},
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -3391,7 +3419,7 @@ async function runOneCampaign(
 										serverUniStreamsOpened += 1;
 									},
 								);
-								drainTasks.push(task);
+								drains.track(task);
 								task.catch((error) => {
 									serverStreamErrors += 1;
 									failures.push(
@@ -3629,11 +3657,8 @@ async function runOneCampaign(
 		const p99Datagram = enqueue.worst;
 		const p99Stream = opening.worst;
 
-		const drainSettledBeforeEvidence = await settleWorkloadDrains(
-			drainTasks,
-			5_000,
-		);
-		if (drainSettledBeforeEvidence === null && drainTasks.length > 0) {
+		const drainSettledBeforeEvidence = await drains.sealAndWait(5_000);
+		if (drainSettledBeforeEvidence === null) {
 			failures.push("server workload drains did not settle within 5000ms");
 		}
 
@@ -3765,10 +3790,8 @@ async function runOneCampaign(
 					snapshot.nativeUniRecvHandlesLive,
 				].some((value) => typeof value === "number" && value > 0),
 		);
-		// Drop all JS references to closed native handles and settled workload
-		// promises before measuring residency. Keeping these wrappers alive would
+		// Drop all JS references to closed native handles before measuring residency. Keeping these wrappers alive would
 		// make the evidence measure harness retention instead of server close.
-		drainTasks.length = 0;
 		metricsSnapshotters.length = 0;
 		if (typeof Bun.gc === "function") {
 			for (let pass = 0; pass < 3; pass += 1) {
@@ -3903,7 +3926,7 @@ async function runOneCampaign(
 			p99DatagramEnqueueMs: p99Datagram,
 			p99StreamOpenMs: p99Stream,
 			clientSummaries,
-			failures,
+			failures: [...failures],
 			reviewRequired,
 		};
 	} finally {
