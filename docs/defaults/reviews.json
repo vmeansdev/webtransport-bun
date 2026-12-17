@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "25e01bc150bbcaa878d72746d98de14748e62ccb0bee49eb14ed989ed7d95590",
-    "reason": "Record BBR sample eligibility and expiry changes with the referenced algorithm and unchanged window."
+    "digest": "816e4c6f49eb4e2dcb1f260c9743331139471694389a792658d9e27c4c477444",
+    "reason": "Record local CID, ACK, CUBIC and Bloom test differences and existing BBR estimator correction."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -518,5 +518,25 @@
     "decision": "no-default",
     "digest": "034246d9bba732d78e56df150893486abbafb5ec5ed1cb3e39c0d56fbae9dc03",
     "reason": "Pair the first diagnostic with a saturating error count using one shared lock per direction."
+  },
+  "file/vendor/quinn-proto-fork/src/cid_queue.rs": {
+    "decision": "no-default",
+    "digest": "0d1a7f6edbd684e7ccf7dc4b0039dbb511d22bbb0426c1e1c0e898d562a0d108",
+    "reason": "Distinguish active IDs and reset tokens by sequence in the fork unit tests."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
+    "decision": "no-default",
+    "digest": "7b9ab9b3aa63361f6cdcd932c5aa28c2427f441fcf05a13d525102d0abd192a3",
+    "reason": "Vary ACK limits independently to expose min and max confusion in the fork tests."
+  },
+  "file/vendor/quinn-proto-fork/src/congestion/cubic.rs": {
+    "decision": "no-default",
+    "digest": "1619e03703c1d82f4c55085b54ee913c2d51a31c8ac0ccb408a50168e59f4659",
+    "reason": "Compare congestion loss reduction with an independent CUBIC control in tests only."
+  },
+  "file/vendor/quinn-proto-fork/src/bloom_token_log.rs": {
+    "decision": "no-default",
+    "digest": "8c59ace51bd6ace2900c47d17fde0e4b81a700bca687a50fe8593c8640bfee90",
+    "reason": "Check both filter budgets and turnover, aligning documentation to the unchanged default."
   }
 }

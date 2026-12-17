@@ -5511,6 +5511,134 @@
     "congestion::bbr::tests::lower_delivery_rates_age_out_the_peak_in_packet_rounds",
     "peak outlived ten packet rounds"
   ],
+  "2708": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "cid_data.1.unwrap(), orig_offset..self.offset",
+    "cid_data.1.unwrap(), orig_offset + 1..self.offset + 1",
+    "quinn-proto",
+    "cid_queue::tests::next_dense",
+    "dense rotation retired the wrong sequence"
+  ],
+  "2709": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "Some((cid.id, Some(cid.reset_token)))",
+    "Some((ConnectionId::new(&[0xAB; 8]), Some(cid.reset_token)))",
+    "quinn-proto",
+    "cid_queue::tests::next_dense",
+    "active ID must match its sequence"
+  ],
+  "2710": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "cid_data.1.unwrap(), orig_offset..self.offset",
+    "ResetToken::from([0xCD; 16]), orig_offset..self.offset",
+    "quinn-proto",
+    "cid_queue::tests::next_dense",
+    "rotation returned another reset token"
+  ],
+  "2711": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "token.expect(\"non-initial CID missing reset token\")",
+    "cid.reset_token",
+    "quinn-proto",
+    "cid_queue::tests::retire_dense",
+    "retirement needs the replacement token"
+  ],
+  "2712": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "None => return Err(InsertError::Retired),",
+    "None => return Ok(None),",
+    "quinn-proto",
+    "cid_queue::tests::retire_many",
+    "late skipped ID must be retired"
+  ],
+  "2713": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "Some((cid.id, Some(cid.reset_token)))",
+    "Some((if cid.sequence >= Self::LEN as u64 {ConnectionId::new(&[0xFF;8])} else {cid.id}, Some(cid.reset_token)))",
+    "quinn-proto",
+    "cid_queue::tests::wrap",
+    "wrapped slot has stale ID"
+  ],
+  "2714": [
+    "vendor/quinn-proto-fork/src/cid_queue.rs",
+    "Some((cid.id, Some(cid.reset_token)))",
+    "Some((cid.id, Some(if cid.sequence >= Self::LEN as u64 {ResetToken::from([0xCD;16])} else {cid.reset_token})))",
+    "quinn-proto",
+    "cid_queue::tests::wrap",
+    "wrapped slot has stale token"
+  ],
+  "2715": [
+    "vendor/quinn-proto-fork/src/congestion/cubic.rs",
+    "const BETA_CUBIC: f64 = 0.7;",
+    "const BETA_CUBIC: f64 = 0.8;",
+    "quinn-proto",
+    "congestion::cubic::tests::fast_convergence_reduces_w_max_without_double_reducing_window",
+    "fast convergence keeps 85 percent"
+  ],
+  "2716": [
+    "vendor/quinn-proto-fork/src/congestion/cubic.rs",
+    "(window * BETA_CUBIC) as u64",
+    "(self.cubic_state.w_max * BETA_CUBIC) as u64",
+    "quinn-proto",
+    "congestion::cubic::tests::fast_convergence_reduces_w_max_without_double_reducing_window",
+    "threshold keeps 70 percent"
+  ],
+  "2717": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "let min_ack_delay =",
+    "return self.peer_max_ack_delay; let min_ack_delay =",
+    "quinn-proto",
+    "connection::ack_frequency::tests::peer_min_ack_delay_can_exceed_rtt_with_large_max",
+    "peer floor takes precedence over RTT"
+  ],
+  "2718": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "Ord::max(rtt, MIN_AUTOMATIC_ACK_DELAY)",
+    "MIN_AUTOMATIC_ACK_DELAY",
+    "quinn-proto",
+    "connection::ack_frequency::tests::peer_min_ack_delay_can_exceed_rtt_with_large_max",
+    "RTT between peer limits"
+  ],
+  "2719": [
+    "vendor/quinn-proto-fork/src/connection/ack_frequency.rs",
+    "Ord::min(candidate, Ord::max(rtt, MIN_AUTOMATIC_ACK_DELAY))",
+    "Ord::max(rtt, MIN_AUTOMATIC_ACK_DELAY)",
+    "quinn-proto",
+    "connection::ack_frequency::tests::peer_min_ack_delay_can_exceed_rtt_with_large_max",
+    "peer maximum below RTT"
+  ],
+  "2720": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "filter_max_bytes: max_bytes / 2,",
+    "filter_max_bytes: max_bytes,",
+    "quinn-proto",
+    "bloom_token_log::test::bloom_token_log_conversion",
+    "budget split equally between filters"
+  ],
+  "2721": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "<= config.filter_max_bytes {",
+    "<= config.filter_max_bytes * 2 {",
+    "quinn-proto",
+    "bloom_token_log::test::bloom_token_log_conversion",
+    "exact set exceeded its half"
+  ],
+  "2722": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "bloom.insert(item);",
+    "if *item == fingerprint { bloom.insert(item); }",
+    "quinn-proto",
+    "bloom_token_log::test::bloom_token_log_conversion",
+    "lost prior token during conversion"
+  ],
+  "2723": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "state.filter_1 = Filter::default();",
+    "if state.period_1_start != UNIX_EPOCH {return Err(TokenReuseError);} state.filter_1 = Filter::default();",
+    "quinn-proto",
+    "bloom_token_log::test::turn_over",
+    "new period must accept fresh token"
+  ],
   "2751": [
     "tools/load/rss-cycle-repeat.ts",
     "payload?.byteLength !== 1 || payload[0] !== cycle",

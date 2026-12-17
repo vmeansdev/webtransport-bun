@@ -119,7 +119,7 @@ impl TokenLog for BloomTokenLog {
     }
 }
 
-/// Default to 20 MiB max memory consumption and expected one million hits
+/// Default to 10 MiB max memory consumption and expected one million hits
 ///
 /// With the default validation token lifetime of 2 weeks, this corresponds to one token usage per
 /// 1.21 seconds.
@@ -286,6 +286,12 @@ mod test {
     fn bloom_token_log_conversion() {
         let mut rng = new_rng();
         let mut log = BloomTokenLog::new_expected_items(800, 200);
+        let mut before_conversion = Vec::new();
+        assert_eq!(
+            log.0.get_mut().unwrap().config.filter_max_bytes,
+            400,
+            "budget split equally between filters"
+        );
 
         let issued = SystemTime::now();
         let lifetime = Duration::from_secs(1_000_000);
@@ -296,7 +302,11 @@ mod test {
             {
                 let filter = &log.0.lock().unwrap().filter_1;
                 if let Filter::Set(ref hset) = *filter {
-                    assert!(hset.capacity() * size_of::<u64>() <= 800);
+                    assert!(
+                        hset.capacity() * size_of::<u64>() <= 400,
+                        "exact set exceeded its half"
+                    );
+                    before_conversion.push(token);
                     assert_eq!(hset.len(), i + 1);
                     assert!(result.is_ok());
                 } else {
@@ -310,6 +320,13 @@ mod test {
             matches!(log.0.get_mut().unwrap().filter_1, Filter::Bloom { .. }),
             "didn't bloom"
         );
+        assert!(!before_conversion.is_empty());
+        for token in before_conversion {
+            assert!(
+                log.check_and_insert(token, issued, lifetime).is_err(),
+                "lost prior token during conversion"
+            );
+        }
     }
 
     #[test]
@@ -337,6 +354,16 @@ mod test {
             );
         }
         assert!(accepted > 0);
+        // Advance beyond both existing periods with an unseen fingerprint.
+        let fresh = UNIX_EPOCH + lifetime * 35;
+        assert!(
+            log.check_and_insert(123, fresh, lifetime).is_ok(),
+            "new period must accept fresh token"
+        );
+        assert!(
+            log.check_and_insert(123, fresh, lifetime).is_err(),
+            "new period must detect immediate reuse"
+        );
     }
 
     fn test_doesnt_panic(log: BloomTokenLog) {

@@ -289,13 +289,24 @@ mod tests {
         cubic.ssthresh = window;
         cubic.cubic_state.w_max = 12.0 * BASE_DATAGRAM_SIZE as f64;
 
-        cubic.on_congestion_event(now, now + Duration::from_millis(1), false, 0);
+        cubic.on_congestion_event(
+            now + Duration::from_millis(1),
+            now,
+            false,
+            BASE_DATAGRAM_SIZE,
+        );
 
+        // RFC 9438 §§4.6–4.7 with beta 0.7, independently of the configured constant.
         assert_eq!(
             cubic.cubic_state.w_max,
-            window as f64 * (1.0 + BETA_CUBIC) / 2.0
+            (window * 85 / 100) as f64,
+            "fast convergence keeps 85 percent"
         );
-        assert_eq!(cubic.ssthresh, (window as f64 * BETA_CUBIC) as u64);
+        assert_eq!(
+            cubic.ssthresh,
+            window * 7 / 10,
+            "threshold keeps 70 percent"
+        );
         assert_eq!(cubic.window, cubic.ssthresh);
     }
 

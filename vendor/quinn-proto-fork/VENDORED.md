@@ -112,3 +112,11 @@ On rebase, retain the controller tests for expiry, slower and faster
 application-limited samples, equal-rate refresh and the estimator test
 for simultaneous acknowledgements. This local change affects the
 explicit BBR selection. Cubic remains the default.
+
+### Additional local tests
+
+The fork tests use distinct connection IDs and reset tokens, check exact
+retirement ranges, vary ACK frequency limits independently, and compare
+CUBIC loss reduction against an independent value. Bloom tests verify
+membership across rotation and split allocation. The doc comment now
+reflects the existing budget. These changes leave those algorithms intact.

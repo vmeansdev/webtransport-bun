@@ -8578,10 +8578,10 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "7a66b78c2d8e26574e16421378c143348de81e48fe36ebdb79c8455953a795af"
+    "sha256": "758df4385d9d39781eac0c68137c905f797082bcf051de398f6b3f6a1738cd1f"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
-    "sha256": "31429b70f6a12a9f599ded18f6bd22a9bc98e723c37baa68b23f0218592dc105",
+    "sha256": "286a51b5ccdf98bab3adde60f4b100fc205a18d5aadeec7e1825580da1b3ed78",
     "candidates": [
       "filter_1: Filter::default(),",
       "filter_2: Filter::default(),",
@@ -8610,7 +8610,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/cid_queue.rs": {
-    "sha256": "fea22a193fe004690b5359ce424d42fdaf29959ff145be2b11c53af300fc66e5",
+    "sha256": "8ad1de8cf9c76a268efcb92929214e16e3da8e9cb6181a1a2f4c871fe6453805",
     "candidates": [
       "cursor: 0,",
       "offset: 0,",
@@ -8733,7 +8733,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/congestion/cubic.rs": {
-    "sha256": "7715fd5f2a59737fd2e16dae6c1f39701ade221a8c07f6f3cd087926d0f9d632",
+    "sha256": "cd3f800ba9231bd3e99dcea02546881c8edd936e465522c3953c5579dcb02719",
     "candidates": [
       "const BETA_CUBIC: f64 = 0.7;",
       "const C: f64 = 0.4;",
@@ -8756,7 +8756,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/ack_frequency.rs": {
-    "sha256": "e740eab803d41c40df34a4edd6924507f8a5374ffc07e31a2761fd094ab7be74",
+    "sha256": "67ff643eb0cff93dd3ff02764889cff1acf333cf51752818ec81096b14ff3aa2",
     "candidates": [
       "let candidate = config.max_ack_delay.unwrap_or(self.peer_max_ack_delay);",
       "const MAX_RTT_ERROR: f32 = 0.2;",

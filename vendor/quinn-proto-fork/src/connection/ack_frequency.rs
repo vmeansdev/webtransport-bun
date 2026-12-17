@@ -195,12 +195,28 @@ mod tests {
         params.write(&mut encoded);
         let params = TransportParameters::read(Side::Client, &mut encoded.as_slice())
             .expect("peer parameters must pass wire-level validation");
-        let state = AckFrequencyState::new(Duration::from_millis(100));
-        let delay = state.candidate_max_ack_delay(
-            Duration::from_millis(5),
-            &AckFrequencyConfig::default(),
-            &params,
+        let state = AckFrequencyState::new(Duration::from_millis(params.max_ack_delay.into()));
+        let request = |rtt| {
+            state.candidate_max_ack_delay(
+                Duration::from_millis(rtt),
+                &AckFrequencyConfig::default(),
+                &params,
+            )
+        };
+        assert_eq!(
+            request(5),
+            Duration::from_millis(100),
+            "peer floor takes precedence over RTT"
         );
-        assert_eq!(delay, Duration::from_millis(100));
+        assert_eq!(
+            request(150),
+            Duration::from_millis(150),
+            "RTT between peer limits"
+        );
+        assert_eq!(
+            request(250),
+            Duration::from_millis(200),
+            "peer maximum below RTT"
+        );
     }
 }
