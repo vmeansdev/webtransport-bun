@@ -54,6 +54,10 @@ class AggregateChecks(unittest.TestCase):
         expected = {
             "rust-cadence-a": set(range(5501, 5505)),
             "rust-cadence-b": set(range(5505, 5508)),
+"rust-owner-a": set(range(5545, 5548)),
+"rust-owner-b": set(range(5548, 5551)),
+"rust-owner-c": set(range(5551, 5554)),
+"rust-owner-d": set(range(5554, 5557)),
             "rust-writes-a": set(range(1949, 1953)),
             "rust-writes-b": {1953, 2281, 2282, 2283},
         }
@@ -65,7 +69,7 @@ class AggregateChecks(unittest.TestCase):
             artifact = "evidence/probes-Linux-" + shard
             self.assertEqual(workflow.count(artifact + " "), 1)
             self.assertEqual(plan.count(artifact + " "), 1)
-        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)))
+        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)))
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -85,7 +89,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 2338)
+        self.assertEqual(len(results), 2350)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 

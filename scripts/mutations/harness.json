@@ -18158,5 +18158,101 @@
     "tools/load/soak-addon.test.ts",
     "records the resolved knob and ceiling",
     "expect(received).toEqual(expected)"
+  ],
+  "5545": [
+    "crates/native/src/async_ops.rs",
+    "Arc::clone(\n        OWNERS\n            .entry(owner_server_id)\n            .or_insert_with(|| Arc::new(OwnerAsyncOps::default()))\n            .value(),\n    )",
+    "Arc::new(OwnerAsyncOps::default())",
+    "native",
+    "async_ops::tests::registered_owner_identity_and_isolation",
+    "same owner registration"
+  ],
+  "5546": [
+    "crates/native/src/async_ops.rs",
+    ".map(|ops| ops.pending_total())\n        .unwrap_or(0)",
+    ".map(|ops| ops.pending_total())\n        .unwrap_or(1)",
+    "native",
+    "async_ops::tests::absent_lookups_do_not_register_an_owner",
+    "absent pending"
+  ],
+  "5547": [
+    "crates/native/src/async_ops.rs",
+    ".map(|ops| ops.breakdown())\n        .unwrap_or_else(|| \"none\".to_string())",
+    ".map(|ops| ops.breakdown())\n        .unwrap_or_else(|| \"missing\".to_string())",
+    "native",
+    "async_ops::tests::absent_lookups_do_not_register_an_owner",
+    "absent breakdown"
+  ],
+  "5548": [
+    "crates/native/src/async_ops.rs",
+    ".map(|c| c.load(Ordering::Acquire))\n            .sum::<u64>()",
+    ".take(2)\n            .map(|c| c.load(Ordering::Acquire))\n            .sum::<u64>()",
+    "native",
+    "async_ops::tests::owner_counts_equal_and_asymmetric_with_each_drop",
+    "asymmetric total"
+  ],
+  "5549": [
+    "crates/native/src/async_ops.rs",
+    "let value = self.counts[index].load(Ordering::Acquire);",
+    "let value = if index == 2 { 0 } else { self.counts[index].load(Ordering::Acquire) };",
+    "native",
+    "async_ops::tests::owner_counts_equal_and_asymmetric_with_each_drop",
+    "asymmetric breakdown"
+  ],
+  "5550": [
+    "crates/native/src/async_ops.rs",
+    "let index = kind.index();",
+    "let index = (kind.index() + 1) % KIND_COUNT;",
+    "native",
+    "async_ops::tests::owner_counts_equal_and_asymmetric_with_each_drop",
+    "asymmetric breakdown"
+  ],
+  "5551": [
+    "crates/native/src/async_ops.rs",
+    "self.ops.counts[self.index]",
+    "self.ops.counts[(self.index + 1) % KIND_COUNT]",
+    "native",
+    "async_ops::tests::owner_counts_equal_and_asymmetric_with_each_drop",
+    "equal breakdown"
+  ],
+  "5552": [
+    "crates/native/src/async_ops.rs",
+    "OWNERS.remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
+    "OWNERS.remove_if(&owner_server_id, |_, _| true);",
+    "native",
+    "async_ops::tests::forget_busy_preserves_registration_until_last_guard_drops",
+    "busy owner retained"
+  ],
+  "5553": [
+    "crates/native/src/async_ops.rs",
+    "OWNERS.remove_if(&owner_server_id, |_, ops| ops.pending_total() == 0);",
+    "OWNERS.remove_if(&owner_server_id, |_, _| false);",
+    "native",
+    "async_ops::tests::forget_busy_preserves_registration_until_last_guard_drops",
+    "idle owner removed"
+  ],
+  "5554": [
+    "crates/native/src/async_ops.rs",
+    "pub fn owner_pending(owner_server_id: u64) -> u64 {",
+    "pub fn owner_pending(owner_server_id: u64) -> u64 {\n    let _ = owner_ops(owner_server_id);",
+    "native",
+    "async_ops::tests::absent_lookups_do_not_register_an_owner",
+    "pending lookup does not register"
+  ],
+  "5555": [
+    "crates/native/src/async_ops.rs",
+    "pub fn owner_breakdown(owner_server_id: u64) -> String {",
+    "pub fn owner_breakdown(owner_server_id: u64) -> String {\n    let _ = owner_ops(owner_server_id);",
+    "native",
+    "async_ops::tests::absent_lookups_do_not_register_an_owner",
+    "breakdown lookup does not register"
+  ],
+  "5556": [
+    "crates/native/src/async_ops.rs",
+    ".entry(owner_server_id)",
+    ".entry(owner_server_id ^ 1)",
+    "native",
+    "async_ops::tests::registration_map_owns_returned_block",
+    "registration map owns block"
   ]
 }
