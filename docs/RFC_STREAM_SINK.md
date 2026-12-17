@@ -176,6 +176,14 @@ contiguous space from the TAIL position to the region end, and every `recLen` a 
   < 64) plus the 64 B terminal record = 120 B, or a single ≤ 88 B pad-to-end terminal. A
   terminal record therefore always commits, even on a "full" ring, at every tail geometry —
   property-tested across tail positions.
+- In drop-newest mode, publish the pending DROPGAP before resumed data.
+  Before a terminal, publish that gap only if the gap and terminal together
+  fit the free space, including WRAP and padding. For example, with 128 bytes
+  free and 80 contiguous, a 32-byte gap, a 48-byte WRAP and a 56-byte error
+  would cost 136 bytes. Omit the gap and pad the error to 80 bytes. Never
+  overwrite unread data or delay the terminal. The header's dropped record
+  and byte counters still include every loss. The terminal's wire offset
+  includes the dropped bytes.
 - Open-time sizing rule: `32 + maxPayload ≤ dataCapacity/4` AND
   `32 + maxPayload ≤ dataCapacity − 128 − 32`, where `maxPayload` is the raw read cap
   (`min(64 KiB, dataCapacity/4 − 32)` for the native producer) or

@@ -13,10 +13,10 @@ function fixture(drop = false) {
 	}
 	const push = (size: number, offset = 0n) =>
 		writer.push(1, 11n, offset, new Uint8Array(size).fill(42));
-	function fill() {
+	function fill(start = 0n) {
 		for (let i = 0; i < 3; i++)
-			expect(push(224, BigInt(i * 224))).toBe("written");
-		expect(push(96, 672n)).toBe("written");
+			expect(push(224, start + BigInt(i * 224))).toBe("written");
+		expect(push(96, start + 672n)).toBe("written");
 		expect(writer.fill()).toBe(896);
 	}
 	return { writer, push, fill, consume, view, word, wide };
@@ -99,17 +99,68 @@ for (const terminal of [false, true])
 	});
 test("pad a short remainder or emit WRAP before a larger record", () => {
 	for (const size of [80, 128]) {
-		const { push, fill, consume, word, view } = fixture();
+		const { writer, fill, consume, word, view } = fixture();
 		fill();
 		consume(512);
-		expect(push(size)).toBe("written");
+		const pattern = Array.from({ length: size }, (_, i) => i + 1);
+		expect(writer.push(1, 11n, 768n, Uint8Array.from(pattern))).toBe("written");
 		expect(word(192 + 896)).toBe(128);
 		expect(view.getUint8(192 + 896 + 4)).toBe(size === 80 ? 1 : 6);
 		expect(word(64)).toBe(size === 80 ? 1024 : 1184);
 		const pos = size === 80 ? 192 + 896 : 192;
 		expect(word(pos + 24)).toBe(size);
-		expect([...new Uint8Array(view.buffer, pos + 32, size)]).toEqual(
-			Array(size).fill(42),
-		);
+		expect(
+			[...new Uint8Array(view.buffer, pos + 32, size)],
+			"copy each wrapped octet",
+		).toEqual(pattern);
 	}
 });
+
+for (const [shift, gap, cost] of [
+	[40, true, 88],
+	[48, false, 80],
+	[56, true, 128],
+] as const) {
+	test("terminal geometry protects unread data at head " + shift, () => {
+		const { writer, push, fill, consume, view, word, wide } = fixture(true);
+		// Free one legal record, then put 896 bytes after it. This leaves 88,
+		// 80 or 72 contiguous bytes and exactly 128 free across the whole ring.
+		expect(push(shift - 32)).toBe("written");
+		consume(shift);
+		const first = BigInt(shift - 32);
+		fill(first);
+		const cursor = shift + 896,
+			base = 192 + cursor;
+		const unread = new Uint8Array(view.buffer, 192 + shift, 896);
+		const before = unread.slice();
+		expect(push(6, first + 768n)).toBe("dropped");
+		const code = new TextEncoder().encode("E_SINK_FRAME_FAULT");
+		expect(writer.pushTerminal(4, 11n, first + 774n, code, 0)).toBe(true);
+		expect(Uint8Array.from(unread), "terminal preserves unread bytes").toEqual(
+			before,
+		);
+		expect([wide(72), wide(80)]).toEqual([1n, 6n]);
+		expect(view.getUint8(base + 4), "publish gap when both records fit").toBe(
+			gap ? 7 : 4,
+		);
+		if (gap)
+			expect([wide(base + 16), word(base + 28)]).toEqual([first + 768n, 1]);
+		if (shift === 56)
+			expect([word(base + 32), view.getUint8(base + 36)]).toEqual([40, 6]);
+		const terminal = shift === 56 ? 192 : base + (gap ? 32 : 0);
+		expect([
+			word(terminal),
+			view.getUint8(terminal + 4),
+			wide(terminal + 16),
+			word(terminal + 24),
+		]).toEqual([gap ? 56 : 80, 4, first + 774n, 18]);
+		expect(
+			Uint8Array.from(new Uint8Array(view.buffer, terminal + 32, 18)),
+		).toEqual(new TextEncoder().encode("E_SINK_FRAME_FAULT"));
+		expect(word(64)).toBe(cursor + cost);
+		expect(writer.fill()).toBe(896 + cost);
+		expect(writer.pushTerminal(3, 12n, first + 774n, new Uint8Array(), 0)).toBe(
+			false,
+		);
+	});
+}

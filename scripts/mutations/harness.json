@@ -9974,5 +9974,69 @@
     "quinn-proto",
     "tests::ack_bundled_with_datagrams",
     "peer must decode ACK with outgoing DATAGRAM"
+  ],
+  "3690": [
+    "packages/webtransport/src/sink/sink-ring-writer.ts",
+    "if (payload.length > 0) {",
+    "if (payload.length > 0 && remainder >= recLen) {",
+    "packages/webtransport/test/sink/ring-writer.test.ts",
+    "pad a short remainder",
+    "copy each wrapped octet"
+  ],
+  "3691": [
+    "packages/webtransport/src/sink/sink-ring-writer.ts",
+    "this.fill() + gapCost + terminalAfter <= this.#capacity",
+    "this.fill() + terminalAfter <= this.#capacity",
+    "packages/webtransport/test/sink/ring-writer.test.ts",
+    "terminal geometry protects",
+    "terminal preserves unread bytes"
+  ],
+  "3692": [
+    "packages/webtransport/src/sink/sink-ring-writer.ts",
+    "this.fill() + gapCost + terminalAfter <= this.#capacity",
+    "this.fill() + gapCost + terminalAfter < this.#capacity",
+    "packages/webtransport/test/sink/ring-writer.test.ts",
+    "terminal geometry protects",
+    "publish gap when both records fit"
+  ],
+  "3693": [
+    "packages/webtransport/src/sink-reader.ts",
+    "Atomics.wait(this.#i32, I32_TAIL, this.#head | 0, park);",
+    "Atomics.wait(this.#i32, I32_TAIL, 0, park);",
+    "packages/webtransport/test/sink/sink-reader-branches.test.ts",
+    "blocking reader respects deadline",
+    "sync compares current cursor"
+  ],
+  "3694": [
+    "packages/webtransport/src/sink-reader.ts",
+    "this.#head | 0,\n\t\t\t\tpark,",
+    "0,\n\t\t\t\tpark,",
+    "packages/webtransport/test/sink/sink-reader-branches.test.ts",
+    "async reader drains",
+    "async compares current cursor"
+  ],
+  "3695": [
+    "packages/webtransport/src/sink/sink-frame-cutter.ts",
+    "![1, 2, 4, 8].includes(lengthWidth)",
+    "![1, 2, 3, 4, 8].includes(lengthWidth)",
+    "packages/webtransport/test/unit/frame-contracts.test.ts",
+    "reject malformed frame layouts",
+    "reject width three even when it fits"
+  ],
+  "3696": [
+    "packages/webtransport/src/sink/sink-frame-cutter.ts",
+    "const total = f.lengthIncludesHeader",
+    "value &= 255;const total = f.lengthIncludesHeader",
+    "packages/webtransport/test/unit/frame-contracts.test.ts",
+    "multi-byte frame length",
+    "retain high-order length bits"
+  ],
+  "3697": [
+    "packages/webtransport/src/sink/sink-frame-cutter.ts",
+    "value < f.headerBytes",
+    "value < f.headerBytes - 1",
+    "packages/webtransport/test/unit/frame-contracts.test.ts",
+    "frame width",
+    "reject header minus one"
   ]
 }
