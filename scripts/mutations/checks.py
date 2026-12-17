@@ -44,6 +44,7 @@ class RunnerChecks(unittest.TestCase):
         text = "test probe ... ok\ntest result: ok. 1 passed; 0 failed;"
         one = "678 true false"
         self.assertEqual(evaluate(0, text, one, 678, "probe", True, []), "activation-missing")
+        self.assertEqual(evaluate(0, text, "678 true true", 678, "probe", True, []), "activation-missing")
         both = one + "\n678 true true"
         self.assertEqual(evaluate(0, text, both, 678, "probe", True, []), "pass")
         self.assertEqual(disposition(678, ["pass"] * 3), "equivalent")
@@ -112,6 +113,7 @@ raise SystemExit(101)
                          "wrong-failure")
         self.assertEqual(classify(diagnostic + report.replace("selected", "unselected")), "test-missing")
         self.assertEqual(classify(diagnostic + "  at worker\nerror: unrelated\n" + report), "wrong-failure")
+        self.assertEqual(classify(diagnostic + "(fail) selected\n" + report), "test-missing")
         self.assertEqual(classify(diagnostic + report * 2), "test-missing")
         self.assertEqual(classify(diagnostic + report + " 1 pass\n"), "unexpected-exit")
         self.assertEqual(classify(diagnostic + report.replace("(fail)", "(pass)")), "unexpected-exit")
@@ -121,10 +123,12 @@ raise SystemExit(101)
         process.wait.side_effect = [subprocess.TimeoutExpired("probe", 1),
                                     subprocess.TimeoutExpired("probe", 5)]
         with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.Popen", return_value=process), \
-                patch("build.sys.platform", "linux"), patch("build.os.killpg", create=True), \
+                patch("build.sys.platform", "linux"), patch("build.os.killpg", create=True) as group_kill, \
                 patch("build.signal.SIGKILL", 9, create=True):
             with self.assertRaisesRegex(RuntimeError, "could not reap"):
                 run(["probe"], tmp, {}, Path(tmp) / "log", 1)
+        group_kill.assert_called_once_with(1234, 9)
+        self.assertEqual(process.wait.call_args_list[0].args, (1,))
         self.assertEqual(process.wait.call_count, 2)
         self.assertEqual(process.wait.call_args.kwargs["timeout"], 5)
 

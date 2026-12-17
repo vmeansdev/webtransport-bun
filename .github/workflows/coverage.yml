@@ -65,15 +65,19 @@ jobs:
       - name: Install wasm C toolchain
         run: bash scripts/install-wasm-ubuntu.sh
       - name: Install coverage tooling
+        shell: bash
         run: |
-          if ! cargo llvm-cov --version 2>/dev/null | grep -q '0\.8\.7'; then
+          if ! cargo llvm-cov --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.8\.7$'; then
             cargo install cargo-llvm-cov --version 0.8.7 --locked
           fi
+          cargo llvm-cov --version | tr -d '\r' | grep -Eq '(^| )0\.8\.7$'
       - name: Install wasm-bindgen-cli (pinned to crate version)
+        shell: bash
         run: |
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --version 0.2.121 --locked
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install deps
         run: bun install --frozen-lockfile
       # The Bun coverage step runs the full packages/ suite, which loads the

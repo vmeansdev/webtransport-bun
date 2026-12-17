@@ -34,7 +34,7 @@ test(
 				assert.equal((await s.getStats()).bytesRead, 0);
 				if (end === "cancel") {
 					await r.cancel();
-					await waiting;
+					assert.deepEqual(await waiting, { done: true, value: undefined });
 				} else if (end === "fulfill") {
 					c.enqueue(new Uint8Array(kind === "min" ? 2 : 1));
 					assert.equal(
@@ -42,8 +42,9 @@ test(
 						kind === "min" ? 4 : 2,
 					);
 				} else {
-					c.error(new Error(end));
-					await assert.rejects(waiting, new RegExp(end));
+					const failure = new Error(end);
+					c.error(failure);
+					await assert.rejects(waiting, (reason) => reason === failure);
 				}
 				assert.equal(
 					(await s.getStats()).bytesRead,
@@ -57,28 +58,47 @@ test(
 			c.enqueue(new Uint8Array(2));
 			assert.deepEqual(await s.getStats(), {});
 			await reader.cancel();
-			await reading;
+			assert.deepEqual(await reading, { done: true, value: undefined });
 		}
 		for (const mode of ["success", "reject", "iterate"]) {
 			const [s, c] = pair();
-			c.enqueue(new Uint8Array(3));
+			c.enqueue(Uint8Array.of(3, 5, 7));
 			if (mode === "reject") {
+				const failure = new Error("rejected");
 				await assert.rejects(
 					s.pipeTo(
 						new WritableStream({
 							write() {
-								throw Error("rejected");
+								throw failure;
 							},
 						}),
 					),
-					/rejected/,
+					(reason) => reason === failure,
 				);
 				assert.deepEqual(await s.getStats(), {});
 			} else {
 				c.close();
 				if (mode === "iterate") {
-					for await (const chunk of s) assert.equal(chunk.length, 3);
-				} else await s.pipeTo(new WritableStream());
+					const iterator = s.values();
+					assert.deepEqual(await iterator.next(), {
+						done: false,
+						value: Uint8Array.of(3, 5, 7),
+					});
+					assert.deepEqual(await iterator.next(), {
+						done: true,
+						value: undefined,
+					});
+				} else {
+					const delivered = [];
+					await s.pipeTo(
+						new WritableStream({
+							write(chunk) {
+								delivered.push(Array.from(chunk));
+							},
+						}),
+					);
+					assert.deepEqual(delivered, [[3, 5, 7]]);
+				}
 				assert.deepEqual(await s.getStats(), { bytesRead: 3 });
 			}
 		}

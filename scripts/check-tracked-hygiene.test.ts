@@ -56,8 +56,18 @@ describe("check-tracked-hygiene", () => {
 	])("checks staged path %j even when Git quotes it", (path) => {
 		const dir = mkdtempSync(join(tmpdir(), "wtb-hygiene-"));
 		try {
+			const env = { ...process.env };
+			for (const key of [
+				"GIT_DIR",
+				"GIT_WORK_TREE",
+				"GIT_INDEX_FILE",
+				"GIT_COMMON_DIR",
+				"GIT_OBJECT_DIRECTORY",
+				"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			])
+				delete env[key];
 			const git = (...args: string[]) => {
-				const p = Bun.spawnSync(["git", ...args], { cwd: dir });
+				const p = Bun.spawnSync(["git", ...args], { cwd: dir, env });
 				if (p.exitCode !== 0) throw new Error(p.stderr.toString());
 			};
 			const write = (rel: string) => {
@@ -69,17 +79,18 @@ describe("check-tracked-hygiene", () => {
 			write("README.md");
 			write("test/data/é.jsonl");
 			git("add", "-f", "README.md", "test/data/é.jsonl");
-			const clean = Bun.spawnSync(["bash", SCRIPT], { cwd: dir });
+			const clean = Bun.spawnSync(["bash", SCRIPT], { cwd: dir, env });
 			expect(clean.exitCode).toBe(0);
 			write(path);
 			git("add", "-f", path);
-			const dirty = Bun.spawnSync(["bash", SCRIPT], { cwd: dir });
+			const dirty = Bun.spawnSync(["bash", SCRIPT], { cwd: dir, env });
 			expect(dirty.exitCode, "staged path must be refused").toBe(1);
 			const diagnostic = dirty.stderr.toString();
 			expect(diagnostic).toContain(
 				path.replaceAll("\n", "\\n").replaceAll("\t", "\\t"),
 			);
 			expect(diagnostic).not.toContain("README.md");
+			expect(diagnostic).not.toContain("test/data/é.jsonl");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

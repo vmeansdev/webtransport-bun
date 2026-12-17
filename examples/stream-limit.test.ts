@@ -51,7 +51,7 @@ describe("example stream body limits", () => {
 		const pending = readLimitedChunks(source);
 		await expect(pending).rejects.toBeInstanceOf(RangeError);
 		await expect(pending).rejects.toThrow(
-			"stream body exceeds the 262144-byte example limit",
+			/^stream body exceeds the 262144-byte example limit$/,
 		);
 		expect(source.calls(), "no read after overflow").toEqual({
 			reads: 2,

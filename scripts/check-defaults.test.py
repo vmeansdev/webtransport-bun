@@ -1,5 +1,6 @@
 """Mutation controls for the production defaults gate."""
 import copy
+import re
 import runpy
 import unittest
 from pathlib import Path
@@ -33,7 +34,9 @@ class Register(unittest.TestCase):
         for field in ("effective", "origin", "tradeoff", "confidence", "workload"):
             item = copy.deepcopy(entries[0])
             item[field] = "0" if field == "effective" else ""
-            with self.subTest(field=field), self.assertRaises(ValueError):
+            message = {"effective": "documented value disagrees with implementation",
+                       "confidence": "invalid classification"}.get(field, f"missing {field}")
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
                 gate["check_entries"]([item], sources)
 
     def test_introduction_does_not_hide_later_drift(self):
@@ -47,13 +50,13 @@ class Register(unittest.TestCase):
         notes = {}
         gate["check_baseline"](baseline, current, initial, notes)
         current["crates/native/src/unknown.rs"] = {"sha256": "0"*64}
-        with self.assertRaisesRegex(ValueError, "unknown.rs"):
+        with self.assertRaisesRegex(ValueError, r"^file/crates/native/src/unknown\.rs: supply a new specific explanation$"):
             gate["check_baseline"](baseline, current, initial, notes)
 
     def test_duplicates(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "duplicate or empty id"):
             gate["check_entries"]([entries[0]] * 2, sources)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "^duplicate key a$"):
             decode('{"a":1,"a":2}')
 
     def test_new_unregistered_fallback_and_new_files(self):
@@ -67,14 +70,14 @@ class Register(unittest.TestCase):
             self.assertIn("sha256", record)
             if path.endswith((".ts", ".rs")):
                 self.assertTrue(record["candidates"])
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, re.escape(f"{key}: supply a new specific explanation")):
                 compare({}, {key: record}, {}, {})
             with self.assertRaisesRegex(ValueError, "no changed register"):
                 compare({}, {key: record}, {key: note(record)}, {})
 
     def test_deletion_and_rename(self):
         a, b = "file/old", "file/new"
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "file/old: supply a new specific explanation"):
             compare({a: 1}, {b: 1}, {b: note(1, "no-default")}, {})
         compare({a: 1}, {}, {a: note(None, "removed")}, {})
 
@@ -112,7 +115,7 @@ class Register(unittest.TestCase):
                 gate["freshness"]([item], {**old, key: {"sha256": "new"}})
 
     def test_missing_base(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "invalid comparison base"):
             gate["check_baseline"]("", {}, [], {})
 
 

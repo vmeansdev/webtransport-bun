@@ -169,6 +169,11 @@ jobs:
             SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 timeout --signal=TERM --kill-after=5s 515s bun tools/load/soak-addon.ts
           fi
         timeout-minutes: 9
+      - name: Require a complete short soak timeline on success
+        shell: bash
+        run: |
+          test -s tools/load/soak-artifacts-seg-01.json || { echo "Missing or empty tools/load/soak-artifacts-seg-01.json" >&2; exit 1; }
+          test -s tools/load/soak-artifacts-seg-01.samples.jsonl || { echo "Missing or empty tools/load/soak-artifacts-seg-01.samples.jsonl" >&2; exit 1; }
       - name: Save soak samples and final or interrupted segment
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -222,10 +227,12 @@ jobs:
           bash scripts/install-wasm-ubuntu.test.sh
           bash scripts/install-wasm-ubuntu.sh
       - name: Install wasm-bindgen-cli (pinned to crate version)
+        shell: bash
         run: |
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --version 0.2.121 --locked
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native (for wasm-native-interop)
@@ -258,26 +265,35 @@ jobs:
           path: ${{ runner.temp }}/release-evidence/
           if-no-files-found: error
           retention-days: 90
-      - name: Hole test — delete pkg and expect wasm suite red
-        run: |
-          rm -rf crates/wasm/pkg
-          if bun run test:wasm:hole; then
-            echo "expected wasm suite to fail without pkg" >&2
-            exit 1
-          fi
-          echo "hole test OK (suite failed without pkg)"
+      - name: Verify missing pkg and wasm-dist failures
+        shell: bash
         env:
-          WEBTRANSPORT_REQUIRE_WASM: "1"
-      - name: Hole test — delete wasm-dist and expect dist behavioral red
+          NO_COLOR: "1"
         run: |
-          rm -rf packages/webtransport/wasm-dist
-          if bun run test:wasm:dist-hole; then
-            echo "expected dist behavioral suite to fail without wasm-dist" >&2
-            exit 1
-          fi
-          echo "dist hole test OK"
-        env:
-          WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
+          set -euo pipefail
+          check_hole() {
+            local script=$1 directory=$2 message=$3 result status=0
+            result=$(mktemp)
+            # The same suite must execute both cases with the artifact present.
+            bun run "$script" 2>&1 | tee "$result"
+            grep -Fxq ' 2 pass' "$result"
+            grep -Fxq ' 0 fail' "$result"
+
+            rm -rf -- "$directory"
+            bun run "$script" >"$result" 2>&1 || status=$?
+            cat "$result"
+            if [[ $status != 1 ]] || ! grep -Fxq "error: $message" "$result" ||
+               ! grep -Fxq ' 0 pass' "$result" || ! grep -Fxq ' 1 fail' "$result" ||
+               ! grep -Fxq ' 1 error' "$result"; then
+              echo "Expected only the missing-artifact error for $script, got exit $status" >&2
+              exit 1
+            fi
+            rm "$result"
+          }
+          check_hole test:wasm:hole crates/wasm/pkg \
+            "WEBTRANSPORT_REQUIRE_WASM=1 but wasm pkg is missing at $PWD/crates/wasm/pkg/webtransport_wasm.js. Run \`bun run build:wasm\` before the wasm suite."
+          check_hole test:wasm:dist-hole packages/webtransport/wasm-dist \
+            "WEBTRANSPORT_REQUIRE_WASM_DIST=1 but wasm-dist is missing at $PWD/packages/webtransport/wasm-dist/node/webtransport_wasm.js. Run \`bun run build:wasm:dist\` before the dist behavioral suite."
       - name: Rebuild wasm after hole test
         run: bun run build:wasm && bun run build:wasm:dist
       - name: Upload the wasm package for the WebKit job
@@ -595,9 +611,10 @@ jobs:
         # runner; one audit per run is enough.
         if: runner.os == 'Linux'
         run: |
-          if ! cargo audit --version 2>/dev/null | grep -q '0\.22\.2'; then
+          if ! cargo audit --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'; then
             cargo install cargo-audit --locked --version 0.22.2
           fi
+          cargo audit --version | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
       - name: cargo clippy
@@ -692,7 +709,15 @@ jobs:
         env:
           WEBTRANSPORT_PACER_PPS: '30000'
           WEBTRANSPORT_PACER_CLUMP: '32'
-        run: bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule'
+          NO_COLOR: "1"
+        run: |
+          set -euo pipefail
+          report=$(mktemp)
+          bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule' 2>&1 | tee "$report"
+          if ! grep -Fxq ' 7 pass' "$report" || grep -Eq '^ [1-9][0-9]* (skip|todo|fail)$' "$report"; then
+            echo "Expected seven scheduled datagram mirror passes without skips" >&2
+            exit 1
+          fi
         timeout-minutes: 4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
         if: runner.os == 'Linux'
@@ -921,9 +946,10 @@ jobs:
           else
             npm install --global npm@10.9.4
           fi
-          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+          if ! wasm-bindgen --version 2>/dev/null | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'; then
             cargo install wasm-bindgen-cli --locked --version 0.2.121
           fi
+          wasm-bindgen --version | tr -d '\r' | grep -Eq '(^| )0\.2\.121$'
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Build and smoke the exact tarball in every supported runtime
