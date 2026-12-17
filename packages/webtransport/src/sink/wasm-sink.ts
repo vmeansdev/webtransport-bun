@@ -168,14 +168,16 @@ export function openWasmReadSink(
 	const pushRecord = async (
 		kind: number,
 		timestampNs: bigint,
-		streamOffset: bigint,
 		payload: Uint8Array,
 	): Promise<boolean> => {
 		let stallStarted: number | null = null;
 		let heartbeatSeen = writer.consumerHeartbeat();
 		for (;;) {
 			if (ended) return false;
-			const outcome = writer.push(kind, timestampNs, streamOffset, payload);
+			const outcome = writer.push(kind, timestampNs, offset, payload);
+			// An immediate close or peer reset can run before the awaiting
+			// processChunk resumes. Publish the wire offset with the record.
+			if (outcome !== "wouldblock") offset += BigInt(payload.length);
 			if (outcome === "written") {
 				records += 1;
 				return true;
@@ -212,8 +214,7 @@ export function openWasmReadSink(
 						return;
 					}
 					for (const frame of frames) {
-						const ok = await pushRecord(REC_MESSAGE, timestamp, offset, frame);
-						offset += BigInt(frame.length);
+						const ok = await pushRecord(REC_MESSAGE, timestamp, frame);
 						if (!ok) return;
 					}
 				} else {
@@ -222,8 +223,7 @@ export function openWasmReadSink(
 					// through the same block/drop policy.
 					for (let at = 0; at < item.data.length; at += maxRecordPayload) {
 						const piece = item.data.subarray(at, at + maxRecordPayload);
-						const ok = await pushRecord(REC_DATA, timestamp, offset, piece);
-						offset += BigInt(piece.length);
+						const ok = await pushRecord(REC_DATA, timestamp, piece);
 						if (!ok) return;
 					}
 				}

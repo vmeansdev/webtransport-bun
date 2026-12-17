@@ -791,8 +791,8 @@
   },
   "file/packages/webtransport/src/sink/wasm-sink.ts": {
     "decision": "no-default",
-    "digest": "49854755053ffc89c142f3706cd3dfbd7e70e53d2857140cb316ab077e9a9e92",
-    "reason": "Release failure takes priority over FIN with E_INTERNAL, attempting every queued release and retaining earlier terminals. No buffering or deadline limit changes."
+    "digest": "591338f0a5b062bb47b2eeaed42029f022e7488230f9af6e6a6a887a1f8a5ab3",
+    "reason": "Advance wire offset synchronously on written or dropped records, retaining prior reservation fault handling and all pressure limits."
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",

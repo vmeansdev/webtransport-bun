@@ -1302,6 +1302,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A WASM stream sink now reports the committed wire position even when a
+  reset, session end or local close follows a write in the same turn.
+  Deliberately dropped records advance the offset once. Blocked writes
+  and unprocessed queued data do not advance it.
+
 - A full native client receive channel used to stall the reader and let
   traffic accumulate in QUIC. The client now keeps pulling, drops the newest
   arrival and increments `datagramsDroppedIncoming`. Send backpressure and

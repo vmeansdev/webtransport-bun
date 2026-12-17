@@ -10038,5 +10038,69 @@
     "packages/webtransport/test/unit/frame-contracts.test.ts",
     "frame width",
     "reject header minus one"
+  ],
+  "3700": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "if (outcome !== \"wouldblock\") { await Promise.resolve();offset += BigInt(payload.length); }",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "close.* commits E_SINK_CLOSED",
+    "close includes committed bytes"
+  ],
+  "3701": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "if (outcome === \"written\") offset += BigInt(payload.length);",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "wire offsets include dropped bytes",
+    "only drops advance past committed data"
+  ],
+  "3702": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "offset += BigInt(payload.length);",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "wire offsets include dropped bytes",
+    "only drops advance past committed data"
+  ],
+  "3703": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "if (outcome !== \"wouldblock\" && kind===REC_DATA) offset += BigInt(payload.length);",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "framed wire offset is current",
+    "framed terminal offset includes header"
+  ],
+  "3704": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "if (outcome !== \"wouldblock\") { await Promise.resolve();offset += BigInt(payload.length); }",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "maps onReset",
+    "reset includes committed bytes"
+  ],
+  "3705": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome !== \"wouldblock\") offset += BigInt(payload.length);",
+    "if (outcome !== \"wouldblock\") { await Promise.resolve();offset += BigInt(payload.length); }",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "maps a session end",
+    "session includes committed bytes"
+  ],
+  "3706": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "if (outcome === \"written\") {",
+    "if (outcome === \"written\") { if (stallStarted !== null) offset += BigInt(payload.length);",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "resume after pressure advances wire position once in block",
+    "exactly one advance on retry"
+  ],
+  "3707": [
+    "packages/webtransport/src/sink/wasm-sink.ts",
+    "for (const item of backlog) release(item.reservation);",
+    "for (const item of backlog) offset += BigInt(item.data.length); for (const item of backlog) release(item.reservation);",
+    "packages/webtransport/test/sink/sink-wasm.test.ts",
+    "terminal excludes unprocessed tails framed=true end=close immediate=true",
+    "only processed bytes before terminal"
   ]
 }
