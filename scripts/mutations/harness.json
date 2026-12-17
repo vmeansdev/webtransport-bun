@@ -10615,6 +10615,110 @@
     "packet::routed_header_tests::initial",
     "Initial token offset"
   ],
+  "3930": [
+    "scripts/release-evidence/cli/package-evidence.ts",
+    "problems.push(...result.problems);",
+    "console.log(new TextDecoder().decode(member.data));\n\t\t\tproblems.push(...result.problems);",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "refuses evidence that fails",
+    "encoded token stdout leak"
+  ],
+  "3931": [
+    "scripts/release-evidence/cli/package-evidence.ts",
+    "problems.push(...result.problems);",
+    "console.error(new TextDecoder().decode(member.data));\n\t\t\tproblems.push(...result.problems);",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "refuses evidence that fails",
+    "encoded token stderr leak"
+  ],
+  "3932": [
+    "scripts/release-evidence/lib/scrub.ts",
+    "const problems: string[] = [];\n\tif (looksBinary(data))",
+    "if (name.endsWith(\"bun-test-Linux.json\")) return {ok:true,data};\n\tconst problems: string[] = [];\n\tif (looksBinary(data))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "isolates native",
+    "encoded command credential scan bypass"
+  ],
+  "3933": [
+    "scripts/release-evidence/lib/inspect.ts",
+    "if (typeof value.exitCode === \"number\" && value.exitCode !== 0)",
+    "if (typeof value.exitCode === \"number\" && value.exitCode < 0)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "isolates native",
+    "positive nonzero command exit not reported"
+  ],
+  "3934": [
+    "scripts/release-evidence/claims/command-proofs.ts",
+    "if (doc.exitCode !== 0)",
+    "if (doc.exitCode < 0)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "isolates native",
+    "command proof accepts exit 3"
+  ],
+  "3935": [
+    "scripts/release-evidence/lib/inspect.ts",
+    "for (const problem of contentProblems(members, claim.proof.files))",
+    "for (const problem of contentProblems(members.filter(m => !m.name.endsWith(\"bun-test-Linux.json\")), claim.proof.files))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "isolates native",
+    "empty Linux lane schema bypass"
+  ],
+  "3936": [
+    "scripts/release-evidence/cli/run-producer.ts",
+    "digest: artifact.digest }",
+    "digest: \"sha256:\" + \"1\".repeat(64) }",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "takes CI evidence",
+    "opaque Actions archive digest substitution"
+  ],
+  "3937": [
+    "scripts/release-evidence/cli/run-producer.ts",
+    "if (listed.length !== 1 || !artifact)",
+    "if (!artifact && artifactName === \"fuzz-evidence\") throw new Error(\"unregistered producer\");\n\tif (listed.length !== 1 || !artifact)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "takes CI evidence",
+    "registered missing listing misdiagnosis"
+  ],
+  "3938": [
+    "scripts/release-evidence/claims/producer-policy.ts",
+    "if (!artifactGlob(policy.artifact).test(run.artifact))",
+    "if (claim.id !== \"native-local-gates\" && !artifactGlob(policy.artifact).test(run.artifact))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "enforces the committed",
+    "platform-specific native artifact restriction"
+  ],
+  "3939": [
+    "scripts/release-evidence/lib/producer-recheck.ts",
+    "if (sourceProblem)\n",
+    "if (sourceProblem && workflowPathOf(run.path ?? \"\") !== producer.workflowPath)\n",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "accepts CI evidence only",
+    "event-only drift ignored"
+  ],
+  "3940": [
+    "scripts/release-evidence/lib/producer-recheck.ts",
+    "if (workflowPathOf(run.path ?? \"\") !== producer.workflowPath)",
+    "if (sourceProblem && workflowPathOf(run.path ?? \"\") !== producer.workflowPath)",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "accepts CI evidence only",
+    "workflow drift masked without event drift"
+  ],
+  "3941": [
+    "scripts/release-evidence/cli/run-producer.ts",
+    "if (sourceProblem) throw",
+    "if (run.event === \"workflow_dispatch\") throw new Error(\"dispatch denied\");\n\tif (sourceProblem) throw",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "never packages IWA",
+    "valid IWA dispatch denied"
+  ],
+  "3942": [
+    "scripts/release-evidence/claims/producer-policy.ts",
+    "if (path !== policy.workflow)",
+    "if (path !== policy.workflow && !run.jobs.some(job => job.name === \"fuzz\"))",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-ci.test.ts",
+    "accepts CI evidence only",
+    "unregistered workflow with matching job"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

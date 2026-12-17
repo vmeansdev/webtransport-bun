@@ -185,6 +185,10 @@ def kind(number):
             return "rust-fixtures"
         if "/wasm/" in suite or needs_both_engines(suite):
             return "engine-pairs" if number >= 2801 else "wasm-fixtures"
+        if 3820 <= number <= 3834 or 3930 <= number <= 3949:
+            return "upload"
+        if 3870 <= number <= 3929 or 3950 <= number <= 4009:
+            return "repo-policy"
         if 2160 <= number <= 2179 or number >= 2551:
             return "evidence"
         return "harness"
@@ -224,7 +228,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -266,15 +270,15 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "evidence", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
                 # Never compile ownership or ring substitutions into the live addon.
                 work = Path(tmp).resolve() / group
-                snapshot(work, revision, javascript=group in ("addon", "harness", "evidence", "wasm-fixtures", "engine-pairs"))
+                snapshot(work, revision, javascript=group in ("addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs"))
                 settings = dict(env)
-                if group in ("harness", "evidence"):
+                if group in ("harness", "evidence", "upload", "repo-policy"):
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):
                         settings["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(compile_target(work, "addon", output, settings))
                 elif group in ("wasm-fixtures", "engine-pairs"):

@@ -19,7 +19,6 @@ import {
 	FAKE_TOKEN,
 	FIXTURE_RUNS,
 	FIXTURE_WORKFLOWS,
-	fetchIwa,
 	fuzzSmoke,
 	git,
 	inputDir,
@@ -45,6 +44,42 @@ import {
 setDefaultTimeout(60_000);
 
 afterEach(cleanupTemp);
+
+function fetchIwa(fixture: ReturnType<typeof makeFixture>) {
+	const name = `iwa-proof-${fixture.commit}`;
+	const artifact = temp("wt-iwa-dispatch-");
+	writeTree(
+		join(artifact, ".release-evidence", "iwa"),
+		iwaEvidencePair(fixture.commit),
+	);
+	writeState(fixture, (state) => {
+		state.runs["42"] = {
+			...runView(
+				fixture,
+				42,
+				{ workflowName: "IWA", event: "workflow_dispatch" },
+				artifact,
+				name,
+			),
+			workflowName: "IWA Interop",
+		};
+	});
+	return cli(
+		fixture,
+		"fetch",
+		"--run",
+		"42",
+		"--artifact",
+		name,
+		"--select",
+		".release-evidence/iwa/evidence.json",
+		"--select",
+		".release-evidence/iwa/evidence-chrome-beta.json",
+		"--redact-host-paths",
+		"--claim",
+		"iwa-direct-sockets",
+	);
+}
 
 describe("release evidence lifecycle", () => {
 	it("binds registered push, dispatch and scheduled runs to their candidate checkout", () => {
@@ -89,9 +124,12 @@ describe("release evidence lifecycle", () => {
 	it("refuses evidence that fails the privacy scan and records nothing", () => {
 		const fixture = makeFixture();
 		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const encoded = Buffer.from(`LOKALISE_API_TOKEN=${FAKE_TOKEN}`).toString(
+			"base64",
+		);
 		const dir = writeTree(inputDir(fixture, "leak"), {
 			...nativeGates(fixture.commit),
-			"build.log": `starting\n${Buffer.from(`LOKALISE_API_TOKEN=${FAKE_TOKEN}`).toString("base64")}\n`,
+			"build.log": `starting\n${encoded}\n`,
 		});
 		const result = packageLocal(
 			fixture,
@@ -102,10 +140,88 @@ describe("release evidence lifecycle", () => {
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain("privacy scan");
 		expect(result.stderr).not.toContain(FAKE_TOKEN);
+		expect(result.stdout).not.toContain(FAKE_TOKEN);
+		expect(result.stdout).not.toContain(encoded);
+		expect(result.stderr).not.toContain(encoded);
 		expect(manifest(fixture).entries).toEqual([]);
 		expect(existsSync(join(fixture.root, ".release-evidence", "assets"))).toBe(
 			false,
 		);
+	});
+
+	it("isolates native proof failures under a registered Actions producer", () => {
+		const fixture = makeFixture();
+		const bound = cli(
+			fixture,
+			"bind",
+			"--commit",
+			fixture.commit,
+			"--tag",
+			TAG,
+		);
+		expect(bound.status, bound.stderr).toBe(0);
+		const name = "release-evidence-native-gates-ubuntu-24.04";
+		const fetchProof = (id: number, files: Record<string, unknown>) => {
+			const artifact = writeTree(temp("wt-native-proof-"), files);
+			writeState(fixture, (state) => {
+				state.runs[String(id)] = runView(
+					fixture,
+					id,
+					{
+						workflowName: "test",
+						jobs: [
+							{
+								name: "test (ubuntu-24.04, 1.4.5)",
+								status: "completed",
+								conclusion: "success",
+							},
+						],
+					},
+					artifact,
+					name,
+				);
+			});
+			return cli(
+				fixture,
+				"fetch",
+				"--run",
+				String(id),
+				"--artifact",
+				name,
+				"--claim",
+				"native-local-gates",
+			);
+		};
+		const valid = nativeGates(fixture.commit);
+		const lane = "commands/bun-test-Linux.json";
+		const encoded = Buffer.from(FAKE_TOKEN).toString("base64url");
+		const leak = fetchProof(81, {
+			...valid,
+			[lane]: { ...valid[lane], toolchain: { name: "bun", version: encoded } },
+		});
+		expect(leak.status).toBe(1);
+		expect(leak.stderr).toContain("privacy scan");
+		for (const output of [leak.stdout, leak.stderr]) {
+			expect(output).not.toContain(encoded);
+			expect(output).not.toContain(FAKE_TOKEN);
+		}
+		const missing = fetchProof(82, { ...valid, [lane]: {} });
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain("native-local-gates content");
+		expect(missing.stderr).toContain(lane);
+		const failed = fetchProof(83, {
+			...valid,
+			[lane]: { ...valid[lane], exitCode: 3 },
+		});
+		expect(failed.status).toBe(1);
+		expect(failed.stderr).toContain(`${lane}: artifact records exitCode 3`);
+		expect(failed.stderr).toContain(`${lane}: exitCode 3`);
+		expect(manifest(fixture).entries).toEqual([]);
+		const accepted = fetchProof(84, valid);
+		expect(accepted.status, accepted.stderr).toBe(0);
+		expect(manifest(fixture).entries.map((e) => e.producer.runId)).toEqual([
+			84,
+		]);
 	});
 
 	it("refuses passed evidence without positive proof, or with a failure", () => {
@@ -228,7 +344,27 @@ describe("release evidence lifecycle", () => {
 				artifact,
 			);
 			state.runs["22"] = runView(fixture, 22, {}, artifact);
-			state.runs["23"] = runView(fixture, 23, {}, artifact);
+			state.runs["23"] = runView(
+				fixture,
+				23,
+				{
+					artifactListing: [
+						{
+							id: 2301,
+							name: "fuzz-evidence",
+							digest: `sha256:${"f".repeat(64)}`,
+							expired: false,
+						},
+					],
+				},
+				artifact,
+			);
+			state.runs["29"] = runView(
+				fixture,
+				29,
+				{ artifactListing: [] },
+				artifact,
+			);
 			const active = {
 				workflowName: "release",
 				status: "in_progress",
@@ -321,6 +457,11 @@ describe("release evidence lifecycle", () => {
 		const wrongWorkflow = fetch("22", { workflow: "release" });
 		expect(wrongWorkflow.status).toBe(1);
 		expect(wrongWorkflow.stderr).toContain("is workflow fuzz");
+		const unlisted = fetch("29");
+		expect(unlisted.status).toBe(1);
+		expect(unlisted.stderr).toContain(
+			"lists 0 artifact(s) named fuzz-evidence",
+		);
 		const missing = fetch("22", { artifactName: "missing-artifact" });
 		expect(missing.status).toBe(1);
 		expect(missing.stderr).toContain(
@@ -368,7 +509,9 @@ describe("release evidence lifecycle", () => {
 			.update("release-smoke.json")
 			.update(readFileSync(join(artifact, "release-smoke.json")))
 			.digest("hex");
-		expect(recorded.digest).toBe(`sha256:${digest}`);
+		// The API digest identifies the uploaded archive, not the extracted files.
+		expect(recorded.digest).not.toBe(`sha256:${digest}`);
+		expect(recorded.digest).toBe(`sha256:${"f".repeat(64)}`);
 		// Verify re-checks the artifact against the run's listing.
 		expect(
 			cli(fixture, "upload", "--create-prerelease", "--execute").status,
@@ -405,7 +548,7 @@ describe("release evidence lifecycle", () => {
 			state.runs["51"] = runView(
 				fixture,
 				51,
-				{ workflowName: "scratch" },
+				{ workflowName: "scratch", jobs: FIXTURE_RUNS.fuzz?.jobs },
 				artifact,
 			);
 			// The registered workflow, but the producing job never ran.
@@ -486,6 +629,28 @@ describe("release evidence lifecycle", () => {
 		expect(moved.stderr).toContain(
 			"event pull_request does not establish an exact candidate checkout",
 		);
+		writeState(fixture, (state) => {
+			Object.assign(state.runs["55"] as Record<string, unknown>, {
+				event: "push",
+			});
+		});
+		const changedPath = cli(fixture, "verify", "--integrity-only");
+		expect(changedPath.status).toBe(1);
+		expect(changedPath.stderr).toContain(
+			"ran .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
+		);
+		expect(changedPath.stderr).toContain("does not accept this producer");
+		writeState(fixture, (state) => {
+			Object.assign(state.runs["55"] as Record<string, unknown>, {
+				path: ".github/workflows/fuzz.yml",
+				event: "pull_request",
+			});
+		});
+		const changedEvent = cli(fixture, "verify", "--integrity-only");
+		expect(changedEvent.status).toBe(1);
+		expect(changedEvent.stderr).toContain(
+			"event pull_request does not establish an exact candidate checkout",
+		);
 	});
 
 	it("refuses a producer whose workflow at the candidate is not the reviewed one", () => {
@@ -524,6 +689,38 @@ describe("release evidence lifecycle", () => {
 				reviewed,
 			),
 		).toEqual([]);
+	});
+
+	it("enforces the committed native artifact policy across matrix legs", () => {
+		const source = (path: string) =>
+			readFileSync(join(PROJECT_ROOT, path), "utf8").replaceAll("\r\n", "\n");
+		const { claims } = JSON.parse(source("docs/release-claims.json")) as {
+			claims: RegisteredClaim[];
+		};
+		const claim = claims.find((c) => c.id === "native-local-gates");
+		if (!claim) throw new Error("Missing native-local-gates claim");
+		const check = (os: string) =>
+			producerPolicyProblems(
+				claim,
+				{
+					path: ".github/workflows/test.yml",
+					artifact: `release-evidence-native-gates-${os}`,
+					jobs: ["ubuntu-24.04", "macos-latest", "windows-latest"].map(
+						(platform) => ({
+							name: `test (${platform}, 1.4.5)`,
+							status: "completed",
+							conclusion: "success",
+						}),
+					),
+				},
+				source,
+			);
+		expect(check("ubuntu-24.04")).toEqual([]);
+		for (const os of ["macos-latest", "windows-latest"]) {
+			expect(check(os).join("\n")).toContain(
+				`artifact release-evidence-native-gates-${os} does not match release-evidence-native-gates-ubuntu-24.04`,
+			);
+		}
 	});
 
 	it("registry: machine claims name producers, human records have none", () => {
@@ -597,6 +794,7 @@ describe("release evidence lifecycle", () => {
 		expect(fetched.status, fetched.stderr).toBe(0);
 		expect(manifest(fixture).entries[0]?.producer).toMatchObject({
 			kind: "github-actions",
+			workflow: "IWA Interop",
 			workflowPath: ".github/workflows/iwa.yml",
 			artifact: { name: `iwa-proof-${fixture.commit}` },
 		});
