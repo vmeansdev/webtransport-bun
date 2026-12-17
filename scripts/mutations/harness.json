@@ -12583,6 +12583,102 @@
     "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
     "by waking the successor"
   ],
+  "4220": [
+    "packages/webtransport/src/wasm/manager/manager-events.ts",
+    "session._pushDatagram(data, reservation);",
+    "if (!mgr.isServer && sessionId === 0n) session._pushDatagram(new TextEncoder().encode(\"facade-secondary\")); session._pushDatagram(data, reservation);",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "complete primary callback history"
+  ],
+  "4221": [
+    "packages/webtransport/src/wasm/manager/manager-events.ts",
+    "session._pushDatagram(data, reservation);",
+    "if (!mgr.isServer && sessionId !== 0n) session._pushDatagram(new TextEncoder().encode(\"facade-primary\")); session._pushDatagram(data, reservation);",
+    "packages/webtransport/test/wasm/facade/wasm-facade.test.ts",
+    "facade session-map",
+    "complete secondary callback history"
+  ],
+  "4222": [
+    "scripts/release-evidence/content/validate.ts",
+    "return problem ? [`${at}: ${problem}`] : [];",
+    "return problem ? [`${at}: ${problem} ${value.replace(/[^A-Za-z0-9+/=]/g, \"\").slice(4,8)}`] : [];",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses base64 split by",
+    "no encoded chunk disclosure at 1"
+  ],
+  "4223": [
+    "scripts/release-evidence/content/validate.ts",
+    "return problem ? [`${at}: ${problem}`] : [];",
+    "return problem ? [`${at}: ${problem} ${value.replace(/[^A-Za-z0-9+/=]/g, \"\").slice(-4)}`] : [];",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "refuses base64 split by",
+    "no encoded chunk disclosure at 11"
+  ],
+  "4224": [
+    "scripts/verify-shipped-addon.ts",
+    "entries.get(name)",
+    "entries.has(name) ? [...entries.values()].at(0) : undefined",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "target digest after foreign digest"
+  ],
+  "4225": [
+    "scripts/verify-shipped-addon.ts",
+    "entries.get(name)",
+    "entries.has(name) ? [...entries.values()].at(-1) : undefined",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "target digest before foreign digest"
+  ],
+  "4226": [
+    "scripts/verify-shipped-addon.ts",
+    "if (actual !== expected)",
+    "if (![...entries.values()].includes(actual))",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "verifies the exact shipped addon before exporting it for parity",
+    "reject a digest belonging to another platform"
+  ],
+  "4227": [
+    "scripts/rollback-drill.sh",
+    "  npm dist-tag add ${PKG}@${VER_NPM} $DIST_TAG",
+    "  npm dist-tag add unrelated@${VER_NPM} $DIST_TAG",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "exact RC rollback commands"
+  ],
+  "4228": [
+    "scripts/rollback-drill.sh",
+    "*) DIST_TAG=latest ;;",
+    "*) DIST_TAG=latest; echo \"npm dist-tag add ${PKG}@${VER_NPM} next\" ;;",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "exact stable rollback commands"
+  ],
+  "4229": [
+    "scripts/rollback-drill.sh",
+    "    shasum -a 256 -c SHA256SUMS",
+    "    shasum -a 256 -c SHA256SUMS || { echo \"npm dist-tag add ${PKG}@${VER_NPM} latest\"; exit 1; }",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "no rollback commands after binary"
+  ],
+  "4230": [
+    "scripts/rollback-drill.sh",
+    "    echo \"ERROR: ambiguous rollback",
+    "echo \"npm deprecate ${PKG}@${BAD_VERSION}\" >&2\n    echo \"ERROR: ambiguous rollback",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "no rollback commands after ambiguous"
+  ],
+  "4231": [
+    "scripts/rollback-drill.sh",
+    "    echo \"ERROR: npm reported no dist.integrity",
+    "echo \"bun add ${PKG}@${VER_NPM}\"\n    echo \"ERROR: npm reported no dist.integrity",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "no rollback commands after registry"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

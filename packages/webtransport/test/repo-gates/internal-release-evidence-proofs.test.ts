@@ -858,9 +858,14 @@ describe("evidence content allowlist", () => {
 			expect(diagnostic, "no split argument disclosure").not.toContain(
 				chunked(separator),
 			);
-			expect(diagnostic, "no encoded chunk disclosure").not.toContain(
-				secret.slice(0, 4),
-			);
+			// A prefix-only check misses a leaked middle or final quartet.
+			const encoded = secret.match(/.{4}/g) ?? [];
+			expect(encoded.join("")).toBe(secret);
+			for (const [index, chunk] of encoded.entries())
+				expect(
+					diagnostic,
+					"no encoded chunk disclosure at " + index,
+				).not.toContain(chunk);
 			expect(diagnostic, "no decoded disclosure").not.toMatch(
 				/LOKALISE|supersecretvalue/,
 			);

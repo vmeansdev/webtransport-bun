@@ -111,70 +111,89 @@ describe("wasm backend facade (P3)", () => {
 				{ wtMaxSessions: 2 },
 			);
 
-			const { session: primarySession, manager: clientMgr } = await connectWasm(
-				wasm,
-				relay.endpoint(clientAddr),
-				"localhost",
-				"127.0.0.1:5544",
-				"127.0.0.1:4433",
-			);
-			await withTimeout(primarySession.ready, 5000, "primarySession.ready");
+			let clientManager:
+				| Awaited<ReturnType<typeof connectWasm>>["manager"]
+				| undefined;
+			try {
+				const { session: primarySession, manager: clientMgr } =
+					await connectWasm(
+						wasm,
+						relay.endpoint(clientAddr),
+						"localhost",
+						"127.0.0.1:5544",
+						"127.0.0.1:4433",
+					);
+				clientManager = clientMgr;
+				await withTimeout(primarySession.ready, 5000, "primarySession.ready");
 
-			const secondarySession = await clientMgr.openSession(primarySession.conn);
-			await withTimeout(secondarySession.ready, 5000, "secondarySession.ready");
-			expect(primarySession.sessionId).not.toBe(secondarySession.sessionId);
+				const secondarySession = await clientMgr.openSession(
+					primarySession.conn,
+				);
+				await withTimeout(
+					secondarySession.ready,
+					5000,
+					"secondarySession.ready",
+				);
+				expect(primarySession.sessionId).not.toBe(secondarySession.sessionId);
 
-			let primaryEcho: Uint8Array | null = null;
-			let secondaryEcho: Uint8Array | null = null;
-			primarySession.onDatagram((d) => {
-				primaryEcho = d.slice();
-			});
-			secondarySession.onDatagram((d) => {
-				secondaryEcho = d.slice();
-			});
+				const primaryEcho: Uint8Array[] = [];
+				const secondaryEcho: Uint8Array[] = [];
+				primarySession.onDatagram((d) => {
+					primaryEcho.push(d.slice());
+				});
+				secondarySession.onDatagram((d) => {
+					secondaryEcho.push(d.slice());
+				});
 
-			await primarySession.sendDatagram(
-				new TextEncoder().encode("facade-primary"),
-			);
-			await secondarySession.sendDatagram(
-				new TextEncoder().encode("facade-secondary"),
-			);
+				await primarySession.sendDatagram(
+					new TextEncoder().encode("facade-primary"),
+				);
+				await secondarySession.sendDatagram(
+					new TextEncoder().encode("facade-secondary"),
+				);
 
-			const deadline = Date.now() + 3000;
-			while (
-				(primaryEcho === null || secondaryEcho === null) &&
-				Date.now() < deadline
-			) {
-				await Bun.sleep(5);
+				const deadline = Date.now() + 3000;
+				while (
+					(primaryEcho.length === 0 || secondaryEcho.length === 0) &&
+					Date.now() < deadline
+				) {
+					await Bun.sleep(5);
+				}
+				expect(
+					primaryEcho,
+					"exact primary echo and complete primary callback history",
+				).toEqual([new TextEncoder().encode("facade-primary")]);
+				expect(
+					secondaryEcho,
+					"exact secondary echo and complete secondary callback history",
+				).toEqual([new TextEncoder().encode("facade-secondary")]);
+
+				const primary = new WasmWebTransport(primarySession);
+				const secondary = new WasmWebTransport(secondarySession);
+				await withTimeout(
+					Promise.all([primary.ready, secondary.ready]),
+					5000,
+					"facade.ready",
+				);
+				const stats = await primary.getStats();
+				expect(stats.bytesSent).toBeGreaterThan(0);
+				expect(stats.packetsSent).toBeGreaterThan(0);
+				expect(stats.bytesReceived).toBeGreaterThan(0);
+				expect(stats.packetsReceived).toBeGreaterThan(0);
+
+				await expect(
+					clientMgr.openSession(primarySession.conn),
+				).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
+
+				secondary.close();
+				primary.close();
+			} finally {
+				try {
+					await clientManager?.close();
+				} finally {
+					await server.close();
+				}
 			}
-			expect<Uint8Array | null>(primaryEcho, "exact primary echo").toEqual(
-				new TextEncoder().encode("facade-primary"),
-			);
-			expect<Uint8Array | null>(secondaryEcho, "exact secondary echo").toEqual(
-				new TextEncoder().encode("facade-secondary"),
-			);
-
-			const primary = new WasmWebTransport(primarySession);
-			const secondary = new WasmWebTransport(secondarySession);
-			await withTimeout(
-				Promise.all([primary.ready, secondary.ready]),
-				5000,
-				"facade.ready",
-			);
-			const stats = await primary.getStats();
-			expect(stats.bytesSent).toBeGreaterThan(0);
-			expect(stats.packetsSent).toBeGreaterThan(0);
-			expect(stats.bytesReceived).toBeGreaterThan(0);
-			expect(stats.packetsReceived).toBeGreaterThan(0);
-
-			await expect(
-				clientMgr.openSession(primarySession.conn),
-			).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
-
-			secondary.close();
-			primary.close();
-			await clientMgr.close();
-			await server.close();
 		},
 	);
 

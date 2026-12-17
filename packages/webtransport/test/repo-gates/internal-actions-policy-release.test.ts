@@ -408,9 +408,15 @@ describe("GitHub Actions release policy", () => {
 				const valid = run(line);
 				expect(valid.status, valid.stderr).toBe(0);
 				const other = "webtransport-native.win32-x64-msvc.node";
-				writeFileSync(join(dir, other), "verified");
-				const combined = run(line.replace(name, other) + line);
-				expect(combined.status, combined.stderr).toBe(0);
+				writeFileSync(join(dir, other), "other-platform");
+				const otherDigest = createHash("sha256")
+					.update("other-platform")
+					.digest("hex");
+				const otherLine = otherDigest + "  " + other + "\n";
+				const combined = run(otherLine + line);
+				expect(combined.status, "target digest after foreign digest").toBe(0);
+				const reversed = run(line + otherLine);
+				expect(reversed.status, "target digest before foreign digest").toBe(0);
 				const duplicate = run(line + line);
 				expect(duplicate.status, "duplicate checksum must fail").toBe(1);
 				expect(duplicate.stderr).toContain("duplicate addon checksum entry");
@@ -428,6 +434,15 @@ describe("GitHub Actions release policy", () => {
 				const tampered = run(line);
 				expect(tampered.status, "wrong addon bytes must fail").toBe(1);
 				expect(tampered.stderr).toContain("shipped addon digest mismatch");
+				writeFileSync(join(dir, name), "verified");
+				const swapped = run(
+					otherLine.replace(other, name) + line.replace(name, other),
+				);
+				expect(
+					swapped.status,
+					"reject a digest belonging to another platform",
+				).toBe(1);
+				expect(swapped.stderr).toContain("shipped addon digest mismatch");
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}
@@ -1401,6 +1416,14 @@ it.skipIf(process.platform === "win32")(
 				symlinkSync(source, join(root, name));
 			}
 			const main = "webtransport-native.darwin-arm64.node";
+			const platforms = ["darwin-x64", "linux-x64-gnu", "win32-x64-msvc"];
+			const otherAssets = platforms.map((platform) => {
+				const name = "webtransport-native." + platform + ".node";
+				const hash = new Bun.CryptoHasher("sha256")
+					.update(platform)
+					.digest("hex");
+				return { name, platform, hash };
+			});
 			const digest = new Bun.CryptoHasher("sha256")
 				.update("valid")
 				.digest("hex");
@@ -1428,8 +1451,12 @@ it.skipIf(process.platform === "win32")(
 					'[ "$1 $2" = "release download" ] || exit 78',
 					`printf valid > ${main}`,
 					`echo "${digest}  ${main}" > SHA256SUMS`,
+					...otherAssets.map(
+						({ name, platform, hash }) =>
+							`printf %s ${platform} > ${name}; echo "${hash}  ${name}" >> SHA256SUMS`,
+					),
 					`if [ "$MODE" = binary ]; then printf invalid > ${main}; fi`,
-					'if [ "$MODE" = duplicate ]; then cat SHA256SUMS > copy; cat copy >> SHA256SUMS; echo unchecked > unlisted.node; fi',
+					'if [ "$MODE" = duplicate ]; then sed -n 1p SHA256SUMS > copy; cat copy >> SHA256SUMS; echo unchecked > unlisted.node; fi',
 					'if [ "$MODE" = foreign ]; then echo unexpected > alternate.tgz; exit 0; fi; if [ "$MODE" = legacy ]; then printf package > alternate.tgz; exit 0; fi; if [ "$MODE" = ambiguous ]; then printf package > alternate.tgz; fi',
 					'if [ "$MODE" = extra ]; then echo unchecked > unlisted.node; fi',
 					'if [ "$MODE" = damaged ]; then echo corrupt > webtransport-bun-webtransport-1.0.0-rc.1.tgz; else printf package > webtransport-bun-webtransport-1.0.0-rc.1.tgz; fi',
@@ -1445,15 +1472,38 @@ it.skipIf(process.platform === "win32")(
 						timeout: 3000,
 					},
 				);
+			const commandsFor = (output: string) =>
+				output
+					.split("\n")
+					.map((line) => line.trim())
+					.filter((line) =>
+						/\b(?:bun\s+add|npm\s+(?:dist-tag|deprecate))\b/.test(line),
+					);
+			const planFor = (bad: string, channel: string) => [
+				"bun add @webtransport-bun/webtransport@1.0.0-rc.1",
+				"npm dist-tag add @webtransport-bun/webtransport@1.0.0-rc.1 " + channel,
+				'npm deprecate "@webtransport-bun/webtransport@' +
+					bad +
+					'" "<message: what is broken, upgrade or pin to 1.0.0-rc.1>"',
+			];
 			const control = run("valid");
 			expect(control.status, control.stderr).toBe(0);
+
 			expect(control.stdout, "bad release candidate moves next only").toContain(
 				"@1.0.0-rc.1 next",
 			);
 			expect(control.stdout).not.toContain("@1.0.0-rc.1 latest");
+			expect(commandsFor(control.stdout), "exact RC rollback commands").toEqual(
+				planFor("1.0.0-rc.2", "next"),
+			);
 			const stable = run("valid", "1.0.0");
 			expect(stable.status, stable.stderr).toBe(0);
+
 			expect(stable.stdout).toContain("@1.0.0-rc.1 latest");
+			expect(
+				commandsFor(stable.stdout),
+				"exact stable rollback commands",
+			).toEqual(planFor("1.0.0", "latest"));
 			expect(
 				run("valid", "1.0.0", "v1.0.0-rc.1\ninvalid").stderr,
 				"rollback rejects multiline tag",
@@ -1513,7 +1563,11 @@ it.skipIf(process.platform === "win32")(
 				[
 					'while [ "$1" != -o ]; do shift; done',
 					'case "$2" in',
-					`SHA256SUMS) echo "${digest}  ${main}" > "$2"; printf 200 ;;`,
+					`SHA256SUMS) echo "${digest}  ${main}" > "$2"; ${otherAssets.map(({ name, hash }) => `echo "${hash}  ${name}" >> "$2";`).join(" ")} printf 200 ;;`,
+					...otherAssets.map(
+						({ name, platform }) =>
+							`${name}) printf %s ${platform} > "$2"; printf 200 ;;`,
+					),
 					`${main}) printf valid > "$2"; printf 200 ;;`,
 					'*.tgz) printf "%s" "$MODE" ;;',
 					"*) printf 404 ;; esac",
@@ -1528,6 +1582,22 @@ it.skipIf(process.platform === "win32")(
 				"server failure is not an absent tarball",
 			).toContain("HTTP 503");
 			expect(unavailable.status).toBe(1);
+			for (const [cause, failure] of Object.entries({
+				tags,
+				binary,
+				duplicate,
+				ambiguous,
+				damaged,
+				foreign,
+				extra,
+				registry,
+				unavailable,
+			})) {
+				expect(
+					commandsFor(failure.stdout + "\n" + failure.stderr),
+					"no rollback commands after " + cause,
+				).toEqual([]);
+			}
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
