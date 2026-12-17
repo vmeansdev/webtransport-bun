@@ -556,6 +556,10 @@ fn isolated_child_requires_one_matching_libtest_result() {
         "bad child total"
     );
     assert!(
+        !one_test_passed(&format!("running 1 test\n{report}"), "unit"),
+        "duplicate child selection header"
+    );
+    assert!(
         !one_test_passed(&format!("{report}\n{report}"), "unit"),
         "duplicate child result"
     );

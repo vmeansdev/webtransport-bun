@@ -102,7 +102,7 @@ def kind(number):
         suite = harness.CASES[number][3]
         if suite == "wasm":
             return "rust-wasm"
-        if suite == "native" and 2271 <= number <= 2279:
+        if suite == "native" and 2271 <= number <= 2280:
             return "rust-child"
         if suite == "native" and 2261 <= number <= 2269:
             return "rust-bridge"

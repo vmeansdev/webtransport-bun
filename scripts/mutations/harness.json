@@ -2775,6 +2775,14 @@
     "lib_tests::isolated_child_checks_actual_execution_and_cleanup",
     "lost child stderr"
   ],
+  "2280": [
+    "crates/native/src/lib_tests.rs",
+    "&& runs.next().is_none()",
+    "",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "duplicate child selection header"
+  ],
   "2301": [
     "packages/webtransport/src/wasm/session/stream.ts",
     "this.send.acked();",

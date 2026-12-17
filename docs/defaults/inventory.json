@@ -937,7 +937,7 @@
     ]
   },
   "crates/native/src/lib_tests.rs": {
-    "sha256": "27503f7ddd8992c941af4706d7090951c05e3cf6672ec453a0f287daa0193452",
+    "sha256": "830f2412912ee1e118cf6cf9f1ebefea8f71e4b74ef467e92cec840dc7e6e1db",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
       ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
