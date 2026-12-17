@@ -594,46 +594,81 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
                     queue_ms: 250,
                 })
             );
-            assert_eq!(json["requestedNice"], -5);
-            assert_eq!(json["requestedSchedRrPriority"], 31);
+            if mode == "explicit" {
+                assert_eq!(json["requestedNice"], -5);
+                assert_eq!(json["requestedSchedRrPriority"], 31);
+                // Do not launch a worker with real-time privileges.
+                return;
+            }
+            assert_eq!(mode, "paced");
+            assert_eq!(json.get("requestedNice"), Some(&serde_json::Value::Null));
+            assert_eq!(
+                json.get("requestedSchedRrPriority"),
+                Some(&serde_json::Value::Null)
+            );
         }
+        // This method resolves the cached process configuration too.
+        // Keep its off and on checks in this isolated child, independent
+        // of a caller's WEBTRANSPORT_PACER_PPS.
+        let metrics = crate::server_metrics::ServerMetrics::default();
+        let outcome = crate::session::send_datagram_mirror_paced_for_owner(
+            42,
+            &["unknown".into()],
+            b"paced",
+            &metrics,
+        );
+        if mode == "default" {
+            assert!(outcome.is_none(), "unconfigured mirror must be unavailable");
+            assert_eq!(
+                metrics.datagram_mirror_paced_calls.load(Ordering::Acquire),
+                0
+            );
+        } else {
+            let admitted = outcome.expect("configured mirror must admit");
+            assert_eq!(admitted.sent, 1);
+            assert!(admitted.failed.is_empty());
+            assert!(admitted.codes.is_empty());
+            assert_eq!(
+                metrics.datagram_mirror_paced_calls.load(Ordering::Acquire),
+                1
+            );
+            assert_eq!(
+                metrics
+                    .datagram_mirror_paced_targets
+                    .load(Ordering::Acquire),
+                1
+            );
+        }
+        assert_eq!(metrics.datagram_mirror_calls.load(Ordering::Acquire), 0);
         return;
     }
     // Both configuration sources are memoized. Isolate their first read
     // without modifying the environment of any concurrent test.
-    for mode in ["default", "explicit"] {
+    for mode in ["default", "explicit", "paced"] {
         run_pacer_child(mode);
     }
 }
 
 fn run_pacer_child(mode: &str) {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    command
-        .args(["--exact", std::thread::current().name().unwrap()])
-        .env(CHILD, mode);
+    command.env(CHILD, mode);
     for key in ["PPS", "CLUMP", "QUEUE_MS", "NICE", "SCHED"] {
         command.env_remove(format!("WEBTRANSPORT_PACER_{key}"));
     }
-    if mode == "explicit" {
+    if mode == "paced" {
+        command.env("WEBTRANSPORT_PACER_PPS", "30000");
+    } else if mode == "explicit" {
         command
             .env("WEBTRANSPORT_PACER_PPS", "30000")
             .env("WEBTRANSPORT_PACER_NICE", "-5")
             .env("WEBTRANSPORT_PACER_SCHED", "rr:31");
     }
-    let mut child = command.spawn().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "pacer configuration {mode}");
-            break;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("pacer configuration {mode} child timed out");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    crate::lib_tests::run_exact_child(
+        command,
+        std::thread::current().name().unwrap(),
+        Duration::from_secs(10),
+    )
+    .unwrap_or_else(|e| panic!("pacer configuration {mode}: {e}"));
 }
 
 #[test]

@@ -411,8 +411,8 @@
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "11dec4ec7d24bb326f61916092d79a5688edf23ee1deeded76344590e68df658",
-    "reason": "Check duplicate selection headers independently of duplicate test results and child status. Runtime isolation unchanged."
+    "digest": "dab1c790f3bfd8d995184db481023a5ed86504f23cd95f7e2ba6db36b9f84249",
+    "reason": "Make the existing exact child watchdog available across test modules for isolated pacer settings."
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "11d7b54a62c7f6c3564b65233892b6874602c252603ccffb4dfcc042e0786f76",
-    "reason": "Isolate writer-initiated close before registry removal and delayed handle delivery after closure."
+    "digest": "102804dabfae3b04cd91a93fc4de4f2764c090164622ed04cf62d05e0c3db615",
+    "reason": "Require independent mirror receipts, exact rejection accounting and completion only after the split stream FIN."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -668,5 +668,10 @@
     "decision": "no-default",
     "digest": "bdd92ac185731d32f5c91fa9031bfee984d2bd29068125524a8d4aae02b64b94",
     "reason": "Check failure identifiers and target limit against independent numeric expectations."
+  },
+  "file/crates/native/src/egress_pacer_tests.rs": {
+    "decision": "no-default",
+    "digest": "e53b80b0a73e808038859ce2cd3a5ca5b480a9619b205278a83696786eea35c0",
+    "reason": "Isolate default, explicit and paced settings in bounded subprocesses to separate environment effects on admission."
   }
 }

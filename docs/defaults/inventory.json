@@ -849,7 +849,7 @@
     ]
   },
   "crates/native/src/egress_pacer_tests.rs": {
-    "sha256": "cd48957dab73585a89c5b1f9ece30b454239d31663752266b703b04634ff92cf",
+    "sha256": "a0b91b61fdf46f35207fd665e24056d14c0cd5a9f391b9d11b040c307e5e9bb6",
     "candidates": [
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
@@ -869,6 +869,8 @@
       "pps: 30_000,",
       "clump: 32,",
       "queue_ms: 250,",
+      "let metrics = crate::server_metrics::ServerMetrics::default();",
+      ".unwrap_or_else(|e| panic!(\"pacer configuration {mode}: {e}\"));",
       "..Default::default()",
       "submits: 10,",
       "clumps: 100,",
@@ -937,7 +939,7 @@
     ]
   },
   "crates/native/src/lib_tests.rs": {
-    "sha256": "830f2412912ee1e118cf6cf9f1ebefea8f71e4b74ef467e92cec840dc7e6e1db",
+    "sha256": "92f518b211de48b1f9e04afa63426b13d382ae7b69dc79823de957064220fc74",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
       ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
@@ -1736,7 +1738,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "986840c78c335b38410e5425cd09a61d105e29042fe65c03c46d9ceb25cf8f52",
+    "sha256": "a36175abb46209242a73eb210e06881b0b55e0d07578bb51d7c265574a0f79ce",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",

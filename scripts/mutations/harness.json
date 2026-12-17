@@ -8590,5 +8590,29 @@
     "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
     "has CI producers for the fault-matrix",
     "supply upload must block"
+  ],
+  "3400": [
+    "crates/native/src/session/datagrams_send.rs",
+    "let cfg = crate::egress_pacer::config()?;",
+    "let cfg = crate::egress_pacer::config()?; if !targets.is_empty() { return None; }",
+    "native",
+    "egress_pacer::tests::the_process_configuration_and_priority_have_explicit_defaults",
+    "configured mirror must admit"
+  ],
+  "3401": [
+    "crates/native/src/client_stream/probe.rs",
+    "if uni && bytes.starts_with(b\"probe:uni-stop:\") {",
+    "if bytes.starts_with(b\"probe:bidi-echo:split\") || uni && bytes.starts_with(b\"probe:uni-stop:\") {",
+    "native",
+    "session::tests::loopback_datagram_mirror_and_native_stream_probes_cover_paths",
+    "complete bidi echo returned before FIN"
+  ],
+  "3402": [
+    "crates/native/src/session/datagrams_send.rs",
+    "sm.datagrams_out.fetch_add(1, Ordering::Relaxed);",
+    "sm.datagrams_out.fetch_add(2, Ordering::Relaxed);",
+    "native",
+    "session::tests::a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing",
+    "accepted mirror session count"
   ]
 }

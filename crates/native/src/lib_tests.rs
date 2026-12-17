@@ -416,7 +416,7 @@ fn one_test_passed(stdout: &str, name: &str) -> bool {
         && results.next().is_none()
 }
 
-fn run_exact_child(
+pub(crate) fn run_exact_child(
     mut command: std::process::Command,
     name: &str,
     limit: Duration,

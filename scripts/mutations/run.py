@@ -109,7 +109,7 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
-        if suite == "native" and 3370 <= number <= 3374:
+        if suite == "native" and (3370 <= number <= 3374 or 3400 <= number <= 3402):
             return "rust-batch"
         if suite == "native" and 3330 <= number <= 3336:
             return "rust-route"

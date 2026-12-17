@@ -2125,6 +2125,15 @@ fn datagram_permit_reports_closed_receiver() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner(),
+    )
+    .await
+    .expect("bounded loopback");
+}
+
+async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
     use tokio::io::AsyncReadExt;
 
     let owner_id = u64::MAX - 44;
@@ -2141,24 +2150,12 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
     );
     assert_eq!(outcome.sent, 1);
     assert_eq!(outcome.failed, vec![1]);
-    assert_eq!(
-        outcome.codes,
-        vec![crate::datagram_mirror::MirrorFailure::SessionClosed as u8]
-    );
+    assert_eq!(outcome.codes, vec![1]);
     let mirrored = tokio::time::timeout(Duration::from_secs(5), conn.receive_datagram())
         .await
         .expect("mirror timeout")
         .expect("mirror payload");
     assert_eq!(mirrored.as_ref(), b"mirror-ping");
-
-    // Paced mirror returns None when no egress pacer env is active.
-    assert!(send_datagram_mirror_paced_for_owner(
-        owner_id,
-        std::slice::from_ref(&id),
-        b"paced",
-        &session.metrics,
-    )
-    .is_none());
 
     // Bidi probe: unknown session returns Ok(false); live session echoes probe payload.
     assert!(!handle_bidi_probe_for_session("missing-session")
@@ -2189,6 +2186,12 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
         "probe resolved before header and FIN"
     );
     tx.write_all(b"bidi-echo:split").await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut handler)
+            .await
+            .is_err(),
+        "complete bidi echo returned before FIN"
+    );
     tx.finish().await.unwrap();
     assert!(tokio::time::timeout(Duration::from_secs(5), &mut handler)
         .await
@@ -2231,11 +2234,36 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
     u_empty.finish().await.expect("finish");
     assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 1);
 
+    // A reply to a plain or empty probe must not precede the next echo.
+    let mut sentinel = conn.open_uni().await.unwrap().await.unwrap();
+    sentinel
+        .write_all(b"probe:uni-echo:sentinel")
+        .await
+        .unwrap();
+    sentinel.finish().await.unwrap();
+    assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 2);
+    let mut next = conn.accept_uni().await.unwrap();
+    let mut payload = Vec::new();
+    next.read_to_end(&mut payload).await.unwrap();
+    assert_eq!(
+        payload, b"probe:uni-echo:sentinel",
+        "unexpected response to non-echo uni probe"
+    );
+
     session_registry::close_session(&id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing() {
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing_inner(),
+    )
+    .await
+    .expect("bounded loopback");
+}
+
+async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing_inner() {
     let owner_id = u64::MAX - 45;
     let session = start_loopback_session(owner_id).await;
     let id = session.id.clone();
@@ -2253,22 +2281,49 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     );
     assert_eq!(outcome.sent, 0);
     assert_eq!(outcome.failed, vec![0]);
+    assert_eq!(outcome.codes, vec![3]);
     assert_eq!(
-        outcome.codes,
-        vec![crate::datagram_mirror::MirrorFailure::WouldBlock as u8]
+        sm.datagrams_out.load(Ordering::Acquire),
+        0,
+        "blocked mirror charged a delivery"
     );
+    assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 0);
     drop(waiting);
     let outcome = send_datagram_mirror_for_owner(
         owner_id,
         std::slice::from_ref(&id),
-        b"mirror",
+        b"admitted",
         &session.metrics,
     );
     assert_eq!(outcome.sent, 1, "with nobody waiting the target takes it");
+    assert!(outcome.failed.is_empty());
+    assert!(outcome.codes.is_empty());
+    assert_eq!(
+        sm.datagrams_out.load(Ordering::Acquire),
+        1,
+        "accepted mirror session count"
+    );
+    assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 1);
+    let received = session
+        .conn
+        .receive_datagram()
+        .await
+        .expect("admitted mirror payload");
+    assert_eq!(received.as_ref(), b"admitted");
+    session_registry::close_session(&session.id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front() {
+    tokio::time::timeout(
+        Duration::from_secs(12),
+        a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_inner(),
+    )
+    .await
+    .expect("bounded loopback");
+}
+
+async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_inner() {
     use crate::datagram_batch::PreparedBatch;
     let owner_id = u64::MAX - 46;
     let session = start_loopback_session(owner_id).await;
@@ -2282,7 +2337,7 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front() 
     // A send made after the batch's place was taken goes behind it.
     assert_eq!(
         try_send_datagram_for_session(&id, b"later"),
-        Some(WOULD_BLOCK)
+        Some("E_WOULD_BLOCK")
     );
     let result = send_datagram_batch_for_session(
         &id,
@@ -2296,6 +2351,8 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front() 
     .await;
     assert_eq!((result.sent, result.code.as_deref()), (2, None));
     assert_eq!(try_send_datagram_for_session(&id, b"later"), None);
+    assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 3);
+    session_registry::close_session(&id, 0, "done");
 }
 
 #[test]
