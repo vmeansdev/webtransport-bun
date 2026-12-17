@@ -251,7 +251,7 @@ def kind(number):
             return "residency"
         if "/wasm/" in suite or needs_both_engines(suite):
             return "engine-pairs" if number >= 2801 else "wasm-fixtures"
-        if 3820 <= number <= 3834 or 3930 <= number <= 3949:
+        if 3820 <= number <= 3834 or 3930 <= number <= 3949 or 5050 <= number <= 5062:
             return "upload"
         if (3870 <= number <= 3929 or 3950 <= number <= 4009
                 or 4320 <= number <= 4346 or 4560 <= number <= 4602 or 4960 <= number <= 4985 or 4990 <= number <= 5002 or 5040 <= number <= 5042):

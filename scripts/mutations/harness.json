@@ -16215,6 +16215,110 @@
     "A09 campaign executes workload",
     "pending task blocks evidence probe/incoming"
   ],
+  "5050": [
+    ".github/workflows/soak-long.yml",
+    "        run: |\n          mkdir -p \"$GITHUB_WORKSPACE/.release-evidence\"\n",
+    "        run: |\n          exit 0\n          mkdir -p \"$GITHUB_WORKSPACE/.release-evidence\"\n",
+    "tools/load/soak-addon.test.ts",
+    "aggregate shell invokes",
+    "collector failure must stop aggregation"
+  ],
+  "5051": [
+    ".github/workflows/soak-long.yml",
+    "      - name: Validate segment evidence contract\n        run: |\n",
+    "      - name: Validate segment evidence contract\n        continue-on-error: true\n        run: |\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "segment verifier is blocking"
+  ],
+  "5052": [
+    ".github/workflows/soak-long.yml",
+    "      - name: Validate segment evidence contract\n        run: |\n          set -euo pipefail\n",
+    "      - name: Validate segment evidence contract\n        run: |\n          exit 0\n          set -euo pipefail\n",
+    "tools/load/soak-addon.test.ts",
+    "segment shell reaches",
+    "segment rejection must stop upload qualification"
+  ],
+  "5053": [
+    ".github/workflows/soak-long.yml",
+    "          COMMITTED_ABORT_MB: ${{ github.event.inputs.committed_abort_mb }}\n          WORKFLOW_REF: ${{ github.ref }}\n",
+    "          COMMITTED_ABORT_MB: ${{ github.event.inputs.committed_abort_mb }}\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "campaign workflow ref binding"
+  ],
+  "5054": [
+    ".github/workflows/soak-long.yml",
+    "          WORKFLOW_REF: ${{ github.ref }}\n          WORKFLOW_SHA: ${{ github.sha }}\n",
+    "          WORKFLOW_REF: ${{ github.ref }}\n          #           WORKFLOW_SHA: ${{ github.sha }}\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "campaign workflow SHA binding"
+  ],
+  "5055": [
+    ".github/workflows/soak-long.yml",
+    "          # the resolved knobs stay identical to the ones the segments ran on.\n          WEBTRANSPORT_DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}\n",
+    "          # the resolved knobs stay identical to the ones the segments ran on.\n          #           WEBTRANSPORT_DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "aggregate batch binding"
+  ],
+  "5056": [
+    ".github/workflows/soak-long.yml",
+    "          WEBTRANSPORT_DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}\n          SOAK_RSS_CEIL_MB: ${{ github.event.inputs.rss_ceiling_mb }}\n",
+    "          WEBTRANSPORT_DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}\n          #           SOAK_RSS_CEIL_MB: ${{ github.event.inputs.rss_ceiling_mb }}\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "aggregate memory binding"
+  ],
+  "5057": [
+    ".github/workflows/soak-long.yml",
+    "          env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS \\\n            bun tools/load/soak-addon.ts\n",
+    "          env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS \\\n            true\n                      bun tools/load/soak-addon.ts\n",
+    "tools/load/soak-addon.test.ts",
+    "soak executable receives",
+    "delivery overrides must be absent at workload entry"
+  ],
+  "5058": [
+    ".github/workflows/soak-long.yml",
+    "          # against. Strip it so the validator always computes HEAD itself.\n          env -u ACTUAL_HEAD bash scripts/validate-soak-inputs.sh\n",
+    "          # against. Strip it so the validator always computes HEAD itself.\n          exit 0\n          env -u ACTUAL_HEAD bash scripts/validate-soak-inputs.sh\n",
+    "tools/load/soak-addon.test.ts",
+    "campaign step propagates",
+    "missing candidate must stop setup"
+  ],
+  "5059": [
+    ".github/workflows/soak-long.yml",
+    "          if [ \"$WORKFLOW_REF\" = \"$CANDIDATE_REF\" ] &&\n             printf '%s' \"$CANDIDATE_REF\" | grep -Eq '^refs/tags/h7-batch-delivery-[0-9a-f]{40}$'; then\n",
+    "          if [ \"$WORKFLOW_REF\" = \"$CANDIDATE_REF\" ] &&\n             printf '%s' \"$CANDIDATE_REF\" | grep -Eq '^refs/tags/h7-batch-delivery-[0-9a-f]{40}'; then\n",
+    "tools/load/soak-addon.test.ts",
+    "H7 shell enforces exact tag",
+    "suffix excludes fixed profile"
+  ],
+  "5060": [
+    ".github/workflows/soak-long.yml",
+    "            PROFILE=\"h7-fixed-large\"\n            SOAK_SESSIONS=500\n",
+    "            PROFILE=\"h7-fixed-large\"\n            SOAK_SESSIONS=250\n",
+    "tools/load/soak-addon.test.ts",
+    "H7 shell enforces exact tag",
+    "H7 fixed load exports"
+  ],
+  "5061": [
+    ".github/workflows/soak-long.yml",
+    "          if [ \"$H7_FIXED\" = \"1\" ]; then\n            if [ \"$CPUS\" -lt 5 ] || [ \"$MEM_KB\" -lt 8388608 ]; then\n",
+    "          if [ \"$H7_FIXED\" = \"1\" ]; then\n            if [ \"$CPUS\" -lt 5 ] || [ \"$MEM_KB\" -lt 4194304 ]; then\n",
+    "tools/load/soak-addon.test.ts",
+    "H7 shell enforces exact tag",
+    "H7 rejects undersized runner 5 CPUs 8388607 KiB"
+  ],
+  "5062": [
+    ".github/workflows/soak-long.yml",
+    "          WORKFLOW_REF: ${{ github.ref }}\n          CANDIDATE_REF: ${{ github.event.inputs.candidate_ref }}\n",
+    "          WORKFLOW_REF: ${{ github.ref }}\n",
+    "tools/load/soak-addon.test.ts",
+    "dispatch binds campaign and aggregate",
+    "profile candidate binding"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

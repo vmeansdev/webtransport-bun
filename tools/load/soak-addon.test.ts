@@ -7,6 +7,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -2148,6 +2149,7 @@ describe("soak campaign integrity", () => {
 });
 
 type SoakStep = {
+	"continue-on-error"?: boolean | string;
 	name?: string;
 	uses?: string;
 	with?: Record<string, string>;
@@ -2170,6 +2172,231 @@ describe("hosted soak orchestration policy", () => {
 	};
 	const campaign = named("Validate campaign inputs");
 	const soak = steps.find((step) => step.name?.startsWith("Soak ("));
+	const aggregateStep = named("Aggregate the complete campaign");
+	const validate = named("Validate segment evidence contract");
+	const capacity = named("Profile runner capacity");
+	function workspace() {
+		const root = mkdtempSync(join(tmpdir(), "soak-step-"));
+		tempRoots.push(root);
+		mkdirSync(join(root, "tools/load"), { recursive: true });
+		return root;
+	}
+	test("dispatch binds campaign and aggregate inputs on the consuming steps", () => {
+		expect(campaign.env?.WORKFLOW_REF, "campaign workflow ref binding").toBe(
+			gh("github.ref"),
+		);
+		expect(campaign.env?.WORKFLOW_SHA, "campaign workflow SHA binding").toBe(
+			gh("github.sha"),
+		);
+		expect(
+			aggregateStep.env?.WEBTRANSPORT_DATAGRAM_BATCH,
+			"aggregate batch binding",
+		).toBe(gh("github.event.inputs.datagram_batch"));
+		expect(
+			aggregateStep.env?.SOAK_RSS_CEIL_MB,
+			"aggregate memory binding",
+		).toBe(gh("github.event.inputs.rss_ceiling_mb"));
+		expect(capacity.env?.CANDIDATE_REF, "profile candidate binding").toBe(
+			gh("github.event.inputs.candidate_ref"),
+		);
+		expect(
+			validate["continue-on-error"] ?? false,
+			"segment verifier is blocking",
+		).toBe(false);
+		expect(validate.if).toBeUndefined();
+	});
+	test.skipIf(process.platform === "win32")(
+		"campaign step propagates missing candidate rejection",
+		() => {
+			const child = runBounded("bash", ["-ec", campaign.run ?? ""], {
+				...process.env,
+				CANDIDATE_COMMIT: "",
+			});
+			expect(child.status, "missing candidate must stop setup").toBe(1);
+			expect(child.stderr).toContain("CANDIDATE_COMMIT is required");
+		},
+	);
+	test.skipIf(process.platform === "win32")(
+		"aggregate shell invokes the campaign collector and propagates failure",
+		() => {
+			const root = workspace();
+			const result = runBounded(
+				"bash",
+				[
+					"-ec",
+					[
+						'bun() { printf "%s\\n" "$SOAK_AGGREGATE_OUT" "$@"; return 35; }',
+						aggregateStep.run,
+					].join("\n"),
+				],
+				{ ...process.env, GITHUB_WORKSPACE: root, INPUT_DURATION_HOURS: "24" },
+			);
+			expect(result.status, "collector failure must stop aggregation").toBe(35);
+			expect(result.stdout.trim().split("\n")).toEqual([
+				join(root, ".release-evidence/soak-aggregate-24h.json"),
+				"tools/load/soak-addon.ts",
+				"aggregate",
+				join(root, "tools/load/aggregate-input"),
+			]);
+		},
+	);
+	test.skipIf(process.platform === "win32" || !Bun.which("jq"))(
+		"segment shell reaches the verifier only after operation checks",
+		() => {
+			const root = workspace();
+			const path = join(root, "tools/load/soak-artifacts-seg-01.json");
+			const verify = () =>
+				runBounded(
+					"bash",
+					[
+						"-ec",
+						[
+							'bun() { printf "%s\\n" "$@" >&2; return 37; }',
+							validate.run,
+						].join("\n"),
+					],
+					{ ...process.env, GITHUB_WORKSPACE: root },
+				);
+			const fixture = segment(1);
+			writeFileSync(path, JSON.stringify(fixture));
+			const result = verify();
+			expect(
+				result.status,
+				"segment rejection must stop upload qualification",
+			).toBe(37);
+			expect(result.stderr.trim().split("\n")).toEqual([
+				"tools/load/soak-addon.ts",
+				"verify-segment",
+				path,
+			]);
+			writeFileSync(
+				path,
+				JSON.stringify({
+					...fixture,
+					observedOperationCounts: {
+						...fixture.observedOperationCounts,
+						"uni-echo": 0,
+					},
+				}),
+			);
+			const bad = verify();
+			expect(bad.status).toBe(1);
+			expect(bad.stderr).toBe("");
+		},
+	);
+	test.skipIf(process.platform === "win32")(
+		"soak executable receives only the shipped delivery settings",
+		() => {
+			const root = workspace();
+			for (const tool of ["env", "true"])
+				symlinkSync(join("/usr/bin", tool), join(root, tool));
+			// Isolate PATH so this can never launch the real workload.
+			writeFileSync(
+				join(root, "bun"),
+				[
+					"#!/bin/bash",
+					`printf "%s\\n" "$@" "$SOAK_DURATION" "$WEBTRANSPORT_DATAGRAM_BATCH" "$SOAK_RSS_CEIL_MB" "\${WEBTRANSPORT_PAYLOAD_DELIVERY-unset}" "\${WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS-unset}"`,
+				].join("\n"),
+				{ mode: 0o755 },
+			);
+			const child = runBounded(
+				"/bin/bash",
+				[
+					"-ec",
+					['git() { echo "$INPUT_CANDIDATE_COMMIT"; }', soak?.run].join("\n"),
+				],
+				{
+					PATH: root,
+					GITHUB_WORKSPACE: root,
+					INPUT_DURATION_HOURS: "2",
+					INPUT_RUNNER_TYPE: "self-hosted",
+					INPUT_SEGMENT_COUNT: "1",
+					INPUT_SEGMENT_INDEX: "1",
+					INPUT_CANDIDATE_COMMIT: H7_SHA,
+					INPUT_CANDIDATE_REF: H7_REF,
+					INPUT_DATAGRAM_BATCH: "64",
+					INPUT_RSS_CEILING_MB: "1750",
+					WEBTRANSPORT_PAYLOAD_DELIVERY: "inherited",
+					WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS: "inherited",
+				},
+			);
+			expect(child.status, child.stderr).toBe(0);
+			expect(
+				child.stdout.trim().split("\n").slice(-6),
+				"delivery overrides must be absent at workload entry",
+			).toEqual([
+				"tools/load/soak-addon.ts",
+				"7200",
+				"64",
+				"1750",
+				"unset",
+				"unset",
+			]);
+		},
+	);
+	test.skipIf(process.platform === "win32")(
+		"H7 shell enforces exact tag and fixed workload at hardware boundaries",
+		() => {
+			function profile(ref: string, cpus: number, kib: number) {
+				const root = workspace();
+				const file = join(root, "env");
+				const result = runBounded(
+					"bash",
+					[
+						"-ec",
+						[
+							'nproc() { echo "$TEST_CPUS"; }',
+							'df() { printf "header\\na b c 42G\\n"; }',
+							'awk() { if [[ "$2" == /proc/meminfo ]]; then echo "$TEST_KIB"; else command awk "$@"; fi; }',
+							capacity.run,
+						].join("\n"),
+					],
+					{
+						...process.env,
+						GITHUB_WORKSPACE: root,
+						GITHUB_ENV: file,
+						WORKFLOW_REF: ref,
+						CANDIDATE_REF: ref,
+						RUNNER_MODE_INPUT: "dedicated",
+						TEST_CPUS: String(cpus),
+						TEST_KIB: String(kib),
+					},
+				);
+				return {
+					...result,
+					exports: existsSync(file)
+						? readFileSync(file, "utf8").trim().split("\n")
+						: [],
+				};
+			}
+			const fixed = profile(H7_REF, 5, 8388608);
+			expect(fixed.status, fixed.stderr).toBe(0);
+			expect(
+				fixed.exports.filter((line) => line.startsWith("SOAK_")),
+				"H7 fixed load exports",
+			).toEqual([
+				"SOAK_PROFILE=h7-fixed-large",
+				"SOAK_SESSIONS=500",
+				"SOAK_DATAGRAMS_PER_SEC=500",
+				"SOAK_STREAMS_PER_SEC=5",
+			]);
+			for (const [cores, kib] of [
+				[5, 8388607],
+				[4, 8388608],
+			] as const) {
+				const low = profile(H7_REF, cores, kib);
+				expect(
+					low.status,
+					`H7 rejects undersized runner ${cores} CPUs ${kib} KiB`,
+				).toBe(1);
+				expect(low.stdout).toContain("must not be downscaled");
+				expect(low.exports).toEqual([]);
+			}
+			const suffix = profile(`${H7_REF}x`, 4, 8388608);
+			expect(suffix.status, "suffix excludes fixed profile").toBe(0);
+			expect(suffix.exports).toContain("SOAK_PROFILE=medium");
+		},
+	);
 	test("pins actions and exact release toolchains", () => {
 		const actions = steps.filter((step) => step.uses);
 		for (const action of actions) expect(action.uses).toMatch(/@[0-9a-f]{40}$/);
