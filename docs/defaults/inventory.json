@@ -6553,7 +6553,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "738348710baccfc127d0b2a1449ac3b8dfa3ca6dd2a8059870706195c8910b7f",
+    "sha256": "427f56255bd10c4f0646d8b9bb9d003cc7572d06e62b11721416ec9a11d12440",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7601,7 +7601,7 @@
     "sha256": "cf1223a2e2dc110d85bf87b0b6f82eae68576dd9b78a2c655ee28866d13c1632"
   },
   "tools/load/rss-cycle-repeat.ts": {
-    "sha256": "9b58f7fd127e26881e32f74be32685288b55390b1b14822fabaa3a8b7cb4ffa1",
+    "sha256": "bd1529d7a16aae99c2065cdb9b9010ea2e623df5041c388a46a2362b79ff7abe",
     "candidates": [
       "const WARMUP_CYCLES = 1;",
       "const CYCLES = 3;",

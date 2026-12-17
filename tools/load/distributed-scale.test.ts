@@ -61,7 +61,13 @@ import {
 	type IsolatedRssSample,
 	parseProcessRssMb,
 } from "./isolated-rss-wrapper.ts";
-import { type CycleSample, evaluateCycleRepeat } from "./rss-cycle-repeat.ts";
+import {
+	checkCyclePayload,
+	type CycleSample,
+	evaluateCycleRepeat,
+	readCycleStream,
+	verifyCycleTasks,
+} from "./rss-cycle-repeat.ts";
 import { latencyEvidence, portLatency } from "./scale-latency.ts";
 
 const TEMP_ROOTS: string[] = [];
@@ -1040,9 +1046,23 @@ describe("Task 14 distributed scale evidence", () => {
 			const result = JSON.parse(readFileSync(artifact, "utf8")) as {
 				warmup: CycleSample;
 				cycles: CycleSample[];
+				failures: string[];
+				ratioCycle3ToCycle1: number | null;
 			};
 			expect(result.cycles).toHaveLength(3);
-			for (const sample of [result.warmup, ...result.cycles]) {
+			const verdict = evaluateCycleRepeat(result.cycles);
+			expect(result.failures).toEqual(verdict.failures);
+			expect(result.ratioCycle3ToCycle1).toBe(verdict.ratioCycle3ToCycle1);
+			expect(completed.exitCode).toBe(verdict.failures.length ? 1 : 0);
+			expect(completed.exitSignal).toBeNull();
+			for (const [index, sample] of [
+				result.warmup,
+				...result.cycles,
+			].entries()) {
+				expect(sample.cycle).toBe(index);
+				expect(sample.sessionsObserved).toBe(1);
+				expect(sample.streamsObserved).toBe(1);
+				expect(sample.datagramsObserved).toBe(1);
 				expect(sample.allocatorRelief?.applied).toBe(!disabled);
 				expect(sample.allocatorRelief?.refusedReason).toBe(
 					disabled ? "disabled" : null,
@@ -1953,6 +1973,65 @@ describe("workload drain barrier", () => {
 			clear.mockRestore();
 		}
 	});
+});
+
+test("cycle observers require the exact byte and terminal FIN", async () => {
+	const input = (...chunks: Uint8Array[]) =>
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (const chunk of chunks) controller.enqueue(chunk);
+				controller.close();
+			},
+		});
+	const payload = new Uint8Array([3]);
+	expect(() => checkCyclePayload(3, "datagram", payload)).not.toThrow();
+	expect(
+		() => checkCyclePayload(3, "datagram", new Uint8Array([2])),
+		"cycle identifier mismatch",
+	).toThrow("cycle 3 invalid datagram payload");
+	expect(
+		() => checkCyclePayload(3, "datagram", new Uint8Array([3, 0])),
+		"cycle datagram extra bytes",
+	).toThrow("cycle 3 invalid datagram payload");
+	await expect(readCycleStream(3, input(payload))).resolves.toBeUndefined();
+	await expect(
+		readCycleStream(3, input()),
+		"empty stream earns no credit",
+	).rejects.toThrow("cycle 3 invalid stream payload");
+	await expect(
+		readCycleStream(3, input(new Uint8Array([0]))),
+		"wrong cycle stream byte",
+	).rejects.toThrow("cycle 3 invalid stream payload");
+	await expect(
+		readCycleStream(3, input(payload, payload)),
+		"one cycle payload then FIN",
+	).rejects.toThrow("expected FIN after payload");
+});
+
+test("cycle observer failures cannot be erased by settlement or timeout", async () => {
+	const ok = Promise.resolve();
+	await expect(verifyCycleTasks([ok, ok], 500)).resolves.toBeUndefined();
+	await expect(
+		verifyCycleTasks([ok], 500),
+		"missing cycle receiver",
+	).rejects.toThrow("expected one stream receiver and one datagram receiver");
+	await expect(
+		verifyCycleTasks([ok, Promise.reject(Error("reader failed"))], 500),
+		"failed cycle receiver",
+	).rejects.toThrow("reader failed");
+	const pending = Promise.withResolvers<void>();
+	try {
+		await expect(
+			awaitWithTimeout(
+				"guard",
+				verifyCycleTasks([ok, pending.promise], 10),
+				1000,
+			),
+			"unsettled cycle receiver",
+		).rejects.toThrow("cycle receiver tasks timed out");
+	} finally {
+		pending.resolve();
+	}
 });
 
 describe("per-port latency evidence", () => {

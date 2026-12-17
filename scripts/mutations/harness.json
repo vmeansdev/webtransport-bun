@@ -5166,5 +5166,69 @@
     "packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts",
     "never turns",
     "prefix integrity before reset"
+  ],
+  "2751": [
+    "tools/load/rss-cycle-repeat.ts",
+    "payload?.byteLength !== 1 || payload[0] !== cycle",
+    "payload?.byteLength !== 1",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observers require the exact byte",
+    "cycle identifier mismatch"
+  ],
+  "2752": [
+    "tools/load/rss-cycle-repeat.ts",
+    "payload?.byteLength !== 1 || payload[0] !== cycle",
+    "payload?.[0] !== cycle",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observers require the exact byte",
+    "cycle datagram extra bytes"
+  ],
+  "2753": [
+    "tools/load/rss-cycle-repeat.ts",
+    "checkCyclePayload(cycle, \"stream\", (await reader.read()).value);",
+    "const next = await reader.read(); if(next.done)return; checkCyclePayload(cycle,\"stream\",next.value);",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observers require the exact byte",
+    "empty stream earns no credit"
+  ],
+  "2754": [
+    "tools/load/rss-cycle-repeat.ts",
+    "checkCyclePayload(cycle, \"stream\", (await reader.read()).value);",
+    "const next = await reader.read(); checkCyclePayload(next.value?.[0]??cycle,\"stream\",next.value);",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observers require the exact byte",
+    "wrong cycle stream byte"
+  ],
+  "2755": [
+    "tools/load/rss-cycle-repeat.ts",
+    "if (!(await reader.read()).done)",
+    "if (false)",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observers require the exact byte",
+    "one cycle payload then FIN"
+  ],
+  "2756": [
+    "tools/load/rss-cycle-repeat.ts",
+    "if (results.length !== 2)",
+    "if (results.length > 2)",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observer failures cannot",
+    "missing cycle receiver"
+  ],
+  "2757": [
+    "tools/load/rss-cycle-repeat.ts",
+    "if (result.status === \"rejected\") throw result.reason;",
+    "if (result.status === \"rejected\") continue;",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observer failures cannot",
+    "failed cycle receiver"
+  ],
+  "2758": [
+    "tools/load/rss-cycle-repeat.ts",
+    "\"cycle receiver tasks\",\n\t);",
+    "\"cycle receiver tasks\",\n\t).catch(()=>Promise.allSettled([Promise.resolve(),Promise.resolve()]));",
+    "tools/load/distributed-scale.test.ts",
+    "cycle observer failures cannot",
+    "unsettled cycle receiver"
   ]
 }

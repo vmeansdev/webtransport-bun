@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "843843aaffb2afa5c8841df756170c120eac1859a301b765a704ab875f159250",
-    "reason": "Exercise forward conversion of large native nanosecond totals and reject unreachable doubles."
+    "digest": "0c982a5f4dbfa03a09620a8cc30a16b100b0155804396500e1044329ecf6fdb2",
+    "reason": "Reconcile cycle receiver traffic with process exit and test omitted, stalled and rejected observers."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
@@ -493,5 +493,10 @@
     "decision": "no-default",
     "digest": "7fdc42c088d58af99c12e2d639492812ab5492af2a4fee7cf037e486f4fd2d5e",
     "reason": "Check queued discard expiry, ties and release with paused time and a real open stream."
+  },
+  "file/tools/load/rss-cycle-repeat.ts": {
+    "decision": "no-default",
+    "digest": "b047cc93764fb90aa47b6add433eade8bcdfdd04635f806862c7ada3462d47e0",
+    "reason": "Require each cycle to finish both exact payload reads and observe stream FIN before awarding credit."
   }
 }
