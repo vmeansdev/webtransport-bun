@@ -7497,8 +7497,8 @@
   ],
   "3130": [
     "crates/native/src/session_registry/ops.rs",
-    "Arc::clone(&entry.uni_accept_rx),\n            Arc::clone(&entry.datagram_lifecycle_closed),\n            Arc::clone(&entry.datagram_lifecycle_notify),",
-    "Arc::clone(&entry.uni_accept_rx),\n            Arc::clone(&entry.datagram_lifecycle_closed),\n            Arc::clone(&entry.datagram_capacity_notify),",
+    "closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),\n    })\n}\n\n/// The datagram queue",
+    "closed_notify: Arc::clone(&entry.datagram_capacity_notify),\n    })\n}\n\n/// The datagram queue",
     "native",
     "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
     "bidi pull missed lifecycle wake"

@@ -167,7 +167,7 @@ pub(super) async fn drive_accepted_session(
     let id = Arc::clone(&session_counters.id);
 
     // Register session BEFORE emitting to JS so acceptBidiStream etc. find it.
-    let (
+    let session_registry::InsertedSession {
         dgram_tx,
         bidi_accept_tx,
         uni_accept_tx,
@@ -175,7 +175,7 @@ pub(super) async fn drive_accepted_session(
         create_uni_rx,
         session_metrics,
         datagram_capacity_notify,
-    ) = session_registry::insert(
+    } = session_registry::insert(
         id.to_string(),
         owner_server_id,
         connection.clone(),

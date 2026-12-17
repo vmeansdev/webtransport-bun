@@ -50,7 +50,12 @@ pub(crate) async fn create_bidi_stream_for_session(
     id: &str,
     already_refused: bool,
 ) -> Result<ClientBidiStreamHandle> {
-    let Some((_, _, metrics, _, _, create_bi_tx, _)) = session_registry::get(id) else {
+    let Some(session_registry::SessionHandles {
+        metrics,
+        create_bi_tx,
+        ..
+    }) = session_registry::get(id)
+    else {
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
@@ -91,8 +96,12 @@ async fn accept_while_live<T>(
 pub(crate) async fn accept_bidi_stream_for_session(
     id: &str,
 ) -> Result<Option<ClientBidiStreamHandle>> {
-    let Some((bidi_rx, _, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_stream_accept_state(id)
+    let Some(session_registry::StreamAcceptState {
+        bidi_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+        ..
+    }) = session_registry::get_stream_accept_state(id)
     else {
         return Ok(None);
     };
@@ -121,7 +130,12 @@ pub(crate) async fn create_uni_stream_for_session(
     id: &str,
     already_refused: bool,
 ) -> Result<ClientUniSendHandle> {
-    let Some((_, _, metrics, _, _, _, create_uni_tx)) = session_registry::get(id) else {
+    let Some(session_registry::SessionHandles {
+        metrics,
+        create_uni_tx,
+        ..
+    }) = session_registry::get(id)
+    else {
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
@@ -135,8 +149,12 @@ pub(crate) async fn create_uni_stream_for_session(
 }
 
 pub(crate) async fn accept_uni_stream_for_session(id: &str) -> Result<Option<ClientUniRecvHandle>> {
-    let Some((_, uni_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_stream_accept_state(id)
+    let Some(session_registry::StreamAcceptState {
+        uni_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+        ..
+    }) = session_registry::get_stream_accept_state(id)
     else {
         return Ok(None);
     };
@@ -182,7 +200,7 @@ pub(crate) async fn wait_session_stream_capacity(
     while_stream_session_open(
         &sm,
         wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {
-            let (_, _, metrics, _, _, _, _) = session_registry::get(&id)?;
+            let metrics = session_registry::get(&id)?.metrics;
 
             let limits = session_registry::get_limits(&id)?;
             let notify = session_registry::get_stream_capacity_notify(&id)?;

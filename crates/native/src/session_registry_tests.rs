@@ -921,7 +921,11 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
     with_registry_pair(async |_sender, receiver| {
         let id = "registry-close-funnel";
         let owner = u64::MAX - 738;
-        let (_, _, _, _, _, metrics, capacity) = insert(
+        let InsertedSession {
+            session_metrics: metrics,
+            datagram_capacity_notify: capacity,
+            ..
+        } = insert(
             id.into(),
             owner,
             receiver,
@@ -929,7 +933,11 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
             crate::limits::Limits::default(),
             false,
         );
-        let (_, closed, notify) = get_datagram_read_state(id).unwrap();
+        let DatagramReadState {
+            closed,
+            closed_notify: notify,
+            ..
+        } = get_datagram_read_state(id).unwrap();
         assert_eq!(owner_quic_aggregate(owner).sessions, 1);
         assert_eq!(owner_quic_aggregate(owner + 1).sessions, 0);
         assert!(Arc::ptr_eq(&closed, &metrics.lifecycle.flag()));
@@ -1138,7 +1146,11 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
     with_registry_pair(async |_sender, receiver| {
         let id = "deadline-before-first-poll";
         let metrics = Arc::new(ServerMetrics::default());
-        let (_, _, _, _, _, sm, notify) = insert(
+        let InsertedSession {
+            session_metrics: sm,
+            datagram_capacity_notify: notify,
+            ..
+        } = insert(
             id.into(),
             u64::MAX - 873,
             receiver,

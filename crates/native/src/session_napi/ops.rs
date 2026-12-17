@@ -42,7 +42,8 @@ impl SessionHandle {
     pub(super) fn wait_draining_impl(&self, env: Env) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_counted(env, AsyncOpKind::Lifecycle, async move {
-            let Some((conn, ..)) = session_registry::get(&id) else {
+            let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&id)
+            else {
                 return Ok(());
             };
             RUNTIME
@@ -96,7 +97,8 @@ impl SessionHandle {
     pub(super) fn connection_stats_impl(
         &self,
     ) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
-        let Some((conn, _, _, _, _, _, _)) = session_registry::get(&self.id) else {
+        let Some(session_registry::SessionHandles { conn, .. }) = session_registry::get(&self.id)
+        else {
             return Ok(None);
         };
         Ok(Some(crate::metrics::quic_stats_from_conn(&conn)))

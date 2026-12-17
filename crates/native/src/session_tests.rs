@@ -792,7 +792,12 @@ fn start_loopback_server(
 async fn one_parked_receive_loop_counts_one_skip_however_often_it_wakes() {
     let session = start_loopback_session(unique_registry_owner()).await;
     let state = session_registry::get_datagram_send_state(&session.id).expect("live session");
-    let (metrics, sm, limits, notify) = (&state.1, &state.2, &state.3, &state.4);
+    let (metrics, sm, limits, notify) = (
+        &state.metrics,
+        &state.session_metrics,
+        &state.limits,
+        &state.capacity_notify,
+    );
     let skipped = || metrics.datagrams_skipped_queue_full.load(Ordering::Relaxed);
     let settle = || tokio::time::sleep(Duration::from_millis(30));
     for round in 1..=2 {
@@ -828,7 +833,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     let id = session.id.as_str();
     let over = vec![7u8; 20_000];
     let state = session_registry::get_datagram_send_state(id).expect("live session");
-    assert!(state.0.max_datagram_size().expect("datagrams") < over.len());
+    assert!(state.conn.max_datagram_size().expect("datagrams") < over.len());
 
     assert_eq!(
         try_send_datagram_for_session(id, &over),
@@ -850,7 +855,8 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     assert_eq!(mirror.sent, 0);
 
     // With no budget left a send that could never go out must not wait for it.
-    let place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    let place =
+        session_registry::SendLinePlace::join(&state.session_metrics, &state.capacity_notify);
     assert!(
         matches!(
             begin_datagram_send(id, &over),
@@ -877,7 +883,10 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
         0
     );
 
-    assert_eq!(state.2.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        state.session_metrics.queued_bytes.load(Ordering::Relaxed),
+        0
+    );
     assert_eq!(try_send_datagram_for_session(id, b"last"), Ok(()));
     for expected in [b"first".as_slice(), b"last"] {
         let got = tokio::time::timeout(Duration::from_secs(5), session.conn.receive_datagram())
@@ -968,8 +977,11 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
     );
 
     // A parked accept must observe the lifecycle close signal, not hang.
-    let (_, _, lifecycle_closed, lifecycle_notify) =
-        session_registry::get_stream_accept_state(&id).expect("accept state");
+    let session_registry::StreamAcceptState {
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+        ..
+    } = session_registry::get_stream_accept_state(&id).expect("accept state");
     let parked_id = id.clone();
     let parked_bidi = tokio::spawn(async move { accept_bidi_stream_for_session(&parked_id).await });
     let parked_id = id.clone();
@@ -1007,15 +1019,22 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     let metrics = Arc::clone(&session.metrics);
 
     let queue_id = format!("{id}-queue");
-    let (dgram_tx, _bidi_tx, _uni_tx, _create_bi_rx, _create_uni_rx, sm, dgram_notify) =
-        session_registry::insert(
-            queue_id.clone(),
-            server_id,
-            session.conn.clone(),
-            Arc::clone(&metrics),
-            Limits::default(),
-            false,
-        );
+    let session_registry::InsertedSession {
+        dgram_tx,
+        bidi_accept_tx: _bidi_tx,
+        uni_accept_tx: _uni_tx,
+        create_bi_rx: _create_bi_rx,
+        create_uni_rx: _create_uni_rx,
+        session_metrics: sm,
+        datagram_capacity_notify: dgram_notify,
+    } = session_registry::insert(
+        queue_id.clone(),
+        server_id,
+        session.conn.clone(),
+        Arc::clone(&metrics),
+        Limits::default(),
+        false,
+    );
     let enqueue = |payload: &[u8]| {
         let bytes = payload.len() as u64;
         assert!(metrics
@@ -1086,8 +1105,10 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         Limits::default(),
         false,
     );
-    let (_, _, lifecycle_closed, _) =
-        session_registry::get_stream_accept_state(&closed_id).expect("accept state");
+    let session_registry::StreamAcceptState {
+        closed: lifecycle_closed,
+        ..
+    } = session_registry::get_stream_accept_state(&closed_id).expect("accept state");
     lifecycle_closed.store(true, Ordering::Release);
     let err = send_datagram_for_session(&closed_id, b"x")
         .await
@@ -1096,7 +1117,10 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
 
     // A dead connection surfaces as a closed session and is never counted.
     let dead_id = format!("{id}-dead");
-    let (_, _, _, _, _, dead_sm, _) = session_registry::insert(
+    let session_registry::InsertedSession {
+        session_metrics: dead_sm,
+        ..
+    } = session_registry::insert(
         dead_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1149,7 +1173,10 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         backpressure_timeout_ms: 2_000,
         ..Default::default()
     };
-    let (.., tight_sm, _) = session_registry::insert(
+    let session_registry::InsertedSession {
+        session_metrics: tight_sm,
+        ..
+    } = session_registry::insert(
         tight_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1197,7 +1224,11 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         backpressure_timeout_ms: 150,
         ..Default::default()
     };
-    let (_, _, _, _, _, starved_sm, starved_notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        session_metrics: starved_sm,
+        datagram_capacity_notify: starved_notify,
+        ..
+    } = session_registry::insert(
         starved_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1275,7 +1306,10 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         max_datagram_size: 64,
         ..Default::default()
     };
-    let (.., sized_sm, _) = session_registry::insert(
+    let session_registry::InsertedSession {
+        session_metrics: sized_sm,
+        ..
+    } = session_registry::insert(
         sized_id.clone(),
         server_id,
         session.conn.clone(),
@@ -1490,15 +1524,15 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         backpressure_timeout_ms: 1,
         ..Limits::default()
     };
-    let (
-        _dgram_tx,
-        _bidi_accept_tx,
-        _uni_accept_tx,
+    let session_registry::InsertedSession {
+        dgram_tx: _dgram_tx,
+        bidi_accept_tx: _bidi_accept_tx,
+        uni_accept_tx: _uni_accept_tx,
         create_bi_rx,
         create_uni_rx,
-        sm,
-        _dgram_notify,
-    ) = session_registry::insert(
+        session_metrics: sm,
+        datagram_capacity_notify: _dgram_notify,
+    } = session_registry::insert(
         client_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1587,7 +1621,12 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     // The one-byte cap above is intentionally too small for these payloads.
     // Charge a separate receive fixture rather than forging unreserved slots.
     let queued_id = format!("{id}-charged-reads");
-    let (dgram_tx, _, _, _, _, sm, dgram_notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx,
+        session_metrics: sm,
+        datagram_capacity_notify: dgram_notify,
+        ..
+    } = session_registry::insert(
         queued_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1661,15 +1700,15 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     session_registry::abort_session(&client_id, 0, b"closed");
     // Re-insert for read/accept closed-channel paths.
     let loose = Limits::default();
-    let (
+    let session_registry::InsertedSession {
         dgram_tx,
         bidi_accept_tx,
         uni_accept_tx,
         create_bi_rx,
         create_uni_rx,
-        _sm2,
-        _dgram_notify2,
-    ) = session_registry::insert(
+        session_metrics: _sm2,
+        datagram_capacity_notify: _dgram_notify2,
+    } = session_registry::insert(
         client_id.clone(),
         server_id,
         client_conn.clone(),
@@ -1744,7 +1783,15 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
     let id = format!("{}-legacy-parked", session.id);
     // Holding the sender for the whole test is the point: the read must
     // wake from the lifecycle signal alone.
-    let (_dgram_tx, _b, _u, _cb, _cu, _sm, _notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx: _dgram_tx,
+        bidi_accept_tx: _b,
+        uni_accept_tx: _u,
+        create_bi_rx: _cb,
+        create_uni_rx: _cu,
+        session_metrics: _sm,
+        datagram_capacity_notify: _notify,
+    } = session_registry::insert(
         id.clone(),
         u64::MAX - 40,
         session.conn.clone(),
@@ -1776,7 +1823,15 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
     for (suffix, drain) in [("single", false), ("bulk", true)] {
         let id = format!("{}-discard-parked-{suffix}", session.id);
         // Held for the whole test: only the lifecycle signal may end these.
-        let (_dgram_tx, _b, _u, _cb, _cu, _sm, _notify) = session_registry::insert(
+        let session_registry::InsertedSession {
+            dgram_tx: _dgram_tx,
+            bidi_accept_tx: _b,
+            uni_accept_tx: _u,
+            create_bi_rx: _cb,
+            create_uni_rx: _cu,
+            session_metrics: _sm,
+            datagram_capacity_notify: _notify,
+        } = session_registry::insert(
             id.clone(),
             server_id,
             session.conn.clone(),
@@ -2065,7 +2120,15 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
     let server_id = unique_registry_owner();
     let session = start_loopback_session(server_id).await;
     let id = format!("{}-batch-parked", session.id);
-    let (_dgram_tx, _b, _u, _cb, _cu, _sm, _notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx: _dgram_tx,
+        bidi_accept_tx: _b,
+        uni_accept_tx: _u,
+        create_bi_rx: _cb,
+        create_uni_rx: _cu,
+        session_metrics: _sm,
+        datagram_capacity_notify: _notify,
+    } = session_registry::insert(
         id.clone(),
         server_id,
         session.conn.clone(),
@@ -2092,7 +2155,12 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     let session = start_loopback_session(u64::MAX - 42).await;
 
     let legacy_id = format!("{}-legacy-drop", session.id);
-    let (legacy_tx, .., legacy_sm, legacy_notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx: legacy_tx,
+        session_metrics: legacy_sm,
+        datagram_capacity_notify: legacy_notify,
+        ..
+    } = session_registry::insert(
         legacy_id.clone(),
         u64::MAX - 42,
         session.conn.clone(),
@@ -2100,8 +2168,11 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         Limits::default(),
         false,
     );
-    let (legacy_rx, legacy_closed, _) =
-        session_registry::get_datagram_read_state(&legacy_id).expect("read state");
+    let session_registry::DatagramReadState {
+        rx: legacy_rx,
+        closed: legacy_closed,
+        ..
+    } = session_registry::get_datagram_read_state(&legacy_id).expect("read state");
     assert_eq!(
         legacy_tx.max_capacity(),
         2048,
@@ -2151,7 +2222,12 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     );
 
     let batch_id = format!("{}-batch-drop", session.id);
-    let (batch_tx, .., batch_sm, batch_notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx: batch_tx,
+        session_metrics: batch_sm,
+        datagram_capacity_notify: batch_notify,
+        ..
+    } = session_registry::insert(
         batch_id.clone(),
         u64::MAX - 42,
         session.conn.clone(),
@@ -2159,8 +2235,11 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         Limits::default(),
         false,
     );
-    let (batch_rx, batch_closed, _) =
-        session_registry::get_datagram_read_state(&batch_id).expect("read state");
+    let session_registry::DatagramReadState {
+        rx: batch_rx,
+        closed: batch_closed,
+        ..
+    } = session_registry::get_datagram_read_state(&batch_id).expect("read state");
     assert_eq!(
         batch_tx.max_capacity(),
         2048,
@@ -2384,9 +2463,12 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     let owner_id = u64::MAX - 45;
     let session = start_loopback_session(owner_id).await;
     let id = session.id.clone();
-    let (_, _, sm, _, notify, _) =
-        crate::session_registry::get_datagram_send_state_for_owner(&id, owner_id)
-            .expect("live session");
+    let session_registry::DatagramSendState {
+        session_metrics: sm,
+        capacity_notify: notify,
+        ..
+    } = crate::session_registry::get_datagram_send_state_for_owner(&id, owner_id)
+        .expect("live session");
     // A send waiting in the session's line: the budget is free, yet the
     // mirror must not go ahead of it.
     let waiting = crate::session_registry::SendLinePlace::join(&sm, &notify);
@@ -2512,7 +2594,11 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
             ..Default::default()
         };
         let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
-        let (_, _, _, _, _, bidi, uni) = session_registry::get(&session.id).unwrap();
+        let session_registry::SessionHandles {
+            create_bi_tx: bidi,
+            create_uni_tx: uni,
+            ..
+        } = session_registry::get(&session.id).unwrap();
         let before = crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
         drop(rx);
@@ -2621,7 +2707,8 @@ async fn queued_drain_applies_one_deadline_to_in_progress_streams() {
 async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
     tokio::time::timeout(Duration::from_secs(8), async {
         let session = start_loopback_session(unique_registry_owner()).await;
-        let (_, queued, _, _) = session_registry::get_stream_accept_state(&session.id).unwrap();
+        let session_registry::StreamAcceptState { uni_rx: queued, .. } =
+            session_registry::get_stream_accept_state(&session.id).unwrap();
         let mut complete = session.conn.open_uni().await.unwrap().await.unwrap();
         complete.write_all(b"first").await.unwrap();
         complete.finish().await.unwrap();
@@ -2848,7 +2935,8 @@ async fn parked_datagram_reader_shares_the_discard_deadline() {
     )
     .await
     .expect("bounded setup");
-    let (rx, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+    let session_registry::DatagramReadState { rx, .. } =
+        session_registry::get_datagram_read_state(&session.id).unwrap();
     tokio::time::pause();
     let mut read = std::pin::pin!(read_datagram_for_session(&session.id));
     poll_fn(|cx| {
@@ -2894,7 +2982,8 @@ async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
     )
     .await
     .expect("bounded setup");
-    let (rx, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+    let session_registry::DatagramReadState { rx, .. } =
+        session_registry::get_datagram_read_state(&session.id).unwrap();
     tokio::time::pause();
     let held = rx.try_lock().unwrap();
     let start = Instant::now();
@@ -2988,7 +3077,11 @@ async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
     }
     tokio::time::timeout(Duration::from_secs(8), async {
         let session = start_loopback_session(unique_registry_owner()).await;
-        let (bidi, uni, _, _) = session_registry::get_stream_accept_state(&session.id).unwrap();
+        let session_registry::StreamAcceptState {
+            bidi_rx: bidi,
+            uni_rx: uni,
+            ..
+        } = session_registry::get_stream_accept_state(&session.id).unwrap();
         let metrics = session_registry::get_session_metrics(&session.id).unwrap();
         let mut first_bidi = std::pin::pin!(accept_bidi_stream_for_session(&session.id));
         let mut first_uni = std::pin::pin!(accept_uni_stream_for_session(&session.id));
@@ -3074,7 +3167,12 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
         (false, 31),
     ] {
         let id = format!("{}-late-{bulk}-{elapsed}", session.id);
-        let (tx, _, _, _, _, sm, notify) = session_registry::insert(
+        let session_registry::InsertedSession {
+            dgram_tx: tx,
+            session_metrics: sm,
+            datagram_capacity_notify: notify,
+            ..
+        } = session_registry::insert(
             id.clone(),
             server_id,
             session.conn.clone(),
@@ -3158,7 +3256,12 @@ async fn zero_discard_polls_ready_items_without_waiting() {
         .await
         .expect("loopback setup");
     let id = format!("{}-zero", session.id);
-    let (tx, _, _, _, _, sm, notify) = session_registry::insert(
+    let session_registry::InsertedSession {
+        dgram_tx: tx,
+        session_metrics: sm,
+        datagram_capacity_notify: notify,
+        ..
+    } = session_registry::insert(
         id.clone(),
         server_id,
         session.conn.clone(),
@@ -3166,7 +3269,8 @@ async fn zero_discard_polls_ready_items_without_waiting() {
         crate::limits::Limits::default(),
         false,
     );
-    let (rx, closed, _) = session_registry::get_datagram_read_state(&id).unwrap();
+    let session_registry::DatagramReadState { rx, closed, .. } =
+        session_registry::get_datagram_read_state(&id).unwrap();
     tokio::time::pause();
     let start = Instant::now();
     let limit = Some(Duration::ZERO);
@@ -3302,7 +3406,12 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
         let owner = unique_registry_owner();
         let session = start_loopback_session(owner).await;
         let id = format!("{}-opening", session.id);
-        let (_, _, _, mut bidi, mut uni, sm, _) = session_registry::insert(
+        let session_registry::InsertedSession {
+            create_bi_rx: mut bidi,
+            create_uni_rx: mut uni,
+            session_metrics: sm,
+            ..
+        } = session_registry::insert(
             id.clone(),
             owner,
             session.conn.clone(),

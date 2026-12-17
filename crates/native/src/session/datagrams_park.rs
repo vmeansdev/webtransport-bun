@@ -35,27 +35,31 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     // Counted here rather than at the binding: this is the parking path, so
     // the counter reads as "datagrams that needed an N-API promise", which is
     // the exposure this server has to the host-loop reference class.
-    state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
+    state
+        .metrics
+        .datagram_sends_async
+        .fetch_add(1, Ordering::Relaxed);
     let started = Instant::now();
     match try_send_datagram_on_state(&state, bytes) {
         Err(SendRefusal::WouldBlock) => {}
         settled => return DatagramSend::Settled(settled),
     }
-    if !fits_path(&state.0, bytes.len()) {
+    if !fits_path(&state.conn, bytes.len()) {
         return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
-    let mut place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    let mut place =
+        session_registry::SendLinePlace::join(&state.session_metrics, &state.capacity_notify);
     if place
         .park_at_call(
-            &state.1,
+            &state.metrics,
             bytes.len() as u64,
-            state.3.max_queued_bytes_per_session,
+            state.limits.max_queued_bytes_per_session,
         )
         .is_err()
     {
         return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
-    let deadline = started + Duration::from_millis(state.3.backpressure_timeout_ms);
+    let deadline = started + Duration::from_millis(state.limits.backpressure_timeout_ms);
     DatagramSend::Parked(Box::new(ParkedDatagramSend {
         state,
         place,
@@ -123,11 +127,16 @@ pub(crate) async fn send_datagram_batch_for_session(
     // Every element of a batched send rides one N-API promise, so each one is
     // exposed to the host-loop reference class the single-send path counts.
     state
-        .1
+        .metrics
         .datagram_sends_async
         .fetch_add(prepared.items.len() as u64, Ordering::Relaxed);
     let deadline = Instant::now()
-        + Duration::from_millis(state.3.backpressure_timeout_ms.saturating_sub(elapsed_ms));
+        + Duration::from_millis(
+            state
+                .limits
+                .backpressure_timeout_ms
+                .saturating_sub(elapsed_ms),
+        );
     let place = place.as_ref();
     crate::datagram_batch::send_prepared(prepared, |bytes| {
         let state = &state;
@@ -143,7 +152,11 @@ pub(crate) async fn send_datagram_batch_for_session(
 /// A batch send's place in its session's send line, taken at the call;
 /// `None` when the session is gone (the batch then reports that itself).
 pub(crate) fn begin_datagram_batch(id: &str) -> Option<session_registry::SendLinePlace> {
-    let (_, _, sm, _, notify, _) = session_registry::get_datagram_send_state(id)?;
+    let session_registry::DatagramSendState {
+        session_metrics: sm,
+        capacity_notify: notify,
+        ..
+    } = session_registry::get_datagram_send_state(id)?;
     Some(session_registry::SendLinePlace::join(&sm, &notify))
 }
 
@@ -160,7 +173,14 @@ async fn send_datagram_on_state(
     deadline: Instant,
     place: Option<&session_registry::SendLinePlace>,
 ) -> Result<()> {
-    let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
+    let session_registry::DatagramSendState {
+        conn,
+        metrics,
+        session_metrics: sm,
+        limits,
+        capacity_notify: datagram_capacity_notify,
+        lifecycle_closed,
+    } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
         return Err(napi::Error::from_reason("E_QUEUE_FULL"));

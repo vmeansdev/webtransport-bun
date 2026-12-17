@@ -283,7 +283,8 @@ pub use ops::{
     enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state, get_datagram_send_state,
     get_datagram_send_state_for_owner, get_limits, get_stream_accept_state,
     get_stream_capacity_notify, insert, owner_entry_count, owner_of, owner_quic_aggregate,
-    zero_rtt_state, DatagramSendState,
+    zero_rtt_state, DatagramReadState, DatagramSendState, InsertedSession, SessionHandles,
+    StreamAcceptState,
 };
 pub use send_line::{DatagramSendLine, SendLinePlace};
 

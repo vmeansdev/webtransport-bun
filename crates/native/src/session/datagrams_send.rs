@@ -72,7 +72,14 @@ pub(crate) fn try_send_datagram_on_state(
     state: &session_registry::DatagramSendState,
     bytes: &[u8],
 ) -> std::result::Result<(), SendRefusal> {
-    let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
+    let session_registry::DatagramSendState {
+        conn,
+        metrics,
+        session_metrics: sm,
+        limits,
+        capacity_notify: datagram_capacity_notify,
+        lifecycle_closed,
+    } = state;
     let sz = bytes.len();
     if sz > limits.max_datagram_size {
         return Err(SendRefusal::QueueFull);

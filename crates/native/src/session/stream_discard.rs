@@ -254,7 +254,9 @@ pub(crate) async fn discard_bidi_streams_for_session(
     let Some(state) = session_registry::enable_bidi_discard(id) else {
         return Ok(None);
     };
-    let Some((bidi_rx, _, _, _)) = session_registry::get_stream_accept_state(id) else {
+    let Some(session_registry::StreamAcceptState { bidi_rx, .. }) =
+        session_registry::get_stream_accept_state(id)
+    else {
         return Ok(None);
     };
     Ok(discard_streams_for_session("bidi", bidi_rx, state, deadline).await)
@@ -269,7 +271,9 @@ pub(crate) async fn discard_uni_streams_for_session(
     let Some(state) = session_registry::enable_uni_discard(id) else {
         return Ok(None);
     };
-    let Some((_, uni_rx, _, _)) = session_registry::get_stream_accept_state(id) else {
+    let Some(session_registry::StreamAcceptState { uni_rx, .. }) =
+        session_registry::get_stream_accept_state(id)
+    else {
         return Ok(None);
     };
     Ok(discard_streams_for_session("uni", uni_rx, state, deadline).await)

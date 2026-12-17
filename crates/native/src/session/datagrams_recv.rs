@@ -86,8 +86,11 @@ pub(crate) async fn read_datagram_batch_for_session(
     id: &str,
     max: u32,
 ) -> Result<Option<Vec<bytes::Bytes>>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -148,8 +151,11 @@ pub(crate) async fn discard_datagram_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<bool>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -206,8 +212,11 @@ pub(crate) async fn discard_datagrams_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<u64>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
