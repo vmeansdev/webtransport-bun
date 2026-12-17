@@ -83,11 +83,11 @@ pub(super) async fn run(
     mut diagnostic: receiver_diagnostic::Diagnostic,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut setup = start_run(&options, &mut diagnostic).await?;
-    let connect = connect_phase(&options, &setup, &mut diagnostic).await?;
+    let mut connect = connect_phase(&options, &setup, &mut diagnostic).await?;
     let steady = steady_phase(&options, &mut setup, &mut diagnostic).await?;
     let (storm_ran, anchored) = storm_phase(&options, &setup, &mut diagnostic).await?;
     let idle = idle_phase(&options, &mut setup, &mut diagnostic).await?;
-    stop_phase(&setup, &connect.handles, &mut diagnostic).await?;
+    stop_phase(&setup, &mut connect.handles, &mut diagnostic).await?;
 
     let json = ReportInputs {
         options: &options,

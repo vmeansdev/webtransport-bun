@@ -160,7 +160,7 @@ pub(super) async fn idle_phase(
 
 pub(super) async fn stop_phase(
     setup: &RunSetup,
-    handles: &[JoinHandle<()>],
+    handles: &mut [JoinHandle<()>],
     diagnostic: &mut receiver_diagnostic::Diagnostic,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phase_tx = &setup.phase_tx;
@@ -172,10 +172,28 @@ pub(super) async fn stop_phase(
     while Instant::now() < join_deadline && handles.iter().any(|h| !h.is_finished()) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    for h in handles {
+    for h in handles.iter() {
         if !h.is_finished() {
             h.abort();
         }
+    }
+    join_sessions(handles).await
+}
+
+/// Join every session task, aborted ones included, so none outlives the run,
+/// and fail the run if any panicked: its counters would be missing from the
+/// report without a trace.
+pub(super) async fn join_sessions(
+    handles: &mut [JoinHandle<()>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut panicked = 0usize;
+    for h in handles {
+        if let Err(e) = h.await {
+            panicked += usize::from(e.is_panic());
+        }
+    }
+    if panicked > 0 {
+        return Err(format!("mmo-client: {panicked} session task(s) panicked").into());
     }
     Ok(())
 }

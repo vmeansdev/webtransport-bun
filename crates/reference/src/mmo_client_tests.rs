@@ -1469,3 +1469,18 @@ fn reflected_zero_dwell_is_a_sample_but_missing_echo_is_not() {
         0
     );
 }
+
+#[tokio::test]
+async fn joining_sessions_reports_a_panicked_one_and_accepts_aborted_ones() {
+    let parked = tokio::spawn(std::future::pending::<()>());
+    parked.abort();
+    let mut handles = vec![tokio::spawn(async {}), parked];
+    assert!(join_sessions(&mut handles).await.is_ok());
+
+    let mut handles = vec![
+        tokio::spawn(async {}),
+        tokio::spawn(async { panic!("session task bug") }),
+    ];
+    let err = join_sessions(&mut handles).await.unwrap_err();
+    assert_eq!(err.to_string(), "mmo-client: 1 session task(s) panicked");
+}
