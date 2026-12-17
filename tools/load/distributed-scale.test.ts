@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import {
 	__TESTING__,
@@ -122,14 +124,25 @@ async function campaignFixture() {
 		path,
 		moduleText +
 			`
-        export function campaign({Bun, crypto, ensureClientBinary, generateLocalhostCert, createServer,
+        const RealDrains = WorkloadDrains;
+        export function campaign({seal, Bun, crypto, ensureClientBinary, generateLocalhostCert, createServer,
             runCommandWithBoundedOutput, checkPrimary, sampleComparatorMemory, getMemorySample,
             runOverloadPhase, closeCampaignServer, runProbeStreamHandlers, exerciseServerStreamProbe,
             echoProbeAndDrain, drainSessionStreamsBeforeDeadline, drainSessionDatagramsBeforeDeadline}) {
+            class WorkloadDrains extends RealDrains {
+                sealAndWait(ms) {
+                    return super.sealAndWait(seal?.(ms) ?? ms);
+                }
+            }
             ${declaration("runLoadClient")}
             ${declaration("warmNativeServerForRssBaseline")}
             ${declaration("runOneCampaign")}
             return runOneCampaign;
+        }
+        export function isolatedPipes(spawn, reapPipeHolders) {
+            const terminateProcessTree = () => { throw new Error("unexpected simulated process termination"); };
+            ${declaration("runCommandWithBoundedOutput")}
+            return runCommandWithBoundedOutput;
         }
         export function supervisor(awaitTerminatedChild) {
             ${declaration("runCommandWithBoundedOutput")}
@@ -141,6 +154,10 @@ async function campaignFixture() {
 		campaign(
 			mocks: object,
 		): (config: ScaleCampaignConfig) => Promise<RunSummary>;
+		isolatedPipes(
+			spawn: () => object,
+			reap: (pid: number) => Promise<boolean>,
+		): typeof runCommandWithBoundedOutput;
 		supervisor(
 			reap: typeof awaitTerminatedChild,
 		): typeof runCommandWithBoundedOutput;
@@ -169,8 +186,16 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 		let admitLate!: () => void;
 		let closes = 0;
 		let cleanup = false;
+		let rejected = false;
+		let blocked = false;
+		const lateFailure = Promise.withResolvers<void>();
+		const budgets: number[] = [];
 		let samples = 0;
 		const run = fixture.campaign({
+			seal(ms: number) {
+				budgets.push(ms);
+				return blocked ? 10 : ms;
+			},
 			crypto: { randomUUID: () => "fixture" },
 			Bun: {
 				sleep: () => new Promise<void>((resolve) => setImmediate(resolve)),
@@ -246,7 +271,10 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 				_: unknown,
 				_deadline: number,
 				count: () => void,
-			) => count(),
+			) => {
+				if (rejected && samples >= 2) throw Error("failed streams");
+				count();
+			},
 			runOverloadPhase: async () => {
 				events.push("overload");
 				return {
@@ -267,12 +295,17 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 			},
 			echoProbeAndDrain: async () => {
 				events.push("echo");
+				if (rejected) throw Error("failed echo");
+				if (blocked && mode === "probe") return lateFailure.promise;
 			},
 			runProbeStreamHandlers: async () => {
 				events.push("incoming");
+				if (rejected) throw Error("failed incoming");
 			},
 			exerciseServerStreamProbe: async () => {
 				events.push("outgoing");
+				if (rejected) throw Error("failed outgoing");
+				if (blocked) return lateFailure.promise;
 			},
 			closeCampaignServer: async () => {
 				events.push("close");
@@ -339,6 +372,70 @@ test("A09 campaign executes workload branches and propagates excess admissions",
 				? [[...new TextEncoder().encode("fixture:0:1:0")]]
 				: [],
 		);
+		expect(report.serverDatagramErrors, "healthy datagram handler").toBe(0);
+		expect(report.serverStreamErrors, "healthy stream handler").toBe(0);
+		const timeout = "server workload drains did not settle within 5000ms";
+		expect(report.failures, "completed drains").not.toContain(timeout);
+		rejected = true;
+		samples = 0;
+		const bad = await awaitWithTimeout("rejected campaign", run(config), 5000);
+		const expected =
+			mode === "probe"
+				? [
+						"server datagram exercise failed on port 4433: failed echo",
+						"server stream probe failed on port 4433: failed incoming",
+						"server datagram exercise failed on port 4433: failed echo",
+						"server stream probe failed on port 4433: failed incoming",
+					]
+				: [
+						"server stream drain failed on port 4433: failed streams",
+						"server stream exercise failed on port 4433: failed outgoing",
+						...(mode === "drain-all"
+							? ["server datagram exercise failed on port 4433: failed echo"]
+							: []),
+					];
+		expect(
+			bad.failures.filter((f) => f.includes("failed on port")).sort(),
+			"all rejected handlers attributed",
+		).toEqual(expected.sort());
+		expect(bad.serverDatagramErrors, "count rejected echoes").toBe(
+			mode === "probe" ? 2 : mode === "drain-all" ? 1 : 0,
+		);
+		expect(bad.serverStreamErrors, "count rejected streams").toBe(2);
+		expect(bad.failures, "rejected tasks completed").not.toContain(timeout);
+		rejected = false;
+		{
+			samples = 0;
+			blocked = true;
+			try {
+				const timed = await awaitWithTimeout(
+					"blocked campaign",
+					run(config),
+					2000,
+				);
+				expect(budgets, "one absolute drain budget per campaign").toEqual([
+					5000, 5000, 5000,
+				]);
+				expect(
+					timed.failures.filter((f) => f === timeout),
+					"pending task blocks evidence",
+				).toEqual([timeout]);
+				const snapshot = [...timed.failures];
+				lateFailure.reject(new Error("delayed failure"));
+				await Bun.sleep(1);
+				expect(timed.serverStreamErrors, "exclude late stream failure").toBe(0);
+				expect(timed.failures, "timeout survives late rejection").toEqual(
+					snapshot,
+				);
+				expect(
+					timed.serverDatagramErrors,
+					"late failure excluded from completed snapshot",
+				).toBe(0);
+			} finally {
+				lateFailure.resolve();
+				blocked = false;
+			}
+		}
 		if (mode === "probe") {
 			events.length = 0;
 			cleanup = true;
@@ -1592,6 +1689,39 @@ describe("Task 14 distributed scale evidence", () => {
 			seq.accept(new TextEncoder().encode(s), "run");
 		accept("run:0:1:0");
 		accept("run:0:1:8");
+		accept("run:0:1:19");
+		expect(seq.max, "last valid reader index").toBe(19);
+		expect(() => accept("run:0:1:20"), "first invalid reader index").toThrow(
+			"invalid or duplicate reader token",
+		);
+		expect(() => accept("run:1:1:9"), "wrong reader client").toThrow(
+			"invalid or duplicate reader token",
+		);
+		accept("run:0:1:9");
+		expect(seq.max, "out of order maximum preserved").toBe(19);
+		expect(() => accept("run:0:1:19"), "duplicate final sequence").toThrow(
+			"invalid or duplicate reader token",
+		);
+		expect(
+			evaluateWorkloadEvidence({
+				...single,
+				readerCounts: {
+					"4433": {
+						...single.readerCounts["4433"],
+						delivered: 20,
+						max: 19,
+						discarded: 79,
+					},
+				},
+				serverDatagramsReceived: 99,
+				serverDatagramsReceivedByPort: { "4433": 99 },
+				clientSummaries: single.clientSummaries.map((c) => ({
+					...c,
+					readerFinal: ["reader-final run:0:1 21"],
+				})),
+			}),
+			"sender never exceeds scheduled reader count",
+		).toContain("invalid reader send evidence or loss on port 4433");
 		expect(() => accept("run:0:1:21")).toThrow(
 			"invalid or duplicate reader token",
 		);
@@ -1985,6 +2115,55 @@ describe("Task 14 distributed scale evidence", () => {
 		).rejects.toThrow("close failed");
 	});
 
+	test("A06 attributes a single held pipe after successful parent exit", async () => {
+		const fixture = await campaignFixture();
+		for (const held of ["stdout", "stderr"] as const) {
+			const reaps: number[] = [];
+			const child = Object.assign(new EventEmitter(), {
+				pid: 12345,
+				stdout: new PassThrough(),
+				stderr: new PassThrough(),
+			});
+			const run = fixture.isolatedPipes(
+				() => child,
+				async (pid) => {
+					reaps.push(pid);
+					return true;
+				},
+			);
+			const pending = run(["unused"], {
+				outerTimeoutMs: 1000,
+				drainTimeoutMs: 15,
+			});
+			try {
+				child.stdout.write("out");
+				child.stderr.write("err");
+				child[held === "stdout" ? "stderr" : "stdout"].end();
+				child.emit("exit", 0, null);
+				const result = await awaitWithTimeout(
+					"bounded held pipe",
+					pending,
+					2000,
+				);
+				expect(result.stdoutDrainTimedOut, "only stdout stalled").toBe(
+					held === "stdout",
+				);
+				expect(result.stderrDrainTimedOut, "only stderr stalled").toBe(
+					held === "stderr",
+				);
+				expect(result.timedOut, "EOF deadline outranks exit zero").toBe(true);
+				expect(result.forceKilled, "pipe holders required escalation").toBe(
+					true,
+				);
+				expect(reaps, "one holder cleanup").toEqual([12345]);
+				expect(result.stdout, "retain partial stdout").toBe("out");
+				expect(result.stderr, "retain partial stderr").toBe("err");
+			} finally {
+				child.stdout.destroy();
+				child.stderr.destroy();
+			}
+		}
+	});
 	test("terminates descendant-held pipes and records timeout and drain metadata", async () => {
 		const tempRoot = mkdtempSync(join(tmpdir(), "wt-distributed-scale-"));
 		TEMP_ROOTS.push(tempRoot);
@@ -2454,6 +2633,19 @@ describe("per-port latency evidence", () => {
 			overflow: 2,
 		});
 		expect(portLatency([1, 2], [valid, tail]).worst).toBe(300);
+		const swapped = portLatency([2, 1], [tail, valid]);
+		expect(swapped.worst, "worst may be first").toBe(300);
+		expect(
+			swapped.evidence.map((e) => [e.port, e.p99Ms]),
+			"retain latency port identities",
+		).toEqual([
+			[2, 300],
+			[1, 20],
+		]);
+		expect(
+			portLatency([2, 1], [undefined, valid]).worst,
+			"first absent port blocks worst",
+		).toBeNull();
 	});
 	test("missing, empty and overflowing ports cannot disappear behind a healthy peer", () => {
 		const empty = {

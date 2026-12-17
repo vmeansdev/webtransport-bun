@@ -58,7 +58,7 @@ export class ReaderSequence {
 	// One bit per scheduled datagram keeps duplicate tracking bounded during RSS measurements.
 	private seen: Uint8Array;
 	constructor(private readonly scheduled: number) {
-		this.seen = new Uint8Array(Math.ceil((scheduled + 1) / 8));
+		this.seen = new Uint8Array(Math.ceil(scheduled / 8));
 	}
 	private decoder = new TextDecoder();
 	accept(payload: Uint8Array, run: string) {
@@ -72,7 +72,7 @@ export class ReaderSequence {
 			!match ||
 			match[1] !== run ||
 			!Number.isSafeInteger(seq) ||
-			seq > this.scheduled ||
+			seq >= this.scheduled ||
 			((this.seen[Math.floor(seq / 8)] ?? 0) & (1 << (seq % 8))) !== 0 ||
 			(this.id && this.id !== id)
 		)
@@ -1937,6 +1937,7 @@ export function readerMetrics(
 		Number(session) < record.s.requestedSessions &&
 		Number.isSafeInteger(sent) &&
 		sent > 0 &&
+		sent <= c.expected &&
 		sent <= record.s.datagramsSent &&
 		Number.isSafeInteger(c.max) &&
 		Number(c.max) >= 0 &&

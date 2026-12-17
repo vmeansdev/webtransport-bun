@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "06e82d57adaa5e7704cd15123a842ac5ff7a9ae0b23aed348d11c39fa153c77f",
-    "reason": "Release the registration lock before checking assigned slots so a failing assertion cannot poison cleanup."
+    "digest": "8fc48ba449454ab14abb39880eee0d1cf1ca8af6983c02f1b77362a048a12d7d",
+    "reason": "Check phase-specific exact slot counts and failed submissions without altering the dedicated clock."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
@@ -96,8 +96,8 @@
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "17f96a4bd41aef6ef448bcb219225debf303ff25fb433010f501eb323fc34abc",
-    "reason": "Move stream-open assertions to bounded loopback with two peer-confirmed workload streams after four refused probes. Preserve timing controls."
+    "digest": "9e5edc390e55ab5c1f63764911e218119be4fa4c0a530aae37ecf5878e0c6cab",
+    "reason": "Exercise zero, one and non-integral period reader token boundaries and same-sequence retries."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "6615760b5d2ecdbe3ddb114980c66429747b69b2a52a536d1522845945b68bc5",
-    "reason": "Verify all reaction subscriptions, late admissions, final failure snapshots and complete per-server warmup close reports under contrary campaign outcomes."
+    "digest": "5220f580b06471b70db667b49da32fa1ce92e5cf9b751c11aecf2d56fdee4aac",
+    "reason": "Exercise late errors and pending drains in all workload modes, both pipe timeout directions and reversed port latency fixtures."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "2ce27723765099a6c62e5d5e613daefe5eab42b2d574dccd5640125ff803eac8",
-    "reason": "Separate warmup close diagnostics from later campaign relief and require complete warmup evidence without changing sampling or any allocator setting."
+    "digest": "d75335c4dc736533c61057ea68b3be96ef2ca4679c30f300e370d1b75061586f",
+    "reason": "Enforce exclusive reader token bounds and independent sender totals with no changes to duration or delivery requirements."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "83bad17983c5a85a416870624b1250e0822373968ad9846f5b9259ec996db745",
-    "reason": "Arm at most one precision wake for the final scheduled stream. Exclude late wakes and rerun load generation under full contention."
+    "digest": "2b0d414947e92650fdb340e358af27ea712897b52d8582aa2ec7af39fa2cce82",
+    "reason": "Disallow extra reader tokens from non-dividing periods without shifting the original send cutoff or changing other traffic."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",

@@ -444,3 +444,39 @@ async fn precision_wake_keeps_the_due_time_and_leaves_the_interval_alone() {
         "ordinary interval tick"
     );
 }
+
+#[test]
+fn timer_reader_tokens_stop_at_quota_and_exclusive_cutoff() {
+    use super::session::reader_slot_available as available;
+    let second = Duration::from_secs(1);
+    let last = Duration::from_nanos(999_999_999);
+    assert!(!available(0, 0, second, Duration::ZERO), "zero rate");
+    assert!(
+        !available(0, 3, Duration::ZERO, Duration::ZERO),
+        "empty duration"
+    );
+    assert!(available(0, 1, second, last), "one token");
+    assert!(!available(1, 1, second, last), "one token exhausted");
+    assert!(!available(0, 1, second, second), "exclusive cutoff");
+    // Three 333,333,333ns intervals fit before 1s, but a fourth
+    // successful token at the last nanosecond is outside this quota.
+    assert!(available(2, 3, second, last), "last valid token");
+    assert!(!available(3, 3, second, last), "no phantom fourth token");
+    assert!(available(5, 3, second * 2, second + last), "second window");
+    assert!(
+        !available(6, 3, second * 2, second + last),
+        "quota across seconds"
+    );
+    let mut sent = 0;
+    let counters = Counters::default();
+    for success in [true, false, true, true] {
+        assert!(
+            available(sent, 3, second, last),
+            "failed send leaves token available"
+        );
+        super::stats::record_datagram(&counters, &mut sent, 0, success);
+    }
+    assert_eq!(sent, 3);
+    assert!(!available(sent, 3, second, last));
+    assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+}

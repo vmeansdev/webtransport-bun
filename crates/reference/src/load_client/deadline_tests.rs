@@ -353,3 +353,58 @@ fn truncated_period_cannot_create_a_phantom_datagram() {
         assert_eq!(counters.skipped.load(Ordering::Relaxed), 0);
     }
 }
+
+#[test]
+fn phased_clock_stops_at_assigned_slots_even_after_a_failed_submission() {
+    // At 3 Hz, phases of 100ms and 800ms leave three and one slots.
+    // These counts follow directly from the exact fractional period.
+    for (phase, count) in [(100, 3_u64), (800, 1), (1000, 0)] {
+        let start = Instant::now();
+        let mut grid = schedule(start + Duration::from_millis(phase));
+        grid.index = 0;
+        grid.period_ns = 333_333_333;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let counters = Arc::new(Counters::default());
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let log = attempts.clone();
+        let reg = Clock(tx, 0, counters.clone())
+            .register_rate(grid, start + Duration::from_secs(1), 3, move |seq| {
+                let mut ids = log.lock().unwrap();
+                ids.push(seq);
+                ids.len() != 1
+            })
+            .unwrap();
+        let (_, mut lane) = rx.try_recv().unwrap().unwrap();
+        assert_eq!(
+            reg.0.lock().unwrap().outstanding,
+            count,
+            "phase-adjusted slots"
+        );
+        for slot in 0..count {
+            let at = lane.eligible;
+            assert_eq!(
+                lane.drive(&counters, || at),
+                slot + 1 < count,
+                "bounded phase"
+            );
+        }
+        assert_eq!(
+            reg.complete(),
+            count.saturating_sub(1),
+            "only successful submissions"
+        );
+        assert_eq!(
+            counters.datagrams_err.load(Ordering::Relaxed),
+            u64::from(count > 0)
+        );
+        assert_eq!(
+            *attempts.lock().unwrap(),
+            match count {
+                3 => vec![0, 0, 1],
+                1 => vec![0],
+                _ => vec![],
+            },
+            "retry uses unconsumed sequence"
+        );
+    }
+}

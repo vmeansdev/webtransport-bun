@@ -48,6 +48,17 @@ fn is_admission_refusal(reason: &wtransport::error::ConnectionError) -> bool {
     )
 }
 
+// Reader tokens count successful submissions. A truncated timer period must
+// never create an extra token just before the exclusive time cutoff.
+pub(super) fn reader_slot_available(
+    sent: u64,
+    rate: u64,
+    duration: Duration,
+    elapsed: Duration,
+) -> bool {
+    elapsed < duration && sent < rate.saturating_mul(duration.as_secs())
+}
+
 pub(super) async fn run_session(
     conn: wtransport::Connection,
     duration: Duration,
@@ -126,7 +137,7 @@ pub(super) async fn run_session(
                 let mut last_actual_ns = 0u64;
                 for burst_index in 0..schedule.burst {
                     let outcome = if let Some(id) = &reader {
-                        if start.elapsed() >= duration { break; }
+                        if !reader_slot_available(sent, datagrams_per_sec, duration, start.elapsed()) { break; }
                         conn.send_datagram(format!("{id}:{sent}").as_bytes())
                     } else if payload_bytes > 0 {
                         if let Some(probe) = latency.as_ref() {

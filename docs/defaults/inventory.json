@@ -2612,7 +2612,7 @@
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "68c2bf6fc3f53da2dc42765f2ad0132484390a5d9ae21b3e5932e68db26f3fcc",
+    "sha256": "3bbf77a90dc9be4aa7feddcc53183511027467077decc0f9cf312240b1498c6c",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",
@@ -2633,6 +2633,7 @@
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let (tx, rx) = mpsc::channel();",
+      "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());",
       "let counters = Arc::new(Counters::default());"
@@ -2665,7 +2666,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "b5ae4085dc79c8be9f57379a4f0ff9e729d411367d295b0e8d4c20be82705e89",
+    "sha256": "dc79c910ed8e02f1a1c9e545e3d0a56fe8ecc682204441c9385a0a22f4f9377c",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
@@ -2688,7 +2689,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "dcdb872cdf0fd4077c56307b25dee4c09dc62c41a50daee63552b64f38ca1fae",
+    "sha256": "735ff581264f8a0a5bad091e3c8d030b41b32d5279ff8cdd5b2294b3f7b04a36",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -2703,7 +2704,8 @@
       "streams_per_sec: 0,",
       "payload_bytes: 0,",
       "let counters=Counters {soak:Some(super::SoakStats::default()), ..Default::default()};",
-      "streams_per_sec:2, payload_bytes:0, latency:None,"
+      "streams_per_sec:2, payload_bytes:0, latency:None,",
+      "let counters = Counters::default();"
     ]
   },
   "crates/reference/src/main.rs": {
@@ -6691,7 +6693,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "5e0dba8e92dd3c961ab8b11cb58f35909b406dd410d558f71e598844190526a4",
+    "sha256": "2df17ae716df13c3f78733ae6ec6076c800bfac0425c0cdfd62c17ef6e70f7b2",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6703,6 +6705,7 @@
       "queuedBytesGlobal: 0,",
       "rateLimitedCount: 0,",
       "limitExceededCount: 0,",
+      "return super.sealAndWait(seal?.(ms) ?? ms);",
       "rssMb: 10,",
       "heapUsedMb: 1,",
       "externalMb: 1,",
@@ -6947,6 +6950,10 @@
       "requestedSessions: 5,",
       "loadStreamsOpened: 20,",
       "serverStreamsAccepted: 19,",
+      "delivered: 20,",
+      "max: 19,",
+      "discarded: 79,",
+      "serverDatagramsReceived: 99,",
       "serverStreamsAccepted: 0,",
       "serverStreamsAccepted: 21,",
       "datagramsSent: 100,",
@@ -7018,6 +7025,9 @@
       "forceKilled: false,",
       "stdoutDrainTimedOut: false,",
       "stderrDrainTimedOut: false,",
+      "pid: 12345,",
+      "outerTimeoutMs: 1000,",
+      "drainTimeoutMs: 15,",
       "detached: false,",
       "outerTimeoutMs: 2_000,",
       "terminateGraceMs: 500,",
@@ -7135,7 +7145,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "8f110911ce3251864ad0a25e61316b177a85624f8ea18bd777303502584f85ec",
+    "sha256": "4f28d281bdc4f91c1414f11f86262c917de23cbca0bb268211d72555049343eb",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",

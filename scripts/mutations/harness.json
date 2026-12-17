@@ -15695,6 +15695,246 @@
     "PEM cleanup deadline",
     "unexpected PEM server close expired early"
   ],
+  "4960": [
+    "tools/load/distributed-scale.ts",
+    "drains.sealAndWait(5_000)",
+    "drains.sealAndWait(4_999)",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "one absolute drain budget per campaign"
+  ],
+  "4961": [
+    "tools/load/distributed-scale.ts",
+    "if (drainSettledBeforeEvidence === null)",
+    "if (false)",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "pending task blocks evidence"
+  ],
+  "4962": [
+    "tools/load/distributed-scale.ts",
+    "server stream probe failed on port",
+    "wrong stream probe failed on port",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "all rejected handlers attributed"
+  ],
+  "4963": [
+    "tools/load/distributed-scale.ts",
+    "server stream exercise failed on port",
+    "wrong stream exercise failed on port",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "all rejected handlers attributed"
+  ],
+  "4964": [
+    "tools/load/distributed-scale.ts",
+    "server stream drain failed on port",
+    "wrong stream drain failed on port",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "all rejected handlers attributed"
+  ],
+  "4965": [
+    "tools/load/distributed-scale.ts",
+    "serverStreamErrors += 1;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream probe",
+    "serverStreamErrors += 0;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream probe",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "count rejected streams"
+  ],
+  "4966": [
+    "tools/load/distributed-scale.ts",
+    "serverStreamErrors += 1;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream exercise",
+    "serverStreamErrors += 0;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream exercise",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "count rejected streams"
+  ],
+  "4967": [
+    "tools/load/distributed-scale.ts",
+    "serverStreamErrors += 1;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream drain",
+    "serverStreamErrors += 0;\n\t\t\t\t\t\t\t\t\tfailures.push(\n\t\t\t\t\t\t\t\t\t\t`server stream drain",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "count rejected streams"
+  ],
+  "4968": [
+    "tools/load/distributed-scale.ts",
+    " iterator.return?.();\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t\tdrains.track(task);\n\t\t\t\t\t\t\t\ttask.catch((error) => {\n\t\t\t\t\t\t\t\t\tserverDatagramErrors += 1;",
+    " iterator.return?.();\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t\tdrains.track(task);\n\t\t\t\t\t\t\t\ttask.catch((error) => {\n\t\t\t\t\t\t\t\t\tserverDatagramErrors += 0;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "count rejected echoes"
+  ],
+  "4969": [
+    "tools/load/distributed-scale.ts",
+    "countDatagram,\n\t\t\t\t\t\t\t\t\trecordEcho,\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tdrains.track(task);\n\t\t\t\t\t\t\t\ttask.catch((error) => {\n\t\t\t\t\t\t\t\t\tserverDatagramErrors += 1;",
+    "countDatagram,\n\t\t\t\t\t\t\t\t\trecordEcho,\n\t\t\t\t\t\t\t\t);\n\t\t\t\t\t\t\t\tdrains.track(task);\n\t\t\t\t\t\t\t\ttask.catch((error) => {\n\t\t\t\t\t\t\t\t\tserverDatagramErrors += 0;",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "count rejected echoes"
+  ],
+  "4970": [
+    "tools/load/distributed-scale.ts",
+    "if (drainSettledBeforeEvidence === null)",
+    "if (true)",
+    "tools/load/distributed-scale.test.ts",
+    "A09 campaign executes workload",
+    "completed drains"
+  ],
+  "4971": [
+    "tools/load/distributed-scale.ts",
+    "seq >= this.scheduled",
+    "seq > this.scheduled",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "first invalid reader index"
+  ],
+  "4972": [
+    "tools/load/distributed-scale.ts",
+    "sent <= c.expected &&",
+    "true &&",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "sender never exceeds scheduled reader count"
+  ],
+  "4973": [
+    "tools/load/distributed-scale.ts",
+    "this.max = Math.max(this.max, seq);",
+    "this.max = seq;",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "out of order maximum preserved"
+  ],
+  "4974": [
+    "tools/load/distributed-scale.ts",
+    "this.id !== id",
+    "this.id.split(\":\")[2] !== id.split(\":\")[2]",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "wrong reader client"
+  ],
+  "4975": [
+    "tools/load/distributed-scale.ts",
+    "this.max = Math.max(this.max, seq);",
+    "this.max = Math.max(this.max, seq-1);",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "last valid reader index"
+  ],
+  "4976": [
+    "tools/load/distributed-scale.ts",
+    "(1 << (seq % 8))) !== 0",
+    "(1 << (seq % 8))) !== 0 && seq !== this.scheduled-1",
+    "tools/load/distributed-scale.test.ts",
+    "requires delivery-sensitive drain-all",
+    "duplicate final sequence"
+  ],
+  "4977": [
+    "tools/load/distributed-scale.ts",
+    "stdoutDrainTimedOut: stdoutResult.timedOut",
+    "stdoutDrainTimedOut: stderrResult.timedOut",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "only stdout stalled"
+  ],
+  "4978": [
+    "tools/load/distributed-scale.ts",
+    "stderrDrainTimedOut: stderrResult.timedOut",
+    "stderrDrainTimedOut: stdoutResult.timedOut",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "only stderr stalled"
+  ],
+  "4979": [
+    "tools/load/distributed-scale.ts",
+    "if (stdoutResult.timedOut || stderrResult.timedOut)",
+    "if (stdoutResult.timedOut && stderrResult.timedOut)",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "EOF deadline outranks exit zero"
+  ],
+  "4980": [
+    "tools/load/distributed-scale.ts",
+    "(await reapPipeHolders(child.pid ?? 0, terminateGraceMs)) || forceKilled",
+    "true",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "one holder cleanup"
+  ],
+  "4981": [
+    "tools/load/distributed-scale.ts",
+    "stdout: stdoutResult.text",
+    "stdout: stdoutResult.timedOut ? \"\" : stdoutResult.text",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "retain partial stdout"
+  ],
+  "4982": [
+    "tools/load/distributed-scale.ts",
+    "stderr: stderrResult.text",
+    "stderr: stderrResult.timedOut ? \"\" : stderrResult.text",
+    "tools/load/distributed-scale.test.ts",
+    "A06 attributes a single held pipe",
+    "retain partial stderr"
+  ],
+  "4983": [
+    "tools/load/scale-latency.ts",
+    "Math.max(worst, entry.p99Ms)",
+    "entry.p99Ms",
+    "tools/load/distributed-scale.test.ts",
+    "upper bounds include sub-ms",
+    "worst may be first"
+  ],
+  "4984": [
+    "tools/load/scale-latency.ts",
+    "port,\n\t\t...latencyEvidence",
+    "port: i+1,\n\t\t...latencyEvidence",
+    "tools/load/distributed-scale.test.ts",
+    "upper bounds include sub-ms",
+    "retain latency port identities"
+  ],
+  "4985": [
+    "tools/load/scale-latency.ts",
+    "worst = null;\n\t\t\tbreak;",
+    "if (entry.port === ports[0]) continue; worst = null; break;",
+    "tools/load/distributed-scale.test.ts",
+    "upper bounds include sub-ms",
+    "first absent port blocks worst"
+  ],
+  "4986": [
+    "crates/reference/src/load_client/session.rs",
+    "sent < rate.saturating_mul",
+    "sent <= rate.saturating_mul",
+    "load-client",
+    "tests::timer_reader_tokens_stop_at_quota_and_exclusive_cutoff",
+    "zero rate"
+  ],
+  "4987": [
+    "crates/reference/src/load_client/session.rs",
+    "elapsed < duration && sent",
+    "elapsed <= duration && sent",
+    "load-client",
+    "tests::timer_reader_tokens_stop_at_quota_and_exclusive_cutoff",
+    "exclusive cutoff"
+  ],
+  "4988": [
+    "crates/reference/src/load_client/session.rs",
+    "rate.saturating_mul(duration.as_secs())",
+    "rate",
+    "load-client",
+    "tests::timer_reader_tokens_stop_at_quota_and_exclusive_cutoff",
+    "second window"
+  ],
+  "4989": [
+    "crates/reference/src/load_client/session.rs",
+    "sent < rate.saturating_mul",
+    "sent.saturating_add(1) < rate.saturating_mul",
+    "load-client",
+    "tests::timer_reader_tokens_stop_at_quota_and_exclusive_cutoff",
+    "one token"
+  ],
   "4990": [
     "scripts/checks/doc-truth/doc-links.ts",
     "location,\n\t\t\t\t\t`broken relative link",

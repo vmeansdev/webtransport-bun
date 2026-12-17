@@ -113,7 +113,7 @@ def kind(number):
             return "rust-tickets"
         if suite in ('native',) and 4760 <= number <= 4767:
             return "rust-line"
-        if suite in ('load-client',) and 4800 <= number <= 4808:
+        if suite in ('load-client',) and (4800 <= number <= 4808 or 4986 <= number <= 4989):
             return "rust-totals"
         if suite in ('quinn-proto',) and (4508 <= number <= 4509 or 4916 <= number <= 4918):
             return "rust-ack-6"
@@ -254,7 +254,7 @@ def kind(number):
         if 3820 <= number <= 3834 or 3930 <= number <= 3949:
             return "upload"
         if (3870 <= number <= 3929 or 3950 <= number <= 4009
-                or 4320 <= number <= 4346 or 4560 <= number <= 4602 or 4990 <= number <= 5002):
+                or 4320 <= number <= 4346 or 4560 <= number <= 4602 or 4960 <= number <= 4985 or 4990 <= number <= 5002):
             return "repo-policy"
         if 2160 <= number <= 2179 or number >= 2551:
             return "evidence"
