@@ -159,7 +159,7 @@ impl WtEndpoint {
                 }
                 s.peer_settings = Some(ps);
             }
-            s.control_rx.drain(..total);
+            s.control_rx.consume(total);
         };
         s.control_rx.clear();
         self.close_conn_protocol_error(h, code, reason);

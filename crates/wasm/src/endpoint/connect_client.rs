@@ -57,7 +57,7 @@ impl WtEndpoint {
                         .live_stream()
                         .filter(|_| ftype == h3::frame::DATA)
                         .map(|sid| (sid, s.connect_rx[header..total].to_vec()));
-                    s.connect_rx.drain(..total);
+                    s.connect_rx.consume(total);
                     payload
                 });
                 if let Some((sid, payload)) = capsule {
@@ -69,7 +69,7 @@ impl WtEndpoint {
                 // Session already failed/closed; ignore further CONNECT frames
                 // (a late 200 must not resurrect a discarded session).
                 if let Some(s) = self.sessions.get_mut(&h) {
-                    s.connect_rx.drain(..total);
+                    s.connect_rx.consume(total);
                 }
                 continue;
             }
@@ -85,7 +85,7 @@ impl WtEndpoint {
                 return;
             };
             if let Some(s) = self.sessions.get_mut(&h) {
-                s.connect_rx.drain(..total);
+                s.connect_rx.consume(total);
             }
             // Strictly parse the numeric :status (a malformed value is a bad
             // response, not an interim one).
@@ -170,7 +170,7 @@ impl WtEndpoint {
             {
                 Some(buf) => {
                     let payload = (ftype == h3::frame::DATA).then(|| buf[header..total].to_vec());
-                    buf.drain(..total);
+                    buf.consume(total);
                     payload
                 }
                 None => return,

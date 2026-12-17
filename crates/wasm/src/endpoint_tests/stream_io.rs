@@ -298,7 +298,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     client.sessions.insert(h, sess);
@@ -706,7 +706,7 @@ fn read_streams_skips_self_opened_connect_streams() {
     assert!(client.sessions[&h]
         .extra_rx
         .get(&extra)
-        .is_none_or(Vec::is_empty));
+        .is_none_or(|buf| buf.is_empty()));
 
     // Also model a stale generic index for this CONNECT. With both CONNECTs
     // now idle, each must be polled exactly once, in the protocol pass only.
@@ -922,7 +922,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
                 connect_admitted: false,
                 request_headers_seen: false,
                 // 0x40 starts a two-byte varint. The second byte is still missing.
-                buf: vec![0x40],
+                buf: vec![0x40].into(),
             },
         );
         client.sessions.insert(h, session);
@@ -948,7 +948,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
                 .get_mut(&id)
                 .unwrap()
                 .buf
-                .push(0x40);
+                .extend_from_slice(&[0x40]);
             let route = client.route_wt_in_stream(h, id, false, false, Instant::now());
             assert!(matches!(route, InStreamRoute::WtData {
                 handle, opened: Some((9, 64, opened, false)), payload

@@ -66,7 +66,7 @@ impl WtEndpoint {
                 }
                 st.sid_read = true;
                 st.wt_session_id = Some(sid);
-                st.buf.drain(..n);
+                st.buf.consume(n);
                 let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
                 if let Some((&session, rec)) = record {
                     let within = rec.flow.note_peer_opened(st.is_bidi);
@@ -153,7 +153,7 @@ impl WtEndpoint {
         }
         match st.handle {
             Some(handle) => {
-                let payload = std::mem::take(&mut st.buf);
+                let payload = st.buf.take_unread();
                 InStreamRoute::WtData {
                     handle,
                     payload,

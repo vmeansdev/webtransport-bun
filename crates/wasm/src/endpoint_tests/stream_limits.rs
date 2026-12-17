@@ -106,7 +106,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, session);
@@ -161,7 +161,7 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, session);
@@ -288,7 +288,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     sess.in_streams.insert(
@@ -301,7 +301,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
             handle: Some(3),
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, sess);
@@ -419,7 +419,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, sess);
@@ -489,7 +489,7 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     let mut bytes = Vec::new();

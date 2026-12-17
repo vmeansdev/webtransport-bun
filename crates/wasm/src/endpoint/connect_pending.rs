@@ -41,10 +41,13 @@ impl WtEndpoint {
                 }
             };
             if ftype != h3::frame::HEADERS {
-                self.sessions
+                if let Some(pending) = self
+                    .sessions
                     .get_mut(&h)
                     .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                    .map(|pending| pending.rx.drain(..total));
+                {
+                    pending.rx.consume(total);
+                }
                 continue;
             }
             let decode_result = match self.sessions.get(&h).and_then(|s| {
@@ -60,10 +63,13 @@ impl WtEndpoint {
             else {
                 return;
             };
-            self.sessions
+            if let Some(pending) = self
+                .sessions
                 .get_mut(&h)
                 .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                .map(|pending| pending.rx.drain(..total));
+            {
+                pending.rx.consume(total);
+            }
             let status: Option<u16> = headers
                 .iter()
                 .find(|(k, _)| k == ":status")

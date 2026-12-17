@@ -53,7 +53,7 @@ impl WtEndpoint {
         session.pending_client_connects.insert(
             bidi,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: FrameBuf::default(),
                 deadline: Some(now + std::time::Duration::from_millis(self.handshake_timeout_ms)),
             },
         );

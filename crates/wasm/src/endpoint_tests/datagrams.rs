@@ -304,7 +304,7 @@ fn datagram_session_id_demux_isolates_sessions() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: h3::encode_connect_request("localhost", "/b"),
+            buf: h3::encode_connect_request("localhost", "/b").into(),
         },
     );
     server.parse_server_connect(h, first);

@@ -19,7 +19,7 @@ impl WtEndpoint {
                     handle: None,
                     connect_admitted: false,
                     request_headers_seen: false,
-                    buf: Vec::new(),
+                    buf: FrameBuf::default(),
                 });
             }
         }

@@ -58,7 +58,7 @@ impl WtEndpoint {
                     } else {
                         st.kind = Some(k);
                         if !(k == h3::frame::HEADERS && st.is_bidi) {
-                            st.buf.drain(..n);
+                            st.buf.consume(n);
                         }
                     }
                 } else {

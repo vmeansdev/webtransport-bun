@@ -17,7 +17,7 @@ pub(super) struct InStream {
     pub(super) connect_admitted: bool,
     /// HTTP request HEADERS have been decoded, including declined requests.
     pub(super) request_headers_seen: bool,
-    pub(super) buf: Vec<u8>,
+    pub(super) buf: FrameBuf,
 }
 
 /// The credit we grant the peer on one session, and whether that peer has
@@ -57,7 +57,7 @@ pub(super) const MAX_PENDING_PROTOCOL_BYTES: usize = 64 * 1024;
 
 /// Client secondary CONNECT awaiting a 200 response.
 pub(super) struct PendingClientConnect {
-    pub(super) rx: Vec<u8>,
+    pub(super) rx: FrameBuf,
     pub(super) deadline: Option<Instant>,
 }
 
@@ -247,8 +247,8 @@ pub(super) struct Session {
     /// period whenever the last session ends and disarmed by the next one
     /// (clean close). Cleared while any session is live.
     pub(super) connect_deadline: Option<Instant>,
-    pub(super) connect_rx: Vec<u8>,
-    pub(super) control_rx: Vec<u8>,
+    pub(super) connect_rx: FrameBuf,
+    pub(super) control_rx: FrameBuf,
     /// Inbound QPACK encoder-stream bytes awaiting instruction parse.
     pub(super) qpack_encoder_rx: Vec<u8>,
     /// Inbound QPACK decoder-stream bytes (peer ACKs / ICI).
@@ -278,7 +278,7 @@ pub(super) struct Session {
     pub(super) recv_flow: HashMap<StreamId, RecvRecord>,
     /// Client secondary CONNECT streams after their 200: undecoded H3 frame
     /// bytes. Unlike the primary/server paths these have no other rx buffer.
-    pub(super) extra_rx: HashMap<StreamId, Vec<u8>>,
+    pub(super) extra_rx: HashMap<StreamId, FrameBuf>,
     /// Self-opened bidi WT streams: id -> handle (inbound is raw WT data).
     pub(super) self_bidi: HashMap<StreamId, u32>,
     /// Inbound datagrams the endpoint dropped per live session (over the

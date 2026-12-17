@@ -188,7 +188,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: h3::encode_connect_request("localhost", "/ok"),
+            buf: h3::encode_connect_request("localhost", "/ok").into(),
         },
     );
     server.sessions.insert(h2, sess);

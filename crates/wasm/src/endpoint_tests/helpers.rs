@@ -84,7 +84,7 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: frame,
+            buf: frame.into(),
         },
     );
     server.sessions.insert(h, sess);

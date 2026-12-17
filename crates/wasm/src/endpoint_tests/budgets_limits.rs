@@ -754,7 +754,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     server2.sessions.insert(h, sess2);
@@ -861,7 +861,7 @@ fn process_in_stream_rate_limits_server_stream_opens() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);

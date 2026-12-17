@@ -14,7 +14,7 @@ fn client_non_200_closes_once_and_blocks_resurrection() {
     // A 404 rejection followed (later) by a stray 200.
     let sess = Session {
         primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
-        connect_rx: h3::encode_status_response("404"),
+        connect_rx: h3::encode_status_response("404").into(),
         ..Session::default()
     };
     client.sessions.insert(h, sess);
@@ -88,7 +88,7 @@ fn client_malformed_status_closes() {
     client.id_to_handle.insert(6, h);
     let sess = Session {
         primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
-        connect_rx: h3::encode_status_response("1"), // not a valid 1xx
+        connect_rx: h3::encode_status_response("1").into(), // not a valid 1xx
         ..Session::default()
     };
     client.sessions.insert(h, sess);
@@ -110,7 +110,7 @@ fn client_interim_1xx_then_200_establishes() {
     client.id_to_handle.insert(5, h);
     let mut sess = Session {
         primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
-        connect_rx: h3::encode_status_response("103"),
+        connect_rx: h3::encode_status_response("103").into(),
         ..Session::default()
     };
     sess.connect_rx
@@ -296,7 +296,7 @@ fn parse_pending_client_connect_non_200_and_200() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: h3::encode_status_response("404"),
+                rx: h3::encode_status_response("404").into(),
                 deadline: None,
             },
         );
@@ -326,7 +326,7 @@ fn parse_pending_client_connect_non_200_and_200() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: h3::encode_status_response("200"),
+                rx: h3::encode_status_response("200").into(),
                 deadline: None,
             },
         );
@@ -358,7 +358,7 @@ fn pending_client_connect_deadline_expires_in_handle_timeout() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: Some(t0),
             },
         );
@@ -403,7 +403,7 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: blocked,
+                rx: blocked.into(),
                 deadline: None,
             },
         );
@@ -428,7 +428,7 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: invalid,
+                rx: invalid.into(),
                 deadline: None,
             },
         );
@@ -448,7 +448,13 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
         .get_mut(&h)
         .unwrap()
         .pending_client_connects
-        .insert(pending_sid, PendingClientConnect { rx, deadline: None });
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: rx.into(),
+                deadline: None,
+            },
+        );
     client.parse_pending_client_connect(h, pending_sid);
     assert!(client
         .sessions
@@ -475,7 +481,7 @@ fn parse_client_connect_blocked_fail_closed() {
     h3::encode_field_section_prefix(1, 0, 4096, &mut section).unwrap();
     let sess = Session {
         primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
-        connect_rx: h3::frame_wrap(h3::frame::HEADERS, &section),
+        connect_rx: h3::frame_wrap(h3::frame::HEADERS, &section).into(),
         qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings {
             max_table_capacity: 4096,
             max_blocked_streams: 0,
@@ -518,7 +524,7 @@ fn check_pending_connect_fin(with_response: bool) {
         .insert(
             stream,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: None,
             },
         );
@@ -662,7 +668,7 @@ fn parse_pending_failure_resets_live_quic_stream() {
         .pending_client_connects
         .get_mut(&pending_sid)
         .unwrap()
-        .rx = h3::encode_status_response("404");
+        .rx = h3::encode_status_response("404").into();
     let before = client.conns[&h].stats().frame_tx;
     client.parse_pending_client_connect(h, pending_sid);
     client.poll_transmits(Instant::now(), &mut Vec::new());
@@ -704,7 +710,7 @@ fn parse_pending_qpack_blocked_waits_when_max_blocked_nonzero() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: blocked,
+                rx: blocked.into(),
                 deadline: None,
             },
         );
@@ -776,7 +782,7 @@ fn closing_or_expiring_a_blocked_secondary_connect_retires_its_parser_and_output
         s.pending_client_connects.insert(
             sid,
             PendingClientConnect {
-                rx: reply.headers_frame,
+                rx: reply.headers_frame.into(),
                 deadline: Some(now),
             },
         );
@@ -841,7 +847,8 @@ fn extra_tunnel_rejects_forbidden_type_and_oversize_at_header_boundary() {
         let sess = server.sessions.get_mut(&h).unwrap();
         sess.primary = Primary::live_accepted(primary);
         sess.extra_sessions.insert(extra);
-        sess.extra_rx.insert(extra, wire[..wire.len() - 1].to_vec());
+        sess.extra_rx
+            .insert(extra, wire[..wire.len() - 1].to_vec().into());
         server.parse_extra_connect_capsules(h, extra);
         assert!(
             server.events.is_empty(),
@@ -854,7 +861,7 @@ fn extra_tunnel_rejects_forbidden_type_and_oversize_at_header_boundary() {
             .extra_rx
             .get_mut(&extra)
             .unwrap()
-            .push(*wire.last().unwrap());
+            .extend_from_slice(&wire[wire.len() - 1..]);
         server.parse_extra_connect_capsules(h, extra);
         server.parse_extra_connect_capsules(h, extra);
         assert_eq!(server.events.len(), 1, "one tunnel close {expected:x}");
@@ -914,7 +921,7 @@ fn rejected_primary_discards_buffered_data_without_capsule_delivery() {
     let (mut client, h, conn_id) = client_with_established_peer(1);
     let s = client.sessions.get_mut(&h).unwrap();
     s.primary = Primary::pending_opened(s.primary.stream().unwrap());
-    s.connect_rx = h3::encode_status_response("403");
+    s.connect_rx = h3::encode_status_response("403").into();
     s.connect_rx
         .extend_from_slice(&h3::frame_wrap(0, &crate::capsule::encode_drain()));
     client.parse_client_connect(h);

@@ -91,7 +91,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     let qenc = StreamId::new(Side::Client, Dir::Uni, 1);
@@ -105,7 +105,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     let qdec = StreamId::new(Side::Client, Dir::Uni, 2);
@@ -119,7 +119,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     let wt = StreamId::new(Side::Client, Dir::Uni, 3);
@@ -133,7 +133,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -205,7 +205,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
     let mut sess = Session::default();
     // control_rx stores frames WITHOUT the uni stream-type prefix.
     let (_stype, n) = crate::varint::decode(&preamble).unwrap();
-    sess.control_rx = preamble[n..].to_vec();
+    sess.control_rx = preamble[n..].to_vec().into();
     server.sessions.insert(h, sess);
     server.parse_control(h);
     assert!(server.sessions.get(&h).unwrap().peer_settings.is_some());
@@ -214,7 +214,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
     let mut huge = Vec::new();
     crate::varint::encode(h3::frame::SETTINGS, &mut huge);
     crate::varint::encode(MAX_H3_FRAME_SIZE + 1, &mut huge);
-    server.sessions.get_mut(&h).unwrap().control_rx = huge;
+    server.sessions.get_mut(&h).unwrap().control_rx = huge.into();
     server.parse_control(h);
     assert!(server.events.iter().any(|e| matches!(
         e,
@@ -349,7 +349,7 @@ fn parse_connect_qpack_blocked_with_zero_max_closes() {
         h2,
         Session {
             primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
-            connect_rx: frame,
+            connect_rx: frame.into(),
             qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings::disabled()),
             ..Session::default()
         },
@@ -544,7 +544,7 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: Vec::new(),
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -595,7 +595,7 @@ fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
                 handle: None,
                 connect_admitted: false,
                 request_headers_seen: false,
-                buf: Vec::new(),
+                buf: Vec::new().into(),
             },
         );
         server.sessions.insert(h, sess);

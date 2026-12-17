@@ -403,7 +403,7 @@ fn next_timeout_tracks_pending_client_connect_deadline() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: Some(deadline),
             },
         );

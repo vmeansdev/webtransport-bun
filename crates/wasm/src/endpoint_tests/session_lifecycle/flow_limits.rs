@@ -78,7 +78,7 @@ fn second_settings_closes_once_without_replacing_credit_for_any_split() {
     for split in 0..=frames.len() {
         let (mut server, h, sid) = server_with_flow_session(2);
         server.sessions.get_mut(&h).unwrap().qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
-        server.sessions.get_mut(&h).unwrap().control_rx = frames[..split].to_vec();
+        server.sessions.get_mut(&h).unwrap().control_rx = frames[..split].to_vec().into();
         server.parse_control(h);
         if split < frames.len() {
             assert!(server.events.is_empty(), "premature close at {split}");
@@ -120,14 +120,15 @@ fn invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame()
         let payload = &first[ty + width..];
         let s = server.sessions.get_mut(&h).unwrap();
         s.qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
-        s.control_rx.push(0x04);
-        crate::varint::encode((payload.len() + tail.len()) as u64, &mut s.control_rx);
+        let mut header = vec![0x04];
+        crate::varint::encode((payload.len() + tail.len()) as u64, &mut header);
+        s.control_rx.extend_from_slice(&header);
         s.control_rx.extend_from_slice(payload);
         s.control_rx.extend_from_slice(tail);
         s.control_rx.extend_from_slice(&first);
         server.parse_control(h);
         assert!(server.locally_closed.contains(&h));
-        server.sessions.get_mut(&h).unwrap().control_rx = first;
+        server.sessions.get_mut(&h).unwrap().control_rx = first.into();
         server.parse_control(h);
         let s = &server.sessions[&h];
         assert!(s.settings_received);
@@ -144,7 +145,7 @@ fn closing_connection_ignores_its_first_settings_frame() {
     let (mut server, h, sid) = server_with_flow_session(2);
     server.close_conn_protocol_error(h, 0x107, b"earlier frame too large");
     let s = server.sessions.get_mut(&h).unwrap();
-    s.control_rx = settings_with_credit();
+    s.control_rx = settings_with_credit().into();
     server.parse_control(h);
     let s = &server.sessions[&h];
     assert!(!s.settings_received);
@@ -667,7 +668,8 @@ fn settings_frames(extra: &[(u64, u64)]) -> Vec<u8> {
 #[test]
 fn late_settings_hand_their_initial_limits_to_existing_sessions() {
     let (mut server, h, sid) = server_with_flow_session(2);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&multi_session_settings());
+    server.sessions.get_mut(&h).unwrap().control_rx =
+        settings_frames(&multi_session_settings()).into();
     server.parse_control(h);
     let flow = &server.sessions[&h].flow[&sid];
     assert_eq!(
@@ -685,12 +687,13 @@ fn late_settings_without_the_draft_13_codepoint_or_locally_single_session_change
     let (mut server, h, sid) = server_with_flow_session(2);
     let mut d07_only = multi_session_settings();
     d07_only.remove(0);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only);
+    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only).into();
     server.parse_control(h);
     assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
 
     let (mut server, h, sid) = server_with_flow_session(1);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&multi_session_settings());
+    server.sessions.get_mut(&h).unwrap().control_rx =
+        settings_frames(&multi_session_settings()).into();
     server.parse_control(h);
     assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
 }

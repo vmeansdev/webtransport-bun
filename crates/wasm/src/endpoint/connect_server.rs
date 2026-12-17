@@ -53,7 +53,7 @@ impl WtEndpoint {
                     let is_wt = ftype == h3::frame::DATA && s.is_wt_connect(stream_id);
                     let st = s.in_streams.get_mut(&stream_id)?;
                     let payload = is_wt.then(|| st.buf[header..total].to_vec());
-                    st.buf.drain(..total);
+                    st.buf.consume(total);
                     payload
                 });
                 if let Some(payload) = capsule_payload {
@@ -79,7 +79,7 @@ impl WtEndpoint {
                 Some(s) => {
                     if let Some(st) = s.in_streams.get_mut(&stream_id) {
                         st.request_headers_seen = true;
-                        st.buf.drain(..total);
+                        st.buf.consume(total);
                     }
                     (s.is_wt_connect(stream_id), s.active_wt_count())
                 }

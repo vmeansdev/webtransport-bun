@@ -37,7 +37,7 @@ fn concurrent_request_streams_do_not_interleave() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: vec![0x01], // incomplete HEADERS frame
+            buf: vec![0x01].into(), // incomplete HEADERS frame
         },
     );
     // Parsing the partial stream must be a no-op (not wedge, not consume).
@@ -101,7 +101,7 @@ fn two_connect_sessions_succeed_when_max_is_two() {
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
-            buf: h3::encode_connect_request("localhost", "/b"),
+            buf: h3::encode_connect_request("localhost", "/b").into(),
         },
     );
 
@@ -148,7 +148,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
                 handle: None,
                 connect_admitted: false,
                 request_headers_seen: false,
-                buf: h3::encode_connect_request("localhost", "/b"),
+                buf: h3::encode_connect_request("localhost", "/b").into(),
             },
         );
         sess.in_streams.insert(
@@ -161,7 +161,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
                 handle: None,
                 connect_admitted: false,
                 request_headers_seen: false,
-                buf: h3::encode_connect_request("localhost", "/c"),
+                buf: h3::encode_connect_request("localhost", "/c").into(),
             },
         );
     }
@@ -264,7 +264,7 @@ fn parse_server_connect_rejects_invalid_qpack_and_repeated_headers() {
         .in_streams
         .get_mut(&sid2)
         .unwrap()
-        .buf = h3::encode_connect_request("localhost", "/");
+        .buf = h3::encode_connect_request("localhost", "/").into();
     assert!(matches!(
         server2.poll_event(),
         Some(WtEvent::SessionEstablished {
@@ -297,7 +297,7 @@ fn parse_client_connect_oversized_and_status_edges() {
         h,
         Session {
             primary: Primary::pending_opened(sid),
-            connect_rx: oversized_headers_frame(),
+            connect_rx: oversized_headers_frame().into(),
             ..Session::default()
         },
     );
@@ -321,7 +321,7 @@ fn parse_client_connect_oversized_and_status_edges() {
         h,
         Session {
             primary: Primary::pending_opened(sid),
-            connect_rx: rx,
+            connect_rx: rx.into(),
             ..Session::default()
         },
     );
@@ -341,7 +341,7 @@ fn parse_client_connect_oversized_and_status_edges() {
         h,
         Session {
             primary: Primary::pending_opened(sid),
-            connect_rx: grease_then_ok,
+            connect_rx: grease_then_ok.into(),
             ..Session::default()
         },
     );
@@ -385,7 +385,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
                 handle: None,
                 connect_admitted: false,
                 request_headers_seen: false,
-                buf: Vec::new(),
+                buf: Vec::new().into(),
             },
         );
         server.process_in_stream(h, sid, &incomplete, false, Instant::now());
@@ -477,7 +477,7 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
                 handle: None,
                 connect_admitted: true,
                 request_headers_seen: false,
-                buf: Vec::new(),
+                buf: Vec::new().into(),
             },
         );
     };

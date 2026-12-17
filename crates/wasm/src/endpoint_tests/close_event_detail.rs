@@ -137,7 +137,7 @@ fn a_rejected_secondary_connect_carries_its_status_in_the_detail() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: h3::encode_status_response("404"),
+                rx: h3::encode_status_response("404").into(),
                 deadline: None,
             },
         );

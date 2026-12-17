@@ -231,7 +231,13 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
         .get_mut(&h)
         .unwrap()
         .pending_client_connects
-        .insert(stream_id, PendingClientConnect { rx, deadline: None });
+        .insert(
+            stream_id,
+            PendingClientConnect {
+                rx: rx.into(),
+                deadline: None,
+            },
+        );
     client.parse_pending_client_connect(h, stream_id);
     assert!(client.sessions[&h].pending_client_connects[&stream_id]
         .rx
@@ -337,7 +343,7 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
         .insert(
             StreamId::from(VarInt::from_u32(20)),
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: None,
             },
         );
@@ -431,13 +437,15 @@ fn connect_response_frame_order_before_and_after_success() {
         let (mut client, h, id) = client_with_established_peer(2);
         let s = client.sessions.get_mut(&h).unwrap();
         s.primary = Primary::pending_opened(s.primary.stream().unwrap());
-        s.connect_rx = [prefix, vec![0, 0], h3::encode_status_response("200")].concat();
+        s.connect_rx = [prefix, vec![0, 0], h3::encode_status_response("200")]
+            .concat()
+            .into();
         client.parse_client_connect(h);
         assert_unexpected_frame(&mut client, id);
     }
     for status in ["200", "400"] {
         let (mut client, h, id) = client_with_established_peer(2);
-        client.sessions.get_mut(&h).unwrap().connect_rx = h3::encode_status_response(status);
+        client.sessions.get_mut(&h).unwrap().connect_rx = h3::encode_status_response(status).into();
         client.parse_client_connect(h);
         assert_unexpected_frame(&mut client, id);
     }
@@ -516,7 +524,7 @@ fn secondary_response_data_before_final_headers_closes_both_endpoints() {
             .insert(
                 request,
                 PendingClientConnect {
-                    rx: Vec::new(),
+                    rx: Vec::new().into(),
                     deadline: None,
                 },
             );
@@ -685,7 +693,7 @@ fn secondary_promotion_keeps_the_next_protocol_read_in_the_same_pump() {
         .insert(
             request,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: None,
             },
         );

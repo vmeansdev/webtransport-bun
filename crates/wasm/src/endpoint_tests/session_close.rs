@@ -252,7 +252,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
                         handle: None,
                         connect_admitted: false,
                         request_headers_seen: false,
-                        buf: h3::encode_connect_request("localhost", "/"),
+                        buf: h3::encode_connect_request("localhost", "/").into(),
                     },
                 );
                 m
