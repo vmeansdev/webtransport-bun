@@ -28,8 +28,9 @@ impl SinkRing {
         payload_len: u32,
         aux: u32,
     ) {
-        // SAFETY: pos + 32 <= data_capacity by the geometry invariant; the
-        // cursor pair keeps the consumer out of these bytes.
+        // SAFETY: pos + 32 <= data_capacity by the geometry invariant, which
+        // holds because `tail` is private to the producer and only advances by
+        // admitted costs; the cursor pair keeps the consumer out of these bytes.
         unsafe {
             let p = self.base.add(DATA_OFFSET + pos as usize);
             (p as *mut u32).write_unaligned(rec_len.to_le());
@@ -99,14 +100,15 @@ impl SinkRing {
                 );
             }
         }
-        let new_tail = tail.wrapping_add(cost);
-        let fill = new_tail.wrapping_sub(self.head());
+        self.tail = tail.wrapping_add(cost);
+        let fill = self.fill();
         if fill > self.high_water {
             self.high_water = fill;
             self.config_u32(OFF_HIGH_WATER)
                 .store(fill, Ordering::Relaxed);
         }
-        self.config_u32(OFF_TAIL).store(new_tail, Ordering::Release);
+        self.config_u32(OFF_TAIL)
+            .store(self.tail, Ordering::Release);
     }
 
     /// Push one data-class record (DATA or MESSAGE). Terminal types go

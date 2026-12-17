@@ -16,6 +16,16 @@ pub struct SinkRing {
     /// Wire offset of the first byte the pending gap swallowed.
     pub(super) pending_gap_start_offset: u64,
     pub(super) high_water: u32,
+    /// The producer's cursor. Shared memory only carries a published copy:
+    /// JavaScript can write that word, and a cursor read back from it could
+    /// place a record outside the buffer.
+    pub(super) tail: u32,
+}
+
+/// The pointer a ring writes through. Derived from the exclusive view, because
+/// a pointer taken from a shared one must not be written through.
+pub(crate) fn ring_base(view: &mut [u8]) -> *mut u8 {
+    view.as_mut_ptr()
 }
 
 // SAFETY: the producer task is the only party touching producer-owned state;
@@ -39,7 +49,9 @@ impl SinkRing {
         mode: OverflowMode,
     ) -> Result<Self, String> {
         Self::validate_layout(base.addr(), len, data_capacity)?;
-        std::ptr::write_bytes(base, 0, DATA_OFFSET);
+        // SAFETY: `validate_layout` proved `len` covers the header lines, and
+        // the caller promises `len` writable bytes with no other producer.
+        unsafe { std::ptr::write_bytes(base, 0, DATA_OFFSET) };
         let ring = Self {
             base,
             data_capacity,
@@ -47,6 +59,7 @@ impl SinkRing {
             pending_gap_records: 0,
             pending_gap_start_offset: 0,
             high_water: 0,
+            tail: 0,
         };
         ring.config_u32(OFF_MAGIC).store(MAGIC, Ordering::Relaxed);
         ring.config_u32(OFF_VERSION)
@@ -66,6 +79,8 @@ impl SinkRing {
     }
 
     pub(super) fn config_u64(&self, offset: usize) -> &AtomicU64 {
+        // SAFETY: as for `config_u32`; the 64-bit counters sit at multiples of
+        // 8 from an 8-aligned base.
         unsafe { &*(self.base.add(offset) as *const AtomicU64) }
     }
 
@@ -74,8 +89,15 @@ impl SinkRing {
     }
 
     pub(super) fn tail(&self) -> u32 {
-        // Sole producer: our own store is the only writer.
-        self.config_u32(OFF_TAIL).load(Ordering::Relaxed)
+        self.tail
+    }
+
+    /// Start both cursors at `start`, as if that many bytes had already passed.
+    #[cfg(test)]
+    pub(super) fn seed_cursors(&mut self, start: u32) {
+        self.tail = start;
+        self.config_u32(OFF_TAIL).store(start, Ordering::Relaxed);
+        self.config_u32(OFF_HEAD).store(start, Ordering::Relaxed);
     }
 
     pub(super) fn head(&self) -> u32 {
@@ -84,8 +106,12 @@ impl SinkRing {
         self.config_u32(OFF_HEAD).load(Ordering::Acquire)
     }
 
+    /// Bytes the consumer has not released. HEAD is the consumer's word, so an
+    /// impossible value reads as a full ring instead of overflowing admission.
     pub fn fill(&self) -> u32 {
-        self.tail().wrapping_sub(self.head())
+        self.tail()
+            .wrapping_sub(self.head())
+            .min(self.data_capacity)
     }
 
     pub fn state(&self) -> u32 {

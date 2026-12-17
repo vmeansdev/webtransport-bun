@@ -78,7 +78,7 @@ def prepare(work, ids):
     """
     if not TARGETS.keys() & set(ids):
         return
-    _before(work / RING, "        std::ptr::write_bytes(base, 0, DATA_OFFSET);", """
+    _before(work / RING, "        unsafe { std::ptr::write_bytes(base, 0, DATA_OFFSET) };", """
         assert!(!base.is_null() && (base as usize) % 8 == 0);
         assert!(data_capacity.is_power_of_two());
         assert!((MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity));

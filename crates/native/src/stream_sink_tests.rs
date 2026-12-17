@@ -280,8 +280,7 @@ fn cursor_wraparound_across_u32_boundary() {
     // Park both free-running cursors just below u32::MAX at a position
     // that is ring-aligned (a multiple of cap keeps geometry honest).
     let start = u32::MAX - (u32::MAX % cap) - 4 * cap;
-    ring.config_u32(OFF_TAIL).store(start, Ordering::Relaxed);
-    ring.config_u32(OFF_HEAD).store(start, Ordering::Relaxed);
+    ring.seed_cursors(start);
     let mut consumer = RefConsumer::new(base, cap);
     let mut expect = 0u64;
     for seq in 0..2_000u64 {
@@ -311,6 +310,84 @@ fn cursor_wraparound_across_u32_boundary() {
         consumer.atomic_u32(OFF_HEAD).load(Ordering::Acquire),
         ring.tail()
     );
+}
+
+/// The consumer side is JavaScript with a writable view of the whole buffer,
+/// so the published cursor can hold anything by the time of the next push.
+/// The backing is larger than the declared ring: an escaped write lands in
+/// the canary, inside memory this test owns.
+#[test]
+fn overwritten_tail_word_cannot_move_a_write_outside_the_ring() {
+    const CAP: u32 = 1024;
+    const CANARY: u8 = 0xA5;
+    let ring_len = DATA_OFFSET + CAP as usize;
+    for hostile in [CAP - 1, CAP - 4, CAP - 8, CAP - 24, 2 * CAP - 1, u32::MAX] {
+        for terminal in [false, true] {
+            let mut backing = vec![u64::from_ne_bytes([CANARY; 8]); ring_len / 8 + 64];
+            let base = backing.as_mut_ptr().cast::<u8>();
+            // SAFETY: the backing outlives the ring and covers more than `ring_len`.
+            let mut ring =
+                unsafe { SinkRing::init(base, ring_len, CAP, 0, OverflowMode::Block).unwrap() };
+            ring.config_u32(OFF_TAIL).store(hostile, Ordering::Release);
+            if terminal {
+                ring.push_terminal(RecordType::Eof, 0, 0, &[7; 32], 0);
+            } else {
+                // Matching cursors read as an empty ring, so the push is admitted.
+                ring.config_u32(OFF_HEAD).store(hostile, Ordering::Release);
+                let _ = ring.push(RecordType::Data, 0, 0, &[7; 64]);
+            }
+            let outside = &backing[ring_len / 8..];
+            assert!(
+                outside.iter().all(|word| word.to_ne_bytes() == [CANARY; 8]),
+                "tail word {hostile:#x} moved a write past the ring end"
+            );
+        }
+    }
+}
+
+/// The bridge takes its base pointer through `ring_base`. Natively a pointer
+/// with read-only provenance would pass too: this test is for Miri.
+#[test]
+fn ring_base_allows_writes_through_the_view() {
+    const CAP: u32 = 1024;
+    let mut words = vec![0u64; (DATA_OFFSET + CAP as usize) / 8];
+    // SAFETY: the whole initialized u64 allocation viewed as bytes, exclusively.
+    let view =
+        unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8) };
+    let len = view.len();
+    let base = ring_base(view);
+    // SAFETY: `words` outlives the ring and has no other producer.
+    let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, OverflowMode::Block).unwrap() };
+    let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]).unwrap();
+    assert_eq!(outcome, PushOutcome::Written);
+    drop(ring);
+    assert_eq!(
+        words[(DATA_OFFSET + RECORD_HEADER_BYTES) / 8],
+        u64::from_ne_bytes([7; 8])
+    );
+}
+
+/// A consumer cursor ahead of the producer is impossible. It must read as a
+/// full ring, not overflow the admission sum or corrupt the gauges.
+#[test]
+fn impossible_head_word_reads_as_a_full_ring() {
+    const CAP: u32 = 1024;
+    for (mode, refusal) in [
+        (OverflowMode::Block, PushOutcome::WouldBlock),
+        (OverflowMode::DropNewest, PushOutcome::Dropped),
+    ] {
+        for head in [1, 8, CAP, u32::MAX - CAP] {
+            let mut buffer = TestBuffer::new(CAP);
+            let base = buffer.base();
+            let len = buffer.len();
+            // SAFETY: `buffer` outlives the ring and has no other producer.
+            let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, mode).unwrap() };
+            ring.config_u32(OFF_HEAD).store(head, Ordering::Release);
+            let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]).unwrap();
+            assert_eq!(outcome, refusal, "head {head:#x}");
+            assert_eq!(ring.high_water_bytes(), 0, "head {head:#x}");
+        }
+    }
 }
 
 #[test]

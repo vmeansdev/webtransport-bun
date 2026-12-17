@@ -209,6 +209,7 @@ pub use options::{
     resolve_sink_options, NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions,
     StreamSinkOpenInfo, StreamSinkStatsSnapshot,
 };
+pub(crate) use ring::ring_base;
 pub use ring::SinkRing;
 pub use source::{SinkSource, SinkStop, SinkTaskConfig, SinkWireError};
 pub use task::{run_sink_task, SinkExitGuard};

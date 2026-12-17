@@ -3,7 +3,7 @@
 use super::*;
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_sink::{
-    clock_now_ns, resolve_sink_options, run_sink_task, try_acquire_sink_slot, Deframer,
+    clock_now_ns, resolve_sink_options, ring_base, run_sink_task, try_acquire_sink_slot, Deframer,
     NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing, SinkSource,
     SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
 };
@@ -77,7 +77,7 @@ pub(super) fn open_read_sink_common(
             return Either::B("E_SINK_INTERNAL: buffer reference failed".to_string());
         }
     };
-    let value = match sab.into_value() {
+    let mut value = match sab.into_value() {
         Ok(value) => value,
         Err(_) => {
             sab_ref.release(env);
@@ -104,11 +104,22 @@ pub(super) fn open_read_sink_common(
             return Either::B("E_SINK_INTERNAL: buffer release callback failed".to_string());
         }
     };
-    let bytes: &[u8] = value.as_ref();
+    // napi builds the view from the engine's pointer, which may be null for an
+    // empty one; an empty slice still reaches the layout refusal below.
+    let view: &mut [u8] = if value.length == 0 {
+        &mut []
+    } else {
+        value.as_mut()
+    };
+    let len = view.len();
+    let base = ring_base(view);
+    // SAFETY: `sab_ref` pins the buffer until the sink task has exited. The
+    // package is the only caller and passes a SharedArrayBuffer it has just
+    // allocated, which cannot be detached and has no other producer.
     let ring = match unsafe {
         SinkRing::init(
-            bytes.as_ptr() as *mut u8,
-            bytes.len(),
+            base,
+            len,
             resolved.data_capacity,
             resolved.flags,
             resolved.mode,
