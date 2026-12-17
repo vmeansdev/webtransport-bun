@@ -45,9 +45,12 @@
     ]
   },
   "crates/native/src/arm64_allocator.rs": {
-    "sha256": "be06d1a8d63367de7cabe28dc6099c3b14a7d536acd205e75d7c68ed63c8bc9e",
+    "sha256": "ad89b30205fba948601a480d36e615eea81675aa49a98dd1b6a9c6e1f426275a",
     "candidates": [
       "const BATCH: usize = 1472 * 64 * 32;",
+      "const EXPECTED_BATCH: usize = 1472 * 64 * 32;",
+      "allocs: 0.into(),",
+      "frees: 0.into(),",
       "const CHILD: &str = \"WT_TEST_ARM64_MAPPING\";",
       ".unwrap_or_else(|e| panic!(\"mapping release: {e}\"));"
     ]

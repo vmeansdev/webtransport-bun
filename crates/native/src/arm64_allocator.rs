@@ -105,10 +105,16 @@ mod tests {
     }
     #[test]
     fn allocation_routes_preserve_alignment_and_zero_the_whole_extent() {
-        for size in [BATCH - 1, BATCH, BATCH + 1] {
+        // Independent contract dimensions, not the allocator's BATCH constant.
+        const EXPECTED_BATCH: usize = 1472 * 64 * 32;
+        for size in [EXPECTED_BATCH - 1, EXPECTED_BATCH, EXPECTED_BATCH + 1] {
             for align in [1, 4096, 8192] {
                 let l = layout(size, align);
-                assert_eq!(mapped(l), size == BATCH && align == 1);
+                assert_eq!(
+                    mapped(l),
+                    size == EXPECTED_BATCH && align == 1,
+                    "only exact receive layout maps"
+                );
                 unsafe {
                     let p = NativeAllocator.alloc_zeroed(l);
                     assert!(!p.is_null());
@@ -134,13 +140,22 @@ mod tests {
                 unsafe {
                     let p = NativeAllocator.alloc(layout(a, align));
                     assert!(!p.is_null());
-                    std::slice::from_raw_parts_mut(p, a).fill(0xad);
+                    for i in 0..a {
+                        p.add(i)
+                            .write(((i.wrapping_mul(73) ^ (i >> 8) ^ 0xad) & 255) as u8);
+                    }
                     let q = NativeAllocator.realloc(p, layout(a, align), b);
                     assert!(!q.is_null());
                     assert!(q.addr().is_multiple_of(align));
-                    assert!(std::slice::from_raw_parts(q, a.min(b))
-                        .iter()
-                        .all(|&v| v == 0xad));
+                    assert!(
+                        std::slice::from_raw_parts(q, a.min(b))
+                            .iter()
+                            .enumerate()
+                            .all(
+                                |(i, &v)| v == ((i.wrapping_mul(73) ^ (i >> 8) ^ 0xad) & 255) as u8
+                            ),
+                        "resize preserves indexed common prefix"
+                    );
                     NativeAllocator.dealloc(q, layout(b, align));
                 }
             }
@@ -149,22 +164,47 @@ mod tests {
 
     #[test]
     fn failed_replacement_preserves_the_original_allocation() {
-        struct Fail;
+        // The fixture records deallocation without freeing the live allocation.
+        // The owning NativeAllocator releases it once after the assertions.
+        struct Fail {
+            allocs: std::cell::Cell<usize>,
+            frees: std::cell::Cell<usize>,
+        }
         unsafe impl GlobalAlloc for Fail {
             unsafe fn alloc(&self, _: Layout) -> *mut u8 {
+                self.allocs.set(self.allocs.get() + 1);
                 ptr::null_mut()
             }
             unsafe fn dealloc(&self, _: *mut u8, _: Layout) {
-                std::process::abort()
+                self.frees.set(self.frees.get() + 1);
             }
         }
+        let fail = Fail {
+            allocs: 0.into(),
+            frees: 0.into(),
+        };
         let l = layout(BATCH, 1);
         unsafe {
             let p = NativeAllocator.alloc(l);
             assert!(!p.is_null());
-            std::slice::from_raw_parts_mut(p, BATCH).fill(7);
-            assert!(resize(&Fail, p, l, BATCH + 1).is_null());
-            assert!(std::slice::from_raw_parts(p, BATCH).iter().all(|&v| v == 7));
+            for i in 0..BATCH {
+                p.add(i)
+                    .write(((i.wrapping_mul(73) ^ (i >> 8) ^ 7) & 255) as u8);
+            }
+            assert!(
+                resize(&fail, p, l, BATCH + 1).is_null(),
+                "failed resize returns null"
+            );
+            assert_eq!(fail.allocs.get(), 1, "one replacement attempt");
+            assert_eq!(fail.frees.get(), 0, "failure retains original ownership");
+            assert!(
+                std::slice::from_raw_parts(p, BATCH)
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &v)| v == ((i.wrapping_mul(73) ^ (i >> 8) ^ 7) & 255) as u8),
+                "failed resize preserves indexed source"
+            );
+
             NativeAllocator.dealloc(p, l);
         }
     }
@@ -187,15 +227,29 @@ mod tests {
         unsafe {
             let p = NativeAllocator.alloc(l);
             assert!(!p.is_null());
-            let mut residency = 0;
-            let last = p.add(BATCH - 65536).cast();
-            assert_eq!(libc::mincore(last, 1, &mut residency), 0);
+            // Sample page starts using the running kernel's actual page size.
+            let page_size = libc::sysconf(libc::_SC_PAGESIZE);
+            assert!(page_size > 0, "valid kernel page size");
+            let page_size = page_size as usize;
+            assert!(page_size <= BATCH / 2, "distinct sample pages");
+            let pages = [
+                p.cast(),
+                p.add((BATCH / 2 / page_size) * page_size).cast(),
+                p.add(((BATCH - 1) / page_size) * page_size).cast(),
+            ];
+            for page in pages {
+                let mut residency = 0;
+                let result = libc::mincore(page, 1, &mut residency);
+                assert_eq!(result, 0, "sample page mapped before free");
+            }
             NativeAllocator.dealloc(p, l);
-            assert_eq!(libc::mincore(last, 1, &mut residency), -1);
-            assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::ENOMEM)
-            );
+            for page in pages {
+                let mut residency = 0;
+                let result = libc::mincore(page, 1, &mut residency);
+                let errno = std::io::Error::last_os_error().raw_os_error();
+                assert_eq!(result, -1, "sample page unmapped after free");
+                assert_eq!(errno, Some(libc::ENOMEM), "unmapped sample reports ENOMEM");
+            }
         }
     }
 }

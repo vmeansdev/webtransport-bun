@@ -761,8 +761,8 @@
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
-    "digest": "2d31b9cf73b06bbd49013e7621a4f179cbf1081019dfc61cbd77946be02f78cb",
-    "reason": "Bound the mapping child lifetime and require its exact successful test identity on glibc. Allocation and mapping policy remain unchanged."
+    "digest": "10ec4bfc59557875879d83edadc4d37af5550fa7f10f8996689d37abeafd57ef",
+    "reason": "Bound the mapping child lifetime and require its exact successful test identity on glibc. Allocation and mapping policy remain unchanged. Strengthen isolated test fixtures with independent batch dimensions, indexed initialized bytes, recorded failure ownership, and kernel-page-aligned sampled unmap checks. Production allocator policy is unchanged."
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
