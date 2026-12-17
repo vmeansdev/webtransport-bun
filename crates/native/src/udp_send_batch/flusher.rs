@@ -2,7 +2,13 @@
 
 use super::*;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", test)),
+    expect(
+        dead_code,
+        reason = "off Linux the priority send always falls back, so only GsoFallback is built; dispatch still handles every outcome"
+    )
+)]
 pub(super) enum PrioritySend {
     Sent,
     WouldBlock,
@@ -81,7 +87,7 @@ where
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn classify_priority_send<F>(
     segment_size: Option<usize>,
     contents_len: usize,
