@@ -10102,5 +10102,29 @@
     "packages/webtransport/test/sink/sink-wasm.test.ts",
     "terminal excludes unprocessed tails framed=true end=close immediate=true",
     "only processed bytes before terminal"
+  ],
+  "3710": [
+    "vendor/wtransport-fork/wtransport/src/connection.rs",
+    "self.zero_rtt.accepted().await",
+    "self.zero_rtt.accepted().await && !matches!(&self.zero_rtt, ZeroRtt::Early { ours: true, .. })",
+    "early-data",
+    "resumed_connection_establishes_the_session_in_0rtt",
+    "server should have accepted the early data"
+  ],
+  "3711": [
+    "vendor/wtransport-fork/wtransport/src/connection.rs",
+    "self.zero_rtt.accepted().await",
+    "self.zero_rtt.accepted().await || matches!(&self.zero_rtt, ZeroRtt::Rejected)",
+    "early-data",
+    "connection_survives_repeated_rejections",
+    "repeated rejection must not report acceptance at iteration 0"
+  ],
+  "3712": [
+    "vendor/wtransport-fork/wtransport/src/connection.rs",
+    "self.zero_rtt.accepted().await",
+    "self.zero_rtt.accepted().await && !matches!(&self.zero_rtt, ZeroRtt::Early { ours: true, .. })",
+    "early-data",
+    "replayed_0rtt_flight_does_not_establish_a_second_session",
+    "the captured flight must be one the server actually accepted"
   ]
 }

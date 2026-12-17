@@ -10298,7 +10298,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/tests/zero_rtt.rs": {
-    "sha256": "f47bbda97e9577cb3fadb450af8e81dd5a4330acb2694600d7665f94e2d7827f",
+    "sha256": "67ccd31d51260859238b580a1b34e0759d52ff13aa4d8763d0f7d82f03884903",
     "candidates": [
       "zero_rtt: true,",
       "..Default::default()",

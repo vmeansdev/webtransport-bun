@@ -751,8 +751,8 @@
   },
   "file/vendor/wtransport-fork/wtransport/tests/zero_rtt.rs": {
     "decision": "no-default",
-    "digest": "cd2749052cda53a0be9a01287f7dc2068593c8b31f33937062ccb9132cf9f353",
-    "reason": "Observe TLS ticket insertion and consumption and actual early requests instead of assuming resumption after a delay. Test-only store delegates to rustls without altering shipped security policy."
+    "digest": "db7b5e2e50b7d4a832a5218af7268032253f123db9c291afb3f60c1f16d8f4d3",
+    "reason": "Bound complete scenarios and each outstanding confirmation with test deadlines only. TLS behavior and replay settings remain unchanged."
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",

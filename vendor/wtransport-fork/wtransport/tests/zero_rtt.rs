@@ -25,6 +25,14 @@ use wtransport::Endpoint;
 /// the first connection of any client is always a full handshake.
 #[tokio::test]
 async fn fresh_client_falls_back_to_full_handshake() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_fresh_client_falls_back_to_full_handshake(),
+    )
+    .await?
+}
+
+async fn run_fresh_client_falls_back_to_full_handshake() -> Result<()> {
     let server = echo_server(true).await?;
 
     let (tls, tickets) = shared_tls_config();
@@ -46,6 +54,14 @@ async fn fresh_client_falls_back_to_full_handshake() -> Result<()> {
 /// Enabling 0-RTT must not disturb anything about an ordinary connection.
 #[tokio::test]
 async fn enabling_0rtt_leaves_1rtt_behaviour_intact() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_enabling_0rtt_leaves_1rtt_behaviour_intact(),
+    )
+    .await?
+}
+
+async fn run_enabling_0rtt_leaves_1rtt_behaviour_intact() -> Result<()> {
     let with_0rtt = echo_server(true).await?;
     let without_0rtt = echo_server(false).await?;
 
@@ -78,6 +94,14 @@ async fn enabling_0rtt_leaves_1rtt_behaviour_intact() -> Result<()> {
 /// even against a 0-RTT-enabled server.
 #[tokio::test]
 async fn plain_client_never_reports_0rtt() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_plain_client_never_reports_0rtt(),
+    )
+    .await?
+}
+
+async fn run_plain_client_never_reports_0rtt() -> Result<()> {
     let server = echo_server(true).await?;
     let endpoint = Endpoint::client(client_config())?;
 
@@ -94,6 +118,14 @@ async fn plain_client_never_reports_0rtt() -> Result<()> {
 /// session request in its opening flight.
 #[tokio::test]
 async fn resumed_connection_establishes_the_session_in_0rtt() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_resumed_connection_establishes_the_session_in_0rtt(),
+    )
+    .await?
+}
+
+async fn run_resumed_connection_establishes_the_session_in_0rtt() -> Result<()> {
     let server = echo_server(true).await?;
     let (tls, tickets) = shared_tls_config();
 
@@ -119,7 +151,7 @@ async fn resumed_connection_establishes_the_session_in_0rtt() -> Result<()> {
         "server should have read the session request before the handshake completed"
     );
     assert!(
-        connection.handshake_confirmed().await,
+        tokio::time::timeout(Duration::from_secs(1), connection.handshake_confirmed()).await?,
         "server should have accepted the early data"
     );
     assert_eq!(echo(&connection, b"second").await?, b"second");
@@ -135,6 +167,14 @@ async fn resumed_connection_establishes_the_session_in_0rtt() -> Result<()> {
 /// store rejects it.
 #[tokio::test]
 async fn rejected_0rtt_falls_back_on_the_same_connection() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_rejected_0rtt_falls_back_on_the_same_connection(),
+    )
+    .await?
+}
+
+async fn run_rejected_0rtt_falls_back_on_the_same_connection() -> Result<()> {
     let known_server = echo_server(true).await?;
     let restarted_server = echo_server(true).await?;
     let (tls, tickets) = shared_tls_config();
@@ -153,7 +193,7 @@ async fn rejected_0rtt_falls_back_on_the_same_connection() -> Result<()> {
 
     assert_eq!(tickets.consumed(), 1);
     assert!(
-        !connection.handshake_confirmed().await,
+        !tokio::time::timeout(Duration::from_secs(1), connection.handshake_confirmed()).await?,
         "the early data should have been rejected"
     );
     assert!(
@@ -178,6 +218,14 @@ async fn rejected_0rtt_falls_back_on_the_same_connection() -> Result<()> {
 /// recovered connection must keep working for more than the one exchange above.
 #[tokio::test]
 async fn connection_survives_repeated_rejections() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_connection_survives_repeated_rejections(),
+    )
+    .await?
+}
+
+async fn run_connection_survives_repeated_rejections() -> Result<()> {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -201,7 +249,10 @@ async fn connection_survives_repeated_rejections() -> Result<()> {
         )?;
 
         assert_eq!(tickets.consumed(), usize::from(i) + 1);
-        assert!(!connection.handshake_confirmed().await);
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(1), connection.handshake_confirmed()).await?,
+            "repeated rejection must not report acceptance at iteration {i}"
+        );
 
         let payload = [i; 32];
         let got = anyhow::Context::context(
@@ -225,6 +276,14 @@ async fn connection_survives_repeated_rejections() -> Result<()> {
 /// machinery failing to do anything.
 #[tokio::test]
 async fn replayed_0rtt_flight_does_not_establish_a_second_session() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_replayed_0rtt_flight_does_not_establish_a_second_session(),
+    )
+    .await?
+}
+
+async fn run_replayed_0rtt_flight_does_not_establish_a_second_session() -> Result<()> {
     let server = echo_server(true).await?;
     let flight = capture_0rtt_flight(&server).await?;
 
@@ -252,6 +311,14 @@ async fn replayed_0rtt_flight_does_not_establish_a_second_session() -> Result<()
 /// and the application sees the session a second time.
 #[tokio::test]
 async fn replay_control_a_store_without_take_once_accepts_the_copy() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_replay_control_a_store_without_take_once_accepts_the_copy(),
+    )
+    .await?
+}
+
+async fn run_replay_control_a_store_without_take_once_accepts_the_copy() -> Result<()> {
     let server = echo_server_with(ServerOptions {
         zero_rtt: true,
         session_storage: Some(ReplayableStore::new()),
@@ -299,7 +366,7 @@ async fn capture_0rtt_flight(server: &EchoServer) -> Result<Vec<Vec<u8>>> {
     let connection = endpoint.connect_0rtt(relay.url()).await?;
 
     assert!(
-        connection.handshake_confirmed().await,
+        tokio::time::timeout(Duration::from_secs(1), connection.handshake_confirmed()).await?,
         "the captured flight must be one the server actually accepted"
     );
 
@@ -321,6 +388,14 @@ async fn capture_0rtt_flight(server: &EchoServer) -> Result<Vec<Vec<u8>>> {
 /// `connect_0rtt` must degrade to an ordinary connection rather than fail.
 #[tokio::test]
 async fn connect_0rtt_without_a_shared_tls_config_falls_back() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_connect_0rtt_without_a_shared_tls_config_falls_back(),
+    )
+    .await?
+}
+
+async fn run_connect_0rtt_without_a_shared_tls_config_falls_back() -> Result<()> {
     let server = echo_server(true).await?;
 
     for _ in 0..2 {
@@ -347,6 +422,14 @@ async fn connect_0rtt_without_a_shared_tls_config_falls_back() -> Result<()> {
 /// `connect` never sends early data, even from a configuration that has a ticket to resume.
 #[tokio::test]
 async fn plain_connect_never_sends_early_data() -> Result<()> {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        run_plain_connect_never_sends_early_data(),
+    )
+    .await?
+}
+
+async fn run_plain_connect_never_sends_early_data() -> Result<()> {
     let server = echo_server(true).await?;
     let (tls, tickets) = shared_tls_config();
     let endpoint = Endpoint::client(zero_rtt_client_config(&tls))?;
