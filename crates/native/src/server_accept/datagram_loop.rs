@@ -85,6 +85,8 @@ pub(super) fn spawn_datagram_receive_loop(
         panic_guard::PanicScope::Session(id.clone()),
         async move {
             let conn_dgram = end.conn.clone();
+            // This park is counted; a wake that brings no room continues it.
+            let mut parked = false;
             loop {
                 panic_guard::panic_point(owner_server_id, "receive");
                 if server_metrics::ServerMetrics::session_queue_cannot_fit(
@@ -103,7 +105,10 @@ pub(super) fn spawn_datagram_receive_loop(
                         lim_dgram.max_queued_bytes_per_session,
                         lim_dgram.max_datagram_size as u64,
                     ) {
-                        m_dgram.record_datagram_skip_queue_full();
+                        if !parked {
+                            parked = true;
+                            m_dgram.record_datagram_skip_queue_full();
+                        }
                         tokio::select! {
                             biased;
                             _ = session_notified => {}
@@ -117,6 +122,7 @@ pub(super) fn spawn_datagram_receive_loop(
                         continue;
                     }
                 }
+                parked = false;
                 tokio::select! {
                     biased;
                     res = conn_dgram.receive_datagram() => {

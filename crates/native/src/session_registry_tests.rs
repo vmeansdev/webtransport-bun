@@ -1,4 +1,5 @@
 use super::*;
+use crate::server_metrics::ReserveQueuedBytes;
 use tokio::time::{timeout, Duration};
 
 const GLOBAL_MAX: u64 = 1 << 20;
@@ -1203,4 +1204,135 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
         remove(id);
     })
     .await;
+}
+
+/// Receive-side stream budget charging the same global counter as datagrams.
+fn stream_budget(metrics: &Arc<ServerMetrics>) -> crate::client_stream::StreamBudget {
+    use crate::client_stream::{BudgetDirection, StreamBudget};
+    StreamBudget {
+        server_metrics: Arc::clone(metrics),
+        session_metrics: Arc::default(),
+        stream_queued: Arc::default(),
+        max_global: 1 << 30,
+        max_session: 2 * SESSION_MAX,
+        max_stream: SESSION_MAX,
+        capacity_notify: StreamBudget::new_notify(),
+        direction: BudgetDirection::Receive,
+        backpressure_timeout_ms: 1,
+        client_log: None,
+    }
+}
+
+type ParkedSend =
+    std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<(), &'static str>>>>;
+
+/// A datagram send of `SESSION_MAX` bytes on its own session.
+fn other_session_send(metrics: &Arc<ServerMetrics>) -> ParkedSend {
+    Box::pin(wait_for_datagram_backpressure_slot(
+        Arc::clone(metrics),
+        Arc::default(),
+        Arc::default(),
+        SESSION_MAX,
+        Instant::now() + Duration::from_secs(60),
+        Arc::default(),
+    ))
+}
+
+async fn goes_out(what: &str, send: ParkedSend) {
+    let sent = timeout(Duration::from_secs(1), send).await;
+    assert_eq!(sent.map_err(|_| "still parked"), Ok(Ok(())), "{what}");
+}
+
+/// Releasing stream bytes frees the global budget datagrams wait on too.
+#[tokio::test]
+async fn a_stream_release_wakes_a_datagram_send_parked_on_the_global_budget() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let budget = stream_budget(&metrics);
+    let rest = GLOBAL_MAX - SESSION_MAX;
+    assert!(metrics.try_reserve_queued_bytes(rest, GLOBAL_MAX));
+    assert!(budget.try_reserve(SESSION_MAX));
+    let mut send = other_session_send(&metrics);
+    assert!(
+        poll_now(&mut send).is_pending(),
+        "the global budget is full"
+    );
+    budget.release(SESSION_MAX);
+    goes_out("after the stream released", send).await;
+}
+
+fn poll_now<F: std::future::Future + Unpin>(future: &mut F) -> std::task::Poll<F::Output> {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    std::pin::Pin::new(future).poll(&mut cx)
+}
+
+/// A reservation refused by its session gives its global charge back. A send
+/// on another session that met the full global budget in between has to hear
+/// that, or it waits for a release that may never come.
+#[tokio::test]
+async fn a_rolled_back_global_charge_wakes_the_send_it_refused() {
+    use crate::server_metrics::AFTER_GLOBAL_CHARGE;
+    for case in ["datagram", "stream session tier", "stream tier"] {
+        let metrics = Arc::new(ServerMetrics::default());
+        let rest = GLOBAL_MAX - SESSION_MAX;
+        assert!(metrics.try_reserve_queued_bytes(rest, GLOBAL_MAX));
+        let budget = stream_budget(&metrics);
+        let (session, stream) = (
+            Arc::clone(&budget.session_metrics),
+            Arc::clone(&budget.stream_queued),
+        );
+        let parked = std::rc::Rc::new(std::cell::RefCell::new(other_session_send(&metrics)));
+        let racer = std::rc::Rc::clone(&parked);
+        AFTER_GLOBAL_CHARGE.set(Some(Box::new(move || {
+            let tier = if case == "stream tier" {
+                &*stream
+            } else {
+                &session.queued_bytes
+            };
+            tier.store(2 * SESSION_MAX, Ordering::Relaxed);
+            let seen = poll_now(&mut *racer.borrow_mut());
+            assert!(seen.is_pending(), "{case}: the global budget looks full");
+        })));
+        if case == "datagram" {
+            let refused = metrics.try_reserve_queued_bytes_with_session(
+                &budget.session_metrics.queued_bytes,
+                SESSION_MAX,
+                GLOBAL_MAX,
+                SESSION_MAX,
+            );
+            assert!(matches!(refused, ReserveQueuedBytes::Session), "{case}");
+        } else {
+            assert!(!budget.try_reserve(SESSION_MAX), "{case}");
+        }
+        assert!(AFTER_GLOBAL_CHARGE.take().is_none(), "{case}: no race ran");
+        let Ok(send) = std::rc::Rc::try_unwrap(parked) else {
+            panic!("the racer is gone");
+        };
+        goes_out(case, send.into_inner()).await;
+        let queued = metrics.queued_bytes_global.load(Ordering::Relaxed);
+        assert_eq!(queued, GLOBAL_MAX, "{case}: charged once");
+    }
+}
+
+/// A refusal the session or stream could give at once must not touch the
+/// global budget, or every full stream would wake every parked send.
+#[tokio::test]
+async fn a_full_tier_is_refused_without_waking_other_sessions() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let budget = stream_budget(&metrics);
+    let mut woken = std::pin::pin!(metrics.datagram_capacity_notify.notified());
+    woken.as_mut().enable();
+    let session = &budget.session_metrics.queued_bytes;
+    session.store(2 * SESSION_MAX, Ordering::Relaxed);
+    assert!(!budget.try_reserve(1));
+    let refuse = |global_max| {
+        metrics.try_reserve_queued_bytes_with_session(session, 1, global_max, SESSION_MAX)
+    };
+    assert!(matches!(refuse(GLOBAL_MAX), ReserveQueuedBytes::Session));
+    // With both budgets full the global one is still the reason given.
+    assert!(matches!(refuse(0), ReserveQueuedBytes::Global));
+    session.store(0, Ordering::Relaxed);
+    budget.stream_queued.store(SESSION_MAX, Ordering::Relaxed);
+    assert!(!budget.try_reserve(1));
+    assert!(poll_now(&mut woken).is_pending(), "nobody was woken");
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
 }

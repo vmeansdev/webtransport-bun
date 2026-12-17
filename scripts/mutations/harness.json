@@ -3129,8 +3129,8 @@
   ],
   "2255": [
     "crates/native/src/client_stream/budget.rs",
-    "if !Self::try_counter(session, n, Self::half(self.max_session)) {",
-    "if !Self::try_counter(session, n, Self::half(self.max_session).max(1)) {",
+    "let session_max = Self::half(self.max_session);",
+    "let session_max = Self::half(self.max_session).max(1);",
     "native",
     "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
     "receive charged a disabled tier"

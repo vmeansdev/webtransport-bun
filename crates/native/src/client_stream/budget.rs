@@ -219,22 +219,45 @@ impl StreamBudget {
             .is_ok()
     }
 
+    /// A full session or stream is refused before the global budget is
+    /// touched, so only a lost race rolls a charge back.
     pub fn try_reserve(&self, n: u64) -> bool {
         let global = self.global_counter();
         let session = self.session_counter();
+        let session_max = Self::half(self.max_session);
+        let fits = |counter: &AtomicU64, max: u64| {
+            let next = counter.load(Ordering::Relaxed).checked_add(n);
+            next.is_some_and(|next| next <= max)
+        };
+        if !fits(session, session_max) || !fits(&self.stream_queued, self.max_stream) {
+            return false;
+        }
         if !Self::try_counter(global, n, Self::half(self.max_global)) {
             return false;
         }
-        if !Self::try_counter(session, n, Self::half(self.max_session)) {
+        crate::server_metrics::after_global_charge();
+        if !Self::try_counter(session, n, session_max) {
             global.fetch_sub(n, Ordering::Relaxed);
+            self.wake_datagram_waiters();
             return false;
         }
         if !Self::try_counter(&self.stream_queued, n, self.max_stream) {
             session.fetch_sub(n, Ordering::Relaxed);
             global.fetch_sub(n, Ordering::Relaxed);
+            self.wake_datagram_waiters();
             return false;
         }
         true
+    }
+
+    /// Received stream bytes share the global budget that datagram sends and
+    /// receive loops of every session wait on; sent ones have their own.
+    fn wake_datagram_waiters(&self) {
+        if self.direction == BudgetDirection::Receive {
+            self.server_metrics
+                .datagram_capacity_notify
+                .notify_waiters();
+        }
     }
 
     pub fn release(&self, n: u64) {
@@ -246,5 +269,6 @@ impl StreamBudget {
         self.global_counter().fetch_sub(n, Ordering::Release);
         // Wake any recv loop parked waiting for budget headroom.
         self.capacity_notify.notify_waiters();
+        self.wake_datagram_waiters();
     }
 }

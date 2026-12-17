@@ -165,3 +165,20 @@ mod snapshot;
 #[cfg(test)]
 #[path = "server_metrics_tests.rs"]
 mod tests;
+
+/// Runs between a reservation's charge on the global budget and the one on its
+/// session, where a test can stand in for another session racing it. Nothing
+/// outside tests.
+#[inline]
+pub(crate) fn after_global_charge() {
+    #[cfg(test)]
+    if let Some(race) = AFTER_GLOBAL_CHARGE.take() {
+        race();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_GLOBAL_CHARGE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}

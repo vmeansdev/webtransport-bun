@@ -770,6 +770,35 @@ fn start_loopback_server(
     (metrics, ShutdownOnDrop(Some(shutdown_tx)), port)
 }
 
+/// The receive loop counts each time it stops receiving for lack of session
+/// room, not each wake while it still has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_parked_receive_loop_counts_one_skip_however_often_it_wakes() {
+    let session = start_loopback_session(unique_registry_owner()).await;
+    let state = session_registry::get_datagram_send_state(&session.id).expect("live session");
+    let (metrics, sm, limits, notify) = (&state.1, &state.2, &state.3, &state.4);
+    let skipped = || metrics.datagrams_skipped_queue_full.load(Ordering::Relaxed);
+    let settle = || tokio::time::sleep(Duration::from_millis(30));
+    for round in 1..=2 {
+        let full = limits.max_queued_bytes_per_session;
+        sm.queued_bytes.store(full, Ordering::Relaxed);
+        // Refused by the full session; then the loop parks before the next.
+        session.conn.send_datagram(b"x").expect("send");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while skipped() < round && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        for _ in 0..5 {
+            metrics.datagram_capacity_notify.notify_waiters();
+            settle().await;
+        }
+        assert_eq!(skipped(), round, "wakes without room are the same park");
+        sm.queued_bytes.store(0, Ordering::Relaxed);
+        notify.notify_waiters();
+        settle().await;
+    }
+}
+
 /// `maxDatagramSize` can be set above what the path carries. Such a payload is
 /// refused as too long, at once, and the session keeps sending.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
