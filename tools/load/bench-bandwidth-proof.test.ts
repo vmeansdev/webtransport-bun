@@ -167,8 +167,8 @@ test("bandwidth receive-only never sends while echo records send outcomes", asyn
 			yield last;
 		},
 		async sendDatagram(packet: Uint8Array) {
-			attempts.push(packet);
-			if (packet === last) throw Error("failed send");
+			attempts.push(Uint8Array.from(packet));
+			if (attempts.length === 2) throw Error("failed send");
 		},
 	};
 	expect(bandwidthReceiver(undefined).echo, "default composite").toBe(true);
@@ -194,7 +194,10 @@ test("bandwidth receive-only never sends while echo records send outcomes", asyn
 	expect(composite.echo, "explicit composite").toBe(true);
 	composite.onSession(session);
 	await boundedBench(composite.finish(), 500, "echo fixture");
-	expect(attempts, "ordered echo payloads").toEqual([first, last]);
+	expect(attempts, "ordered echo payloads").toEqual([
+		Uint8Array.of(9, 8, 7),
+		Uint8Array.of(1),
+	]);
 	expect(composite.counters, "failed echo distinguished").toEqual({
 		serverRx: 2,
 		serverRxBytes: 4,

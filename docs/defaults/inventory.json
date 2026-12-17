@@ -6492,7 +6492,7 @@
     "sha256": "66e569cdb9078c2a36cf6e3a5d817b89ec072ff75792bfaf93eeafc6c8ba9266"
   },
   "tools/load/bench-bandwidth-proof.test.ts": {
-    "sha256": "dde80ceeaa7ff0d00a309af7bdd0f1afd479ff8de94149156d5a078de8074a29",
+    "sha256": "a8185148e2018599c61acd9a0090d55022b53b450f42581a95634d357b24e65c",
     "candidates": [
       "clientSent: 3,",
       "clientErr: 1,",

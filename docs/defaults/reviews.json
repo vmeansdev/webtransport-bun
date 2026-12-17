@@ -611,8 +611,8 @@
   },
   "file/tools/load/bench-bandwidth-proof.test.ts": {
     "decision": "no-default",
-    "digest": "b02d6dd9e0a1f999aceef86d2522af93da936471ecea2edeb0340c8604fad75c",
-    "reason": "Reject silent truncation, removal of invalid entries, unsafe rates and loss of repeated ladder steps."
+    "digest": "07dfe08f71bc433db12079dc8f83ccd7edade1aa6223e2fc079d21e4681faa46",
+    "reason": "Capture independent echo payload snapshots and fail a specific attempt regardless of object identity."
   },
   "file/tools/load/bench-bandwidth-proof.ts": {
     "decision": "no-default",

@@ -8638,5 +8638,13 @@
     "native",
     "egress_pacer::tests::the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure",
     "incorrect surviving report at 2047"
+  ],
+  "3410": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "await session.sendDatagram(packet);",
+    "packet.fill(0); await session.sendDatagram(packet);",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth receive-only never sends",
+    "ordered echo payloads"
   ]
 }
