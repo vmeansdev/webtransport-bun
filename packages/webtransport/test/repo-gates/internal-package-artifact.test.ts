@@ -410,11 +410,11 @@ test("fixture archive contains the exact package files and exports", () => {
 	expect(readFileSync(createFixtureTarball(root))).toEqual(first);
 });
 
-test("fixture archive installs and rejects an invalid export", async () => {
-	for (const [entry, valid] of [
-		["./index.js", true],
-		["./missing.js", false],
-	] as const) {
+for (const [entry, valid] of [
+	["./index.js", true],
+	["./missing.js", false],
+] as const) {
+	test(`fixture archive ${valid ? "imports its export" : "rejects a missing export"}`, async () => {
 		const root = mkdtempSync(join(tmpdir(), "wt-fixture-consumer-"));
 		tempRoots.push(root);
 		const tarball = createFixtureTarball(root, entry);
@@ -422,6 +422,7 @@ test("fixture archive installs and rejects an invalid export", async () => {
 			join(root, "package.json"),
 			'{"private":true,"type":"module"}',
 		);
+		const limits = { cwd: root, killGraceMs: 250, treeKillTimeoutMs: 1_500 };
 		await packageArtifact.runPackageCommand(
 			"npm",
 			[
@@ -432,7 +433,7 @@ test("fixture archive installs and rejects an invalid export", async () => {
 				"--no-fund",
 				tarball,
 			],
-			{ cwd: root, label: "fixture install" },
+			{ ...limits, timeoutMs: 5_000, label: "fixture install" },
 		);
 		const consumer = join(root, "consumer.mjs");
 		writeFileSync(
@@ -441,17 +442,21 @@ test("fixture archive installs and rejects an invalid export", async () => {
 		);
 		const result = await capturedError(
 			packageArtifact.runPackageCommand("node", [consumer], {
-				cwd: root,
+				...limits,
+				timeoutMs: 2_000,
 				label: "fixture import",
 			}),
 		);
 		if (valid) expect(result).toBeUndefined();
 		else {
-			expect(result?.message).toContain("fixture import exited with code");
-			expect(result?.message).toContain("missing.js");
+			expect(result?.message).toContain("fixture import exited with code 1");
+			expect(result?.message).toContain("ERR_MODULE_NOT_FOUND");
+			expect(result?.message.replaceAll("\\", "/")).toContain(
+				"/node_modules/webtransport-package-fixture/missing.js",
+			);
 		}
-	}
-});
+	});
+}
 
 test.serial.skipIf(process.platform === "win32")(
 	"exact-package smoke kills its hanging runtime descendant and preserves diagnostics",
