@@ -199,6 +199,21 @@ export function consistentPackets(
 		].every((n) => Number.isSafeInteger(n) && n >= 0)
 	)
 		return false;
+	if (profile.burstLoss) {
+		// For a direction with k packets, clamp(k - prefix, 0, width) packets drop.
+		// Minimize by using both free prefixes then filling just one burst.
+		// Maximum either fills one burst or pays both prefixes to enter both bursts.
+		const prefix = profile.burstLoss.startPacket - 1;
+		const width = profile.burstLoss.packetCount;
+		const both = Math.max(0, seen - 2 * prefix);
+		const minimum = Math.min(width, both);
+		const maximum = Math.max(
+			Math.min(width, seen - prefix),
+			Math.min(2 * width, both),
+		);
+		if (burstDropped < minimum || burstDropped > maximum) return false;
+	}
+
 	const sent = seen - dropped;
 	return (
 		seen > 0 &&

@@ -280,6 +280,33 @@ describe("fault-matrix proof", () => {
 		});
 	}
 
+	it("R5E15 burst counts must be attainable under a directional packet split", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const stats = scenarioAt(matrix, 5).stats;
+		const trial = (seen: number, dropped: number) => {
+			Object.assign(stats, {
+				seen,
+				dropped,
+				burstDropped: dropped,
+				forwarded: seen - dropped,
+			});
+			return check(matrix);
+		};
+		expect(trial(196, 6)).toBe("");
+		expect(trial(196, 3)).toBe("");
+		expect(
+			trial(196, 2),
+			"burst loss cannot undercount both directions",
+		).toContain("burst-loss: inconsistent packet accounting");
+		expect(
+			trial(11, 1),
+			"burst loss cannot precede its start packet",
+		).toContain("burst-loss: inconsistent packet accounting");
+		expect(trial(20, 4)).toContain(
+			"burst-loss: inconsistent packet accounting",
+		);
+	});
+
 	it("R5E8 fault proof conserves packets and binds the fault project", () => {
 		const matrix = faultMatrixEvidence(commit);
 		expect(check(matrix)).toBe("");

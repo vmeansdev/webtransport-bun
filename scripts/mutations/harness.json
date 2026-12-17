@@ -1823,6 +1823,22 @@
     "R5E14",
     "package CLI must require observed smoke completion"
   ],
+  "2095": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "if (burstDropped < minimum || burstDropped > maximum) return false;",
+    "if (burstDropped > maximum) return false;",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E15",
+    "burst loss cannot undercount both directions"
+  ],
+  "2096": [
+    "scripts/release-evidence/claims/browser-cases.ts",
+    "if (burstDropped < minimum || burstDropped > maximum) return false;",
+    "if (burstDropped < minimum) return false;",
+    "packages/webtransport/test/repo-gates/internal-release-evidence-proofs.test.ts",
+    "R5E15",
+    "burst loss cannot precede its start packet"
+  ],
   "2101": [
     "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
     "server.writer.close().then(",
