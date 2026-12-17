@@ -911,8 +911,8 @@
   },
   "file/packages/webtransport/src/native/streams/stream-send.ts": {
     "decision": "no-default",
-    "digest": "03f1dee9b61ebaa279c0fea2ba0e26d74c26adb1c30556a403440a57aa6d070d",
-    "reason": "Notify held native client uni writers of session termination without changing stream limits or queue sizing."
+    "digest": "9d5bb041a2ce1307558a53da92e4167bab015ca45cba33d47ff47a35a05107cc",
+    "reason": "Retain original declaration import ordering while notifying held native send writers of session termination. No default changes."
   },
   "file/packages/webtransport/src/native/streams/stream-bidi.ts": {
     "decision": "no-default",

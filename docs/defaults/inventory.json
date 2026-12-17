@@ -5210,7 +5210,7 @@
     ]
   },
   "packages/webtransport/src/native/streams/stream-send.ts": {
-    "sha256": "5871e235178e97f3d8210bfbd3b1edf11e83ed071a507ff47fcfbf94fd69c507",
+    "sha256": "8e5b609fd3284fa4de2e3f3a200ca32c80e300d4426ca5cb3c42cae06fc6a525",
     "candidates": [
       "autoDestroy: true,",
       "highWaterMark: opts.highWaterMark ?? 256 * 1024,",

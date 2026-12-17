@@ -10,8 +10,8 @@ import {
 	type StreamHandleId,
 	sessionClosedError,
 	type WriteErrorSource,
-	WT_ENDED_WITH_SESSION,
 	WT_RESET,
+	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
