@@ -15567,6 +15567,30 @@
     "records real allocator relief",
     "campaign alone cannot establish warmup relief"
   ],
+  "4916": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "Ok(self.write_source(&mut ByteSlice::from_slice(data))?.bytes)",
+    "Ok(0)",
+    "quinn-proto",
+    "tests::idle_holders_do_not_dilute_connection_credit_share",
+    "positive credit progress"
+  ],
+  "4917": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "Ok(self.write_source(&mut ByteSlice::from_slice(data))?.bytes)",
+    "Ok(16_001)",
+    "quinn-proto",
+    "tests::idle_holders_do_not_dilute_connection_credit_share",
+    "exceeded fixture credit"
+  ],
+  "4918": [
+    "vendor/quinn-proto-fork/src/connection/streams/mod.rs",
+    "Ok(self.write_source(&mut ByteSlice::from_slice(data))?.bytes)",
+    "Err(WriteError::ClosedStream)",
+    "quinn-proto",
+    "tests::idle_holders_do_not_dilute_connection_credit_share",
+    "unexpected credit terminal"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

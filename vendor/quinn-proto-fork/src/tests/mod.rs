@@ -2300,7 +2300,7 @@ fn connection_credit_reaches_every_blocked_stream() {
             .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
             .collect::<Vec<_>>();
         for &s in &streams {
-            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), 16_000);
         }
         pair.drive();
         while pair.client_conn_mut(client_ch).poll().is_some() {}
@@ -2337,10 +2337,7 @@ fn connection_credit_reaches_every_blocked_stream() {
             }
             let mut granted = Vec::new();
             for id in woken {
-                let mut bytes = 0;
-                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
-                    bytes += n;
-                }
+                let bytes = spend_until_blocked(|| pair.client_send(client_ch, id).write(&msg), 16_000);
                 granted.push(bytes);
             }
             pair.drive();
@@ -2400,6 +2397,23 @@ fn client_writable(pair: &mut Pair, client_ch: ConnectionHandle) -> Vec<StreamId
     woken
 }
 
+// No peer progress occurs inside this loop. Each successful write must
+// consume at least one byte from the finite connection credit.
+fn spend_until_blocked(mut write: impl FnMut() -> Result<usize, WriteError>, limit: usize) -> usize {
+    let mut total = 0;
+    loop {
+        match write() {
+            Err(WriteError::Blocked) => return total,
+            Err(error) => panic!("unexpected credit terminal: {error:?}"),
+            Ok(n) => {
+                assert!(n > 0, "positive credit progress");
+                assert!(n <= limit - total, "exceeded fixture credit");
+                total += n;
+            }
+        }
+    }
+}
+
 /// Blocks every stream on connection flow control, lets the peer read everything and returns
 /// the streams the credit increase woke, each with its share
 fn block_then_share(
@@ -2411,7 +2425,7 @@ fn block_then_share(
 ) -> Vec<StreamId> {
     let msg = [0xAB; 64 * 1024];
     for &s in streams {
-        while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+        spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), 20_000);
     }
     pair.drive();
     client_writable(pair, client_ch);
@@ -2552,7 +2566,7 @@ fn idle_holders_do_not_dilute_connection_credit_share() {
         // The busy stream spends its share and waits for the next round; with idle streams
         // that never wrote, the peer must raise the limit before they stop counting.
         for _ in 0..2 {
-            while pair.client_send(client_ch, busy).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, busy).write(&msg), 16_000);
             pair.drive();
             if never_write {
                 read_client_uni(&mut pair, server_ch, &mut accepted);
@@ -2564,11 +2578,7 @@ fn idle_holders_do_not_dilute_connection_credit_share() {
             }
         }
         let available = pair.client_conn_mut(client_ch).test_write_limit();
-        let mut granted = 0;
-        while let Ok(n) = pair.client_send(client_ch, busy).write(&msg) {
-            assert!(n > 0);
-            granted += n as u64;
-        }
+        let granted = spend_until_blocked(|| pair.client_send(client_ch, busy).write(&msg), 16_000) as u64;
         assert!(available > 0);
         assert_eq!(granted, available, "busy writer used all credit");
         let other = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
@@ -2791,7 +2801,7 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
             .collect::<Vec<_>>();
         let msg = [0xAB; 64 * 1024];
         for &s in &ids {
-            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+            spend_until_blocked(|| pair.client_send(client_ch, s).write(&msg), window as usize);
         }
         let mut granted = vec![0u64; streams];
         for _ in 0..200 {
@@ -2802,9 +2812,7 @@ fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
             woken.extend(client_writable(&mut pair, client_ch));
             for id in woken {
                 let i = ids.iter().position(|&x| x == id).unwrap();
-                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
-                    granted[i] += n as u64;
-                }
+                granted[i] += spend_until_blocked(|| pair.client_send(client_ch, id).write(&msg), window as usize) as u64;
             }
         }
         let starved = granted.iter().filter(|&&g| g == 0).count();

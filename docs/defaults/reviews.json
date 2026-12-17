@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "32b6add7ea523a9995ebca04a793f7b6a5784430bec5702aa015ecfc9ea5cfc7",
-    "reason": "Distinguish close versus prior acknowledgements, stream wake identity and protocol progression under the same vendored protocol defaults."
+    "digest": "25d7bf66258b0bee28bb19092a893d96f4863fef0c27440e8495fb4c18d470fc",
+    "reason": "Bound writes by fixture credit and require positive progress until Blocked in every synchronous credit loop. No runtime policy changes."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

@@ -115,7 +115,7 @@ def kind(number):
             return "rust-line"
         if suite in ('load-client',) and 4800 <= number <= 4808:
             return "rust-totals"
-        if suite in ('quinn-proto',) and 4508 <= number <= 4509:
+        if suite in ('quinn-proto',) and (4508 <= number <= 4509 or 4916 <= number <= 4918):
             return "rust-ack-6"
         if suite in ('quinn-proto',) and 4500 <= number <= 4507:
             return "rust-ack-5"
