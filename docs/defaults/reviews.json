@@ -2,7 +2,7 @@
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
     "digest": "0e9a10d3f7e0ce7d2d49d675acd185b45d720b10b4f009196c46ca07e4573fa3",
-    "reason": "Run the bounded live Darwin descriptor gate and record its exact release proof command on macOS."
+    "reason": "Verify protocol, example and QPACK suites plus precise WASM artifact errors under CI. No change to production behavior or timeout defaults."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -127,12 +127,12 @@
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
     "digest": "272f6aa8ed85ec4ec8f82e554e7042c0cf1100db51d1ca76e0c75937d86a79b1",
-    "reason": "Exercise all sample permutations to detect mixed charged metrics and incorrect median selection."
+    "reason": "Exercise cleanup for cold and pre-close failures and signed fractional deltas, full median cohorts and safe-integer source thresholds."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
     "digest": "2c42901c92baca5d7d49900fe12d503ff277928fbe5e0ec98bed20ded202f393",
-    "reason": "Retain raw pre-close per-port latency snapshots and reject underdelivery on individual server ports."
+    "reason": "Validate comparator charge consistency and representability before computing medians. Enforce four and two hundred session evidence while preserving the original tolerance and deadlines."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",
@@ -237,7 +237,7 @@
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
     "digest": "9be8639f6ed4927e3e226858fc32fcc136775f7b4e496911804619585f192131",
-    "reason": "Exercise the isolated segment verifier against missing operations and negative socket baselines."
+    "reason": "Check exact warm and tail memory medians plus the complete recovered phase failure list."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
@@ -757,7 +757,7 @@
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
     "digest": "239471fb9749d8b17fca7c751aae7bea61fad821dab3dd7b91c95e5ee38fd7e7",
-    "reason": "Exercise a post-recovery write, observe its ACK and verify exact stream payload in the Quinn congestion fixture. Allow immediate ACK transmission by dropping all queued server-to-client packets in the close fixture. Assert the selected server closes before delivery and preserve the closing ACK and ping identity checks. No transport defaults change."
+    "reason": "Allow immediate ACK transmission in the close fixture by dropping all queued server-to-client packets. Assert the intended server closes before delivery while retaining the closing ACK and ping identity checks. No transport defaults change."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
@@ -957,12 +957,17 @@
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
     "digest": "6e757fbec1a75af4b0b6281eee667a4839ac454a9b54b57b0de37f091eeeeeea",
-    "reason": "Validate the workload mode as an incoming string before replaying warmup traffic and latency evidence."
+    "reason": "Recompute warmup evidence from clean matched four and two hundred session campaigns without granting release promotion."
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
     "digest": "eabc1a70fbc435f1ce872ff7001dfbc0cb0077f97d13bbdcd7ea289460e9009d",
-    "reason": "Test unsupported warmup modes directly and retain coherent server stream totals at the scheduled threshold."
+    "reason": "Reject mixed hosts, malformed runs and unmatched warmup controls before checking the median delta."
+  },
+  "file/crates/native/src/ack_cadence.rs": {
+    "decision": "no-default",
+    "digest": "8e84bf86fcdd0943a01fd65abb930bc3c257b85142df4c2aaf4cda61db934314",
+    "reason": "Exercise customized transport preservation and ACK field mutations in helper tests only. Shipped cadence and defaults remain unchanged."
   },
   "file/tools/load/soak-workflow-probes.test.ts": {
     "decision": "no-default",

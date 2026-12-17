@@ -120,10 +120,42 @@ mod tests {
 
     #[test]
     fn default_mode_leaves_the_transport_config_untouched() {
+        fn check(transport: &QuicTransportConfig) {
+            let debug = format!("{transport:?}");
+            assert!(
+                debug.contains("max_concurrent_bidi_streams: 17,"),
+                "custom bidi cap"
+            );
+            let ack = debug
+                .split_once("ack_frequency_config: Some(AckFrequencyConfig { ")
+                .and_then(|(_, rest)| rest.split_once(" })"))
+                .map(|(fields, _)| fields)
+                .expect("custom ACK present");
+            let fields: Vec<_> = ack.split(", ").collect();
+            assert!(
+                fields.contains(&"ack_eliciting_threshold: 7"),
+                "custom ACK threshold"
+            );
+            assert!(
+                fields.contains(&"max_ack_delay: Some(42ms)"),
+                "custom ACK delay"
+            );
+        }
         let mut transport = QuicTransportConfig::default();
+        transport.max_concurrent_bidi_streams(VarInt::from_u32(17));
+        let mut ack = AckFrequencyConfig::default();
+        ack.ack_eliciting_threshold(VarInt::from_u32(7))
+            .max_ack_delay(Some(Duration::from_millis(42)));
+        transport.ack_frequency_config(Some(ack));
+        check(&transport);
         let before = format!("{transport:?}");
         apply(&mut transport, AckCadenceMode::Default);
-        assert_eq!(format!("{transport:?}"), before);
+        check(&transport);
+        assert_eq!(
+            format!("{transport:?}"),
+            before,
+            "custom transport unchanged"
+        );
     }
 
     #[test]

@@ -33,13 +33,14 @@
     "sha256": "83d9ca4ebab26f2e6dcb0885d0bfa2987cbf2020af783b3d799ce0b9101d27be"
   },
   "crates/native/src/ack_cadence.rs": {
-    "sha256": "1b56f5959eee805189388b2c6648d97736eee9b698cc82aff3d0a8a3f5b3b3e2",
+    "sha256": "867576f65f6d875c03cbca906baff358aa233602c04e43ce3eac550c9173a152",
     "candidates": [
       "const RELAXED_MAX_ACK_DELAY: Duration = Duration::from_millis(100);",
       "const RELAXED_ACK_ELICITING_THRESHOLD: u64 = 10;",
       "raw.unwrap_or_default()",
       "let mut ack_frequency_config = AckFrequencyConfig::default();",
       "let mut transport = QuicTransportConfig::default();",
+      "let mut ack = AckFrequencyConfig::default();",
       "let mut transport = QuicTransportConfig::default();"
     ]
   },

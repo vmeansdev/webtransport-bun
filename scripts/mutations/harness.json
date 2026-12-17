@@ -17599,6 +17599,62 @@
     "tests::connection_close_sends_acks",
     "server close must close the selected server connection"
   ],
+  "5501": [
+    "crates/native/src/ack_cadence.rs",
+    "if mode != AckCadenceMode::Relaxed {\n        return;",
+    "if mode != AckCadenceMode::Relaxed {\n        *transport = QuicTransportConfig::default();\n        return;",
+    "native",
+    "ack_cadence::tests::default_mode_leaves_the_transport_config_untouched",
+    "custom bidi cap"
+  ],
+  "5502": [
+    "crates/native/src/ack_cadence.rs",
+    "if mode != AckCadenceMode::Relaxed {\n        return;",
+    "if mode != AckCadenceMode::Relaxed {\n        transport.ack_frequency_config(None);\n        return;",
+    "native",
+    "ack_cadence::tests::default_mode_leaves_the_transport_config_untouched",
+    "custom ACK present"
+  ],
+  "5503": [
+    "crates/native/src/ack_cadence.rs",
+    "if mode != AckCadenceMode::Relaxed {\n        return;",
+    "if mode != AckCadenceMode::Relaxed {\n        transport.max_concurrent_bidi_streams(VarInt::from_u32(18));\n        return;",
+    "native",
+    "ack_cadence::tests::default_mode_leaves_the_transport_config_untouched",
+    "custom bidi cap"
+  ],
+  "5504": [
+    "crates/native/src/ack_cadence.rs",
+    "if mode != AckCadenceMode::Relaxed {\n        return;",
+    "if mode != AckCadenceMode::Relaxed {\n        let mut ack = AckFrequencyConfig::default();\n        ack.ack_eliciting_threshold(VarInt::from_u32(8)).max_ack_delay(Some(Duration::from_millis(42)));\n        transport.ack_frequency_config(Some(ack));\n        return;",
+    "native",
+    "ack_cadence::tests::default_mode_leaves_the_transport_config_untouched",
+    "custom ACK threshold"
+  ],
+  "5505": [
+    "crates/native/src/ack_cadence.rs",
+    "if mode != AckCadenceMode::Relaxed {\n        return;",
+    "if mode != AckCadenceMode::Relaxed {\n        let mut ack = AckFrequencyConfig::default();\n        ack.ack_eliciting_threshold(VarInt::from_u32(7)).max_ack_delay(Some(Duration::from_millis(43)));\n        transport.ack_frequency_config(Some(ack));\n        return;",
+    "native",
+    "ack_cadence::tests::default_mode_leaves_the_transport_config_untouched",
+    "custom ACK delay"
+  ],
+  "5506": [
+    "crates/native/src/ack_cadence.rs",
+    "const RELAXED_ACK_ELICITING_THRESHOLD: u64 = 10;",
+    "const RELAXED_ACK_ELICITING_THRESHOLD: u64 = 11;",
+    "native",
+    "ack_cadence::tests::relaxed_mode_sets_ack_frequency_config",
+    "ack_eliciting_threshold: 11"
+  ],
+  "5507": [
+    "crates/native/src/ack_cadence.rs",
+    "const RELAXED_MAX_ACK_DELAY: Duration = Duration::from_millis(100);",
+    "const RELAXED_MAX_ACK_DELAY: Duration = Duration::from_millis(99);",
+    "native",
+    "ack_cadence::tests::relaxed_mode_sets_ack_frequency_config",
+    "max_ack_delay: Some(99ms)"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
