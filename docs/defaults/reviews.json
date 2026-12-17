@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "4391010869ce94fecec6fac87dbee9ddab616559fa957bd9f62b747989f35728",
-    "reason": "Hold each probe, stream and datagram drain independently before final evidence and preserve late failure isolation."
+    "digest": "63d5ea2d1ed99ce972dbd70c758327c5a34e88e73e56d73b76091bea1b6cd21a",
+    "reason": "Check exact timer identity after EOF and pipe errors without changing any workload or drain deadline."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "d75335c4dc736533c61057ea68b3be96ef2ca4679c30f300e370d1b75061586f",
-    "reason": "Enforce exclusive reader token bounds and independent sender totals with no changes to duration or delivery requirements."
+    "digest": "633786178a6a9a83e0f2337443537c01d32ae92ab7d3e1a08ef9f86fd08e95ae",
+    "reason": "Cancel the losing drain deadline when a pipe settles to release captured reader buffers, retaining the existing timeout."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

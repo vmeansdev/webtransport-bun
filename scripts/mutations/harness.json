@@ -16319,6 +16319,22 @@
     "dispatch binds campaign and aggregate",
     "profile candidate binding"
   ],
+  "5070": [
+    "tools/load/distributed-scale.ts",
+    ".finally(() => clearTimeout(drainTimer))",
+    ".finally(() => void drainTimer)",
+    "tools/load/distributed-scale.test.ts",
+    "capture releases the exact deadline",
+    "release end drain timer"
+  ],
+  "5071": [
+    "tools/load/distributed-scale.ts",
+    "resolve(null), drainTimeoutMs",
+    "resolve(null), drainTimeoutMs + 1",
+    "tools/load/distributed-scale.test.ts",
+    "capture releases the exact deadline",
+    "pipe drain deadline"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

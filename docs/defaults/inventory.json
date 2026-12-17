@@ -6693,7 +6693,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "e6f4cf3101a4f5f22dd0c5b4f80dac98b23d6cb3cd9085b9c3ec09ebc22c8ac5",
+    "sha256": "a97067b673f3223793758a33d47dc130988d19e6ca3ac8cca9373987ba1fec38",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -7094,6 +7094,8 @@
       "sumSecs: 1,",
       "ended: true,",
       "timedOut: false,",
+      "ended: true,",
+      "timedOut: false,",
       "exitCode: 101,",
       "timedOut: false,",
       "forceKilled: false,",
@@ -7145,7 +7147,7 @@
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "4f28d281bdc4f91c1414f11f86262c917de23cbca0bb268211d72555049343eb",
+    "sha256": "056511dd201d5e8a14c233e9bc184c92c75eca92a4358e37002e364d769db411",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",

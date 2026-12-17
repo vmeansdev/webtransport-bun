@@ -2770,6 +2770,42 @@ describe("per-port latency evidence", () => {
 	});
 });
 
+test("capture releases the exact deadline on EOF and pipe errors", async () => {
+	const schedule = spyOn(globalThis, "setTimeout");
+	const clear = spyOn(globalThis, "clearTimeout");
+	try {
+		for (const event of ["end", "error"] as const) {
+			const pipe = new PassThrough();
+			const index = schedule.mock.calls.length;
+			const result = awaitCaptureWithinTimeout(captureReadable(pipe), 1739);
+			const deadline = schedule.mock.results[index]?.value;
+			expect(schedule.mock.calls[index]?.[1], "pipe drain deadline").toBe(1739);
+			expect(deadline).toBeDefined();
+			const releases = () =>
+				clear.mock.calls.filter(([id]) => id === deadline).length;
+			expect(releases()).toBe(0);
+			if (event === "end") {
+				pipe.end("ok");
+				expect(await result).toEqual({
+					text: "ok",
+					ended: true,
+					timedOut: false,
+				});
+			} else {
+				pipe.emit("error", new Error("broken"));
+				await expect(result).rejects.toThrow(
+					"client output pipe failed before EOF",
+				);
+			}
+			expect(releases(), `release ${event} drain timer`).toBe(1);
+			pipe.destroy();
+		}
+	} finally {
+		clear.mockRestore();
+		schedule.mockRestore();
+	}
+});
+
 test("A06 capture distinguishes a failed pipe from a normal EOF", async () => {
 	const { PassThrough } = await import("node:stream");
 	const pipe = new PassThrough();

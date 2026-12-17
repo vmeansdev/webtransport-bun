@@ -1690,13 +1690,18 @@ export async function awaitCaptureWithinTimeout(
 	controller: StreamCaptureController,
 	drainTimeoutMs: number,
 ): Promise<{ text: string; ended: boolean; timedOut: boolean }> {
+	// A losing sleep retains the controller and both the stream and its
+	// unread buffer through the timer's Promise reaction until the deadline.
+	let drainTimer: ReturnType<typeof setTimeout> | undefined;
 	const outcome = await Promise.race([
 		controller.promise.then((result) => ({
 			...result,
 			timedOut: false,
 		})),
-		Bun.sleep(drainTimeoutMs).then(() => null),
-	]);
+		new Promise<null>((resolve) => {
+			drainTimer = setTimeout(() => resolve(null), drainTimeoutMs);
+		}),
+	]).finally(() => clearTimeout(drainTimer));
 	if (outcome) {
 		if (!outcome.ended) throw new Error("client output pipe failed before EOF");
 		return outcome;
