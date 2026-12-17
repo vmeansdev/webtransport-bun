@@ -11887,6 +11887,326 @@
     "tests::soak_probe_and_workload_terminal_outcomes",
     "peer-confirmed workload opens"
   ],
+  "4100": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "if incoming_buffer\n                        .total_bytes",
+    "if false && incoming_buffer\n                        .total_bytes",
+    "quinn-proto",
+    "tests::pending_incoming_survives_server_config_change",
+    "pending Initial byte charge"
+  ],
+  "4101": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "src_cid: dst_cid,\n                    dst_cid: src_cid,",
+    "src_cid,\n                    dst_cid,",
+    "quinn-proto",
+    "tests::version_negotiate_server",
+    "VN swaps both connection IDs"
+  ],
+  "4102": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "buf.write(version);",
+    "if version != 1 { buf.write(version); }",
+    "quinn-proto",
+    "tests::version_negotiate_server",
+    "VN advertises QUIC v1"
+  ],
+  "4103": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "buf.write(version);\n                }",
+    "buf.write(version);\n                }\n                buf.push(0);",
+    "quinn-proto",
+    "tests::version_negotiate_server",
+    "VN version words are complete"
+  ],
+  "4104": [
+    "vendor/quinn-proto-fork/src/config/mod.rs",
+    "self.version = version;",
+    "self.version = 1;",
+    "quinn-proto",
+    "tests::draft_version_compat",
+    "draft version on client Initial"
+  ],
+  "4105": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "buf[0] = 0b0100_0000 | (buf[0] >> 2);",
+    "buf[0] = 0b1100_0000 | (buf[0] >> 2);",
+    "quinn-proto",
+    "tests::stateless_reset_limit",
+    "stateless reset short-header bits"
+  ],
+  "4106": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "buf.extend_from_slice(&ResetToken::new(&*self.config.reset_key, dst_cid));",
+    "buf.extend_from_slice(&ResetToken::new(&*self.config.reset_key, dst_cid));\n        *buf.last_mut().unwrap() ^= 1;",
+    "quinn-proto",
+    "tests::stateless_reset_limit",
+    "stateless reset token suffix"
+  ],
+  "4107": [
+    "vendor/quinn-proto-fork/src/crypto/rustls.rs",
+    ".export_keying_material(output, label, Some(context))",
+    ".export_keying_material(output, label, Some(b\"ignored\"))",
+    "quinn-proto",
+    "tests::export_keying_material",
+    "exporter binds context"
+  ],
+  "4108": [
+    "vendor/quinn-proto-fork/src/crypto/rustls.rs",
+    ".export_keying_material(output, label, Some(context))",
+    ".export_keying_material(output, b\"ignored\", Some(context))",
+    "quinn-proto",
+    "tests::export_keying_material",
+    "exporter binds label"
+  ],
+  "4109": [
+    "vendor/quinn-proto-fork/src/crypto/rustls.rs",
+    "self.inner\n            .export_keying_material(output, label, Some(context))\n            .map_err(|_| ExportKeyingMaterialError)?;",
+    "let _ = (output, label, context);",
+    "quinn-proto",
+    "tests::export_keying_material",
+    "exporter fills both outputs"
+  ],
+  "4110": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.update_keys(None, false);",
+    "/* no forced update */",
+    "quinn-proto",
+    "tests::key_update_simple",
+    "sender advances key phase"
+  ],
+  "4111": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.update_keys(None, false);",
+    "/* no forced update */",
+    "quinn-proto",
+    "tests::key_update_reordered",
+    "sender advances key phase"
+  ],
+  "4112": [
+    "vendor/quinn-proto-fork/src/tests/util.rs",
+    "self.outbound.extend(self.delayed.drain(..));",
+    "self.delayed.extend(self.outbound.drain(..)); self.outbound.extend(self.delayed.drain(..));",
+    "quinn-proto",
+    "tests::key_update_reordered",
+    "new phase precedes delayed prefix"
+  ],
+  "4113": [
+    "vendor/quinn-proto-fork/src/connection/spaces.rs",
+    "self.ack_eliciting_since_last_ack_sent > self.ack_eliciting_threshold;",
+    "self.ack_eliciting_since_last_ack_sent >= self.ack_eliciting_threshold;",
+    "quinn-proto",
+    "tests::ack_frequency_ack_sent_after_packets_above_threshold",
+    "no ACK at exactly ten"
+  ],
+  "4114": [
+    "vendor/quinn-proto-fork/src/connection/spaces.rs",
+    "self.ack_eliciting_since_last_ack_sent > self.ack_eliciting_threshold;",
+    "self.ack_eliciting_since_last_ack_sent > self.ack_eliciting_threshold + u64::from(self.ack_eliciting_threshold == 10);",
+    "quinn-proto",
+    "tests::ack_frequency_ack_sent_after_packets_above_threshold",
+    "ACK on eleventh packet"
+  ],
+  "4115": [
+    "vendor/quinn-proto-fork/src/transport_parameters.rs",
+    "max_ack_delay(MaxAckDelay) = 25,",
+    "max_ack_delay(MaxAckDelay) = 24,",
+    "quinn-proto",
+    "tests::single_ack_eliciting_packet_triggers_ack_after_delay",
+    "default maximum ACK delay is 25 ms"
+  ],
+  "4116": [
+    "vendor/quinn-proto-fork/src/transport_parameters.rs",
+    "ack_delay_exponent(AckDelayExponent) = 3,",
+    "ack_delay_exponent(AckDelayExponent) = 2,",
+    "quinn-proto",
+    "tests::single_ack_eliciting_packet_triggers_ack_after_delay",
+    "ACK delay exponent is three"
+  ],
+  "4117": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "Close::Application(reason) => Self::ApplicationClosed(reason),",
+    "Close::Application(mut reason) => { reason.error_code = 7u32.into(); Self::ApplicationClosed(reason) },",
+    "quinn-proto",
+    "tests::zero_rtt_rejection",
+    "priming connection application close"
+  ],
+  "4118": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset == 0 { let mut data = chunk.bytes.to_vec(); data[0] ^= 1; chunk.bytes = data.into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "limited 0-RTT payload integrity"
+  ],
+  "4119": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self.all_incoming_buffers_total_bytes\n    }",
+    "0\n    }",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "pending 0-RTT charge"
+  ],
+  "4120": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset == 0 { let mut data = chunk.bytes.to_vec(); data[0] ^= 1; chunk.bytes = data.into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "limited 0-RTT payload integrity"
+  ],
+  "4121": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self.all_incoming_buffers_total_bytes\n    }",
+    "0\n    }",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "pending 0-RTT charge"
+  ],
+  "4122": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset == 0 { let mut data = chunk.bytes.to_vec(); data[0] ^= 1; chunk.bytes = data.into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::stream_flow_control",
+    "first window payload"
+  ],
+  "4123": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset >= 2000 { chunk.offset -= 2000; } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::stream_flow_control",
+    "second window absolute offset"
+  ],
+  "4124": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset >= 2000 { chunk.bytes = vec![0xAB; chunk.bytes.len()].into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::stream_flow_control",
+    "second window payload"
+  ],
+  "4125": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset == 0 { let mut data = chunk.bytes.to_vec(); data[0] ^= 1; chunk.bytes = data.into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::conn_flow_control",
+    "first window payload"
+  ],
+  "4126": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset >= 2000 { chunk.offset -= 2000; } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::conn_flow_control",
+    "second window absolute offset"
+  ],
+  "4127": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset >= 2000 { chunk.bytes = vec![0xAB; chunk.bytes.len()].into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::conn_flow_control",
+    "second window payload"
+  ],
+  "4128": [
+    "vendor/quinn-proto-fork/src/connection/streams/recv.rs",
+    "return Ok(Some(chunk));",
+    "let mut chunk = chunk; if chunk.offset > 0 { chunk.bytes = vec![42; chunk.bytes.len()].into(); } return Ok(Some(chunk));",
+    "quinn-proto",
+    "tests::min_mtu_does_not_pad_zero_rtt_batch_tail",
+    "0-RTT batch bytes"
+  ],
+  "4129": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.incoming.push_back(datagram);",
+    "if datagram.data.len() == 768 { let mut data = datagram.data.to_vec(); data[0] ^= 1; self.incoming.push_back(Datagram { data: data.into() }); } else { self.incoming.push_back(datagram); }",
+    "quinn-proto",
+    "tests::gso_truncation",
+    "GSO application bytes"
+  ],
+  "4130": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.incoming.push_back(datagram);",
+    "if datagram.data.len() == 800 { let mut data = datagram.data.to_vec(); data[0] ^= 1; self.incoming.push_back(Datagram { data: data.into() }); } else { self.incoming.push_back(datagram); }",
+    "quinn-proto",
+    "tests::pad_to_mtu",
+    "first padded payload"
+  ],
+  "4131": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.incoming.push_back(datagram);",
+    "if datagram.data.len() == 600 { let mut data = datagram.data.to_vec(); data[0] ^= 1; self.incoming.push_back(Datagram { data: data.into() }); } else { self.incoming.push_back(datagram); }",
+    "quinn-proto",
+    "tests::pad_to_mtu",
+    "second padded payload"
+  ],
+  "4132": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.incoming.push_back(datagram);",
+    "if datagram.data.len() == 600 { self.incoming.push_back(datagram); self.incoming.push_back(Datagram { data: Bytes::new() }); } else { self.incoming.push_back(datagram); }",
+    "quinn-proto",
+    "tests::pad_to_mtu",
+    "no extra padded datagrams"
+  ],
+  "4133": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self\n                            .all_incoming_buffers_total_bytes\n                            .checked_add(datagram_len as u64)",
+    "incoming_buffer.total_bytes.checked_add(datagram_len as u64)",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "independent pending attempt budget"
+  ],
+  "4134": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "incoming_buffer\n                        .total_bytes\n                        .checked_add(datagram_len as u64)",
+    "self.all_incoming_buffers_total_bytes.checked_add(datagram_len as u64)",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "independent pending attempt budget"
+  ],
+  "4135": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self.all_incoming_buffers_total_bytes -= incoming_buffer.total_bytes;\n\n        let packet_number",
+    "let packet_number",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "accept releases pending bytes"
+  ],
+  "4136": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self.all_incoming_buffers_total_bytes -= incoming_buffer.total_bytes;\n\n        let packet_number",
+    "let packet_number",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size_total",
+    "accept releases pending bytes"
+  ],
+  "4137": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "self.all_incoming_buffers_total_bytes -= incoming_buffer.total_bytes;\n    }",
+    "let _ = incoming_buffer;\n    }",
+    "quinn-proto",
+    "tests::zero_rtt_incoming_buffer_size",
+    "ignore releases only second attempt"
+  ],
+  "4138": [
+    "vendor/quinn-proto-fork/src/connection/datagrams.rs",
+    "self.incoming.push_back(datagram);",
+    "if datagram.data.len() == 768 && self.incoming.queue.len() == 2 { self.incoming.push_back(datagram); self.incoming.push_back(Datagram { data: Bytes::new() }); } else { self.incoming.push_back(datagram); }",
+    "quinn-proto",
+    "tests::gso_truncation",
+    "no extra GSO datagrams"
+  ],
+  "4139": [
+    "vendor/quinn-proto-fork/src/endpoint.rs",
+    "buf.write(version);",
+    "if version != 0xff00_0020 { buf.write(version); }",
+    "quinn-proto",
+    "tests::version_negotiate_server",
+    "missing advertised version"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

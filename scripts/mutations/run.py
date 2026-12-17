@@ -109,6 +109,16 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
+        if suite in ('quinn-proto',) and 4132 <= number <= 4139:
+            return "rust-packet-4"
+        if suite in ('quinn-proto',) and 4124 <= number <= 4131:
+            return "rust-packet-3"
+        if suite in ('quinn-proto',) and 4116 <= number <= 4123:
+            return "rust-packet-2"
+        if suite in ('quinn-proto',) and 4108 <= number <= 4115:
+            return "rust-packet-1"
+        if suite in ('quinn-proto',) and 4100 <= number <= 4107:
+            return "rust-packet-0"
         if suite == "load-client" and 4080 <= number <= 4083:
             return "rust-load-open"
         if suite == "quinn-proto" and 4060 <= number <= 4063:
@@ -234,7 +244,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -276,7 +286,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

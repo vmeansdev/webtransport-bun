@@ -3679,6 +3679,11 @@ impl Connection {
             .is_none_or(|(timer, _)| timer == Timer::Idle)
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_key_phase(&self) -> bool {
+        self.key_phase
+    }
+
     /// Whether explicit congestion notification is in use on outgoing packets.
     #[cfg(test)]
     pub(crate) fn using_ecn(&self) -> bool {

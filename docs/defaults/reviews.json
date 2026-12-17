@@ -576,8 +576,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
     "decision": "no-default",
-    "digest": "6b0e26a047b4aa7961fb679d13848419c4d532d3d97b20848639fcf65bb12b0d",
-    "reason": "Forward the full test-only active CID set for exact simulation checks without changing the transport path."
+    "digest": "56e1629a650029a745c7c3da79341c5d7a7a3a3038407853dfc4b9f2c2e3a0ac",
+    "reason": "Expose the connection key phase under cfg(test) to check successful updates at both ends without changing production state."
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "ea3e8308771f74e88c39fefeb95da6d9962fe203ada990d74cf3ac7a4f4a1134",
-    "reason": "Decode peer packets in ACK packing tests and require exact payloads and sender notifications without changing transport defaults."
+    "digest": "086ac41ae1a4d09fa417951ed2643984769abc69f1f32e770d35d18210e519d9",
+    "reason": "Bind early data admission limits, exact stream delivery, ACK cadence, key phases and flow-control checks to their simulated peer observations."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

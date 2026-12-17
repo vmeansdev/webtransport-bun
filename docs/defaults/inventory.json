@@ -8980,7 +8980,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "798a7b2bd009f922461e56aa17923c3914b7262c9ed78ba5b83bf1c7c767c61d",
+    "sha256": "9bb95348b8da6aa6194537041c456657f22cfec027f7f794d747b8069f95d7c4",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
@@ -9485,7 +9485,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "ccc208d5406625d86bfa716be73e459ae980b98624de58c0919ee7304587b0a1",
+    "sha256": "d2828aa16fb774598b70d8cad3c9ba73cd002c3fd9c40d7774a9c38d36135499",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",
@@ -9522,6 +9522,7 @@
       "const CLIENT_WRITES: usize = 8000;",
       "const EXPECTED_DROPPED: u64 = 4;",
       "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);",
+      "let mut other = Pair::default();",
       "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);",
       "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config());",
       "let mut pair = Pair::new(Arc::new(EndpointConfig::default()), server_config);",
