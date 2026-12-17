@@ -7070,5 +7070,237 @@
     "packages/webtransport/test/repo-gates/internal-test-parallel.test.ts",
     "R5E32 cleanup requires",
     "bounded cleanup uses monotonic elapsed time"
+  ],
+  "3101": [
+    "tools/load/bench-lifecycle.ts",
+    "code !== 0 ||",
+    "false ||",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "sender crash despite samples"
+  ],
+  "3102": [
+    "tools/load/bench-lifecycle.ts",
+    "sender.signalCode !== null",
+    "false",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "sender signal"
+  ],
+  "3103": [
+    "tools/load/bench-lifecycle.ts",
+    "ready.then(() =>",
+    "Promise.resolve().then(() =>",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "missing readiness"
+  ],
+  "3104": [
+    "tools/load/bench-lifecycle.ts",
+    "if (signal.aborted)",
+    "if (false)",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "no late worker"
+  ],
+  "3105": [
+    "tools/load/bench-lifecycle.ts",
+    "return start();",
+    "return Promise.race([start(),Bun.sleep(1).then(()=>[])]);",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "missing worker report"
+  ],
+  "3106": [
+    "tools/load/bench-lifecycle.ts",
+    "failure,\n\t\t\t\tready.then",
+    "failure.catch(()=>new Promise(()=>{})),\n\t\t\t\tready.then",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "reader failure"
+  ],
+  "3107": [
+    "tools/load/bench-lifecycle.ts",
+    "exit,\n\t\t\t\tPromise.resolve()",
+    "Promise.race([exit,Bun.sleep(1)]),\n\t\t\t\tPromise.resolve()",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "missing sender exit"
+  ],
+  "3108": [
+    "tools/load/bench-lifecycle.ts",
+    "await boundedBench(sender.exited, reapMs, label + \" sender reap\");",
+    "void 0;",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sink requires ready streams",
+    "bounded sender reap"
+  ],
+  "3109": [
+    "tools/load/bench-lifecycle.ts",
+    "data?.active !== 0",
+    "false",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench worker requires complete report",
+    "partial ring consumption"
+  ],
+  "3110": [
+    "tools/load/bench-lifecycle.ts",
+    "!Array.isArray(data.latencies)",
+    "false",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench worker requires complete report",
+    "missing latency vector"
+  ],
+  "3111": [
+    "tools/load/bench-lifecycle.ts",
+    "reject(Error(\"sink worker failed\"))",
+    "resolve([])",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench worker requires complete report",
+    "worker crashed"
+  ],
+  "3112": [
+    "tools/load/bench-lifecycle.ts",
+    "reject(Error(\"sink worker message failure\"))",
+    "resolve([])",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench worker requires complete report",
+    "worker decode failed"
+  ],
+  "3113": [
+    "tools/load/bench-lifecycle.ts",
+    "values.length === 0",
+    "false",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sample validation rejects missing",
+    "empty observations"
+  ],
+  "3114": [
+    "tools/load/bench-lifecycle.ts",
+    "!Number.isFinite(v)",
+    "Number.isNaN(v)",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sample validation rejects missing",
+    "infinite clock"
+  ],
+  "3115": [
+    "tools/load/bench-lifecycle.ts",
+    "v < 0",
+    "false",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench sample validation rejects missing",
+    "negative delay"
+  ],
+  "3116": [
+    "tools/load/bench-lifecycle.ts",
+    "if (result.status === \"rejected\") throw result.reason;",
+    "void result;",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench cleanup attempts all closes",
+    "cleanup rejection"
+  ],
+  "3117": [
+    "tools/load/bench-lifecycle.ts",
+    "actions.map((action)",
+    "actions.slice(0,1).map((action)",
+    "tools/load/bench-lifecycle.test.ts",
+    "bench cleanup attempts all closes",
+    "all closes"
+  ],
+  "3118": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "await runBenchPair(spawn(root), async () => {}, 1800000, \"bandwidth build\");",
+    "await runBenchPair(spawn(root),async()=>{},1800000,\"bandwidth build\").catch(()=>{});",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth requires a successful fresh build",
+    "stale binary cannot rescue failed build"
+  ],
+  "3119": [
+    "tools/load/bench-lifecycle.ts",
+    "code !== 0 ||",
+    "(label!==\"bandwidth step\" && code !== 0) ||",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth requires a successful fresh build",
+    "nonzero despite successful sessions"
+  ],
+  "3120": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "if (!stopped) sample();",
+    "if (!stopped && !done) sample();",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth requires a successful fresh build",
+    "retain final measurement"
+  ],
+  "3121": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "read(pipes[1]),",
+    "Promise.resolve(\"\"),",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth requires a successful fresh build",
+    "exit without pipe EOF"
+  ],
+  "3122": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "reader.releaseLock();",
+    "void 0;",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth requires a successful fresh build",
+    "release reader lock"
+  ],
+  "3123": [
+    "tools/load/client-transcript.ts",
+    "tx === sent * (bandwidth?.payload ?? 0)",
+    "true",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "offered byte reconciliation"
+  ],
+  "3124": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "t.rx !== t.received * payload",
+    "false",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "delivery byte reconciliation"
+  ],
+  "3125": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "t.received > t.sent",
+    "false",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "extra echoes"
+  ],
+  "3126": [
+    "tools/load/client-transcript.ts",
+    "dgErr <= (bandwidth?.maxDatagramErrors ?? 0)",
+    "true",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "datagram budget exceeded"
+  ],
+  "3127": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "t.errors ||",
+    "false ||",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "unexpected stream traffic"
+  ],
+  "3128": [
+    "tools/load/client-transcript.ts",
+    "dgErr <= (bandwidth?.maxDatagramErrors ?? 0)",
+    "dgErr <= (bandwidth?.maxDatagramErrors ?? 1)",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "default datagram budget"
+  ],
+  "3129": [
+    "tools/load/client-transcript.ts",
+    "tx === sent * (bandwidth?.payload ?? 0)",
+    "(!bandwidth || tx === sent * bandwidth.payload)",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth cross-checks bytes and budgets",
+    "default zero byte accounting"
   ]
 }

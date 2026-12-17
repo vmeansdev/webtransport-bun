@@ -6475,8 +6475,34 @@
   "tools/load/README.md": {
     "sha256": "66e569cdb9078c2a36cf6e3a5d817b89ec072ff75792bfaf93eeafc6c8ba9266"
   },
+  "tools/load/bench-bandwidth-proof.test.ts": {
+    "sha256": "19a246acda5746813af4b307092371c4a1e60711c33b0007443d4e867d74adf9",
+    "candidates": [
+      "clientSent: 3,",
+      "clientErr: 1,",
+      "clientReceived: 2,",
+      "clientBytesTx: 300,",
+      "clientBytesRx: 200,",
+      "sessionsOk: 1,",
+      "sessionsErr: 1,",
+      "sessions: 2,",
+      "duration: 1,",
+      "dg: 4,",
+      "st: 0,",
+      "maxErr: 2,",
+      "skipProbes: true,"
+    ]
+  },
+  "tools/load/bench-bandwidth-proof.ts": {
+    "sha256": "7eb1ac0f685defa1372bbdbde1208fe8d1592fb0d8a9092990778d368c9c0458",
+    "candidates": [
+      "st: 0,",
+      "maxStreamErrors: 1000000000,",
+      "skipProbes: true,"
+    ]
+  },
   "tools/load/bench-bandwidth.ts": {
-    "sha256": "a4557ae8f424ed30a591c1a0112e427c113a5109b3708c2eebc3c853d290b50b",
+    "sha256": "6a4395c85d37ce132d0087b48f29387b3f84911bd966146ac26677fc2c2b3352",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -6508,8 +6534,17 @@
       "console.error(err instanceof Error ? (err.stack ?? err.message) : err);"
     ]
   },
+  "tools/load/bench-lifecycle.test.ts": {
+    "sha256": "916b5ca4849a5a261b7e4098fae8d4118cfbeddb25575d505014ea8737f691d6",
+    "candidates": [
+      "killed: 0,"
+    ]
+  },
+  "tools/load/bench-lifecycle.ts": {
+    "sha256": "d0340ea29ed741bd9bddb2784e0b641b45dc0139e44198bb9597be3b1928f4dd"
+  },
   "tools/load/bench-sink.ts": {
-    "sha256": "d54ba95c7f1ca0b8204bcede2c3748c115385f81c724c1c9fec703cf31093b1d",
+    "sha256": "ba288464f693a7d76978e7e2415fc23efe6100f06b2305fe7a3719b02184090c",
     "candidates": [
       "const FRAME_HEADER_BYTES = 16; // u32 totalLen (incl header) | u32 seq | f64 sendWallMs",
       "const FRAMING: StreamSinkFraming = {",
@@ -6530,12 +6565,14 @@
     ]
   },
   "tools/load/client-transcript.ts": {
-    "sha256": "40747e500c9d0c40e56971eb72650bed59a6a837c6591096c6888a205d805ddf",
+    "sha256": "a44df6d5bf5e35688adf6ab277edbe9b9b29bff3ef87d325c1a174eb378ab62f",
     "candidates": [
+      "`load-client: mode=load url=${url} sessions=${sessions} duration=${duration}s datagrams/s=${dg} streams/s=${st} payload_bytes=${bandwidth?.payload ?? 0} hold_ms=1000 skip_probes=${skipProbes} budgets(session=${maxErr}, datagram=${bandwidth?.maxDatagramErrors ?? 0}, stream=${maxStreamErrors})`,",
       "const match = pattern.exec(lines[index] ?? \"\");",
+      "dgErr <= (bandwidth?.maxDatagramErrors ?? 0) &&",
+      "tx === sent * (bandwidth?.payload ?? 0),",
       "const summary = lines[2] ?? \"\";",
       "observedReconnects: 0,",
-      "datagramBytesSent: 0,",
       "const t = readLoadTranscript(c.stdout ?? \"\", shape);",
       "dg: 0,",
       "st: 0,",

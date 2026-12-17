@@ -386,8 +386,8 @@
   },
   "file/tools/load/client-transcript.ts": {
     "decision": "no-default",
-    "digest": "25e59bc73671ebe4f1521ef8c51a7b83b5530155ba10bc9f14bb1a3cc7f312b5",
-    "reason": "Reconcile child exit and output against actual work and refusals, rejecting incomplete evidence. No admission or traffic profile changes."
+    "digest": "79d69bb931c88f4498b77b53010fa5a3edbd616fc726105b126b5378585ff623",
+    "reason": "Reconcile bandwidth client records with requested operation shape before grading results."
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
@@ -598,5 +598,35 @@
     "decision": "no-default",
     "digest": "1ad583a6578ca3d8fe61b6d6588411c0856c00c0295e8b8268db661641499be6",
     "reason": "Track one local refusal across retries without counting a peer-credit failure as a local refusal."
+  },
+  "file/tools/load/bench-sink.ts": {
+    "decision": "no-default",
+    "digest": "f7336cf7bb01974e9a0b4710410aca1b54c11e8b3bad355387b60ad4f1ebdd6a",
+    "reason": "Bound the sink benchmark process and close every resource before accepting a result."
+  },
+  "file/tools/load/bench-lifecycle.test.ts": {
+    "decision": "no-default",
+    "digest": "2358bb2f180b3b26ca4b5e917994512c7ff4bb759551c9f90e8dd1cb325a4095",
+    "reason": "Exercise failures and timeouts on both peers including delayed teardown controls."
+  },
+  "file/tools/load/bench-bandwidth-proof.test.ts": {
+    "decision": "no-default",
+    "digest": "28830cbe5b3677e6942b7bc90034a685dda3411a89cd2c30b9c04a8e2fd03d3c",
+    "reason": "Reject failed builds, malformed clients and incomplete or absent bandwidth observations."
+  },
+  "file/tools/load/bench-bandwidth-proof.ts": {
+    "decision": "no-default",
+    "digest": "bacf313ae4cadf2fa84309433b65d92ec4df890b3f8c433b69704e3b6ba92802",
+    "reason": "Require build success and drain both client pipes alongside periodic sampling."
+  },
+  "file/tools/load/bench-lifecycle.ts": {
+    "decision": "no-default",
+    "digest": "53d3d25ab02083e1a85771f479340a98faf708950a71217bf5da5640d71f5771",
+    "reason": "Bound the peer and process deadlines and fail cleanup failures explicitly."
+  },
+  "file/tools/load/bench-bandwidth.ts": {
+    "decision": "no-default",
+    "digest": "a4e383aec53f831328770dde3028c0aed6b21a2af1e5a9742b01f36f9e6a1f4a",
+    "reason": "Bind bandwidth evidence to the exact client transcript and complete resource cleanup."
   }
 }

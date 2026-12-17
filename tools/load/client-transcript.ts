@@ -29,6 +29,7 @@ export function readLoadTranscript(
 	stdout: string,
 	shape: LoadShape,
 	refused = false,
+	bandwidth?: { payload: number; maxDatagramErrors: number },
 ) {
 	const lines = records(stdout);
 	const marker = refused
@@ -60,7 +61,7 @@ export function readLoadTranscript(
 		lines[0] ===
 			"load-client: arrival=uniform tick_hz=64 latency_stamp=false" &&
 			lines[1] ===
-				`load-client: mode=load url=${url} sessions=${sessions} duration=${duration}s datagrams/s=${dg} streams/s=${st} payload_bytes=0 hold_ms=1000 skip_probes=${skipProbes} budgets(session=${maxErr}, datagram=0, stream=${maxStreamErrors})`,
+				`load-client: mode=load url=${url} sessions=${sessions} duration=${duration}s datagrams/s=${dg} streams/s=${st} payload_bytes=${bandwidth?.payload ?? 0} hold_ms=1000 skip_probes=${skipProbes} budgets(session=${maxErr}, datagram=${bandwidth?.maxDatagramErrors ?? 0}, stream=${maxStreamErrors})`,
 		"wrong client shape",
 	);
 	function counts(index: number, pattern: RegExp) {
@@ -84,10 +85,18 @@ export function readLoadTranscript(
 		5,
 		/^load-client: clock expired=(\d+) late=(\d+) maxLagNs=(\d+) maxSubmitNs=(\d+)$/,
 	);
-	const [sent = 0] = counts(6, /^load-client: datagrams sent=(\d+) err=0$/);
-	const [received = 0, rx = 0] = counts(
+	const [sent = 0, dgErr = 0] = counts(
+		6,
+		/^load-client: datagrams sent=(\d+) err=(\d+)$/,
+	);
+	const [received = 0, tx = 0, rx = 0] = counts(
 		7,
-		/^load-client: datagrams received=(\d+) bytes tx=0 rx=(\d+)$/,
+		/^load-client: datagrams received=(\d+) bytes tx=(\d+) rx=(\d+)$/,
+	);
+	requireEvidence(
+		dgErr <= (bandwidth?.maxDatagramErrors ?? 0) &&
+			tx === sent * (bandwidth?.payload ?? 0),
+		"datagram budget or byte count mismatch",
 	);
 	const [opened = 0, errors = 0] = counts(
 		8,
@@ -99,7 +108,7 @@ export function readLoadTranscript(
 		"client admission mismatch",
 	);
 	requireEvidence(errors <= maxStreamErrors, "client operation errors");
-	const direct = dg >= 1000 || (dg >= 200 && st > 0);
+	const direct = !bandwidth && (dg >= 1000 || (dg >= 200 && st > 0));
 	requireEvidence(
 		expired <= skipped && (direct || !(expired || late || lag || submit)),
 		"unexpected deadline clock",
@@ -152,7 +161,7 @@ export function readLoadTranscript(
 					observedOperationCounts: operationCounts,
 					observedReconnects: 0,
 					datagramsReceived: received,
-					datagramBytesSent: 0,
+					datagramBytesSent: tx,
 					datagramBytesReceived: rx,
 				}),
 		"inconsistent client summary",
@@ -161,6 +170,8 @@ export function readLoadTranscript(
 		ok,
 		err,
 		sent,
+		tx,
+		dgErr,
 		opened,
 		errors,
 		load,
