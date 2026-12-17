@@ -81,7 +81,8 @@ pub(super) fn spawn_accept_loop(
                             Arc::clone(&ctx.metrics),
                             ctx.owner_server_id,
                             spawn_tracked::TaskKind::Session,
-                            panic_guard::PanicScope::Server(ctx.owner_server_id),
+                            // Dropping the task gives back its slots and closes its connection.
+                            panic_guard::PanicScope::LogOnly,
                             async move {
                                 handle_incoming_session(incoming_session, handshake, admission, task_ctx).await;
                             },
@@ -193,12 +194,16 @@ async fn handle_incoming_session(
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
     }
-    let previous = ctx.metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
+    let (mut counters, previous) = session_driver::SessionCounters::take(
+        ctx.owner_server_id,
+        peer_ip_addr,
+        Arc::clone(&ctx.metrics),
+    );
     if previous >= ctx.limits.max_sessions {
         ctx.metrics
             .session_cap_refusals
             .fetch_add(1, Ordering::Relaxed);
-        ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
+        counters.release();
         ctx.metrics
             .limit_exceeded_count
             .fetch_add(1, Ordering::Relaxed);
@@ -213,7 +218,6 @@ async fn handle_incoming_session(
             VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
             b"E_LIMIT_EXCEEDED",
         );
-        rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
         return;
     }
     ctx.metrics
@@ -222,11 +226,11 @@ async fn handle_incoming_session(
     ctx.metrics
         .session_reservations
         .fetch_add(1, Ordering::Relaxed);
+    panic_guard::panic_point(ctx.owner_server_id, "reserved");
     let accept_result = match handshake.bound(session_request.accept()).await {
         Ok(r) => r,
         Err(server::HandshakeTimedOut) => {
-            ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
-            rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
+            counters.release();
             ctx.metrics
                 .limit_exceeded_count
                 .fetch_add(1, Ordering::Relaxed);
@@ -249,6 +253,7 @@ async fn handle_incoming_session(
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
                 connection,
+                counters,
                 ctx.owner_server_id,
                 peer_addr,
                 peer_ip,
@@ -264,8 +269,7 @@ async fn handle_incoming_session(
             .await;
         }
         Err(e) => {
-            ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
-            rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
+            counters.release();
             ctx.log(
                 "error",
                 format_args!(

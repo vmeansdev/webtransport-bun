@@ -12,6 +12,25 @@ pub fn set_panic_log_verbose(enabled: bool) {
     PANIC_LOG_VERBOSE.store(enabled, Ordering::Relaxed);
 }
 
+/// Stages of one server connection where a test can make the next one panic.
+#[cfg(test)]
+pub(crate) static PANIC_POINTS: std::sync::Mutex<Vec<(u64, &'static str)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Panics once if a test armed `(server_id, stage)`; nothing outside tests.
+#[inline]
+pub(crate) fn panic_point(_server_id: u64, _stage: &'static str) {
+    #[cfg(test)]
+    {
+        let mut points = PANIC_POINTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = points.iter().position(|p| *p == (_server_id, _stage)) {
+            points.remove(at);
+            drop(points);
+            panic!("panic point {_stage}");
+        }
+    }
+}
+
 /// Run a closure, catching panics and converting to `Err(E_INTERNAL: ...)`.
 /// Logs the panic for debugging.
 pub fn catch_panic<R, F>(f: F) -> Result<R>

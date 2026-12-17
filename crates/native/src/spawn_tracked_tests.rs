@@ -423,3 +423,92 @@ async fn panic_conn_scope_closes_connection() {
     ));
     drop(_shutdown);
 }
+
+/// One connection's panic ends that session, tells JavaScript once and leaves
+/// the server's other sessions and its gauges alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panicking_connection_ends_alone_at_every_stage() {
+    use crate::client::insecure_loopback_client_config;
+    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
+    use crate::SessionEvent;
+
+    let _guard = lock_env().await;
+    clear_stall_env();
+    let bound = Duration::from_secs(5);
+    for (stage, server_id) in [
+        ("reserved", u64::MAX - 61),
+        ("streams", u64::MAX - 62),
+        ("receive", u64::MAX - 63),
+    ] {
+        let metrics = Arc::new(ServerMetrics::default());
+        let (session_tx, mut events) = tokio::sync::mpsc::channel(8);
+        let (shutdown_tx, port) = spawn_server_instance(
+            server_id,
+            Arc::clone(&metrics),
+            &crate::limits::Limits::default(),
+            &crate::rate_limit::RateLimits::default(),
+            "127.0.0.1",
+            0,
+            &Some(session_tx),
+            &None,
+            crate::server_tls::build_default_dev_resolver().expect("resolver"),
+            crate::client::CongestionControlMode::Default,
+            false,
+            false,
+            false,
+            0,
+            crate::server_spawn::BindOptions::default(),
+            1,
+        )
+        .expect("server start");
+        let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
+        let endpoint =
+            wtransport::Endpoint::client(insecure_loopback_client_config().expect("client cfg"))
+                .expect("client endpoint");
+        let url = format!("https://127.0.0.1:{port}/");
+        let survivor = tokio::time::timeout(bound, endpoint.connect(&url))
+            .await
+            .expect("survivor connects in time")
+            .expect("survivor connects");
+        let accepted = tokio::time::timeout(bound, events.recv()).await;
+        let Ok(Some(SessionEvent::Accepted(survivor_info))) = accepted else {
+            panic!("{stage}: expected the survivor, got {accepted:?}");
+        };
+
+        crate::panic_guard::PANIC_POINTS
+            .lock()
+            .unwrap()
+            .push((server_id, stage));
+        let doomed = tokio::time::timeout(bound, endpoint.connect(&url))
+            .await
+            .unwrap_or_else(|_| panic!("{stage}: the doomed connect must settle"));
+        if stage == "reserved" {
+            assert!(doomed.is_err(), "{stage}: no session was accepted");
+        } else {
+            let doomed = doomed.expect("accepted before the panic");
+            tokio::time::timeout(bound, doomed.closed())
+                .await
+                .unwrap_or_else(|_| panic!("{stage}: the peer must see the close"));
+            let event = tokio::time::timeout(bound, events.recv()).await;
+            let Ok(Some(SessionEvent::Accepted(doomed_info))) = event else {
+                panic!("{stage}: expected the doomed session, got {event:?}");
+            };
+            let event = tokio::time::timeout(bound, events.recv()).await;
+            let Ok(Some(SessionEvent::Closed { id, .. })) = event else {
+                panic!("{stage}: JavaScript must hear the session ended, got {event:?}");
+            };
+            assert_eq!(
+                id, doomed_info.id,
+                "{stage}: only the panicking session ends"
+            );
+        }
+        wait_for(|| metrics.sessions_active.load(Ordering::SeqCst) == 1).await;
+        wait_for(|| metrics.handshakes_in_flight.load(Ordering::SeqCst) == 0).await;
+        assert!(
+            crate::session_registry::get(&survivor_info.id).is_some(),
+            "{stage}: the other session must survive"
+        );
+        assert!(events.try_recv().is_err(), "{stage}: no further event");
+        drop(survivor);
+    }
+}
