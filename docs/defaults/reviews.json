@@ -413,5 +413,10 @@
     "decision": "no-default",
     "digest": "3f2be15bfe3796b86da319b23591aa355052424cbd3d824fc6f349b15b8df0e2",
     "reason": "Bound diagnostic child teardown and require the expected Rust test identity without changing runtime defaults."
+  },
+  "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
+    "decision": "no-default",
+    "digest": "2adffba46208c2007b6d3ca2cb608dd5f9763c08d60ffa5d05d4739e9001d2f5",
+    "reason": "Share callback ownership by underlying session while preserving the existing strict error and readable type defaults."
   }
 }

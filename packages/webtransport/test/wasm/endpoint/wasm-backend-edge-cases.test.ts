@@ -110,11 +110,19 @@ describe("wasm backend modular edge cases", () => {
 		const closedSnap = JSON.parse(
 			readEndpointTlsSnapshot(minimalWasm, 1, true),
 		);
-		expect(closedSnap.defaultCertPresent).toBe(false);
+		expect(closedSnap, "closed TLS policy").toEqual({
+			unknownSniPolicy: "reject",
+			defaultCertPresent: false,
+			sniServerNames: [],
+		});
 		const missingSnap = JSON.parse(
 			readEndpointTlsSnapshot(minimalWasm, 1, false),
 		);
-		expect(missingSnap.defaultCertPresent).toBe(true);
+		expect(missingSnap, "legacy TLS policy").toEqual({
+			unknownSniPolicy: "reject",
+			defaultCertPresent: true,
+			sniServerNames: [],
+		});
 	});
 
 	test("WasmEndpointBase wires udp.onWritable to pump and factory surfaces wt_new_endpoint error", () => {
@@ -469,7 +477,8 @@ test("endpoint callback failures reach the owner and facade sends preserve raw e
 		manager.onCallbackError = (error) => errors.push(error);
 		const failure = new Error("event listener failed");
 		manager.endpoint.onError?.(failure);
-		expect(errors).toEqual([failure]);
+		expect(errors).toHaveLength(1);
+		expect(errors[0], "original event failure").toBe(failure);
 		for (const cause of [new Error("socket ended"), "socket ended"]) {
 			const session = new WasmSession(manager, 1, 0n, 1200);
 			session._markEstablished();

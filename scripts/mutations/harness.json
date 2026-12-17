@@ -2903,6 +2903,110 @@
     "addressed: relay owns the offset Buffer",
     "original relay source"
   ],
+  "2317": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "const owner = surfaces.get(this.#session);\n\t\tconst strict",
+    "const owner = surfaces.get(this as never);\n\t\tconst strict",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "callback ownership survives",
+    "callback owner survives rewrap"
+  ],
+  "2318": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "const owner = surfaces.get(this.#session);\n\t\tif (owner &&",
+    "const owner = surfaces.get(this as never);\n\t\tif (owner &&",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "web ownership survives",
+    "web owner survives rewrap"
+  ],
+  "2319": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "if (!surface.incomingDatagrams) {",
+    "if (true) {",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "web ownership survives",
+    "compatible wrappers share the consumer"
+  ],
+  "2320": [
+    "packages/webtransport/src/wasm/server/wasm-server-session.ts",
+    "owner.readableType !== readableType",
+    "false",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "web ownership survives",
+    "incompatible datagram mode refused"
+  ],
+  "2321": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesReceived: live?.bytesReceived ?? 0,",
+    "bytesReceived: 1,",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "getStats reports",
+    "server inbound byte growth"
+  ],
+  "2322": [
+    "packages/webtransport/src/wasm/session/session-stats.ts",
+    "bytesSent: live?.bytesSent ?? 0,",
+    "bytesSent: 1,",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "getStats reports",
+    "server outbound byte growth"
+  ],
+  "2323": [
+    "packages/webtransport/src/wasm/session/session-datagrams.ts",
+    "this.droppedCount += 1;\n\t\tthis.mgr._recordDatagramDropped();",
+    "this.droppedCount += 2;\n\t\tthis.mgr._recordDatagramDropped();this.mgr._recordDatagramDropped();",
+    "packages/webtransport/test/wasm/server/wasm-server-session-parity.test.ts",
+    "getStats counts",
+    "600 received less 256 kept"
+  ],
+  "2324": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-helpers.ts",
+    "unknownSniPolicy: \"reject\",\n\t\t\tdefaultCertPresent: false,",
+    "unknownSniPolicy: \"default\",\n\t\t\tdefaultCertPresent: false,",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-edge-cases.test.ts",
+    "endpoint helpers",
+    "closed TLS policy"
+  ],
+  "2325": [
+    "packages/webtransport/src/wasm/endpoint/endpoint-helpers.ts",
+    "unknownSniPolicy: \"reject\",\n\t\t\tdefaultCertPresent: true,",
+    "unknownSniPolicy: \"default\",\n\t\t\tdefaultCertPresent: true,",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-edge-cases.test.ts",
+    "endpoint helpers",
+    "legacy TLS policy"
+  ],
+  "2326": [
+    "packages/webtransport/src/wasm/manager/manager.ts",
+    "if (this.onCallbackError) this.onCallbackError(err);",
+    "if (this.onCallbackError) this.onCallbackError(new Error((err as Error).message));",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-edge-cases.test.ts",
+    "endpoint callback failures",
+    "original event failure"
+  ],
+  "2327": [
+    "packages/webtransport/src/wasm/manager/manager-datagram-waiters.ts",
+    "- waiter.data.byteLength;",
+    "- 0;",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-collaborators.test.ts",
+    "one retry pass",
+    "full capacity after drain"
+  ],
+  "2328": [
+    "packages/webtransport/src/wasm/manager/manager-datagram-waiters.ts",
+    "waiter.session._trySendDatagram(waiter.data);",
+    "waiter.session._trySendDatagram(new Uint8Array(waiter.data.byteLength));",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-collaborators.test.ts",
+    "one retry pass",
+    "complete queued bytes"
+  ],
+  "2329": [
+    "packages/webtransport/src/wasm/manager/manager-tls.ts",
+    "throw new WebTransportError(\n\t\t\twasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "return new WebTransportError(\n\t\t\twasmTlsRefusalCode(result.error) ?? E_TLS,",
+    "packages/webtransport/test/wasm/endpoint/wasm-backend-collaborators.test.ts",
+    "a refused TLS update",
+    "refusal rejects"
+  ],
   "2401": [
     "crates/wasm/src/endpoint/events.rs",
     "if self.events.len() >= MAX_PENDING_EVENTS {",

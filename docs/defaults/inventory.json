@@ -5930,7 +5930,10 @@
     ]
   },
   "packages/webtransport/src/wasm/server/wasm-server-session.ts": {
-    "sha256": "bd65ac910b2068a2dec1589f0a328a0f55928b0b22d0291245e63f0d373dadd4"
+    "sha256": "ea84ec1394c6d84caa2a6aa2a14e7c70f73832e09a2bc01de0146b637f58b59b",
+    "candidates": [
+      "const readableType = this.#options.datagramsReadableType ?? \"default\";"
+    ]
   },
   "packages/webtransport/src/wasm/session/session-datagrams.ts": {
     "sha256": "727a4d4a2ae96407490bef1159cf5c2b477fef4e0eb3418526cde60eaa9169aa"
