@@ -3,7 +3,7 @@
 use super::session_driver::SessionEnd;
 use crate::close_info::{extract_close_info, resolve_close_info};
 use crate::{
-    datagram_reflector, limits, panic_guard, rate_limit, server_metrics, session, session_registry,
+    datagram_reflector, panic_guard, rate_limit, server_metrics, session, session_registry,
     spawn_tracked,
 };
 use std::sync::atomic::Ordering;
@@ -64,19 +64,23 @@ fn try_reflect_datagram(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_datagram_receive_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    peer_addr: std::net::SocketAddr,
-    m_dgram: Arc<server_metrics::ServerMetrics>,
-    sm_dgram: Arc<session_registry::SessionMetrics>,
-    lim_dgram: limits::Limits,
-    rl_dgram: rate_limit::RateLimits,
+    ctx: super::session_driver::SessionContext,
     dgram_tx: tokio::sync::mpsc::Sender<session_registry::DatagramSlot>,
     datagram_capacity_notify: Arc<tokio::sync::Notify>,
     mut end: SessionEnd,
 ) {
+    // The session's connection is `end.conn`; this loop never opens streams.
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        peer_addr,
+        metrics: m_dgram,
+        session_metrics: sm_dgram,
+        limits: lim_dgram,
+        rate_limits: rl_dgram,
+        ..
+    } = ctx;
     let peer_ip_for_release = peer_addr.ip();
     spawn_tracked::spawn_tracked(
         m_dgram.clone(),

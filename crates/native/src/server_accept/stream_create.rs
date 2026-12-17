@@ -2,21 +2,24 @@
 
 use crate::error::stream_opening_error_message;
 use crate::runtime_events::report_channel_failure;
-use crate::{client_stream, limits, panic_guard, server_metrics, session_registry, spawn_tracked};
+use crate::{client_stream, panic_guard, session_registry, spawn_tracked};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_create_bidi_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    conn_create_bi: wtransport::Connection,
-    m_create_bi: Arc<server_metrics::ServerMetrics>,
-    sm_create_bi: Arc<session_registry::SessionMetrics>,
-    lim_create_bi: limits::Limits,
+    ctx: super::session_driver::SessionContext,
     stream_capacity_notify_create_bi: Option<Arc<tokio::sync::Notify>>,
     mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateBiReq>,
 ) {
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        conn: conn_create_bi,
+        metrics: m_create_bi,
+        session_metrics: sm_create_bi,
+        limits: lim_create_bi,
+        ..
+    } = ctx;
     spawn_tracked::spawn_tracked(
         m_create_bi.clone(),
         owner_server_id,
@@ -87,17 +90,20 @@ pub(super) fn spawn_create_bidi_loop(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_create_uni_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    conn_create_uni: wtransport::Connection,
-    m_create_uni: Arc<server_metrics::ServerMetrics>,
-    sm_create_uni: Arc<session_registry::SessionMetrics>,
-    lim_create_uni: limits::Limits,
+    ctx: super::session_driver::SessionContext,
     stream_capacity_notify_create_uni: Option<Arc<tokio::sync::Notify>>,
     mut rx: tokio::sync::mpsc::Receiver<session_registry::CreateUniReq>,
 ) {
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        conn: conn_create_uni,
+        metrics: m_create_uni,
+        session_metrics: sm_create_uni,
+        limits: lim_create_uni,
+        ..
+    } = ctx;
     spawn_tracked::spawn_tracked(
         m_create_uni.clone(),
         owner_server_id,

@@ -1,9 +1,7 @@
 //! Server-side bidi/uni stream accept loops and bounded black-hole discard drains.
 
 use crate::runtime_events::report_channel_closed;
-use crate::{
-    client_stream, limits, panic_guard, rate_limit, server_metrics, session_registry, spawn_tracked,
-};
+use crate::{client_stream, panic_guard, rate_limit, session_registry, spawn_tracked};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -34,20 +32,23 @@ pub(crate) async fn run_bounded_discard<F>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_bidi_accept_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    peer_ip_bidi: std::net::IpAddr,
-    conn_bidi: wtransport::Connection,
-    m_bidi: Arc<server_metrics::ServerMetrics>,
-    sm_bidi: Arc<session_registry::SessionMetrics>,
-    lim_bidi: limits::Limits,
-    rl_bidi: rate_limit::RateLimits,
+    ctx: super::session_driver::SessionContext,
     stream_capacity_notify_bidi: Option<Arc<tokio::sync::Notify>>,
     bidi_discard: session_registry::StreamDiscardState,
     bidi_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::ClientBidiStreamHandle>>,
 ) {
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        peer_addr,
+        conn: conn_bidi,
+        metrics: m_bidi,
+        session_metrics: sm_bidi,
+        limits: lim_bidi,
+        rate_limits: rl_bidi,
+    } = ctx;
+    let peer_ip_bidi = peer_addr.ip();
     let discard_permits_bidi = Arc::new(tokio::sync::Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard_id_bidi = id.clone();
     spawn_tracked::spawn_tracked(
@@ -137,20 +138,23 @@ pub(super) fn spawn_bidi_accept_loop(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_uni_accept_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    peer_ip_uni: std::net::IpAddr,
-    conn_uni: wtransport::Connection,
-    m_uni: Arc<server_metrics::ServerMetrics>,
-    sm_uni: Arc<session_registry::SessionMetrics>,
-    lim_uni: limits::Limits,
-    rl_uni: rate_limit::RateLimits,
+    ctx: super::session_driver::SessionContext,
     stream_capacity_notify_uni: Option<Arc<tokio::sync::Notify>>,
     uni_discard: session_registry::StreamDiscardState,
     uni_accept_tx: tokio::sync::mpsc::Sender<Box<client_stream::ClientUniRecvHandle>>,
 ) {
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        peer_addr,
+        conn: conn_uni,
+        metrics: m_uni,
+        session_metrics: sm_uni,
+        limits: lim_uni,
+        rate_limits: rl_uni,
+    } = ctx;
+    let peer_ip_uni = peer_addr.ip();
     let discard_permits_uni = Arc::new(tokio::sync::Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard_id_uni = id.clone();
     spawn_tracked::spawn_tracked(

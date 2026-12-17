@@ -163,7 +163,6 @@ pub(super) async fn drive_accepted_session(
     stx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     shutdown: tokio::sync::watch::Receiver<()>,
 ) {
-    let peer_ip_addr = peer_addr.ip();
     let id = Arc::clone(&session_counters.id);
 
     // Register session BEFORE emitting to JS so acceptBidiStream etc. find it.
@@ -246,73 +245,54 @@ pub(super) async fn drive_accepted_session(
         }
     }
 
+    let ctx = SessionContext {
+        id,
+        owner_server_id,
+        peer_addr,
+        conn: connection,
+        metrics,
+        session_metrics,
+        limits,
+        rate_limits,
+    };
     if let Some((notify, bidi_discard, uni_discard)) = stream_state {
         let stream_capacity_notify = Some(notify);
         stream_accept::spawn_bidi_accept_loop(
-            id.clone(),
-            owner_server_id,
-            peer_ip_addr,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            rate_limits.clone(),
+            ctx.clone(),
             stream_capacity_notify.clone(),
             bidi_discard,
             bidi_accept_tx,
         );
-
         stream_accept::spawn_uni_accept_loop(
-            id.clone(),
-            owner_server_id,
-            peer_ip_addr,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            rate_limits.clone(),
+            ctx.clone(),
             stream_capacity_notify.clone(),
             uni_discard,
             uni_accept_tx,
         );
-
         stream_create::spawn_create_bidi_loop(
-            id.clone(),
-            owner_server_id,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
+            ctx.clone(),
             stream_capacity_notify.clone(),
             create_bi_rx,
         );
-
-        stream_create::spawn_create_uni_loop(
-            id.clone(),
-            owner_server_id,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            stream_capacity_notify,
-            create_uni_rx,
-        );
+        stream_create::spawn_create_uni_loop(ctx.clone(), stream_capacity_notify, create_uni_rx);
     }
 
     panic_guard::panic_point(owner_server_id, "streams");
 
     // This task owns transport cleanup and the Closed event even if shutdown
     // claimed the session before its stream loops could start.
-    datagram_loop::spawn_datagram_receive_loop(
-        id,
-        owner_server_id,
-        peer_addr,
-        metrics,
-        session_metrics,
-        limits,
-        rate_limits,
-        dgram_tx,
-        datagram_capacity_notify,
-        end,
-    );
+    datagram_loop::spawn_datagram_receive_loop(ctx, dgram_tx, datagram_capacity_notify, end);
+}
+
+/// What every loop of one accepted session shares.
+#[derive(Clone)]
+pub(super) struct SessionContext {
+    pub(super) id: Arc<str>,
+    pub(super) owner_server_id: u64,
+    pub(super) peer_addr: std::net::SocketAddr,
+    pub(super) conn: wtransport::Connection,
+    pub(super) metrics: Arc<server_metrics::ServerMetrics>,
+    pub(super) session_metrics: Arc<session_registry::SessionMetrics>,
+    pub(super) limits: limits::Limits,
+    pub(super) rate_limits: rate_limit::RateLimits,
 }
