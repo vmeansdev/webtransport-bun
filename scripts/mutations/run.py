@@ -104,7 +104,7 @@ def kind(number):
             return "rust-wasm"
         if suite == "native" and 2271 <= number <= 2280:
             return "rust-child"
-        if suite == "native" and 2261 <= number <= 2269:
+        if suite == "native" and 2261 <= number <= 2270:
             return "rust-bridge"
         if suite == "native" and 2251 <= number <= 2258:
             return "rust-budget"

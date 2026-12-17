@@ -380,7 +380,7 @@
     "sha256": "35e7a1e97de4c106be8bd5f8829e54eccb6605fd8cace817df936ee86fe398e5"
   },
   "crates/native/src/client_stream/bridge_release_tests.rs": {
-    "sha256": "7e23296e294d27653b7bea4bb1def0a2397f95f820904a4de96820085400aac7",
+    "sha256": "ef74866e814071c8e6df4e7ff76520ca0e924ec55dfea80b88dd7aa347aa7361",
     "candidates": [
       "const CAP: usize = 256 * 1024;",
       "const WINDOW: usize = 32 * 1024;",

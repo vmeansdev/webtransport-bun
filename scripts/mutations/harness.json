@@ -2759,6 +2759,14 @@
     "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
     "oversized write changed byte order or content"
   ],
+  "2270": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "state.record_fault(StreamFault::from_write(&e));",
+    "state.record_fault(match StreamFault::from_write(&e) {\n                                StreamFault::PeerStopped(_) => StreamFault::PeerStopped(0),\n                                other => other,\n                            });",
+    "native",
+    "client_stream::bridge_release_tests::a_write_error_mid_chunk_records_the_fault_before_freeing_the_rest",
+    "parked write must preserve peer stop code"
+  ],
   "2271": [
     "crates/native/src/lib_tests.rs",
     "if !one_test_passed(&stdout, name) {",

@@ -93,6 +93,16 @@ impl Rig {
         tokio::spawn(async move { handle.write_bytes(bytes).await.map_err(|e| e.reason) })
     }
 
+    async fn wait_for_parked_write(&self) {
+        tokio::time::timeout(BOUND, async {
+            while self.budget.session_metrics.stream_send_line.len() != 1 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("second write must be waiting before peer termination");
+    }
+
     async fn accept_peer(&self) -> wtransport::RecvStream {
         tokio::time::timeout(BOUND, self.lb.server.accept_uni())
             .await
@@ -195,8 +205,10 @@ async fn a_second_write_is_admitted_once_the_first_16_kib_is_accepted() {
 async fn a_reset_mid_chunk_gives_back_the_rest_once() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 4))).await.expect("admitted");
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     rig.handle.reset(7).expect("reset");
     assert_drained_once(&rig).await;
 }
@@ -209,18 +221,25 @@ async fn a_write_error_mid_chunk_records_the_fault_before_freeing_the_rest() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 5))).await.expect("admitted");
     let mut peer = rig.accept_peer().await;
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     let parked = rig.write(payload(CAP, 6));
+    rig.wait_for_parked_write().await;
     peer.quic_stream_mut()
-        .stop(9u32.into())
+        .stop(
+            wtransport::quinn::VarInt::from_u64(
+                wtransport::proto::application_error::remap(9).into_inner(),
+            )
+            .unwrap(),
+        )
         .expect("stop sending");
     let outcome = settled(parked).await;
-    assert!(
-        outcome
-            .as_ref()
-            .is_err_and(|reason| reason.starts_with("E_STOP_SENDING")),
-        "{outcome:?}"
+    assert_eq!(
+        outcome,
+        Err("E_STOP_SENDING: stream stopped by peer (code 9)".to_string()),
+        "parked write must preserve peer stop code"
     );
     assert_drained_once(&rig).await;
 }
@@ -229,9 +248,12 @@ async fn a_write_error_mid_chunk_records_the_fault_before_freeing_the_rest() {
 async fn the_sessions_end_mid_chunk_fails_the_parked_write_and_frees_every_byte() {
     let rig = Rig::new().await;
     settled(rig.write(payload(CAP, 7))).await.expect("admitted");
-    rig.wait_queued("part of the chunk was accepted", |q| q < CAP as u64)
-        .await;
+    rig.wait_queued("part of the chunk was accepted", |q| {
+        q > 0 && q < CAP as u64
+    })
+    .await;
     let parked = rig.write(payload(CAP, 8));
+    rig.wait_for_parked_write().await;
     rig.lb.server.close(0u32.into(), b"");
     assert_eq!(settled(parked).await, Err("E_SESSION_CLOSED".to_string()));
     assert!(rig.budget.session_metrics.lifecycle.is_closed());
