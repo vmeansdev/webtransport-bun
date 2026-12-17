@@ -1526,5 +1526,69 @@
     "packages/webtransport/test/native/client/client-socket-release.test.ts",
     "with its stream objects still referenced",
     "no retained socket after close"
+  ],
+  "2101": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "server.writer.close().then(",
+    "server.writer.close().then(() => Promise.reject(new Error(\"after FIN\"))).then(",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "writer.close.*resolves",
+    "server writer close must fulfill"
+  ],
+  "2102": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "(limit === \"local\" ? opener : peer)[cap] = 1;",
+    "(limit === \"local\" ? opener : peer)[cap] = 2;",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "client bidi open at its own cap: rejects",
+    "local stream cap permits exactly one open"
+  ],
+  "2103": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "await withTimeout(writer.write(chunk), WAIT_MS, \"write\");",
+    "await sleep(500); throw Object.assign(new Error(\"immediate stall\"),{code:\"E_BACKPRESSURE_TIMEOUT\",source:\"session\",streamErrorCode:null});",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-open.test.ts",
+    "server writer whose peer",
+    "writes must make progress before backpressure"
+  ],
+  "2104": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "events.push(event as Record<string, unknown>);",
+    "events.push({...event,peerIp:\"not-an-ip\"});",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "debug fields",
+    "idle warning identifies the session peer IP"
+  ],
+  "2105": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "events.push(event as Record<string, unknown>);",
+    "events.push({...event,peerPort:-1});",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "debug fields",
+    "idle warning identifies the session peer port"
+  ],
+  "2106": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "} catch (error) {\n\t\texpect(\n\t\t\terror,",
+    "} catch (error) { error = new Error(error.message);\n\t\texpect(\n\t\t\terror,",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "shared limit ranges",
+    "idle threshold validation must throw WebTransportError"
+  ],
+  "2107": [
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "} catch (error) {\n\t\texpect(\n\t\t\terror,",
+    "} catch (error) { error = new WebTransportError(\"E_INTERNAL\",error.message);\n\t\texpect(\n\t\t\terror,",
+    "packages/webtransport/test/cross-engine/engine-parity-stream-idle.test.ts",
+    "shared limit ranges",
+    "idle threshold validation code"
+  ],
+  "2108": [
+    "packages/webtransport/test/cross-engine/server-error-codes.test.ts",
+    "withTimeout(operation, 3000, \"server TLS operation\")",
+    "withTimeout(operation.catch(e => e), 3000, \"server TLS operation\")",
+    "packages/webtransport/test/cross-engine/server-error-codes.test.ts",
+    "server TLS methods reject",
+    "server TLS operation must reject, never fulfill"
   ]
 }
