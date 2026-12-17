@@ -2651,7 +2651,7 @@
     ]
   },
   "crates/reference/src/load_client/join_diagnostics.rs": {
-    "sha256": "7c50f698632647ec87b5a271d79b76bc42a5735358fa1955e8954a113deedbd3",
+    "sha256": "bfede050cc99aea59d859aaf344809224dbca98ca1d1d0eadd45fc3a97c76879",
     "candidates": [
       "pub(super) const JOIN_DIAGNOSTICS_ENV: &str = \"LOAD_JOIN_DIAGNOSTICS\";",
       "const MAX_JOIN_RECORDS: usize = 4_096;",
@@ -2735,7 +2735,7 @@
     ]
   },
   "crates/reference/src/load_client/reap.rs": {
-    "sha256": "7d8e23e58bbb0958fa2688bafdc3a1b2e0b8330b7d3d6600e0c55e68423468c1",
+    "sha256": "58d7b55e5065264e2ec73accab960187fd67ee12803aff3923f85f6269411ce1",
     "candidates": [
       "join.map(|_| Vec::with_capacity(handles.len()));",
       "let mut labels: Option<Vec<&'static str>> = join.map(|_| Vec::with_capacity(handles.len()));",
@@ -2759,7 +2759,7 @@
     "sha256": "d594ca84497561bd7e0eebe0f4de18ea4501e5c53599a3940c6ae6af2b430437"
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "80f1320f413d43abf93fe95bd6e2cd9b6576808a587b0879bd5cab962d3ff136",
+    "sha256": "f4d27a875872be0d63310c61712805690b278e807004e3f7837c41ccec4d1658",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -2778,7 +2778,10 @@
       "payload_bytes: 0,",
       "..Default::default()",
       "..Default::default()",
-      "let counters = Counters::default();"
+      "let counters = Counters::default();",
+      "..Default::default()",
+      "..Default::default()",
+      "..Default::default()"
     ]
   },
   "crates/reference/src/load_client/schedule_report.rs": {
@@ -8060,7 +8063,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "521e89e0670770abc2b9fcd27fd687b04e311959da19e1da672e85ebb3fba56a",
+    "sha256": "4f0fa06b3ad6a7fa236c89c5e54541b631caf4f10ac6cb7ef3381fc103658b6a",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -8187,6 +8190,13 @@
       "lazyFree: 5 * 1024,",
       "sessionsActive: 9999,",
       "streamTasksActive: 49995,",
+      "sessions: 1000,",
+      "duration: 60,",
+      "dg: 200,",
+      "st: 2,",
+      "maxErr: 0,",
+      "maxStreamErrors: 1,",
+      "skipProbes: false,",
       "sessions: 1000,",
       "duration: 60,",
       "dg: 200,",

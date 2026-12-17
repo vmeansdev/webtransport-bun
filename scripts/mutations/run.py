@@ -117,7 +117,7 @@ def kind(number):
         return "rust-pool"
     if number == 5564:
         return "rust-lifecycle"
-    if 5597 <= number <= 5607:
+    if 5597 <= number <= 5607 or 5612 <= number <= 5616:
         return "rust-load-open"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"

@@ -70,7 +70,12 @@ pub(super) async fn reap(
     if overdue + panics + cancelled + pending != 0 {
         // The primary incomplete-tasks error is preserved verbatim; enabled
         // diagnostics append one bounded compact suffix. Disabled
-        // diagnostics allocate nothing and print nothing.
+        // diagnostics build no waits/labels vectors and run no capture at
+        // all. An enabled reap allocates two temporary vectors (waits and
+        // labels), each capacity handles.len(), on every call including a
+        // fully successful join, plus one capture per unfinished handle;
+        // records are capped at MAX_JOIN_RECORDS (4,096) per run and handles
+        // beyond that cap are counted as noRecord, never silently skipped.
         let primary = format!(
             "load-client: incomplete tasks: overdue={overdue} panicked={panics} cancelled={cancelled} pending={pending}"
         );

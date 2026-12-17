@@ -18438,5 +18438,45 @@
     "packages/webtransport/test/repo-gates/internal-package-artifact.test.ts",
     "Linux fixture resolves npm CLI and rejects substitutions",
     "Expected substring: \"manifest\""
+  ],
+  "5612": [
+    "crates/reference/src/load_client/reap.rs",
+    "    let mut waits: Option<Vec<join_diagnostics::Wait>> =\n        join.map(|_| Vec::with_capacity(handles.len()));",
+    "    let mut waits: Option<Vec<join_diagnostics::Wait>> = None;",
+    "load-client",
+    "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
+    "join wiring must append the diagnostic suffix"
+  ],
+  "5613": [
+    "crates/reference/src/load_client/join_suffix.rs",
+    "\" t{} {phase} waitedNs={waited} outcome={}\",",
+    "\" t{} {phase} elapsed={waited} outcome={}\",",
+    "load-client",
+    "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
+    "the cutoff sampled across the real wait must yield a numeric waitedNs"
+  ],
+  "5614": [
+    "crates/reference/src/load_client/join_diagnostics.rs",
+    "        self.last.store((age << 8) | phase, Ordering::Relaxed);",
+    "        self.last.store((age << 8) | if phase == WRITE { FINISH } else { phase }, Ordering::Relaxed);",
+    "load-client",
+    "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
+    "the write phase mark must be observed across the real blocked write await"
+  ],
+  "5615": [
+    "crates/reference/src/load_client/join_suffix.rs",
+    "match cutoff_age_ns.checked_sub(w.entered_age_ns) {",
+    "match None::<u64> {",
+    "load-client",
+    "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
+    "the cutoff sampled across the real wait must yield a numeric waitedNs"
+  ],
+  "5616": [
+    "crates/reference/src/load_client/join_suffix.rs",
+    "        .filter(|w| !w.no_record && w.phase == NO_PHASE)",
+    "        .filter(|_w| false)",
+    "load-client",
+    "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
+    "wired capture must count the tracked unmarked handle as unknown"
   ]
 }

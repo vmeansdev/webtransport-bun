@@ -3,9 +3,13 @@
 //! Each task keeps its last-observed (phase, entry-time) pair in one packed
 //! atomic. The reaper captures it right before aborting each unfinished
 //! handle and appends a bounded compact suffix to the primary
-//! incomplete-tasks error; nothing is printed and nothing is allocated when
-//! the diagnostic is disabled. Ages are relative ns from one process-wide
-//! monotonic origin, shared with launch/ready/ramp/workload timestamps.
+//! incomplete-tasks error. When disabled the diagnostic stores no records,
+//! marks no phases, builds no suffix vectors and prints nothing; the disabled
+//! read is not allocation-free in the strictest sense — `std::env::var_os`
+//! returns a short-lived `OsString` whenever the variable is set to any
+//! non-`1` value (an unset read allocates nothing) and that value is then
+//! dropped. Ages are relative ns from one process-wide monotonic origin,
+//! shared with launch/ready/ramp/workload timestamps.
 
 #[cfg(test)]
 #[path = "join_diagnostics_tests.rs"]
@@ -22,8 +26,10 @@ use std::sync::{Arc, OnceLock};
 
 use super::latency_probe::monotonic_ns;
 
-/// Opt-in switch; inherited by load-client children because scale composes
-/// child environments as `{ ...process.env, ...overrides }`.
+/// Opt-in switch. It must be present in the load-client process environment
+/// itself; launcher env composition (e.g. a scale driver spreading
+/// `process.env`) is not verified by this crate and no inheritance beyond the
+/// child's own environment is claimed here.
 pub(super) const JOIN_DIAGNOSTICS_ENV: &str = "LOAD_JOIN_DIAGNOSTICS";
 
 const MAX_JOIN_RECORDS: usize = 4_096;
@@ -171,7 +177,9 @@ pub(super) struct JoinTasks {
 }
 
 impl JoinTasks {
-    /// Returns None (no allocation at all) unless explicitly enabled.
+    /// Returns None unless `LOAD_JOIN_DIAGNOSTICS` is exactly the literal `1`.
+    /// An unset read allocates nothing; a set-but-non-`1` value makes
+    /// `var_os` allocate a short-lived `OsString` that is then dropped.
     pub(super) fn from_env(expected: usize) -> Option<Arc<Self>> {
         if std::env::var_os(JOIN_DIAGNOSTICS_ENV).as_deref() != Some(std::ffi::OsStr::new("1")) {
             return None;
@@ -189,7 +197,7 @@ impl JoinTasks {
     }
 
     #[cfg(test)]
-    fn for_test(count: usize) -> Arc<Self> {
+    pub(super) fn for_test(count: usize) -> Arc<Self> {
         Self::build(count)
     }
 

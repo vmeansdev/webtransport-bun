@@ -546,6 +546,40 @@ test("scale accepts the configured primary stream budget only with attributable 
 	);
 });
 
+test("scale primary failure parser keeps join-diagnostic suffixed incomplete tasks fatal", () => {
+	const c = fixture().summary.clientSummaries[0];
+	if (!c || c.okSessions === null) throw Error("missing client");
+	const shape = {
+		url: "https://192.168.1.1:8000",
+		sessions: 1000,
+		duration: 60,
+		dg: 200,
+		st: 2,
+		maxErr: 0,
+		maxStreamErrors: 1,
+		skipProbes: false,
+	};
+	c.stdout = transcript(8000, false)
+		.replace("stream=0)", "stream=1)")
+		.replace("opened=124000 err=0", "opened=124000 err=1");
+	c.streamErrors = 1;
+	c.stderr =
+		"load-client: incomplete tasks: overdue=1 panicked=0 cancelled=1 pending=0 | joinDiag cutoffNs=12000000000 scanNs=41200 overdue=1 unknown=0 noRecord=0 wait write=1 t0 write waitedNs=250000000 outcome=cancelled\n";
+	expect(
+		() => checkPrimary(c, shape),
+		"join-diag suffix must not mask the incomplete-tasks primary failure",
+	).toThrow("primary diagnostics mismatch");
+	c.stdout = c.stdout.replace('"uni-echo":1000', '"uni-echo":999');
+	c.stderr =
+		"load-client: stream probe failed: incomplete tasks after join cutoff\n";
+	expect(
+		() => checkPrimary(c, shape),
+		"incomplete tasks must stay fatal inside an otherwise allowed probe diagnostic",
+	).toThrow("primary diagnostics mismatch");
+	c.stderr = "load-client: stream probe failed: not connected\n";
+	expect(() => checkPrimary(c, shape)).not.toThrow();
+});
+
 test("scale refusal class agrees with server cause deltas", () => {
 	const a = fixture();
 	const client = a.summary.overloadClientSummaries[0];

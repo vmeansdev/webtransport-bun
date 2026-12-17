@@ -181,8 +181,8 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "dbfc8872cdd0ce673f3f6b36a17f7eb4ede8520fbe5b64f6fe0aab7a592c33d8",
-    "reason": "Positive fixture moved to 1.100.1 and new focused guard added: conflicting/label-less/1.100.0 toolchains and negative 1.95.0 scale evidence are all rejected."
+    "digest": "125250422dd90db38d072950e12d98b980f9d1766824ac438f19ac34d8bbebd4",
+    "reason": "New test: joinDiag-suffixed incomplete-tasks stderr and embedded incomplete-tasks probe diagnostic stay fatal in checkPrimary; control line proves allowance path still passes."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "23f4ec9974626c77747c6ada73f11e5ed2d6eabdd1d2dad9cab2725033f66eed",
-    "reason": "SessionLoad literal sync (`join: None`) only; schedule diagnostics remain independent of join diagnostics and keep their own opt-in env and file semantics."
+    "digest": "d1fc82424b9f6e12cd47926ca946645c8dcb9da2a7527cf237a2c377a17d469c",
+    "reason": "New bounded real-session wiring tests: join_wiring_suffixes_blocked_write_phase_across_reap, join_wiring_grace_path_captures_phase_before_abort, disabled_join_wiring_leaves_primary_error_verbatim. Inject JoinTasks::for_test via SessionLoad.join + real blocked write await via existing GatePoint::AfterWrite gate; existing pub(super) reap with short bounded grace/abort-wait; no new production API (wait_for_handles stays private)."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1061,8 +1061,8 @@
   },
   "file/crates/reference/src/load_client/join_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "82ae7f8444f0aac45d34ea2b6d316af6698515d2b69d1685c39955e16c2b535b",
-    "reason": "Holds the diagnostic's vocabulary, records and presentation budgets MAX_JOIN_RECORDS=4_096, MAX_SUFFIX_BYTES=1_600, MAX_DETAIL_LINES=16 as in-module consts, deliberately NOT config.rs registry entries: they are display bounds on an error suffix (never a runtime behavior), and registering them would imply tunable operational semantics; the env opt-in boundary (exact `1`, zero allocation when disabled) is documented in docs/TESTPLAN.md instead."
+    "digest": "5e6821b0a990b06e9756d6f249b296994b94326ada4628d5cb2d2446a105f4d7",
+    "reason": "Correct doc claims: disabled read is not allocation-free (var_os OsString when set non-1); remove unverified env-inheritance claim; for_test widened to pub(super) (cfg(test) only) so sibling-module wiring tests can build the task table without new production API."
   },
   "file/crates/reference/src/load_client/join_diagnostics_tests.rs": {
     "decision": "no-default",
@@ -1071,8 +1071,8 @@
   },
   "file/crates/reference/src/load_client/reap.rs": {
     "decision": "no-default",
-    "digest": "cdc860b8ae302d5551788835dcd4cb619e8508a3721ebc567952ac5a7506899d",
-    "reason": "Preserve polling and cancellation limits while taking pre-abort phase snapshots and observing all join outcomes. Revalidate under stalls and cancellation."
+    "digest": "683abfad6eaf253037347521d5f00e53bb95ff2ddb8e38a2eed553cf527b7aab",
+    "reason": "Comment corrected: an enabled reap allocates TWO temporary vectors (waits, labels), each capacity handles.len(), on EVERY enabled reap including a fully successful join, plus one capture per unfinished handle; MAX_JOIN_RECORDS (4,096) cap with noRecord counting."
   },
   "file/crates/reference/src/load_client/join_suffix.rs": {
     "decision": "no-default",

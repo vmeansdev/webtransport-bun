@@ -597,3 +597,177 @@ async fn real_disabled_normal_path_completes() {
     .await
     .expect("disabled diagnostic watchdog");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn join_wiring_suffixes_blocked_write_phase_across_reap() {
+    let (conn, peer) = connected().await;
+    let gate = std::sync::Arc::new(TestStreamGate {
+        point: GatePoint::AfterWrite,
+        reached: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let counters = std::sync::Arc::new(Counters {
+        diagnostics: Some(store(path("join-write-wiring"))),
+        test_stream_gate: Some(gate.clone()),
+        ..Default::default()
+    });
+    let tasks = crate::join_diagnostics::JoinTasks::for_test(2);
+    let task_counters = counters.clone();
+    let task_tasks = tasks.clone();
+    let session = tokio::spawn(async move {
+        let mut session_load = load(grid(Instant::now()));
+        session_load.join = Some(task_tasks.get(0).expect("wired join record"));
+        super::super::run_session(conn, Duration::from_secs(2), session_load, &task_counters).await;
+    });
+    tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+        .await
+        .expect("blocked write await reached the gate");
+    let filler = tokio::spawn(async {
+        std::future::pending::<()>().await;
+    });
+    let error = tokio::time::timeout(
+        Duration::from_secs(20),
+        crate::reap::reap(
+            vec![session, filler],
+            Duration::ZERO,
+            Duration::from_secs(1),
+            Some(&tasks),
+        ),
+    )
+    .await
+    .expect("bounded reap window")
+    .expect_err("unfinished session task must fail the join");
+    assert_eq!(
+        error.split(" | ").next().expect("primary error"),
+        "load-client: incomplete tasks: overdue=2 panicked=0 cancelled=2 pending=0",
+        "primary counts must stay verbatim under wired diagnostics: {error}"
+    );
+    assert!(
+        error.contains(" | joinDiag cutoffNs="),
+        "join wiring must append the diagnostic suffix: {error}"
+    );
+    assert!(
+        error.contains("overdue=2 unknown=1 noRecord=0"),
+        "wired capture must count the tracked unmarked handle as unknown: {error}"
+    );
+    assert!(
+        error.contains(" wait write=1"),
+        "the write phase mark must be observed across the real blocked write await: {error}"
+    );
+    assert!(
+        error.contains("t0 write waitedNs=") && !error.contains("t0 write waitedNs=unknown"),
+        "the cutoff sampled across the real wait must yield a numeric waitedNs: {error}"
+    );
+    assert!(
+        error.contains("outcome=cancelled"),
+        "the aborted session task must report its outcome: {error}"
+    );
+    gate.release.notify_one();
+    drop(peer);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn join_wiring_grace_path_captures_phase_before_abort() {
+    let (conn, peer) = connected().await;
+    let gate = std::sync::Arc::new(TestStreamGate {
+        point: GatePoint::AfterWrite,
+        reached: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let counters = std::sync::Arc::new(Counters {
+        diagnostics: Some(store(path("join-grace-wiring"))),
+        test_stream_gate: Some(gate.clone()),
+        ..Default::default()
+    });
+    let tasks = crate::join_diagnostics::JoinTasks::for_test(1);
+    let task_counters = counters.clone();
+    let task_tasks = tasks.clone();
+    let session = tokio::spawn(async move {
+        let mut session_load = load(grid(Instant::now()));
+        session_load.join = Some(task_tasks.get(0).expect("wired join record"));
+        super::super::run_session(conn, Duration::from_secs(2), session_load, &task_counters).await;
+    });
+    tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+        .await
+        .expect("blocked write await reached the gate");
+    let error = tokio::time::timeout(
+        Duration::from_secs(20),
+        crate::reap::reap(
+            vec![session],
+            Duration::from_millis(250),
+            Duration::from_secs(1),
+            Some(&tasks),
+        ),
+    )
+    .await
+    .expect("bounded reap window")
+    .expect_err("a session task parked at the gate must survive the grace and abort");
+    assert_eq!(
+        error.split(" | ").next().expect("primary error"),
+        "load-client: incomplete tasks: overdue=1 panicked=0 cancelled=1 pending=0",
+        "grace expiry must keep the primary error verbatim: {error}"
+    );
+    assert!(
+        error.contains("overdue=1 unknown=0 noRecord=0"),
+        "the grace path must capture the wired record: {error}"
+    );
+    assert!(
+        error.contains("t0 write waitedNs=") && !error.contains("t0 write waitedNs=unknown"),
+        "the phase entered before the grace cutoff must stay numeric: {error}"
+    );
+    gate.release.notify_one();
+    drop(peer);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn disabled_join_wiring_leaves_primary_error_verbatim() {
+    let (conn, peer) = connected().await;
+    let gate = std::sync::Arc::new(TestStreamGate {
+        point: GatePoint::AfterWrite,
+        reached: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let counters = std::sync::Arc::new(Counters {
+        diagnostics: Some(store(path("join-disabled-wiring"))),
+        test_stream_gate: Some(gate.clone()),
+        ..Default::default()
+    });
+    let task_counters = counters.clone();
+    let session = tokio::spawn(async move {
+        super::super::run_session(
+            conn,
+            Duration::from_secs(2),
+            load(grid(Instant::now())),
+            &task_counters,
+        )
+        .await;
+    });
+    tokio::time::timeout(Duration::from_secs(5), gate.reached.notified())
+        .await
+        .expect("blocked write await reached the gate");
+    let filler = tokio::spawn(async {
+        std::future::pending::<()>().await;
+    });
+    let error = tokio::time::timeout(
+        Duration::from_secs(20),
+        crate::reap::reap(
+            vec![session, filler],
+            Duration::ZERO,
+            Duration::from_secs(1),
+            None,
+        ),
+    )
+    .await
+    .expect("bounded reap window")
+    .expect_err("unfinished tasks must fail the join");
+    assert_eq!(
+        error, "load-client: incomplete tasks: overdue=2 panicked=0 cancelled=2 pending=0",
+        "unwired joins must keep the primary error byte-identical"
+    );
+    assert!(
+        !error.contains("joinDiag"),
+        "unwired joins must print no diagnostic suffix: {error}"
+    );
+    gate.release.notify_one();
+    drop(peer);
+}
