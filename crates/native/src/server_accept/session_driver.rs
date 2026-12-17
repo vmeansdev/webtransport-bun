@@ -129,7 +129,7 @@ pub(super) async fn drive_accepted_session(
             .await
             .is_err()
         {
-            eprintln!(
+            crate::runtime_events::report_stderr!(
                 "webtransport-native: session accepted event dropped for id={} (listener gone)",
                 id
             );

@@ -180,7 +180,7 @@ pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;
 
 /// Report an invalid value of an unsupported internal tuning knob.
 pub(crate) fn warn_invalid_knob(message: &str, default: &str) {
-    eprintln!(
+    crate::runtime_events::report_stderr!(
         "webtransport-native: warning: {message}; ignoring it and using the default ({default})"
     );
 }
@@ -231,7 +231,7 @@ pub(crate) static RUNTIME: Lazy<Runtime> = Lazy::new(|| {
         .thread_name("wt-server")
         .build()
         .unwrap_or_else(|e| {
-            eprintln!(
+            crate::runtime_events::report_stderr!(
                 "webtransport-native: FATAL E_INTERNAL: failed to create server Tokio runtime: {}",
                 e
             );
@@ -248,7 +248,7 @@ pub(crate) static CLIENT_RUNTIME: Lazy<Runtime> = Lazy::new(|| {
         .thread_name("wt-client")
         .build()
         .unwrap_or_else(|e| {
-            eprintln!(
+            crate::runtime_events::report_stderr!(
                 "webtransport-native: FATAL E_INTERNAL: failed to create client Tokio runtime: {}",
                 e
             );

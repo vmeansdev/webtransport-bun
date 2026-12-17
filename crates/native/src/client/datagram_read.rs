@@ -275,7 +275,7 @@ pub(super) async fn settle_client_receive_accounting_after_close(
         .await
         .is_err()
     {
-        eprintln!(
+        crate::runtime_events::report_stderr!(
             "webtransport-native: client receive forwarder did not signal exit within {:?}; \
              draining anyway",
             FORWARDER_EXIT_WAIT

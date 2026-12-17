@@ -648,3 +648,46 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
         }
     }
 }
+
+/// Runs a test of this binary with a stderr whose reader is already gone, as
+/// when the host's log pipe closed. `eprintln!` panics there.
+#[cfg(unix)]
+fn passes_with_broken_stderr(test: &str) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env("WT_TEST_DIAGNOSTIC_CHILD", "0")
+        .stdout(std::process::Stdio::piped())
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{test} did not finish with a broken stderr");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let output = std::io::read_to_string(child.stdout.take().unwrap()).unwrap();
+    assert!(
+        status.success() && output.contains("test result: ok. 1 passed"),
+        "{test} fails once stderr is broken:\n{output}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn panic_containment_and_teardown_survive_a_broken_stderr() {
+    passes_with_broken_stderr(
+        "panic_guard::panic_guard_reports_sync_and_task_failures_with_opt_in_detail",
+    );
+    passes_with_broken_stderr(
+        "session::tests::registry_lifecycle::panic_watcher_isolates_live_sessions_by_scope",
+    );
+}

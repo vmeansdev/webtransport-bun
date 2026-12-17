@@ -39,9 +39,10 @@ async fn emit_session_closed(
             .await
             .is_err()
         {
-            eprintln!(
+            crate::runtime_events::report_stderr!(
                 "webtransport-native: {} event dropped for id={} (listener gone)",
-                label, id
+                label,
+                id
             );
         }
     }

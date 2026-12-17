@@ -5,6 +5,16 @@ use crate::warn_invalid_knob;
 use once_cell::sync::Lazy;
 use std::sync::atomic::AtomicU64;
 
+/// `eprintln!` that ignores a failed write. The host may have closed stderr,
+/// and a report must not panic inside a panic handler or a session's teardown.
+macro_rules! report_stderr {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+pub(crate) use report_stderr;
+
 pub(crate) static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
     use std::collections::hash_map::DefaultHasher;
@@ -102,7 +112,7 @@ pub(crate) fn emit_log(
     // exists to capture can neither be dropped under a connect storm nor
     // perturb the server the way a JS log hook would.
     if matches!(level, "warn" | "error") && stderr_warnings_enabled() {
-        eprintln!(
+        report_stderr!(
             "webtransport-native: [{level}] {msg}{}{}",
             session_id
                 .map(|id| format!(" session={id}"))
@@ -112,7 +122,7 @@ pub(crate) fn emit_log(
                 .unwrap_or_default()
         );
     } else if matches!(level, "error") {
-        eprintln!("webtransport-native: [{}]", level);
+        report_stderr!("webtransport-native: [{}]", level);
     }
     // Without a JS listener nothing below is observable; build nothing.
     let Some(tx) = tx else { return };
@@ -146,7 +156,7 @@ pub(crate) fn emit_log(
         })
         .is_err()
     {
-        eprintln!("webtransport-native: log event dropped (queue full or closed)");
+        report_stderr!("webtransport-native: log event dropped (queue full or closed)");
     }
 }
 
@@ -159,7 +169,7 @@ pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
         TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(message) = tsfn_status_message(context, status, log_expected_closes()) {
-        eprintln!("{message}");
+        report_stderr!("{message}");
     }
 }
 
@@ -195,7 +205,7 @@ pub(crate) fn report_channel_failure(context: &str) {
     {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    eprintln!("webtransport-native: {} channel delivery failed", context);
+    report_stderr!("webtransport-native: {} channel delivery failed", context);
 }
 
 pub(crate) fn report_channel_closed(context: &str) {
@@ -204,7 +214,7 @@ pub(crate) fn report_channel_closed(context: &str) {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if log_expected_closes() {
-        eprintln!("webtransport-native: {} channel closed (expected)", context);
+        report_stderr!("webtransport-native: {} channel closed (expected)", context);
     }
 }
 

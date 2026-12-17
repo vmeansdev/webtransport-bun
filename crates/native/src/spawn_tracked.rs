@@ -119,14 +119,6 @@ fn spawn_tracked_watcher(
         OWNER_ABORTS.remove(&(owner_server_id, task_id));
         if let Err(e) = result {
             if e.is_panic() {
-                if std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1") {
-                    eprintln!(
-                        "webtransport-native: QUIC task panicked (contained): {:?}",
-                        e
-                    );
-                } else {
-                    eprintln!("webtransport-native: QUIC task panicked (contained)");
-                }
                 match scope {
                     panic_guard::PanicScope::Session(id) => {
                         crate::session_registry::abort_session(&id, 0, b"panic teardown");
@@ -138,6 +130,16 @@ fn spawn_tracked_watcher(
                         conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
                     }
                     panic_guard::PanicScope::LogOnly => {}
+                }
+                if std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1") {
+                    crate::runtime_events::report_stderr!(
+                        "webtransport-native: QUIC task panicked (contained): {:?}",
+                        e
+                    );
+                } else {
+                    crate::runtime_events::report_stderr!(
+                        "webtransport-native: QUIC task panicked (contained)"
+                    );
                 }
             }
         }

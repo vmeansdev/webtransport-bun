@@ -28,9 +28,12 @@ where
                 .unwrap_or_else(|| "panic (no message)".to_string());
             let verbose = PANIC_LOG_VERBOSE.load(Ordering::Relaxed);
             if verbose {
-                eprintln!("webtransport-native: panic contained: {}", msg);
+                crate::runtime_events::report_stderr!(
+                    "webtransport-native: panic contained: {}",
+                    msg
+                );
             } else {
-                eprintln!("webtransport-native: panic contained");
+                crate::runtime_events::report_stderr!("webtransport-native: panic contained");
             }
             let out_msg = if verbose {
                 msg
@@ -69,14 +72,6 @@ where
     tokio::task::spawn(async move {
         if let Err(e) = handle.await {
             if e.is_panic() {
-                if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
-                    eprintln!(
-                        "webtransport-native: QUIC task panicked (contained): {:?}",
-                        e
-                    );
-                } else {
-                    eprintln!("webtransport-native: QUIC task panicked (contained)");
-                }
                 match scope {
                     PanicScope::Session(id) => {
                         crate::session_registry::abort_session(&id, 0, b"panic teardown");
@@ -88,6 +83,16 @@ where
                         conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
                     }
                     PanicScope::LogOnly => {}
+                }
+                if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
+                    crate::runtime_events::report_stderr!(
+                        "webtransport-native: QUIC task panicked (contained): {:?}",
+                        e
+                    );
+                } else {
+                    crate::runtime_events::report_stderr!(
+                        "webtransport-native: QUIC task panicked (contained)"
+                    );
                 }
             }
         }

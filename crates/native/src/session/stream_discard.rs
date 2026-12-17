@@ -202,7 +202,7 @@ pub(super) async fn wait_for_stream_discard<S: StreamDiscardSink>(
 pub(super) fn finish_stream_discard(kind: &str, outcome: StreamDiscardOutcome) -> Option<u64> {
     if let Some(error) = outcome.diagnostic.as_deref() {
         if !discard_error_is_expected(error) {
-            eprintln!(
+            crate::runtime_events::report_stderr!(
                 "webtransport-native: {} discard completed {} stream(s) with {} error(s); first: {}",
                 kind, outcome.completed, outcome.errored, error
             );
