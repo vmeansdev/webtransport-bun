@@ -8998,7 +8998,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mtud.rs": {
-    "sha256": "c4e5736d5bff1b173b2b3b0661fcac85079f9ca50dc7f4c3dbacda665239a28b",
+    "sha256": "59154cb38c146c3b56ec0c30d6dde70aa4b5fc4516fa2ac3e37898c5e72c38dc",
     "candidates": [
       "lost_probe_count: 0,",
       "suspicious_loss_bursts: Vec::with_capacity(BLACK_HOLE_THRESHOLD + 1),",

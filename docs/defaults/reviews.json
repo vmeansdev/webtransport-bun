@@ -641,8 +641,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mtud.rs": {
     "decision": "no-default",
-    "digest": "b46a34b1aaaed457e8187ee6cf5164da0203a2ba8d024329dcfb0b4ff53c3f99",
-    "reason": "Avoid selecting confirmed sizes when the last failed probe narrows the search to one candidate."
+    "digest": "07f4e7f4226eaadf37ff3f027b7719a32b09fd0f15d868988353999047b69e23",
+    "reason": "Keep the MTU lower bound assertion with a static diagnostic. Neither the checked predicate nor the transport configuration changes."
   },
   "file/packages/webtransport/src/native/recv/read-group-diag.ts": {
     "decision": "no-default",
