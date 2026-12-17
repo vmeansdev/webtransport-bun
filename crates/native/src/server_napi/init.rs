@@ -24,7 +24,10 @@ impl ServerHandle {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "takes the JS ServerHandle constructor arguments unchanged, as napi passes them"
+    )]
     pub(super) fn new_impl(
         _env: Env,
         port: u32,

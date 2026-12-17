@@ -32,7 +32,12 @@ pub struct ServerHandle {
 #[napi]
 impl ServerHandle {
     #[napi(constructor)]
-    #[allow(clippy::too_many_arguments)]
+    // `expect` would fail: the napi macro emits this function twice and only
+    // one copy carries the lint.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the JS ServerHandle constructor, whose arguments napi passes positionally"
+    )]
     pub fn new(
         env: Env,
         port: u32,
