@@ -6681,7 +6681,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "e28947c940051a02f7c6b77f1ff3010518e9c544788bfefd793860d18579aa93",
+    "sha256": "b22b6d2a6846e35328b7f5fc0620cbd05583d015ead31860371c4a67cc24a3bf",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",

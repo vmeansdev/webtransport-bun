@@ -1418,11 +1418,11 @@ describe("Task 14 distributed scale evidence", () => {
 				p99DatagramEnqueueMs: 1,
 				p99StreamOpenMs: 1,
 			});
-		expect(check([load])).toEqual([]);
 		expect(check([setup]), "A09 setup credit").toEqual([
 			"workload did not send any datagrams despite a positive datagram rate target",
 			"workload did not open any streams despite a positive stream rate target",
 		]);
+		expect(check([load])).toEqual([]);
 		expect(
 			check([load, { ...setup, loadStreamsOpened: undefined }]),
 			"A09 masked port",

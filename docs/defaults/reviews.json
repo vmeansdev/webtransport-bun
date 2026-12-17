@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "c7a5a512924cd74e0d416581500cfc0f50f6117211994bb3b257217df0bd03cd",
-    "reason": "Verify setup exclusion, per-port delivery and the exact boundary using distinct workload and probe counts."
+    "digest": "52b0e443e824070b8a043f34ceff278a729374aa8d8103388570b4b75e3eb270",
+    "reason": "Place the setup-only refusal before mixed-rate acceptance to isolate the original setup-credit mutation. Both expectations and all traffic gates are unchanged."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",

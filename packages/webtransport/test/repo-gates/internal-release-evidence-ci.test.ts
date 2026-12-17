@@ -141,8 +141,8 @@ describe("release evidence lifecycle", () => {
 		expect(result.stderr).toContain("privacy scan");
 		expect(result.stderr).not.toContain(FAKE_TOKEN);
 		expect(result.stdout).not.toContain(FAKE_TOKEN);
-		expect(result.stdout).not.toContain(encoded);
-		expect(result.stderr).not.toContain(encoded);
+		expect(result.stdout, "encoded token stdout leak").not.toContain(encoded);
+		expect(result.stderr, "encoded token stderr leak").not.toContain(encoded);
 		expect(manifest(fixture).entries).toEqual([]);
 		expect(existsSync(join(fixture.root, ".release-evidence", "assets"))).toBe(
 			false,
@@ -200,22 +200,31 @@ describe("release evidence lifecycle", () => {
 			[lane]: { ...valid[lane], toolchain: { name: "bun", version: encoded } },
 		});
 		expect(leak.status).toBe(1);
-		expect(leak.stderr).toContain("privacy scan");
+		expect(leak.stderr, "encoded command credential scan bypass").toContain(
+			"privacy scan",
+		);
 		for (const output of [leak.stdout, leak.stderr]) {
 			expect(output).not.toContain(encoded);
 			expect(output).not.toContain(FAKE_TOKEN);
 		}
 		const missing = fetchProof(82, { ...valid, [lane]: {} });
 		expect(missing.status).toBe(1);
-		expect(missing.stderr).toContain("native-local-gates content");
+		expect(missing.stderr, "empty Linux lane schema bypass").toContain(
+			"native-local-gates content",
+		);
 		expect(missing.stderr).toContain(lane);
 		const failed = fetchProof(83, {
 			...valid,
 			[lane]: { ...valid[lane], exitCode: 3 },
 		});
 		expect(failed.status).toBe(1);
-		expect(failed.stderr).toContain(`${lane}: artifact records exitCode 3`);
-		expect(failed.stderr).toContain(`${lane}: exitCode 3`);
+		expect(
+			failed.stderr,
+			"positive nonzero command exit not reported",
+		).toContain(`${lane}: artifact records exitCode 3`);
+		expect(failed.stderr, "command proof accepts exit 3").toContain(
+			`${lane}: exitCode 3`,
+		);
 		expect(manifest(fixture).entries).toEqual([]);
 		const accepted = fetchProof(84, valid);
 		expect(accepted.status, accepted.stderr).toBe(0);
@@ -459,9 +468,10 @@ describe("release evidence lifecycle", () => {
 		expect(wrongWorkflow.stderr).toContain("is workflow fuzz");
 		const unlisted = fetch("29");
 		expect(unlisted.status).toBe(1);
-		expect(unlisted.stderr).toContain(
-			"lists 0 artifact(s) named fuzz-evidence",
-		);
+		expect(
+			unlisted.stderr,
+			"registered missing listing misdiagnosis",
+		).toContain("lists 0 artifact(s) named fuzz-evidence");
 		const missing = fetch("22", { artifactName: "missing-artifact" });
 		expect(missing.status).toBe(1);
 		expect(missing.stderr).toContain(
@@ -511,7 +521,9 @@ describe("release evidence lifecycle", () => {
 			.digest("hex");
 		// The API digest identifies the uploaded archive, not the extracted files.
 		expect(recorded.digest).not.toBe(`sha256:${digest}`);
-		expect(recorded.digest).toBe(`sha256:${"f".repeat(64)}`);
+		expect(recorded.digest, "opaque Actions archive digest substitution").toBe(
+			`sha256:${"f".repeat(64)}`,
+		);
 		// Verify re-checks the artifact against the run's listing.
 		expect(
 			cli(fixture, "upload", "--create-prerelease", "--execute").status,
@@ -584,7 +596,7 @@ describe("release evidence lifecycle", () => {
 				"fuzz-gates",
 			);
 		const scratch = fetch("51");
-		expect(scratch.status).toBe(1);
+		expect(scratch.status, "unregistered workflow with matching job").toBe(1);
 		expect(scratch.stderr).toContain("is not a registered producer");
 		expect(scratch.stderr).toContain(
 			"run workflow is .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
@@ -636,7 +648,10 @@ describe("release evidence lifecycle", () => {
 		});
 		const changedPath = cli(fixture, "verify", "--integrity-only");
 		expect(changedPath.status).toBe(1);
-		expect(changedPath.stderr).toContain(
+		expect(
+			changedPath.stderr,
+			"workflow drift masked without event drift",
+		).toContain(
 			"ran .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
 		);
 		expect(changedPath.stderr).toContain("does not accept this producer");
@@ -647,7 +662,7 @@ describe("release evidence lifecycle", () => {
 			});
 		});
 		const changedEvent = cli(fixture, "verify", "--integrity-only");
-		expect(changedEvent.status).toBe(1);
+		expect(changedEvent.status, "event-only drift ignored").toBe(1);
 		expect(changedEvent.stderr).toContain(
 			"event pull_request does not establish an exact candidate checkout",
 		);
@@ -717,7 +732,10 @@ describe("release evidence lifecycle", () => {
 			);
 		expect(check("ubuntu-24.04")).toEqual([]);
 		for (const os of ["macos-latest", "windows-latest"]) {
-			expect(check(os).join("\n")).toContain(
+			expect(
+				check(os).join("\n"),
+				"platform-specific native artifact restriction",
+			).toContain(
 				`artifact release-evidence-native-gates-${os} does not match release-evidence-native-gates-ubuntu-24.04`,
 			);
 		}
@@ -791,7 +809,7 @@ describe("release evidence lifecycle", () => {
 		expect(local.stderr).toContain("GitHub Actions run");
 		expect(manifest(fixture).entries).toEqual([]);
 		const fetched = fetchIwa(fixture);
-		expect(fetched.status, fetched.stderr).toBe(0);
+		expect(fetched.status, "valid IWA dispatch denied").toBe(0);
 		expect(manifest(fixture).entries[0]?.producer).toMatchObject({
 			kind: "github-actions",
 			workflow: "IWA Interop",
