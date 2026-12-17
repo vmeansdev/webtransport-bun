@@ -47,6 +47,7 @@ os.environ["OBS39_INTERVAL_S"] = "0.2"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib
 obs = importlib.import_module("procfs-observer-readers")
+observer = importlib.import_module("procfs-observer")
 
 
 def ck(name, cond):
@@ -293,6 +294,9 @@ def main():
     ck ("header-and-final-present", header.get ("type") == "header" and final.get ("type") == "final")
     ck ("cpu-hard-cap-is-rlimit", header.get ("cpuHardCap") == "rlimit-cpu" and header.get ("cpuHardCapValueS") == 1)
     ck("term-yields-partial-signalled-final", final.get("stopReason") == "signalled" and final.get("partial") is True)
+    ck("term-final-counts-complete-rows-only",
+       final.get("samples") == len(samples) and final.get("earlySamples", -1) == 0
+       and final.get("lateSamples", -1) == 0 and isinstance(final.get("skippedSlots"), int))
     ck("bounded-output-file", os.path.getsize(OUT) < (8 << 20))
     s2 = procs(first[-1]) if first else {}
     ck("roles-classified-by-comm",
@@ -413,10 +417,175 @@ def main():
     parse_self_units()
     self_identity_control()
     live_udp_control()
+    cadence_controls()
+    live_wall_cadence_control()
     if not os.environ.get("OBS39_SELFTEST_DIR"):
         shutil.rmtree(ROOT)
     print("FAILURES:", FAILURES if FAILURES else "none")
     return 1 if FAILURES else 0
+
+
+def cadence_controls():
+    """Deterministic fake-clock controls for the absolute-instant cadence
+    engine: long interval, short/interrupted sleeps, overshoot, missed
+    slots, stop/signal/cpu/deadline during waits, exact wall boundary,
+    sample errors, and final counts restricted to complete records."""
+    def new_stats():
+        return {"samples": 0, "partial": False, "stopReason": "wall",
+                "skippedSlots": 0, "earlySamples": 0, "lateSamples": 0,
+                "firstSampleMonoNs": None, "lastSampleMonoNs": None}
+    class Clock:
+        def __init__(self): self.t = 0.0
+        def now(self): return self.t
+    def run(c, sample_fn, interval, wall, check=None, sleep=None):
+        return observer.run_cadence(c.now, sleep or (lambda s: setattr(c, "t", c.t + s)),
+                                    sample_fn, interval, wall,
+                                    check or (lambda: None), 4.0, new_stats())
+    def sampler(c, times, dt=0.05, fail_at=None):
+        def fn(started, scheduled):
+            if fail_at is not None and len(times) + 1 == fail_at:
+                c.t += dt
+                raise RuntimeError("mid-sample failure")
+            times.append(started)
+            c.t += dt
+        return fn
+    # Positive: 6s interval, samples land on EXACT absolute slots; wall
+    # exhaustion is truncation: ALWAYS partial.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 18.0)
+    ck("cad-long-interval-exact-absolute-slots",
+       tms == [0.0, 6.0, 12.0] and st["samples"] == 3 and st["skippedSlots"] == 0
+       and st["stopReason"] == "wall" and st["partial"] is True
+       and st["earlySamples"] == 0 and st["lateSamples"] == 0
+       and st["firstSampleMonoNs"] == 0 and st["lastSampleMonoNs"] == 12_000_000_000)
+    # Negative control for the shipped bug: many 1s wakeups before the
+    # target (old code slept once capped at 4s and sampled ~4s early).
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 18.0, sleep=lambda s: setattr(c, "t", c.t + min(s, 1.0)))
+    ck("cad-short-sleeps-never-sample-early",
+       tms == [0.0, 6.0, 12.0] and 4.0 not in tms and st["samples"] == 3)
+    # Interrupted wakeups re-check the absolute target instead of giving up.
+    c = Clock(); tms = []; calls = [0]
+    def interrupted(s):
+        calls[0] += 1
+        if calls[0] <= 3:
+            raise InterruptedError
+        c.t += s
+    st = run(c, sampler(c, tms), 6.0, 12.0, sleep=interrupted)
+    ck("cad-interrupted-sleep-retries-to-target",
+       tms == [0.0, 6.0] and calls[0] >= 6 and st["stopReason"] == "wall")
+    # Slow sample overshoot: missed slots recorded, the next sample lands
+    # on the next ALIGNED absolute slot — never a catch-up burst.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms, dt=13.5), 6.0, 20.0,
+             check=lambda: "wall" if c.t >= 20.0 else None)
+    ck("cad-slow-sample-skips-slots-no-catchup",
+       tms == [0.0, 18.0] and st["samples"] == 2 and st["skippedSlots"] == 4
+       and st["stopReason"] == "wall")
+    # Stop file during a wait: no sample at the next slot, normal stop,
+    # not partial.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 100.0,
+             check=lambda: "stopped-file" if c.t >= 2.0 else None)
+    ck("cad-stop-file-during-wait-normal-stop",
+       tms == [0.0] and st["stopReason"] == "stopped-file" and st["partial"] is False)
+    # Stop file after a slow sample that MISSED a slot: normal stop but
+    # the grid was not delivered: partial.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms, dt=7.5), 6.0, 100.0,
+             check=lambda: "stopped-file" if c.t >= 8.0 else None)
+    ck("cad-stop-file-with-skipped-slot-is-partial",
+       st["samples"] == 1 and st["skippedSlots"] == 1 and st["partial"] is True)
+    # Signal during a wait: partial; samples counts complete records only.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 100.0,
+             check=lambda: "signalled" if c.t >= 3.5 else None)
+    ck("cad-signal-during-wait-partial-counts-complete-only",
+       tms == [0.0] and st["samples"] == 1 and st["partial"] is True
+       and st["stopReason"] == "signalled" and st["lastSampleMonoNs"] == 0.0)
+    # Slot exactly at the wall deadline is never sampled.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 12.0)
+    ck("cad-exact-wall-boundary-no-sample",
+       tms == [0.0, 6.0] and st["stopReason"] == "wall" and st["lateSamples"] == 0
+       and st["partial"] is True)
+    # Sleep overshoot past the wall: still no late sample.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 6.5,
+             check=lambda: "wall" if c.t >= 6.5 else None,
+             sleep=lambda s: setattr(c, "t", c.t + s + 1.0))
+    ck("cad-overshoot-past-wall-no-late-sample",
+       tms == [0.0] and st["lateSamples"] == 0 and st["stopReason"] == "wall"
+       and st["partial"] is True)
+    # Negative: clock steps past the wall BETWEEN the top-of-loop check
+    # and sample start — boundary guard must stop partial with NO
+    # take_sample call at all (prevents the actual sample at boundary).
+    c = Clock(); tms = []; calls = [0]
+    def jumpy_now():
+        calls[0] += 1
+        return 1.0 if calls[0] <= 2 else 7.0
+    st = observer.run_cadence(jumpy_now, lambda s: None, sampler(c, tms), 6.0,
+                              6.5, lambda: None, 4.0, new_stats())
+    ck("cad-wall-crossed-between-check-and-start-no-sample",
+       tms == [] and st["samples"] == 0 and st["stopReason"] == "wall"
+       and st["partial"] is True and st["lastSampleMonoNs"] is None)
+    # Wait target is bounded by the wall: never oversleep past it.
+    c = Clock(); slept = []
+    observer.run_cadence(c.now, lambda s: (slept.append(s), setattr(c, "t", c.t + s)),
+                         sampler(c, []), 6.0, 3.0, lambda: None, 4.0, new_stats())
+    ck("cad-sleep-target-bounded-by-wall",
+       all(t <= 3.0 for t in slept) and c.t <= 3.0)
+    # CPU-budget stop observed between slices.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms), 6.0, 100.0,
+             check=lambda: "cpu-budget" if c.t >= 6.2 else None)
+    ck("cad-cpu-budget-stop-partial",
+       tms == [0.0, 6.0] and st["stopReason"] == "cpu-budget" and st["partial"] is True)
+    # Sample error mid-run: the failed attempt is NOT counted.
+    c = Clock(); tms = []
+    st = run(c, sampler(c, tms, fail_at=2), 6.0, 100.0)
+    ck("cad-sample-error-partial-only-complete-counted",
+       st["samples"] == 1 and st["partial"] is True and st["stopReason"] == "sample-error"
+       and st["lastSampleMonoNs"] == 0.0)
+    # sleep_until unit: lands exactly at the absolute target; stop wins.
+    c = Clock()
+    r = observer.sleep_until(6.0, c.now, lambda s: setattr(c, "t", c.t + min(s, 1.0)),
+                             lambda: None, 4.0)
+    ck("cad-sleep-until-absolute-arrival", r == "reached" and c.t == 6.0)
+    c = Clock()
+    r = observer.sleep_until(6.0, c.now, lambda s: setattr(c, "t", c.t + min(s, 1.0)),
+                             lambda: "stopped-file" if c.t >= 2.0 else None, 4.0)
+    ck("cad-sleep-until-stop-during-wait", r == "stopped-file" and c.t < 6.0)
+
+
+def live_wall_cadence_control():
+    """Live observer with a short interval and wall: final counts equal
+    emitted complete rows, no sample at/past the wall, skippedSlots +
+    samples covers every scheduled slot, cadence gaps respected."""
+    fn = "procfs-observer.py"
+    outp = os.path.join(ROOT, "wallcad.jsonl")
+    env = dict(os.environ, OBS39_PROC_ROOT=PROC, OBS39_SYS_ROOT=SYS,
+               OBS39_INTERVAL_S="0.6", OBS39_WALL_S="2.2", OBS39_CPU_S="1")
+    p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), fn),
+                          "--out", outp, "--parent-pid", "4000"], env=env)
+    rc = p.wait(timeout=12)
+    lines = [json.loads(l) for l in open(outp, encoding="utf-8")]
+    ss = [l for l in lines if l.get("type") == "sample"]
+    fin = lines[-1] if lines and lines[-1].get("type") == "final" else {}
+    mono = [s["monoNs"] for s in ss]
+    gaps = [(b - a) / 10**9 for a, b in zip(mono, mono[1:])]
+    if rc != 0 or len(ss) < 3:
+        print("WALLCAD-DIAG:", rc, len(ss), fin)
+    ck("live-wall-cadence-normal-stop-counts-match",
+       rc == 0 and fin.get("stopReason") == "wall" and fin.get("partial") is True
+       and fin.get("samples") == len(ss) and len(ss) >= 3
+       and fin.get("skippedSlots", -1) + len(ss) == 4
+       and fin.get("earlySamples", -1) == 0 and fin.get("lateSamples", -1) == 0)
+    ck("live-wall-cadence-timing-truth",
+       bool(gaps) and all(g >= 0.55 for g in gaps)
+       and all(s.get("jitterMs", -999.0) >= -50.0 for s in ss)
+       and fin.get("lastSampleMonoNs") == mono[-1]
+       and -0.5 <= fin.get("wallRemainingS", -9.0) <= 0.5)
 
 
 def wait_for_sample(path, pred, deadline=12.0):
@@ -680,7 +849,8 @@ def rlimit_burn_control():
         print("BURN-DIAG:", rc, len(samples), final.get("stopReason"), final.get("samples"))
     ck("rlimit-cpu-hard-cap-terminates-observer",
        rc == 0 and 1 <= len(samples) <= 120
-       and final.get("stopReason") == "cpu-budget")
+       and final.get("stopReason") == "cpu-budget"
+       and final.get("samples") == len(samples))
     ck ("rlimit-row-overflow-flagged", any (n["rowOverflow"] is True for s in samples for n in s["nets"]))
     write(f"{PROC}/4000/net/udp", UDP4000)
 
@@ -728,7 +898,12 @@ def stop_file_control():
     sfinal = slines[-1] if slines and slines[-1].get("type") == "final" else {}
     ck("stop-file-cooperative-exit",
        rc == 0 and sfinal.get("stopReason") == "stopped-file"
-       and sfinal.get("partial") is False and sfinal.get("samples", 0) >= 1)
+       and sfinal.get("partial") is False and sfinal.get("samples", 0) >= 1
+       and sfinal.get("skippedSlots", -1) == 0 and sfinal.get("earlySamples", -1) == 0)
+    ck("stop-file-final-counts-complete-rows-only",
+       sfinal.get("samples") == len([x for x in slines if x.get("type") == "sample"])
+       and sfinal.get("earlySamples", -1) == 0 and sfinal.get("lateSamples", -1) == 0
+       and isinstance(sfinal.get("skippedSlots"), int))
 
 
 ALLOWED_STRINGS = {
@@ -739,7 +914,7 @@ ALLOWED_STRINGS = {
     "observe", "ok", "partial", "rlimit-cpu", "sample", "shell-anchor",
     "signalled", "snmp.InDatagrams", "snmp.InErrors", "snmp.InCsumErrors",
     "snmp.NoPorts", "snmp.OutDatagrams", "truncated", "udp", "udp6",
-    "unknown", "wall-or-cpu",
+    "unknown", "wall", "sample-error", "absolute-slices",
     "invalid", "malformed", "max", "max 100000", "max 200000", "250000 100000",
     "max max", "none", "present",
 }

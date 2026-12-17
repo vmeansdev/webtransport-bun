@@ -1101,8 +1101,8 @@
   },
   "file/tools/load/procfs-observer.py": {
     "decision": "no-default",
-    "digest": "29b8071f7bcd9da05f2e94334a6bc65c4f6a8635e18e1453370ed799553cf99c",
-    "reason": "Exclude only the verified sampling process after checking child and socket ownership so self-enumeration cannot invalidate unrelated descriptors. No production changes."
+    "digest": "40269f36e81400669cf2ed347dae2e763c031e59bc8e5070570531df8c037167",
+    "reason": "Wait until the requested diagnostic sampling instant across bounded sleeps, skip missed slots and mark budget exhaustion incomplete. No workload, timeout or limit changes."
   },
   "file/tools/load/procfs-observer-readers.py": {
     "decision": "no-default",
@@ -1111,7 +1111,7 @@
   },
   "file/tools/load/procfs-observer-selftest.py": {
     "decision": "no-default",
-    "digest": "2e29a35a2858a69d18f3d32cb674e2a605f0bc38cb5473aa417495027f6abc0f",
-    "reason": "Check a live UDP sibling and stale ownership and validate cgroup readings with bounded local fixtures. No shipped settings change."
+    "digest": "b2fdfe3ea970479327bf3517c0bb4e0cc63e0d3d88e7fbd8027c504cac891b8f",
+    "reason": "Exercise long and interrupted sleeps, wall cutoff, CPU exhaustion and the number of completed observer samples with fake clocks and live process controls."
   }
 }

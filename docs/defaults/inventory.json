@@ -8015,10 +8015,10 @@
     "sha256": "5bca8cba4530e04b87301a001e3b4eabc63ef9ab06944ca90d120ab7e8e2cb70"
   },
   "tools/load/procfs-observer-selftest.py": {
-    "sha256": "eaad1683f84a8e0b0db700a94daf66e51ef4af36ec83dc6cc72224cbefcb0da0"
+    "sha256": "9b17819c548d125b233c8596108aece4cdcf73d9ac6072c2c1b91cc3bf28b25d"
   },
   "tools/load/procfs-observer.py": {
-    "sha256": "3cdefe5a3d8fc69a826695d1e4279b94d8d8537ca6e25716d72174869676e51f"
+    "sha256": "d517893759c04288e176e464118a356ce6536ae6303d0a94e30da4466e0d2879"
   },
   "tools/load/rss-cycle-repeat.ts": {
     "sha256": "bd1529d7a16aae99c2065cdb9b9010ea2e623df5041c388a46a2362b79ff7abe",

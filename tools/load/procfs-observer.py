@@ -19,6 +19,11 @@ cpu.max is kept as a bounded literal and parsed into quota (max or numeric)
 plus period, with malformed distinct from missing. The observer self-checks
 that it holds no UDP sockets and spawns no children; a failed check is
 unknown/incomplete, never assumed.
+Sampling runs on an absolute-instant cadence engine: waits are bounded
+interruptible slices until each scheduled instant (stop file, signal and
+wall deadline checked between slices), missed slots are recorded and
+skipped without catch-up bursts, no sample starts at or past the wall
+deadline, and final records count only complete samples.
 """
 import importlib
 import itertools
@@ -177,6 +182,84 @@ def sample_nets(processes, memory, budget):
     return nets, overflow
 
 
+# --- absolute-instant cadence engine (injectable clock: the selftest
+# drives it with a fake clock; the observer wires time.monotonic/time.sleep) ---
+# The previous loop slept at most once (min(delay, TERM_GRACE)) and then
+# sampled, so any slow sample re-sampled ~4s apart despite interval 6, and
+# silently reset the grid when behind. The engine waits in bounded
+# interruptible slices until the ABSOLUTE scheduled instant, records
+# skipped slots (no catch-up burst), and never samples at/past the wall.
+def sleep_until(target, now, sleep, interrupt_check, slice_s):
+    while True:
+        why = interrupt_check()
+        if why:
+            return why
+        remaining = target - now()
+        if remaining <= 0:
+            return "reached"
+        try:
+            sleep(min(remaining, slice_s))
+        except InterruptedError:
+            pass  # short/interrupted wakeups re-check; never sample early
+
+
+def run_cadence(now, sleep, take_sample, interval, wall_deadline,
+                interrupt_check, slice_s, stats):
+    # stats is caller-owned so the SIGXCPU handler can read the completed
+    # count mid-sample. Only COMPLETE records (take_sample returned) count.
+    next_at = now()
+    while True:
+        why = interrupt_check()
+        if why:
+            stats["stopReason"] = why
+            break
+        if next_at >= wall_deadline or now() >= wall_deadline:
+            stats["stopReason"] = "wall"
+            break
+        started = now()
+        if started >= wall_deadline:
+            # Clock stepped past the wall between the top-of-loop check
+            # and sample start: stop partial WITHOUT calling take_sample.
+            stats["stopReason"] = "wall"
+            break
+        if started < next_at - 1e-9:
+            stats["earlySamples"] += 1
+        try:
+            take_sample(started, next_at)
+        except BaseException:
+            stats["partial"] = True
+            stats["stopReason"] = "sample-error"
+            break
+        stats["samples"] += 1
+        started_ns = int(started * 10**9)
+        if stats["firstSampleMonoNs"] is None:
+            stats["firstSampleMonoNs"] = started_ns
+        stats["lastSampleMonoNs"] = started_ns
+        lag = now() - next_at
+        if lag > 0:
+            missed = int(lag // interval)
+            stats["skippedSlots"] += missed
+            next_at += missed * interval
+        next_at += interval
+        # Bound the wait target by the wall: never oversleep into the
+        # outer watchdog, and never wake past the deadline to sample.
+        outcome = sleep_until(min(next_at, wall_deadline), now, sleep,
+                              interrupt_check, slice_s)
+        if outcome != "reached":
+            stats["stopReason"] = outcome
+            break
+    # Wall exhaustion truncates the run: ALWAYS partial. Cooperative
+    # stop-file is complete only when it actually delivered: samples > 0
+    # and zero skipped slots or early samples. Signals, cpu-budget and
+    # sample errors are always partial.
+    if stats["stopReason"] == "stopped-file":
+        stats["partial"] = (stats["samples"] == 0 or stats["skippedSlots"] != 0
+                            or stats["earlySamples"] != 0)
+    else:
+        stats["partial"] = True
+    return stats
+
+
 def main(argv):
     if "--parent-pid" not in argv or "--out" not in argv:
         print("usage: procfs-observer.py --out PATH --parent-pid PID [--stop-file PATH]", file=sys.stderr)
@@ -198,8 +281,11 @@ def main(argv):
     self_udp = obs.self_no_udp([0, 0])
     self_children = obs.self_no_children([0, 0])
     deadline = time.monotonic() + obs.WALL_LIMIT
-    memory, tracked, first_seen, seq = {}, {}, {}, 0
-    next_at = time.monotonic()
+    memory, tracked, first_seen = {}, {}, {}
+    stats = {"samples": 0, "partial": False, "stopReason": "wall",
+             "skippedSlots": 0, "earlySamples": 0, "lateSamples": 0,
+             "firstSampleMonoNs": None, "lastSampleMonoNs": None}
+    cpu_stop = {"flag": False}
     with open(out_path, "w", encoding="utf-8") as sink:
         def emit(record):
             sink.write(json.dumps(record, separators=(",", ":")) + "\n")
@@ -212,6 +298,7 @@ def main(argv):
             "selfUdp": self_udp["udpSockets"], "selfUdpStatus": self_udp["status"],
             "selfChildren": self_children,
             "stopFileRequested": bool(stop_file),
+            "cadence": "absolute-slices", "sleepSliceS": obs.TERM_GRACE,
             "limits": {"observedProcesses": obs.OBSERVE_CAP, "discovery": obs.DISCOVERY_CAP,
                        "fdEntries": obs.FD_CAP, "socketRows": obs.SOCK_ROWS,
                        "readBytes": obs.READ_CAP, "sampleBytes": obs.SAMPLE_CAP},
@@ -222,7 +309,9 @@ def main(argv):
             # (cap + 1) SIGKILLs if the handler ever stalls. Verified:
             # soft == hard SIGKILLs with NO handler execution at all, so
             # the kill backstop sits one second above the cap.
-            emit({"type": "final", "samples": max(seq - 1, 0), "partial": True, "stopReason": "cpu-budget"})
+            emit({"type": "final", "samples": stats["samples"], "partial": True,
+                  "stopReason": "cpu-budget", "skippedSlots": stats["skippedSlots"],
+                  "earlySamples": stats["earlySamples"], "lateSamples": stats["lateSamples"]})
             os._exit(0)
         try:
             signal.signal(signal.SIGXCPU, on_cpu)
@@ -230,15 +319,8 @@ def main(argv):
         except (AttributeError, ValueError, OSError):
             print("cannot enforce observer CPU hard limit", file=sys.stderr)
             return 4
-        stop_reason = "wall-or-cpu"
-        while not STOP["flag"]:
-            # Cooperative stop file: no signal ever hits a recycled pid.
-            if stop_file and os.path.isfile(stop_file): stop_reason = "stopped-file"; break
-            seq += 1
+        def take_sample(started, scheduled):
             budget = [0, 0]
-            started = time.monotonic()
-            if started > deadline:
-                break
             observed, disc_overflow = discover(anchor, anchor_start, budget)
             # Self exclusion requires ALL of: pair-verified identity (only
             # os.getpid() WITH the matching startup starttime; a same-PID-
@@ -293,8 +375,8 @@ def main(argv):
                 gone.append({"pid": pid, "starttime": start, "role": role, "missing": True})
             nets, ns_overflow = sample_nets(processes, memory, budget)
             cpu_s, rss = obs.self_cpu_rss(budget)
-            emit({ "type": "sample", "seq": seq, "monoNs": int(started * 10**9),
-                "jitterMs": round((started - next_at) * 1000.0, 1),
+            emit({ "type": "sample", "seq": stats["samples"] + 1, "monoNs": int(started * 10**9),
+                "jitterMs": round((started - scheduled) * 1000.0, 1),
                 "selfCpuTotalS": cpu_s, "selfRssKb": rss,
                 "cpuBudgetExhausted": isinstance(cpu_s, float)
                 and cpu_s >= obs.CPU_LIMIT_S,
@@ -314,18 +396,29 @@ def main(argv):
                 "wallRemainingS": round(deadline - time.monotonic(), 2),
             })
             if isinstance(cpu_s, float) and cpu_s >= obs.CPU_LIMIT_S:
-                stop_reason = "cpu-budget"
-                break
-            next_at += obs.INTERVAL
-            delay = next_at - time.monotonic()
-            if delay > 0:
-                time.sleep(min(delay, obs.TERM_GRACE))
-            else:
-                next_at = time.monotonic()
-        if STOP["flag"]:
-            stop_reason = STOP["reason"] or "signalled"
-        emit({"type": "final", "samples": max(seq - 1, 0),
-              "partial": STOP["flag"] or seq <= 1, "stopReason": stop_reason})
+                cpu_stop["flag"] = True
+        def interrupt_check():
+            # Order matters: signal first (its reason may itself be
+            # cpu-budget), then the absolute wall deadline, then the
+            # sampled cpu-exhaustion flag — CPU and wall take precedence
+            # over the cooperative stop file.
+            if STOP["flag"]:
+                return STOP["reason"] or "signalled"
+            if time.monotonic() >= deadline:
+                return "wall"
+            if cpu_stop["flag"]:
+                return "cpu-budget"
+            if stop_file and os.path.isfile(stop_file):
+                return "stopped-file"
+            return None
+        run_cadence(time.monotonic, time.sleep, take_sample, obs.INTERVAL,
+                    deadline, interrupt_check, obs.TERM_GRACE, stats)
+        emit({"type": "final", "samples": stats["samples"], "partial": stats["partial"],
+              "stopReason": stats["stopReason"], "skippedSlots": stats["skippedSlots"],
+              "earlySamples": stats["earlySamples"], "lateSamples": stats["lateSamples"],
+              "firstSampleMonoNs": stats["firstSampleMonoNs"],
+              "lastSampleMonoNs": stats["lastSampleMonoNs"],
+              "wallRemainingS": round(deadline - time.monotonic(), 2)})
     return 0
 
 
