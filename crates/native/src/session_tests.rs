@@ -867,29 +867,20 @@ fn start_loopback_server(
     crate::server_spawn::ShutdownOnDrop,
     u16,
 ) {
-    use crate::rate_limit::RateLimits;
     use crate::server_metrics::ServerMetrics;
     use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
     use crate::server_tls::build_default_dev_resolver;
 
     let metrics = Arc::new(ServerMetrics::default());
-    let (shutdown_tx, port) = spawn_server_instance(
-        server_id,
-        Arc::clone(&metrics),
-        limits,
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &Some(session_tx),
-        &None,
-        build_default_dev_resolver().expect("resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        crate::server_spawn::BindOptions::default(),
-    )
+    let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        limits: limits.clone(),
+        session_tx: Some(session_tx),
+        ..crate::server_spawn::ServerSpawn::local(
+            server_id,
+            Arc::clone(&metrics),
+            build_default_dev_resolver().expect("resolver"),
+        )
+    })
     .expect("server start");
     (metrics, ShutdownOnDrop(Some(shutdown_tx)), port)
 }
@@ -1482,7 +1473,6 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
 async fn loopback_covers_datagram_stream_and_stats_paths() {
     use crate::client::insecure_loopback_client_config;
     use crate::limits::Limits;
-    use crate::rate_limit::RateLimits;
     use crate::server_metrics::ServerMetrics;
     use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
     use crate::server_tls::build_default_dev_resolver;
@@ -1493,23 +1483,14 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let metrics = Arc::new(ServerMetrics::default());
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(8);
 
-    let (shutdown_tx, port) = spawn_server_instance(
-        server_id,
-        Arc::clone(&metrics),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &Some(session_tx),
-        &None,
-        build_default_dev_resolver().expect("resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        crate::server_spawn::BindOptions::default(),
-    )
+    let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        session_tx: Some(session_tx),
+        ..crate::server_spawn::ServerSpawn::local(
+            server_id,
+            Arc::clone(&metrics),
+            build_default_dev_resolver().expect("resolver"),
+        )
+    })
     .expect("server start");
     assert_ne!(port, 0, "OS must assign a non-zero ephemeral port");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));

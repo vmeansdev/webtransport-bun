@@ -40,23 +40,11 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
     let rate_limits = RateLimits::default();
     let resolver = build_default_dev_resolver().expect("dev resolver");
     // Bind port 0 and use the OS-reported port (no probe/drop TOCTOU).
-    let (shutdown_tx, bound_port) = spawn_server_instance(
-        server_id,
-        Arc::clone(&metrics),
-        &limits,
-        &rate_limits,
-        "127.0.0.1",
-        0,
-        &None,
-        &None,
-        resolver,
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions::default(),
-    )
+    let (shutdown_tx, bound_port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        limits: limits.clone(),
+        rate_limits: rate_limits.clone(),
+        ..crate::server_spawn::ServerSpawn::local(server_id, Arc::clone(&metrics), resolver)
+    })
     .expect("server should start");
     assert_ne!(bound_port, 0, "OS must assign a non-zero ephemeral port");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
@@ -110,23 +98,14 @@ fn spawn_server_instance_reports_addr_in_use() {
     let port = held.local_addr().expect("addr").port();
     let server_id = u64::MAX - 21;
     let metrics = Arc::new(ServerMetrics::default());
-    let err = spawn_server_instance(
-        server_id,
-        metrics,
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
+    let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
         port,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions::default(),
-    )
+        ..crate::server_spawn::ServerSpawn::local(
+            server_id,
+            metrics,
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect_err("port held by UDP socket should fail QUIC bind");
     assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }
@@ -253,43 +232,26 @@ fn two_server_instances_bind_the_same_port_with_reuse_port() {
         reuse_port: true,
         ..Default::default()
     };
-    let (first_tx, port) = spawn_server_instance(
-        u64::MAX - 24,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        bind.clone(),
-    )
+    let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        bind: bind.clone(),
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 24,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect("first reusePort server should start");
     let _first = ShutdownOnDrop(Some(first_tx));
 
-    let (second_tx, second_port) = spawn_server_instance(
-        u64::MAX - 25,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
+    let (second_tx, second_port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
         port,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
         bind,
-    )
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 25,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect("second reusePort server should share the port");
     let _second = ShutdownOnDrop(Some(second_tx));
     assert_eq!(second_port, port);
@@ -312,23 +274,15 @@ async fn a_client_handshakes_against_an_endpoint_issuing_quic_lb_cids() {
         udp_send_buffer_bytes: None,
     };
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(4);
-    let (shutdown_tx, port) = spawn_server_instance(
-        u64::MAX - 28,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &Some(session_tx),
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
+    let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        session_tx: Some(session_tx),
         bind,
-    )
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 28,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect("QUIC-LB server should start");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
 
@@ -436,46 +390,28 @@ fn long_header_source_cid(packet: &[u8]) -> Option<Vec<u8>> {
 #[cfg(unix)]
 #[test]
 fn second_instance_without_reuse_port_still_reports_addr_in_use() {
-    let (first_tx, port) = spawn_server_instance(
-        u64::MAX - 26,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions {
+    let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        bind: BindOptions {
             reuse_port: true,
             ..Default::default()
         },
-    )
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 26,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect("reusePort server should start");
     let _first = ShutdownOnDrop(Some(first_tx));
 
-    let err = spawn_server_instance(
-        u64::MAX - 27,
-        Arc::new(ServerMetrics::default()),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
+    let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
         port,
-        &None,
-        &None,
-        build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        BindOptions::default(),
-    )
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 27,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
     .expect_err("a plain bind must not join the reusePort group");
     assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }

@@ -284,24 +284,16 @@ fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
     // Concurrent loopback endpoints must own separate task and admission state.
     static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 60);
     let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
-    let (shutdown_tx, port) = crate::server_spawn::spawn_server_instance(
-        NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        metrics,
-        &crate::limits::Limits::default(),
-        &crate::rate_limit::RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &None,
-        &None,
-        crate::server_tls::build_default_dev_resolver().expect("dev resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        true,  // enable_0rtt
-        false, // allow_early_session
-        0,     // qpack_max_table_capacity (static-only)
-        crate::server_spawn::BindOptions::default(),
-    )
-    .expect("0-RTT server start");
+    let (shutdown_tx, port) =
+        crate::server_spawn::spawn_server_instance(crate::server_spawn::ServerSpawn {
+            enable_0rtt: true,
+            ..crate::server_spawn::ServerSpawn::local(
+                NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                metrics,
+                crate::server_tls::build_default_dev_resolver().expect("dev resolver"),
+            )
+        })
+        .expect("0-RTT server start");
     (crate::server_spawn::ShutdownOnDrop(Some(shutdown_tx)), port)
 }
 

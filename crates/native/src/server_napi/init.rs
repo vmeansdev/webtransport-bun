@@ -90,31 +90,32 @@ impl ServerHandle {
                     .map_err(crate::server_tls::TlsRefusal::material)
             }
             .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
-            let (shutdown_tx, bound_port) = spawn_server_instance(
-                server_id,
-                Arc::clone(&metrics),
-                &limits,
-                &rate_limits,
-                &host,
-                port_u16,
-                &session_tx,
-                &log_tx,
-                Arc::clone(&tls_resolver),
-                congestion_control,
-                debug,
-                enable_0rtt,
-                allow_early_session,
-                qpack_max_table_capacity,
-                crate::server_spawn::BindOptions {
-                    reuse_port,
-                    quic_lb,
-                    steering,
-                    udp_send_buffer_bytes,
-                },
-            )
-            .map_err(|msg| {
-                napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
-            })?;
+            let (shutdown_tx, bound_port) =
+                spawn_server_instance(crate::server_spawn::ServerSpawn {
+                    server_id,
+                    metrics: Arc::clone(&metrics),
+                    limits: limits.clone(),
+                    rate_limits: rate_limits.clone(),
+                    host: host.clone(),
+                    port: port_u16,
+                    session_tx: session_tx.clone(),
+                    log_tx: log_tx.clone(),
+                    tls_resolver: Arc::clone(&tls_resolver),
+                    congestion_control,
+                    debug,
+                    enable_0rtt,
+                    allow_early_session,
+                    qpack_max_table_capacity,
+                    bind: crate::server_spawn::BindOptions {
+                        reuse_port,
+                        quic_lb,
+                        steering,
+                        udp_send_buffer_bytes,
+                    },
+                })
+                .map_err(|msg| {
+                    napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
+                })?;
             if let Some(cfg) = pacer_config {
                 // The server is up; now the configuration is the process's.
                 // Only a concurrent create from another JS thread can make this

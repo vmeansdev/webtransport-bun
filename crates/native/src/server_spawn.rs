@@ -166,47 +166,61 @@ pub(crate) fn map_startup_recv_timeout_error(err: std::sync::mpsc::RecvTimeoutEr
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Everything one server instance is started with.
+pub(crate) struct ServerSpawn {
+    pub(crate) server_id: u64,
+    pub(crate) metrics: Arc<ServerMetrics>,
+    pub(crate) limits: Limits,
+    pub(crate) rate_limits: RateLimits,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    pub(crate) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
+    pub(crate) tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
+    pub(crate) congestion_control: crate::client::CongestionControlMode,
+    pub(crate) debug: bool,
+    pub(crate) enable_0rtt: bool,
+    pub(crate) allow_early_session: bool,
+    pub(crate) qpack_max_table_capacity: u64,
+    pub(crate) bind: BindOptions,
+}
+
+#[cfg(test)]
+impl ServerSpawn {
+    /// A loopback server on an ephemeral port with every option at its default.
+    pub(crate) fn local(
+        server_id: u64,
+        metrics: Arc<ServerMetrics>,
+        tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
+    ) -> Self {
+        Self {
+            server_id,
+            metrics,
+            limits: Limits::default(),
+            rate_limits: RateLimits::default(),
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            session_tx: None,
+            log_tx: None,
+            tls_resolver,
+            congestion_control: crate::client::CongestionControlMode::Default,
+            debug: false,
+            enable_0rtt: false,
+            allow_early_session: false,
+            qpack_max_table_capacity: 0,
+            bind: BindOptions::default(),
+        }
+    }
+}
+
 pub(crate) fn spawn_server_instance(
-    server_id: u64,
-    metrics: Arc<ServerMetrics>,
-    limits: &Limits,
-    rate_limits: &RateLimits,
-    host: &str,
-    port: u16,
-    session_tx: &Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    log_tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
-    congestion_control: crate::client::CongestionControlMode,
-    debug: bool,
-    enable_0rtt: bool,
-    allow_early_session: bool,
-    qpack_max_table_capacity: u64,
-    bind: BindOptions,
+    spawn: ServerSpawn,
 ) -> std::result::Result<(watch::Sender<()>, u16), String> {
     crate::udp_send_batch::validate_configured_output_mode()?;
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let (startup_tx, startup_rx) = std::sync::mpsc::channel::<std::result::Result<u16, String>>();
 
-    crate::spawn_wtransport_server(
-        server_id,
-        Arc::clone(&metrics),
-        limits.clone(),
-        rate_limits.clone(),
-        host.to_string(),
-        port,
-        shutdown_rx,
-        session_tx.clone(),
-        log_tx.clone(),
-        Arc::clone(&tls_resolver),
-        congestion_control,
-        debug,
-        enable_0rtt,
-        allow_early_session,
-        qpack_max_table_capacity,
-        bind,
-        startup_tx,
-    );
+    crate::spawn_wtransport_server(spawn, shutdown_rx, startup_tx);
 
     match startup_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(bound_port)) => Ok((shutdown_tx, bound_port)),

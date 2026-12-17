@@ -311,8 +311,6 @@ fn drop_guard_only_calls_the_installed_callback() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn panic_conn_scope_closes_connection() {
     use crate::client::insecure_loopback_client_config;
-    use crate::limits::Limits;
-    use crate::rate_limit::RateLimits;
     use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
     use crate::server_tls::build_default_dev_resolver;
     use crate::SessionEvent;
@@ -320,23 +318,14 @@ async fn panic_conn_scope_closes_connection() {
     let server_id = u64::MAX - 41;
     let metrics = Arc::new(ServerMetrics::default());
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(4);
-    let (shutdown_tx, port) = spawn_server_instance(
-        server_id,
-        Arc::clone(&metrics),
-        &Limits::default(),
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &Some(session_tx),
-        &None,
-        build_default_dev_resolver().expect("resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        crate::server_spawn::BindOptions::default(),
-    )
+    let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        session_tx: Some(session_tx),
+        ..crate::server_spawn::ServerSpawn::local(
+            server_id,
+            Arc::clone(&metrics),
+            build_default_dev_resolver().expect("resolver"),
+        )
+    })
     .expect("server start");
     let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
 
@@ -387,23 +376,14 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
     ] {
         let metrics = Arc::new(ServerMetrics::default());
         let (session_tx, mut events) = tokio::sync::mpsc::channel(8);
-        let (shutdown_tx, port) = spawn_server_instance(
-            server_id,
-            Arc::clone(&metrics),
-            &crate::limits::Limits::default(),
-            &crate::rate_limit::RateLimits::default(),
-            "127.0.0.1",
-            0,
-            &Some(session_tx),
-            &None,
-            crate::server_tls::build_default_dev_resolver().expect("resolver"),
-            crate::client::CongestionControlMode::Default,
-            false,
-            false,
-            false,
-            0,
-            crate::server_spawn::BindOptions::default(),
-        )
+        let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+            session_tx: Some(session_tx),
+            ..crate::server_spawn::ServerSpawn::local(
+                server_id,
+                Arc::clone(&metrics),
+                crate::server_tls::build_default_dev_resolver().expect("resolver"),
+            )
+        })
         .expect("server start");
         let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
         let endpoint =

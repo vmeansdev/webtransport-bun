@@ -7,24 +7,17 @@ use std::time::Duration;
 const SNI: &str = "one-ticket.test";
 
 fn start_0rtt_server(host: &str) -> (crate::server_spawn::ShutdownOnDrop, u16) {
-    let (shutdown_tx, port) = crate::server_spawn::spawn_server_instance(
-        (1 << 60) - 1,
-        Arc::default(),
-        &crate::limits::Limits::default(),
-        &crate::rate_limit::RateLimits::default(),
-        host,
-        0,
-        &None,
-        &None,
-        crate::server_tls::build_default_dev_resolver().expect("dev resolver"),
-        CongestionControlMode::Default,
-        false,
-        true,
-        false,
-        0,
-        crate::server_spawn::BindOptions::default(),
-    )
-    .expect("0-RTT server start");
+    let (shutdown_tx, port) =
+        crate::server_spawn::spawn_server_instance(crate::server_spawn::ServerSpawn {
+            host: host.to_string(),
+            enable_0rtt: true,
+            ..crate::server_spawn::ServerSpawn::local(
+                (1 << 60) - 1,
+                Arc::default(),
+                crate::server_tls::build_default_dev_resolver().expect("dev resolver"),
+            )
+        })
+        .expect("0-RTT server start");
     (crate::server_spawn::ShutdownOnDrop(Some(shutdown_tx)), port)
 }
 

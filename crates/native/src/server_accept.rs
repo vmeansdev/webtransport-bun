@@ -11,7 +11,6 @@ pub(crate) use session_driver::SessionCounters;
 #[cfg(test)]
 pub(crate) use stream_accept::{run_bounded_discard, DISCARD_DRAIN_CONCURRENCY};
 
-use crate::close_info::{LogEvent, SessionEvent};
 use crate::runtime_events::{emit_log, send_startup_result, RATE_LIMIT_CLEANUP_ONCE};
 use crate::{
     ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
@@ -39,29 +38,15 @@ impl Drop for HandshakeAdmission {
 }
 
 /// Spawn the wtransport server loop on the dedicated runtime.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_wtransport_server(
-    owner_server_id: u64,
-    metrics: Arc<server_metrics::ServerMetrics>,
-    limits: limits::Limits,
-    rate_limits: rate_limit::RateLimits,
-    host: String,
-    port: u16,
+    spawn: server_spawn::ServerSpawn,
     shutdown_rx: watch::Receiver<()>,
-    session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    tls_resolver: Arc<server_tls::LiveServerCertResolver>,
-    congestion_control: client::CongestionControlMode,
-    debug_logs: bool,
-    enable_0rtt: bool,
-    allow_early_session: bool,
-    qpack_max_table_capacity: u64,
-    bind: server_spawn::BindOptions,
     startup_tx: std::sync::mpsc::Sender<std::result::Result<u16, String>>,
 ) {
-    if let Some(tx) = &log_tx {
-        metrics.set_abandoned_stream_log(tx);
+    if let Some(tx) = &spawn.log_tx {
+        spawn.metrics.set_abandoned_stream_log(tx);
     }
+    let owner_server_id = spawn.server_id;
 
     RATE_LIMIT_CLEANUP_ONCE.call_once(|| {
         RUNTIME.spawn(async {
@@ -81,19 +66,18 @@ pub(crate) fn spawn_wtransport_server(
                 let mut report_startup = |res: std::result::Result<u16, String>| {
                     send_startup_result(&mut startup_tx, res);
                 };
-                let server = match build_server_endpoint(
-                    owner_server_id,
-                    &limits,
-                    &host,
-                    port,
-                    &log_tx,
-                    tls_resolver,
-                    congestion_control,
-                    debug_logs,
-                    enable_0rtt,
-                    qpack_max_table_capacity,
-                    &bind,
-                ) {
+                let built = build_server_endpoint(&spawn);
+                let server_spawn::ServerSpawn {
+                    metrics,
+                    limits,
+                    rate_limits,
+                    session_tx,
+                    log_tx,
+                    debug: debug_logs,
+                    allow_early_session,
+                    ..
+                } = spawn;
+                let server = match built {
                     Ok((endpoint, bound_port)) => {
                         emit_log(
                             &log_tx,
@@ -141,21 +125,29 @@ pub(crate) fn spawn_wtransport_server(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_server_endpoint(
-    owner_server_id: u64,
-    limits: &limits::Limits,
-    host: &str,
-    port: u16,
-    _log_tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    tls_resolver: Arc<server_tls::LiveServerCertResolver>,
-    congestion_control: client::CongestionControlMode,
-    _debug_logs: bool,
-    enable_0rtt: bool,
-    qpack_max_table_capacity: u64,
-    bind: &server_spawn::BindOptions,
+    spawn: &server_spawn::ServerSpawn,
 ) -> std::result::Result<(Endpoint<wtransport::endpoint::endpoint_side::Server>, u16), String> {
-    let tls_config = server_tls::build_server_tls_config(tls_resolver)?;
+    let server_spawn::ServerSpawn {
+        server_id: owner_server_id,
+        limits,
+        host,
+        port,
+        tls_resolver,
+        congestion_control,
+        enable_0rtt,
+        qpack_max_table_capacity,
+        bind,
+        ..
+    } = spawn;
+    let (owner_server_id, port, congestion_control, enable_0rtt, qpack_max_table_capacity) = (
+        *owner_server_id,
+        *port,
+        *congestion_control,
+        *enable_0rtt,
+        *qpack_max_table_capacity,
+    );
+    let tls_config = server_tls::build_server_tls_config(Arc::clone(tls_resolver))?;
     let bind_addr = server_spawn::parse_bind_addr(host, port)?;
     let mut transport = wtransport::config::QuicTransportConfig::default();
     let memory_policy = transport_memory::TransportMemoryPolicy::from_limits(limits)
