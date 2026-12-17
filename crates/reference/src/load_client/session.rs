@@ -82,14 +82,8 @@ pub(super) async fn run_session(
     let mut st_ticker = interval_at((start + stream_phase).into(), stream_interval);
     st_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
-    // Padded template for bandwidth runs; the per-datagram id is stamped over
-    // the prefix region so every payload stays unique without a fresh alloc.
-    let mut padded = if payload_bytes > 0 {
-        vec![b'x'; payload_bytes]
-    } else {
-        Vec::new()
-    };
-
+    // Reuse the payload buffer, stamping each datagram's unique prefix.
+    let mut padded = vec![b'x'; payload_bytes];
     let end = start + duration;
     let direct = if let Some(clock) = clock {
         let Some(reg) = clock.start_session(

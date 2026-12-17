@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "0982be830a47b5b7350460da995aec59c81831e4e0b05b42b45ef740714b02a9",
-    "reason": "Provide requested rate for counting direct lane opportunities independently of period truncation."
+    "digest": "9f9ad1bd5e02a98f9d0ce3b20eafbc7b885ed8eda57a91637d868844efef402b",
+    "reason": "Use the same empty vector for zero payload without a separate allocation branch."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",

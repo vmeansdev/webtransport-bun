@@ -2609,7 +2609,7 @@
     ]
   },
   "crates/reference/src/load_client/session.rs": {
-    "sha256": "9c07189f116f2e03d0b6f0f5ab0e39f34d89e20b0aaedb86b26deeb29c288df8",
+    "sha256": "56c5bc0ea4f838cc545ab1c1219d9042af2599e8409db4f8a5fb2b81ff634128",
     "candidates": [
       "const LIMIT_EXCEEDED_CLOSE_CODE: u64 = 3992;"
     ]
