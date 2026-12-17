@@ -1563,7 +1563,7 @@
     ]
   },
   "crates/native/src/session/stream_discard.rs": {
-    "sha256": "be55dae8a3a82361318fdd59d3b8014307d5048dc05dc3730302e01631e01293",
+    "sha256": "39b440a96390f4aecc120b7f0bbc6e73006ab61f45bde7b560efaa31e27cf2a9",
     "candidates": [
       "pub(super) const STREAM_DISCARD_QUEUE_IDLE: Duration = Duration::from_millis(100);",
       "const STREAM_DISCARD_POLL: Duration = Duration::from_millis(50);",
@@ -1632,7 +1632,11 @@
     ]
   },
   "crates/native/src/session_registry/discard.rs": {
-    "sha256": "ea51564ca055bc36f9ef1bb321148e48a6dcb51866d42bad497e22c7faa01ed4"
+    "sha256": "bb721878ad509871be4f0a220882b4251ea304ca99359ee40c1ea38f1a880b94",
+    "candidates": [
+      "let slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());",
+      "let mut slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());"
+    ]
   },
   "crates/native/src/session_registry/lifecycle.rs": {
     "sha256": "869c5c5d4e6a7db5776b2fd4b9d4a4dfec99ead4b8affd95bf92e11903252e4f"
@@ -1723,7 +1727,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "3cbad10a1af9a73071547160b8d4384406e0748c40135fdceb5e4983727ec93f",
+    "sha256": "b5af9901dda2b76511b9748ba85cc07cea5313fced138c23d7e0e5e68fb1b3be",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -1829,6 +1833,8 @@
       "let (tx, rx) = tokio::sync::oneshot::channel();",
       "let (tx, mut rx) = tokio::sync::mpsc::channel(2);",
       "let sink = FakeDiscardSink::default();",
+      "let mut outcome = StreamDiscardOutcome::default();",
+      "let mut outcome = StreamDiscardOutcome::default();",
       "let mut outcome = StreamDiscardOutcome::default();"
     ]
   },

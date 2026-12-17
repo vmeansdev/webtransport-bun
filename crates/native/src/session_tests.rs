@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 struct FakeDiscardSink {
     completed: AtomicU64,
-    error: std::sync::Mutex<Option<String>>,
+    errors: std::sync::Mutex<Vec<String>>,
     closed: AtomicBool,
 }
 
@@ -19,10 +19,7 @@ impl StreamDiscardSink for FakeDiscardSink {
                 self.completed.fetch_add(1, Ordering::AcqRel);
             }
             Err(error) => {
-                let mut slot = self.error.lock().unwrap();
-                if slot.is_none() {
-                    *slot = Some(error);
-                }
+                self.errors.lock().unwrap().push(error);
             }
         }
     }
@@ -31,8 +28,9 @@ impl StreamDiscardSink for FakeDiscardSink {
         self.completed.load(Ordering::Acquire)
     }
 
-    fn error(&self) -> Option<String> {
-        self.error.lock().unwrap().clone()
+    fn failures(&self) -> (u64, Option<String>) {
+        let errors = self.errors.lock().unwrap();
+        (errors.len() as u64, errors.first().cloned())
     }
 
     fn is_closed(&self) -> bool {
@@ -178,6 +176,10 @@ async fn queued_drain_reports_an_expired_deadline_without_touching_the_queue() {
     assert!(!keep_waiting);
     assert!(outcome.timed_out);
     assert_eq!(sink.completed(), 0, "an expired deadline consumes nothing");
+    assert!(
+        rx.try_recv().is_ok(),
+        "expired drain removed a queued handle"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -345,6 +347,10 @@ async fn wait_phase_reports_completed_count_on_deadline() {
     )
     .await;
     assert_eq!(started.elapsed(), Duration::from_millis(60));
+    assert_eq!(
+        outcome.errored, 1,
+        "the native wait includes the direct error count"
+    );
     assert_eq!(outcome.completed, 1);
     assert!(outcome.timed_out);
     assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
@@ -2208,4 +2214,70 @@ async fn queued_real_stream_drain_returns_before_a_late_peer_fin() {
     })
     .await
     .expect("bounded real queued drain");
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_reset_count_includes_every_failure() {
+    let sink = session_registry::StreamDiscardState::for_test();
+    let permits = Arc::new(tokio::sync::Semaphore::new(1));
+    for result in [
+        Err("E_STREAM_RESET".to_string()),
+        Ok(()),
+        Err("E_STREAM_RESET".to_string()),
+    ] {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::server_accept::run_bounded_discard(
+                permits.clone(),
+                sink.clone(),
+                Duration::from_secs(1),
+                async move { result },
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    let mut outcome = StreamDiscardOutcome::default();
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stream_discard(
+            &sink,
+            Some(Instant::now() + Duration::from_millis(5)),
+            &mut outcome,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.completed, 1);
+    assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(outcome.errored, 2, "both direct reset errors");
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_first_error_precedes_queued_closure() {
+    let sink = session_registry::StreamDiscardState::for_test();
+    sink.record_direct(Err("E_STREAM_RESET".into()));
+    let mut rx = queued_streams(vec![Err("E_SESSION_CLOSED".into())]);
+    let mut outcome = StreamDiscardOutcome::default();
+    let keep = tokio::time::timeout(
+        Duration::from_secs(1),
+        drain_queued_discard_streams(
+            &mut rx,
+            &sink,
+            Some(Instant::now() + Duration::from_millis(30)),
+            &mut outcome,
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(!keep);
+    assert_eq!(
+        outcome.errored, 2,
+        "count direct and queued failures once each"
+    );
+    assert_eq!(
+        outcome.diagnostic.as_deref(),
+        Some("E_STREAM_RESET"),
+        "direct diagnostic preceded queued"
+    );
 }

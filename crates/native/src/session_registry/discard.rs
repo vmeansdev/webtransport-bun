@@ -10,7 +10,9 @@ use super::*;
 /// short-lived load streams needlessly fragment the process allocator.
 struct StreamDiscardShared {
     completed: AtomicU64,
-    error: StdMutex<Option<String>>,
+    // Publish the cumulative count and first diagnostic under one lock.
+    // Box<str> leaves room for the count without growing the 64-bit slot.
+    error: StdMutex<Option<(u64, Box<str>)>>,
     notify: Notify,
 }
 
@@ -57,8 +59,17 @@ impl StreamDiscardState {
         self.shared.completed.load(Ordering::Acquire)
     }
 
+    pub(crate) fn failures(&self) -> (u64, Option<String>) {
+        let slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.as_ref() {
+            None => (0, None),
+            Some((count, first)) => (*count, Some(first.to_string())),
+        }
+    }
+
+    #[cfg(test)]
     pub fn error(&self) -> Option<String> {
-        self.shared.error.lock().ok().and_then(|slot| slot.clone())
+        self.failures().1
     }
 
     pub fn record(&self, result: std::result::Result<(), String>) {
@@ -79,10 +90,10 @@ impl StreamDiscardState {
                 self.shared.completed.fetch_add(1, Ordering::AcqRel);
             }
             Err(error) => {
-                if let Ok(mut slot) = self.shared.error.lock() {
-                    if slot.is_none() {
-                        *slot = Some(error);
-                    }
+                let mut slot = self.shared.error.lock().unwrap_or_else(|e| e.into_inner());
+                match slot.as_mut() {
+                    Some((count, _)) => *count = count.saturating_add(1),
+                    None => *slot = Some((1, error.into_boxed_str())),
                 }
             }
         }

@@ -22,11 +22,9 @@ pub(crate) struct StreamDiscardOutcome {
 }
 
 impl StreamDiscardOutcome {
-    fn observe_error(&mut self, error: String) {
-        self.errored = self.errored.saturating_add(1);
-        if self.diagnostic.is_none() {
-            self.diagnostic = Some(error);
-        }
+    fn snapshot(&mut self, state: &impl StreamDiscardSink) {
+        self.completed = state.completed();
+        (self.errored, self.diagnostic) = state.failures();
     }
 }
 
@@ -47,7 +45,7 @@ pub(super) fn discard_error_is_expected(error: &str) -> bool {
 pub(crate) trait StreamDiscardSink {
     fn record(&self, result: std::result::Result<(), String>);
     fn completed(&self) -> u64;
-    fn error(&self) -> Option<String>;
+    fn failures(&self) -> (u64, Option<String>);
     fn is_closed(&self) -> bool;
 }
 
@@ -60,8 +58,8 @@ impl StreamDiscardSink for session_registry::StreamDiscardState {
         session_registry::StreamDiscardState::completed(self)
     }
 
-    fn error(&self) -> Option<String> {
-        session_registry::StreamDiscardState::error(self)
+    fn failures(&self) -> (u64, Option<String>) {
+        session_registry::StreamDiscardState::failures(self)
     }
 
     fn is_closed(&self) -> bool {
@@ -158,10 +156,11 @@ where
         } else {
             drain.await
         };
-        state.record(result.clone());
-        if let Err(error) = result {
-            let terminal = discard_error_is_terminal(&error);
-            outcome.observe_error(error);
+        let terminal = result.as_ref().is_err_and(|e| discard_error_is_terminal(e));
+        let failed = result.is_err();
+        state.record(result);
+        if failed {
+            (outcome.errored, outcome.diagnostic) = state.failures();
             if terminal {
                 return false;
             }
@@ -178,19 +177,15 @@ pub(super) async fn wait_for_stream_discard<S: StreamDiscardSink>(
     outcome: &mut StreamDiscardOutcome,
 ) {
     loop {
-        outcome.completed = state.completed();
-        if outcome.diagnostic.is_none() {
-            outcome.diagnostic = state.error();
-        }
         if state.is_closed() {
-            return;
+            break;
         }
         match deadline {
             Some(deadline) => {
                 let now = Instant::now();
                 if now >= deadline {
                     outcome.timed_out = true;
-                    return;
+                    break;
                 }
                 let poll = (deadline - now).min(STREAM_DISCARD_POLL);
                 tokio::time::sleep(poll).await;
@@ -198,6 +193,7 @@ pub(super) async fn wait_for_stream_discard<S: StreamDiscardSink>(
             None => tokio::time::sleep(STREAM_DISCARD_POLL).await,
         }
     }
+    outcome.snapshot(state);
 }
 
 /// Project a drain outcome onto the N-API contract (`number | null`). `None`
@@ -245,14 +241,14 @@ where
             if keep_waiting {
                 wait_for_stream_discard(&state, deadline, &mut outcome).await;
             } else {
-                outcome.completed = state.completed();
+                outcome.snapshot(&state);
             }
         }
         None => {
             // A parked accept pull still owns the queue; report what the accept
             // loop consumed directly rather than hanging past the deadline.
             outcome.timed_out = true;
-            outcome.completed = state.completed();
+            outcome.snapshot(&state);
         }
     }
     finish_stream_discard(kind, outcome)

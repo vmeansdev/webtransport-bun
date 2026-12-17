@@ -378,7 +378,8 @@ initial limits fill only previously unspecified dimensions.
   to the remaining deadline. Queue acquisition shares this deadline. Keep
   completed handles in the count through errors and timeouts. Report null
   when there is no session or the drain recorded nothing.
-- Count each failed discard and keep the first diagnostic. Session closure
+- Count failed direct and queued discards cumulatively per session and
+  direction. Preserve the first diagnostic across both paths. Session closure
   ends the drain. A stream reset permits further draining. Both are expected
   and silent. For another first error, write the stream kind, completion and
   error counts and first diagnostic to stderr.

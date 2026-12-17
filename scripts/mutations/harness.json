@@ -5103,6 +5103,30 @@
     "session::tests::queued_drain_applies_one_deadline_to_in_progress_streams",
     "queued stream exceeded caller deadline"
   ],
+  "2634": [
+    "crates/native/src/session_registry/discard.rs",
+    "*count = count.saturating_add(1)",
+    "*count = count.saturating_add(0)",
+    "native",
+    "session::tests::direct_reset_count_includes_every_failure",
+    "both direct reset errors"
+  ],
+  "2635": [
+    "crates/native/src/session_registry/discard.rs",
+    "Some((count, _)) => *count = count.saturating_add(1),",
+    "Some((count, first)) => { *count = count.saturating_add(1); *first = error.into_boxed_str(); },",
+    "native",
+    "session::tests::direct_first_error_precedes_queued_closure",
+    "direct diagnostic preceded queued"
+  ],
+  "2636": [
+    "crates/native/src/session/stream_discard.rs",
+    "if now >= deadline {\n                    outcome.timed_out = true;\n                    return false;",
+    "if now >= deadline {\n                    let _ = rx.try_recv();\n                    outcome.timed_out = true;\n                    return false;",
+    "native",
+    "session::tests::queued_drain_reports_an_expired_deadline_without_touching_the_queue",
+    "expired drain removed a queued handle"
+  ],
   "2641": [
     "tools/load/scale-latency.ts",
     "if (exported === seconds) return true;",

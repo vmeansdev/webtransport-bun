@@ -486,13 +486,13 @@
   },
   "file/crates/native/src/session/stream_discard.rs": {
     "decision": "no-default",
-    "digest": "34c427c205b0ab5827036dfcdffae754010702bb78d668e503d1080929dc0460",
-    "reason": "Honor the callers existing deadline while draining queued handles without changing any timeout defaults."
+    "digest": "36aeaadd7c110d443d78d134e456898ac4e854763dffad2488938404debd1f31",
+    "reason": "Read both discard paths from cumulative state even when queue lock acquisition expires."
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "7fdc42c088d58af99c12e2d639492812ab5492af2a4fee7cf037e486f4fd2d5e",
-    "reason": "Check queued discard expiry, ties and release with paused time and a real open stream."
+    "digest": "038c0ff6a54c1c622026a3571d23e926e7c30bce8088f23fec732eae22ea64e0",
+    "reason": "Check first failure chronology, failed direct counts and queue contents on prior expiry."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -513,5 +513,10 @@
     "decision": "no-default",
     "digest": "c8f68507cf3f72a8e8f65ca523c228136a0faaacc2211dd1f303bf23ab4902c9",
     "reason": "Validate BBR peak replacement through the controller on controlled rounds without changing its tuning."
+  },
+  "file/crates/native/src/session_registry/discard.rs": {
+    "decision": "no-default",
+    "digest": "034246d9bba732d78e56df150893486abbafb5ec5ed1cb3e39c0d56fbae9dc03",
+    "reason": "Pair the first diagnostic with a saturating error count using one shared lock per direction."
   }
 }

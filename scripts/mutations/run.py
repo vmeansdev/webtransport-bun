@@ -119,7 +119,7 @@ def kind(number):
             return "rust-wire"
         if suite == "native" and 2271 <= number <= 2278:
             return "rust-child"
-        if suite == "native" and 2261 <= number <= 2265:
+        if suite == "native" and (2261 <= number <= 2265 or 2634 <= number <= 2636):
             return "rust-bridge"
         if suite == "native" and 2251 <= number <= 2258:
             return "rust-budget"
