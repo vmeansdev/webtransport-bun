@@ -1226,7 +1226,7 @@ it.skipIf(process.platform === "win32")(
 					'case "$*" in',
 					'*" version") echo 1.0.0-rc.1 ;;',
 					`*" dist.integrity") echo "${integrity}"; if [ "$MODE" = registry ]; then exit 19; fi ;;`,
-					'*" dist-tags --json") echo "{}" ;;',
+					'*" dist-tags --json") echo "{}"; if [ "$MODE" = tags ]; then exit 13; fi ;;',
 					"*) exit 99 ;; esac",
 				].join("\n"),
 			);
@@ -1236,6 +1236,9 @@ it.skipIf(process.platform === "win32")(
 					'[ "$1 $2" = "release download" ] || exit 78',
 					`printf valid > ${main}`,
 					`echo "${digest}  ${main}" > SHA256SUMS`,
+					`if [ "$MODE" = binary ]; then printf invalid > ${main}; fi`,
+					'if [ "$MODE" = duplicate ]; then cat SHA256SUMS > copy; cat copy >> SHA256SUMS; echo unchecked > unlisted.node; fi',
+					'if [ "$MODE" = foreign ]; then echo unexpected > alternate.tgz; exit 0; fi; if [ "$MODE" = legacy ]; then printf package > alternate.tgz; exit 0; fi; if [ "$MODE" = ambiguous ]; then printf package > alternate.tgz; fi',
 					'if [ "$MODE" = extra ]; then echo unchecked > unlisted.node; fi',
 					'if [ "$MODE" = damaged ]; then echo corrupt > webtransport-bun-webtransport-1.0.0-rc.1.tgz; else printf package > webtransport-bun-webtransport-1.0.0-rc.1.tgz; fi',
 				].join("\n"),
@@ -1267,6 +1270,35 @@ it.skipIf(process.platform === "win32")(
 				run("valid", "1.0.0-rc.01").stderr,
 				"invalid bad version cannot enter runbook",
 			).toContain("distinct bad version");
+			expect(run("valid", "1.0.0", "v1.0.0-rc.1\ninvalid").status).toBe(2);
+			expect(run("valid", "1.0.0-rc.01").status).toBe(2);
+			expect(run("valid", "1.0.0-rc.1").status).toBe(2);
+			const tags = run("tags");
+			expect(tags.stderr, "failed dist-tags lookup must be visible").toContain(
+				"could not read current npm dist-tags",
+			);
+			expect(tags.status).toBe(1);
+			const binary = run("binary");
+			expect(binary.status, "modified listed binary must fail").toBe(1);
+			expect(binary.stdout).not.toContain("Rollback runbook");
+			const duplicate = run("duplicate");
+			expect(
+				duplicate.stderr,
+				"duplicate checksum cannot replace missing member",
+			).toContain("invalid prebuild checksum list");
+			expect(duplicate.status).toBe(1);
+			const ambiguous = run("ambiguous");
+			expect(ambiguous.status).toBe(1);
+			expect(ambiguous.stderr).toContain("ambiguous rollback tarball set");
+			const foreign = run("foreign");
+			expect(
+				foreign.stderr,
+				"foreign tarball cannot be treated as missing",
+			).toContain("does not match the npm tarball");
+			expect(foreign.status).toBe(1);
+			const legacy = run("legacy");
+			expect(legacy.status, legacy.stderr).toBe(0);
+			expect(legacy.stdout).toContain("alternate.tgz matches npm");
 			const extra = run("extra");
 			expect(extra.stderr, "missing binary checksum must fail").toContain(
 				"cover every downloaded prebuild",

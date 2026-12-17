@@ -1527,6 +1527,38 @@
     "with its stream objects still referenced",
     "no retained socket after close"
   ],
+  "2035": [
+    "scripts/rollback-drill.sh",
+    "if ! tags=\"$(npm_view \"$PKG\" dist-tags --json 2>/dev/null)\"",
+    "if ! tags=\"$(npm_view \"$PKG\" dist-tags --json 2>/dev/null || true)\"",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "failed dist-tags lookup must be visible"
+  ],
+  "2036": [
+    "scripts/rollback-drill.sh",
+    "shasum -a 256 -c SHA256SUMS",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "modified listed binary must fail"
+  ],
+  "2037": [
+    "scripts/rollback-drill.sh",
+    " || seen[$2]++",
+    "",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "duplicate checksum cannot replace missing member"
+  ],
+  "2038": [
+    "scripts/rollback-drill.sh",
+    "if [ -n \"$selected\" ]; then TGZ=\"$selected\"; fi",
+    ":",
+    "packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts",
+    "R5E22",
+    "foreign tarball cannot be treated as missing"
+  ],
   "2039": [
     "scripts/rollback-drill.sh",
     "DIST_TAG=next",

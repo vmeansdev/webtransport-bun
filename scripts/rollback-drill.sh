@@ -60,7 +60,8 @@ fi
 VER_NPM="${TARGET#v}"
 
 # mktemp -d returns an absolute path, so the trap still resolves after the cd below.
-DIR="$(mktemp -d "${TMPDIR:-/tmp}/rollback-drill.XXXXXX")"
+TEMP_ROOT="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+DIR="$(mktemp -d "$TEMP_ROOT/rollback-drill.XXXXXX")"
 cleanup() {
   if [ -n "${DIR:-}" ] && [ -d "$DIR" ]; then
     rm -rf -- "$DIR"
@@ -105,7 +106,11 @@ if [ "$CHECK_NPM" = 1 ]; then
   fi
   echo "  found ${VER_NPM} (integrity: ${NPM_TARBALL_INTEGRITY:-unavailable})"
   echo "  current dist-tags:"
-  npm_view "$PKG" dist-tags --json 2>/dev/null | sed 's/^/    /' || echo "    (could not read dist-tags)"
+  if ! tags="$(npm_view "$PKG" dist-tags --json 2>/dev/null)" || [ -z "$tags" ]; then
+    echo "ERROR: could not read current npm dist-tags" >&2
+    exit 1
+  fi
+  printf '%s\n' "$tags" | sed 's/^/    /'
 fi
 
 if [ "$CHECK_ASSETS" = 1 ]; then
@@ -153,6 +158,18 @@ if [ "$CHECK_ASSETS" = 1 ]; then
     sha256sum -c SHA256SUMS
   fi
 
+  if [ "$CHECK_NPM" = 1 ]; then
+    selected=""
+    for archive in ./*.tgz; do
+      [ -f "$archive" ] || continue
+      if [ -n "$selected" ]; then
+        echo "ERROR: ambiguous rollback tarball set" >&2
+        exit 1
+      fi
+      selected="$archive"
+    done
+    if [ -n "$selected" ]; then TGZ="$selected"; fi
+  fi
   if [ "$CHECK_NPM" = 0 ]; then
     echo "npm checks skipped (--no-npm): tarball integrity not compared."
   elif [ ! -f "$TGZ" ]; then
