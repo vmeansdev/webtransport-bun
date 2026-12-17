@@ -857,16 +857,22 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
             false,
         );
     let enqueue = |payload: &[u8]| {
+        let bytes = payload.len() as u64;
+        assert!(metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
+            .is_ok());
         dgram_tx.try_send(session_registry::DatagramSlot::new(
             payload.to_vec(),
             Arc::clone(&sm),
             Arc::clone(&metrics),
             Arc::clone(&dgram_notify),
-            0,
+            bytes,
         ))
     };
 
     enqueue(b"single").expect("enqueue single");
+    assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 6);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 6);
     assert_eq!(
         discard_datagram_for_session(&queue_id, Some(Duration::from_millis(500)))
             .await
@@ -875,8 +881,16 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         "a bounded discard reports the datagram it dropped"
     );
 
+    assert_eq!(
+        sm.queued_bytes.load(Ordering::Acquire),
+        0,
+        "single discard retained session charge"
+    );
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
     enqueue(b"batch-a").expect("enqueue batch-a");
     enqueue(b"batch-b").expect("enqueue batch-b");
+    assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 14);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 14);
     drop(dgram_tx);
     assert_eq!(
         discard_datagrams_for_session(&queue_id, None)
@@ -886,6 +900,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         "an unbounded drain returns the count when the channel closes"
     );
     assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
     assert_eq!(
         discard_datagram_for_session(&queue_id, None)
             .await
@@ -2461,5 +2476,102 @@ fn rolled_back_global_stream_slot_wakes_other_sessions() {
     assert!(
         waiter.as_mut().poll(&mut cx).is_ready(),
         "global stream reservation rollback must wake waiters"
+    );
+}
+
+#[tokio::test]
+async fn parked_datagram_reader_shares_the_discard_deadline() {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    let session = tokio::time::timeout(
+        Duration::from_secs(8),
+        start_loopback_session(unique_registry_owner()),
+    )
+    .await
+    .expect("bounded setup");
+    let (rx, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+    tokio::time::pause();
+    let mut read = std::pin::pin!(read_datagram_for_session(&session.id));
+    poll_fn(|cx| {
+        assert!(read.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    assert!(rx.try_lock().is_err());
+    let start = Instant::now();
+    let (single, bulk) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            discard_datagram_for_session(&session.id, Some(Duration::from_millis(30)))
+        ),
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            discard_datagrams_for_session(&session.id, Some(Duration::from_millis(30)))
+        )
+    );
+    // Pausing after real QUIC setup leaves a fractional timer-wheel tick.
+    // Tokio rounds sleep deadlines up to the next millisecond.
+    let elapsed = start.elapsed();
+    session_registry::remove(&session.id);
+    assert!(tokio::time::timeout(Duration::from_millis(50), read)
+        .await
+        .unwrap()
+        .unwrap()
+        .is_none());
+    assert!(
+        (Duration::from_millis(30)..=Duration::from_millis(31)).contains(&elapsed),
+        "discard remained behind parked reader: {single:?} {bulk:?}"
+    );
+    assert_eq!(single.unwrap().unwrap(), Some(false));
+    assert_eq!(bulk.unwrap().unwrap(), Some(0));
+    assert!(rx.try_lock().is_ok());
+}
+
+#[tokio::test]
+async fn partial_lock_delay_does_not_restart_the_datagram_deadline() {
+    let session = tokio::time::timeout(
+        Duration::from_secs(8),
+        start_loopback_session(unique_registry_owner()),
+    )
+    .await
+    .expect("bounded setup");
+    let (rx, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+    tokio::time::pause();
+    let held = rx.try_lock().unwrap();
+    let start = Instant::now();
+    let (single, ()) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            discard_datagram_for_session(&session.id, Some(Duration::from_millis(30)))
+        ),
+        async move {
+            tokio::time::sleep(Duration::from_millis(18)).await;
+            drop(held)
+        }
+    );
+    let single_elapsed = start.elapsed();
+    let held = rx.try_lock().unwrap();
+    let start = Instant::now();
+    let (bulk, ()) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_millis(150),
+            discard_datagrams_for_session(&session.id, Some(Duration::from_millis(30)))
+        ),
+        async move {
+            tokio::time::sleep(Duration::from_millis(18)).await;
+            drop(held)
+        }
+    );
+    let bulk_elapsed = start.elapsed();
+    session_registry::remove(&session.id);
+    assert_eq!(single.unwrap().unwrap(), Some(false));
+    assert_eq!(bulk.unwrap().unwrap(), Some(0));
+    assert!(
+        (Duration::from_millis(30)..=Duration::from_millis(31)).contains(&single_elapsed),
+        "single discard restarted its deadline, bulk elapsed {bulk_elapsed:?}"
+    );
+    assert!(
+        (Duration::from_millis(30)..=Duration::from_millis(31)).contains(&bulk_elapsed),
+        "bulk discard restarted its deadline"
     );
 }

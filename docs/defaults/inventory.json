@@ -1539,7 +1539,7 @@
     "sha256": "7abe7f8964c996b0a8ccc78ee14f6714b6cbd4082743414d1790bfa7bf257b35"
   },
   "crates/native/src/session/datagrams_recv.rs": {
-    "sha256": "b2bebff51cb94eb8ac9fe0591d1be86728a8b6edc61364a7fb1f92b32d84e2dc",
+    "sha256": "161e9c7915af304927cb3e2fb1427c9068fb94c323ae58d55d84413490453aa3",
     "candidates": [
       "let mut batch = Vec::with_capacity(cap);"
     ]
@@ -1727,7 +1727,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "24dd794bcb0f77faa7a334bd04b69dc9530f2a66d76e25764a35412d87250436",
+    "sha256": "627c76b5909dec509b7f4b80f9cbebcc22afa20eda971af48e5944adc5c413e8",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",

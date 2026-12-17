@@ -6454,5 +6454,29 @@
     "tools/interop/tests/installed-browser-proof.test.ts",
     "installed Windows shutdown",
     "Windows shutdown uses IPC"
+  ],
+  "2871": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "match tokio::time::timeout_at(\n                deadline,",
+    "match tokio::time::timeout(\n                timeout.unwrap(),",
+    "native",
+    "session::tests::partial_lock_delay_does_not_restart_the_datagram_deadline",
+    "single discard restarted its deadline"
+  ],
+  "2872": [
+    "crates/native/src/session/datagrams_recv.rs",
+    "match tokio::time::timeout_at(\n                    deadline,",
+    "match tokio::time::timeout(\n                    timeout.unwrap(),",
+    "native",
+    "session::tests::partial_lock_delay_does_not_restart_the_datagram_deadline",
+    "bulk discard restarted its deadline"
+  ],
+  "2873": [
+    "crates/native/src/session_registry/datagram_slot.rs",
+    "pub fn discard(self) {}",
+    "pub fn discard(self) { std::mem::forget(self); }",
+    "native",
+    "session::tests::loopback_datagram_discard_and_dead_connection_sends",
+    "single discard retained session charge"
   ]
 }

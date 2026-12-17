@@ -109,11 +109,16 @@ pub(crate) async fn discard_datagram_for_session(
     else {
         return Ok(None);
     };
-    let mut rx = dgram_rx.lock().await;
-    let next = match timeout {
-        Some(limit) => {
-            match tokio::time::timeout(
-                limit,
+    // A parked payload reader may already own the queue. The caller's
+    // timeout covers acquisition and receive together.
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let Some(mut rx) = stream_discard::lock_with_deadline(&dgram_rx, deadline).await else {
+        return Ok(Some(false));
+    };
+    let next = match deadline {
+        Some(deadline) => {
+            match tokio::time::timeout_at(
+                deadline,
                 recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify),
             )
             .await
@@ -156,8 +161,10 @@ pub(crate) async fn discard_datagrams_for_session(
     else {
         return Ok(None);
     };
-    let mut rx = dgram_rx.lock().await;
-    let deadline = timeout.map(|limit| tokio::time::Instant::now() + limit);
+    let deadline = timeout.map(|limit| Instant::now() + limit);
+    let Some(mut rx) = stream_discard::lock_with_deadline(&dgram_rx, deadline).await else {
+        return Ok(Some(0));
+    };
     let mut discarded = 0u64;
     loop {
         let next = match deadline {

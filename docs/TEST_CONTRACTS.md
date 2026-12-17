@@ -368,6 +368,10 @@ initial limits fill only previously unspecified dimensions.
 
 ### Native delivery and discard controls
 
+- A datagram discard timeout covers acquiring the receive queue and
+  waiting for input under one deadline, including when a parked reader
+  owns the queue. Single discard reports false and bulk discard reports
+  zero on lock expiry. Each consumed slot releases both byte charges.
 - Stream discard drains queued handles until 100 ms of inactivity or the
   caller's deadline, whichever comes first. A queued stream already being
   drained shares the same absolute deadline. Expiry wins a tie with EOF,
