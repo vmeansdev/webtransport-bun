@@ -3,13 +3,14 @@ import { spawn } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
 	createTarGz,
 	readTarGz,
@@ -40,7 +41,101 @@ const trackedPids: number[] = [];
 
 setDefaultTimeout(15_000);
 
-afterEach(() => {
+async function timedFixturePhase<T>(
+	phase: string,
+	run: () => Promise<T>,
+	expectedMissingExport = false,
+): Promise<T> {
+	const started = performance.now();
+	try {
+		return await run();
+	} catch (error) {
+		const expected =
+			expectedMissingExport &&
+			error instanceof Error &&
+			error.message.includes("fixture import exited with code 1") &&
+			error.message.includes("ERR_MODULE_NOT_FOUND");
+		if (process.platform === "win32" && !expected)
+			console.error(
+				`package fixture ${phase} failed after ${Math.round(performance.now() - started)}ms`,
+			);
+		throw error;
+	}
+}
+
+function resolveWindowsNpmCli(node: string | null | undefined): string {
+	if (!node || basename(node).toLowerCase() !== "node.exe")
+		throw new Error("Windows node.exe installation not found");
+	const npmDir = join(dirname(node), "node_modules", "npm");
+	const manifest = JSON.parse(
+		readFileSync(join(npmDir, "package.json"), "utf8"),
+	) as {
+		name?: unknown;
+		bin?: { npm?: unknown };
+	};
+	if (manifest.name !== "npm" || manifest.bin?.npm !== "bin/npm-cli.js")
+		throw new Error("Windows npm CLI manifest does not match");
+	const cli = join(npmDir, "bin", "npm-cli.js");
+	if (!existsSync(cli)) throw new Error("Windows npm CLI not found");
+	return cli;
+}
+
+test("Windows fixture resolves the adjacent npm CLI and rejects substitutions", () => {
+	const root = mkdtempSync(join(tmpdir(), "wt-fixture-npm-layout-"));
+	tempRoots.push(root);
+	const npmDir = join(root, "node_modules", "npm");
+	mkdirSync(join(npmDir, "bin"), { recursive: true });
+	const node = join(root, "node.exe");
+	const manifest = join(npmDir, "package.json");
+	const cli = join(npmDir, "bin", "npm-cli.js");
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "npm", bin: { npm: "bin/npm-cli.js" } }),
+	);
+	writeFileSync(cli, "");
+	expect(resolveWindowsNpmCli(node)).toBe(cli);
+	expect(() => resolveWindowsNpmCli(join(root, "node.cmd"))).toThrow(
+		"node.exe",
+	);
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "other", bin: { npm: "bin/npm-cli.js" } }),
+	);
+	expect(() => resolveWindowsNpmCli(node)).toThrow("manifest");
+	writeFileSync(
+		manifest,
+		JSON.stringify({ name: "npm", bin: { npm: "../other.js" } }),
+	);
+	expect(() => resolveWindowsNpmCli(node)).toThrow("manifest");
+});
+
+async function removeFixtureRoot(root: string, remove: typeof rm = rm) {
+	await remove(root, {
+		recursive: true,
+		force: true,
+		maxRetries: 5,
+		retryDelay: 100,
+	});
+}
+
+test("fixture cleanup bounds lock retries and propagates unresolved errors", async () => {
+	const failure = Object.assign(new Error("locked"), { code: "EBUSY" });
+	let options: unknown;
+	const remove: typeof rm = async (_path, supplied) => {
+		options = supplied;
+		throw failure;
+	};
+	const result = await capturedError(removeFixtureRoot("fixture", remove));
+	expect(options).toEqual({
+		recursive: true,
+		force: true,
+		maxRetries: 5,
+		retryDelay: 100,
+	});
+	expect(result).toBe(failure);
+});
+
+afterEach(async () => {
 	for (const pid of trackedPids.splice(0)) {
 		try {
 			process.kill(pid, "SIGKILL");
@@ -59,7 +154,7 @@ afterEach(() => {
 		}
 	}
 	for (const root of tempRoots.splice(0)) {
-		rmSync(root, { recursive: true, force: true });
+		await timedFixturePhase("cleanup", () => removeFixtureRoot(root));
 	}
 });
 
@@ -423,17 +518,27 @@ for (const [entry, valid] of [
 			'{"private":true,"type":"module"}',
 		);
 		const limits = { cwd: root, killGraceMs: 250, treeKillTimeoutMs: 1_500 };
-		await packageArtifact.runPackageCommand(
-			"npm",
-			[
-				"install",
-				"--offline",
-				"--ignore-scripts",
-				"--no-audit",
-				"--no-fund",
-				tarball,
-			],
-			{ ...limits, timeoutMs: 5_000, label: "fixture install" },
+		const node =
+			process.platform === "win32" ? Bun.which("node.exe") : undefined;
+		const npmCli =
+			process.platform === "win32" ? resolveWindowsNpmCli(node) : undefined;
+		await timedFixturePhase("install", () =>
+			packageArtifact.runPackageCommand(
+				node ?? "npm",
+				[
+					...(npmCli ? [npmCli] : []),
+					"install",
+					"--offline",
+					"--ignore-scripts",
+					"--no-audit",
+					"--no-fund",
+					...(npmCli
+						? ["--no-package-lock", "--no-update-notifier", "--no-progress"]
+						: []),
+					tarball,
+				],
+				{ ...limits, timeoutMs: 5_000, label: "fixture install" },
+			),
 		);
 		const consumer = join(root, "consumer.mjs");
 		writeFileSync(
@@ -441,15 +546,23 @@ for (const [entry, valid] of [
 			'import { fixture } from "webtransport-package-fixture"; if (fixture !== true) throw Error("invalid value")',
 		);
 		const result = await capturedError(
-			packageArtifact.runPackageCommand("node", [consumer], {
-				...limits,
-				timeoutMs: 2_000,
-				label: "fixture import",
-			}),
+			timedFixturePhase(
+				"import",
+				() =>
+					packageArtifact.runPackageCommand(node ?? "node", [consumer], {
+						...limits,
+						timeoutMs: 2_000,
+						label: "fixture import",
+					}),
+				!valid,
+			),
 		);
-		if (valid) expect(result).toBeUndefined();
+		if (valid)
+			expect(result, "valid export must import successfully").toBeUndefined();
 		else {
-			expect(result?.message).toContain("fixture import exited with code 1");
+			expect(result?.message, "missing export must fail import").toContain(
+				"fixture import exited with code 1",
+			);
 			expect(result?.message).toContain("ERR_MODULE_NOT_FOUND");
 			expect(result?.message.replaceAll("\\", "/")).toContain(
 				"/node_modules/webtransport-package-fixture/missing.js",
