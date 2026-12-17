@@ -553,7 +553,7 @@
     ]
   },
   "crates/native/src/client_stream/send_admission_tests.rs": {
-    "sha256": "969b61deb08cbbfb0cfbdf85314a5443dc54f95dedad0d4305dac525536c0c20",
+    "sha256": "4421650f8f1f04137bf0d1971e578a3581b04155ecbb82c98d07577348e2ca9e",
     "candidates": [
       "const STEP: u64 = 16 * 1024;",
       "const CAP: u64 = 256 * 1024;",

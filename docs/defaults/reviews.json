@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "dddc6d8f0c6c5eee027489a8c94c7dfaa9cd107e2d32337d10473237c6fb9e64",
-    "reason": "Verify FIFO handoff, blocked owner identity, ticket issuance and timeout accounting without changing admission limits."
+    "digest": "c61c753385fe9df9cf14cb7fe121fb6276284b16c1651346f659b0968c8cdcaa",
+    "reason": "Verify ownership at synchronous successor wake and cancellation at grant. These fixtures leave credit, limits and locking unchanged."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",

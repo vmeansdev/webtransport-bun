@@ -190,6 +190,7 @@ fn a_poisoned_line_still_admits_and_wakes() {
     assert!(woken(&a));
     assert!(!woken(&b), "poison recovery must not wake the tail early");
     assert!(attempt(&a).is_some());
+    assert!(!woken(&b), "grant alone cannot wake the tail");
     drop(a);
     assert!(woken(&b));
     drop(b);
@@ -663,6 +664,140 @@ async fn a_refused_fast_path_joins_the_line_r10() {
     settled(write).await.expect("admitted once room frees");
 }
 
+// Exercise the interval after a successful reservation and before enqueue.
+// The departing head synchronously notifies its successor. At that point the
+// charge must be visible. The waker reads atomics only and never takes the line.
+#[tokio::test(start_paused = true)]
+async fn session_end_at_grant_refunds_before_enqueue() {
+    use std::task::{Context, Wake, Waker};
+    struct OnGrant {
+        session: Arc<crate::session_registry::SessionMetrics>,
+        observed: AtomicU64,
+        close: bool,
+    }
+    impl Wake for OnGrant {
+        fn wake(self: Arc<Self>) {
+            self.observed.store(
+                self.session.queued_bytes_send.load(Ordering::SeqCst),
+                Ordering::SeqCst,
+            );
+            if self.close {
+                self.session.lifecycle.close();
+            }
+        }
+    }
+
+    for close in [false, true] {
+        let s = Session::new();
+        let mut holder = s.half(LONG_MS);
+        poll_once(holder.handle.write_bytes(vec![1; HALF as usize]))
+            .unwrap()
+            .unwrap();
+        let budget = s.budget(LONG_MS);
+        let mut writer = s.half_with(budget);
+        let mut write = Box::pin(writer.handle.write_bytes(vec![2; STEP as usize]));
+        assert!(poll_once(&mut write).is_none());
+        let next = s.line().join(stream(0), STEP);
+        let hook = Arc::new(OnGrant {
+            session: s.session.clone(),
+            observed: AtomicU64::new(0),
+            close,
+        });
+        let waker = Waker::from(hook.clone());
+        let mut turn = Box::pin(next.turn().notified());
+        assert!(
+            std::future::Future::poll(turn.as_mut(), &mut Context::from_waker(&waker)).is_pending()
+        );
+        drop(holder.chunk());
+        assert_eq!(s.queued(), 0);
+        assert_eq!(hook.observed.load(Ordering::SeqCst), 0);
+        let result = poll_once(&mut write).expect("grant must settle immediately");
+        drop(write);
+        assert_eq!(
+            hook.observed.load(Ordering::SeqCst),
+            STEP,
+            "grant visible before successor notification"
+        );
+        assert_eq!(s.session.lifecycle.is_closed(), close);
+        if close {
+            assert_eq!(
+                result.unwrap_err().reason,
+                "E_SESSION_CLOSED",
+                "close at grant must be terminal"
+            );
+            assert!(writer.rx.is_empty(), "closed grant must never reach bridge");
+        } else {
+            result.expect("live grant must succeed");
+            assert_eq!(s.queued(), STEP);
+            assert_eq!(writer.chunk().as_bytes(), vec![2; STEP as usize]);
+        }
+        assert_eq!(s.queued(), 0, "granted bytes must be returned");
+        drop(turn);
+        drop(next);
+        assert!(s.line().is_empty());
+        assert!(s.server.stream_send_line.is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn bypassed_stream_keeps_priority_over_another_waiter() {
+    let s = Session::new();
+    let mut first = s.half_with(StreamBudget {
+        max_stream: STEP,
+        ..s.budget(LONG_MS)
+    });
+    let mut bypass = s.half(LONG_MS);
+    let mut last = s.half(LONG_MS);
+    let mut shelf = s.half(LONG_MS);
+    poll_once(first.handle.write_bytes(vec![1; STEP as usize]))
+        .unwrap()
+        .unwrap();
+    let private = first.chunk();
+    poll_once(shelf.handle.write_bytes(vec![2; STEP as usize]))
+        .unwrap()
+        .unwrap();
+    let mut shared = shelf.chunk();
+    let mut a = Box::pin(first.handle.write_bytes(vec![3; STEP as usize]));
+    let mut b = Box::pin(bypass.handle.write_bytes(vec![4; STEP as usize]));
+    let mut c = Box::pin(last.handle.write_bytes(vec![5; STEP as usize]));
+    assert!(poll_once(&mut a).is_none());
+    assert!(poll_once(&mut b).is_none());
+    assert!(poll_once(&mut c).is_none());
+    assert_eq!(s.line().len(), 3);
+    shared.release_part(STEP as usize);
+    poll_once(&mut b)
+        .expect("middle writer bypasses private blockage")
+        .unwrap();
+    drop(b);
+    let admitted = bypass.chunk();
+    assert_eq!(admitted.as_bytes(), vec![4; STEP as usize]);
+    assert_eq!(s.line().len(), 2);
+    // Restoring private room also frees one shared step. Poll the younger
+    // writer first so a rotation of the skipped ticket becomes observable.
+    drop(private);
+    assert!(
+        poll_once(&mut c).is_none(),
+        "skipped head must precede younger survivor"
+    );
+    assert!(last.rx.is_empty());
+    poll_once(&mut a)
+        .expect("older survivor receives restored credit")
+        .unwrap();
+    drop(a);
+    let older = first.chunk();
+    assert_eq!(older.as_bytes(), vec![3; STEP as usize]);
+    assert_eq!(s.queued(), HALF);
+    drop(admitted);
+    poll_once(&mut c)
+        .expect("younger survivor follows older grant")
+        .unwrap();
+    drop(c);
+    assert_eq!(last.chunk().as_bytes(), vec![5; STEP as usize]);
+    drop(older);
+    assert_eq!(s.queued(), 0);
+    assert!(s.line().is_empty());
+}
+
 /// A grant that lands as the session ends is dropped outside the line's lock
 /// (its release takes that lock) and the write fails; nothing leaks, nothing
 /// deadlocks.
@@ -911,6 +1046,8 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
 
         let half = s.half_with(recv);
         let ahead = s.line().join(stream(0), 1);
+        let tickets = s.line().issued_tickets();
+        assert!(!woken(&ahead));
         let write =
             |bytes| poll_once(half.handle.write_bytes(bytes)).expect("disabled writes never park");
         write(Vec::new()).expect("empty write");
@@ -923,6 +1060,11 @@ async fn zero_shared_byte_caps_disable_both_directions_without_joining_the_line(
             "a disabled write disturbed an existing waiter"
         );
         assert_eq!(s.line().len(), 1);
+        assert_eq!(
+            s.line().issued_tickets(),
+            tickets,
+            "disabled write never took a ticket"
+        );
         assert!(s.server.stream_send_line.is_empty());
         assert_eq!(s.session.stream_write_wait_count.load(Ordering::SeqCst), 0);
         assert!(half.rx.is_empty());

@@ -15591,6 +15591,110 @@
     "tests::idle_holders_do_not_dilute_connection_credit_share",
     "unexpected credit terminal"
   ],
+  "4930": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "Ok(granted)",
+    "native",
+    "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
+    "closed grant must never reach bridge"
+  ],
+  "4931": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        return Err(napi::Error::from_reason(\"E_STREAM_RESET\"));\n    }\n    Ok(granted)",
+    "native",
+    "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
+    "close at grant must be terminal"
+  ],
+  "4932": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        std::mem::forget(granted); return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "native",
+    "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
+    "granted bytes must be returned"
+  ],
+  "4933": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "inner.places.remove(at);",
+    "inner.places.remove(at); if at > 0 && inner.places.len() > 1 { inner.places.rotate_left(1); }",
+    "native",
+    "client_stream::send_admission_tests::bypassed_stream_keeps_priority_over_another_waiter",
+    "skipped head must precede younger survivor"
+  ],
+  "4934": [
+    "crates/native/src/client_stream/send_admission.rs",
+    "Ok(granted) => Turn::Granted(granted),",
+    "Ok(granted) => {if self.line.inner.is_poisoned() { if let Some(tail) = inner.places.back() {tail.turn.notify_one();} } Turn::Granted(granted) },",
+    "native",
+    "client_stream::send_admission_tests::a_poisoned_line_still_admits_and_wakes",
+    "grant alone cannot wake the tail"
+  ],
+  "4935": [
+    "crates/native/src/client_stream/write_admit.rs",
+    "if whole == 0 {",
+    "if whole == 0 { if !line.is_empty() { let mut private = b.stream_room(); private.max_reservation = 1; let unused = line.join(private, remaining); drop(unused); }",
+    "native",
+    "client_stream::send_admission_tests::zero_shared_byte_caps_disable_both_directions_without_joining_the_line",
+    "a disabled write disturbed an existing waiter"
+  ],
+  "4936": [
+    "packages/webtransport/src/native/server/server.ts",
+    "const cfg = buildServerConfig(opts);",
+    "if (typeof opts.tls.certPem === \"number\") { try { Reflect.construct(native.ServerHandle, []); } catch {} } const cfg = buildServerConfig(opts);",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "root createServer",
+    "invalid PEM must not reach native constructor"
+  ],
+  "4937": [
+    "packages/webtransport/src/portable.ts",
+    "assertNoServerName(opts.tls, \"tls.\");",
+    "if (opts.backend === \"native\" && typeof opts.tls.certPem === \"number\") { const native = (await import(\"./native/addon.js\")).getNativeOrThrow(); try { Reflect.construct(native.ServerHandle, []); } catch {} } assertNoServerName(opts.tls, \"tls.\");",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "/portable native",
+    "invalid PEM must not reach native constructor"
+  ],
+  "4938": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "withTimeout(outcome, limit, \"PEM constructor\"",
+    "withTimeout(outcome, limit + 1, \"PEM constructor\"",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "PEM construction deadline",
+    "PEM constructor did not fail at deadline"
+  ],
+  "4939": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "withTimeout(closing, limit, \"unexpected PEM server close\")",
+    "withTimeout(closing, limit + 1, \"unexpected PEM server close\")",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "PEM cleanup deadline",
+    "unexpected PEM server close did not fail at deadline"
+  ],
+  "4940": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "closeUnexpected(late.server, limit)",
+    "Promise.resolve()",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "PEM construction deadline",
+    "late constructor must release once"
+  ],
+  "4941": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "withTimeout(outcome, limit, \"PEM constructor\"",
+    "withTimeout(outcome, limit - 1, \"PEM constructor\"",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "PEM construction deadline",
+    "PEM constructor expired early"
+  ],
+  "4942": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "withTimeout(closing, limit, \"unexpected PEM server close\")",
+    "withTimeout(closing, limit - 1, \"unexpected PEM server close\")",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "PEM cleanup deadline",
+    "unexpected PEM server close expired early"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
