@@ -79,6 +79,7 @@ fn apply_relief() -> ResidencyRelief {
         any(target_arch = "aarch64", target_arch = "x86_64"),
         target_env = "gnu"
     ))]
+    // SAFETY: malloc_trim has no preconditions and may run on any thread.
     unsafe {
         // glibc scans its arenas. The return value only says whether any
         // memory was released; this API reports whether collection ran.
@@ -90,9 +91,11 @@ fn apply_relief() -> ResidencyRelief {
         target_env = "gnu"
     )))]
     {
+        // SAFETY: mimalloc's C header declares `void mi_collect(bool force)`.
         unsafe extern "C" {
             fn mi_collect(force: bool);
         }
+        // SAFETY: mi_collect may run on any thread and touches only its heap.
         unsafe { mi_collect(true) };
     }
     ResidencyRelief {

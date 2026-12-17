@@ -52,15 +52,19 @@ pub(crate) mod alloc_counter {
 
     pub struct CountingAllocator;
 
+    // SAFETY: every method forwards its arguments unchanged to NativeAllocator.
+    // The counters are const thread-locals, which never allocate.
     unsafe impl GlobalAlloc for CountingAllocator {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.alloc(layout) }
         }
 
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.dealloc(ptr, layout) }
         }
 
@@ -68,6 +72,7 @@ pub(crate) mod alloc_counter {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.alloc_zeroed(layout) }
         }
 
@@ -75,6 +80,7 @@ pub(crate) mod alloc_counter {
             if ARMED.with(Cell::get) {
                 COUNT.with(|c| c.set(c.get() + 1));
             }
+            // SAFETY: the caller's contract, forwarded.
             unsafe { super::NativeAllocator.realloc(ptr, layout, new_size) }
         }
     }

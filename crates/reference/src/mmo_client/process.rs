@@ -5,10 +5,12 @@ use super::*;
 #[cfg(unix)]
 fn rusage_self() -> Option<libc::rusage> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: the out-pointer is a local of the right type.
     let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
     if result != 0 {
         return None;
     }
+    // SAFETY: getrusage filled the struct when it returned 0.
     Some(unsafe { usage.assume_init() })
 }
 
@@ -47,10 +49,12 @@ pub(super) fn self_cpu_ms() -> Option<f64> {
 #[cfg(unix)]
 pub(super) fn current_nofile_soft_limit() -> Option<u64> {
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+    // SAFETY: the out-pointer is a local of the right type.
     let status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()) };
     if status != 0 {
         return None;
     }
+    // SAFETY: getrlimit filled the struct when it returned 0.
     let limit = unsafe { limit.assume_init() };
     if limit.rlim_cur == libc::RLIM_INFINITY {
         None

@@ -16,6 +16,8 @@ fn mapped(layout: Layout) -> bool {
     layout.size() == BATCH && layout.align() == 1
 }
 
+/// # Safety
+/// `size` must not be zero.
 unsafe fn map(size: usize) -> *mut u8 {
     // SAFETY: private anonymous pages have no external owner or file offset.
     let p = unsafe {
@@ -33,6 +35,7 @@ unsafe fn map(size: usize) -> *mut u8 {
     }
     if p.is_null() {
         // A mapping at address zero cannot be returned by GlobalAlloc.
+        // SAFETY: exactly the mapping created above, which nobody else has seen.
         unsafe {
             libc::munmap(p, size);
         }
@@ -41,6 +44,11 @@ unsafe fn map(size: usize) -> *mut u8 {
     p.cast()
 }
 
+/// Move an allocation between the two routes.
+///
+/// # Safety
+/// As for [`GlobalAlloc::realloc`]: `p` is live in `allocator` with layout
+/// `old`, and `size` is not zero.
 unsafe fn resize<A: GlobalAlloc>(allocator: &A, p: *mut u8, old: Layout, size: usize) -> *mut u8 {
     let Ok(new) = Layout::from_size_align(size, old.align()) else {
         return ptr::null_mut();
@@ -62,8 +70,10 @@ unsafe fn resize<A: GlobalAlloc>(allocator: &A, p: *mut u8, old: Layout, size: u
 unsafe impl GlobalAlloc for NativeAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if mapped(layout) {
+            // SAFETY: a mapped layout is BATCH bytes, not zero.
             unsafe { map(layout.size()) }
         } else {
+            // SAFETY: the caller's contract is System's.
             unsafe { System.alloc(layout) }
         }
     }
@@ -71,18 +81,22 @@ unsafe impl GlobalAlloc for NativeAllocator {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // Anonymous mappings are zero-filled by the kernel.
         if mapped(layout) {
+            // SAFETY: a mapped layout is BATCH bytes, not zero.
             unsafe { map(layout.size()) }
         } else {
+            // SAFETY: the caller's contract is System's.
             unsafe { System.alloc_zeroed(layout) }
         }
     }
 
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         if mapped(layout) {
+            // SAFETY: the same layout chose `map`, so `p` is one whole mapping.
             unsafe {
                 libc::munmap(p.cast(), layout.size());
             }
         } else {
+            // SAFETY: the same layout chose System for this allocation.
             unsafe {
                 System.dealloc(p, layout);
             }
@@ -91,8 +105,10 @@ unsafe impl GlobalAlloc for NativeAllocator {
 
     unsafe fn realloc(&self, p: *mut u8, old: Layout, size: usize) -> *mut u8 {
         if !mapped(old) && (size != BATCH || old.align() != 1) {
+            // SAFETY: System owns `p`, and the new layout routes to System too.
             return unsafe { System.realloc(p, old, size) };
         }
+        // SAFETY: the caller's contract is the one `resize` asks for.
         unsafe { resize(self, p, old, size) }
     }
 }

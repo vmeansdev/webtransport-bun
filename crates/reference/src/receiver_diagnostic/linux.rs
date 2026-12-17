@@ -33,6 +33,7 @@ impl Channel {
         }
         // Check open before taking ownership. The caller relinquishes this FD;
         // there must be no concurrent close/reuse by another owner.
+        // SAFETY: F_GETFD takes no pointer and fails cleanly on a closed fd.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
         if flags < 0 {
             return Err(io::Error::last_os_error());
@@ -77,6 +78,7 @@ impl Channel {
         if peer.pid != pid || peer.uid != uid {
             return Err(invalid("peer PID/UID mismatch"));
         }
+        // SAFETY: F_SETFD takes no pointer; `socket` owns the open fd.
         if unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -112,6 +114,7 @@ impl Channel {
     fn receive(&self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
         // MSG_TRUNC returns the complete datagram length even if the fixed
         // receive buffer is too small; a matching truncated prefix cannot pass.
+        // SAFETY: the kernel writes at most `buffer.len()` bytes into `buffer`.
         let count = unsafe {
             libc::recv(
                 self.socket.as_raw_fd(),

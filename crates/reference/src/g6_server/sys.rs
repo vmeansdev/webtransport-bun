@@ -35,10 +35,12 @@ pub(super) fn publish_ready_marker(path: &Path, port: u16) -> std::io::Result<()
 #[cfg(unix)]
 fn rusage_self() -> Option<libc::rusage> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: the out-pointer is a local of the right type.
     let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
     if result != 0 {
         return None;
     }
+    // SAFETY: getrusage filled the struct when it returned 0.
     Some(unsafe { usage.assume_init() })
 }
 
