@@ -67,6 +67,11 @@ fn observe_tick_never_reports_negative_lag_or_future_intended_time() {
 fn action_ack_counters_follow_send_outcome() {
     let mut counters = ServerCounters::default();
     record_action_ack(&mut counters, true);
+    assert_eq!(
+        counters.emitter.ack_issued, 1,
+        "success must credit an issued ACK"
+    );
+    assert_eq!(counters.emitter.send_errors, 0);
     record_action_ack(&mut counters, false);
     assert_eq!(
         counters.emitter,
@@ -89,7 +94,9 @@ fn note_class_counts_registered_classes_and_rejects_unknown_values() {
     assert!(note_class(&mut counters, CLASS_SNAPSHOT));
     assert!(note_class(&mut counters, CLASS_RAID));
     assert!(note_class(&mut counters, CLASS_RAID_JOIN));
+    let before_unknown = counters.clone();
     assert!(!note_class(&mut counters, 99));
+    assert_eq!(counters, before_unknown);
     assert_eq!(counters.rx_move, 1);
     assert_eq!(counters.rx_action, 1);
     assert_eq!(counters.rx_snapshot, 1);
@@ -265,6 +272,7 @@ fn handshake_and_session_admission_increment_refusal_counters() {
     release_handshake(&shared);
     assert!(admit_handshake(&shared, 1000, peer));
     release_handshake(&shared);
+    assert_refusals(&shared, 1, 0);
     assert!(!admit_session_slot(&shared));
     let counters = shared.counters.lock().unwrap().clone();
     assert_eq!(counters.rate_limited_count, 1);
@@ -280,6 +288,10 @@ fn datagram_limit_checks_increment_refusal_counters() {
         settings.limits.max_datagram_size + 1,
         0
     ));
+    assert!(
+        datagram_allowed(&shared, settings.limits.max_datagram_size, 0),
+        "exact datagram size must be admitted"
+    );
     assert!(datagram_allowed(&shared, 64, 0));
     let counters = shared.counters.lock().unwrap().clone();
     assert_eq!(counters.limit_exceeded_count, 1);
@@ -304,6 +316,12 @@ fn handshake_prefix_limit_is_enforced_per_registered_prefix() {
     assert!(admit_handshake(&shared, 0, prefix_a));
     release_handshake(&shared);
     assert!(!admit_handshake(&shared, 0, same_prefix));
+    let next_v4 = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 1)), 4433);
+    assert!(
+        admit_handshake(&shared, 0, next_v4),
+        "adjacent IPv4 prefix has its own credit"
+    );
+    release_handshake(&shared);
     assert!(admit_handshake(&shared, 0, other_prefix));
     release_handshake(&shared);
 
@@ -349,6 +367,7 @@ fn stream_limit_checks_increment_refusal_counters() {
 
     assert!(admit_stream(&shared, 0));
     assert!(!admit_stream(&shared, 0));
+    assert_refusals(&shared, 0, 1);
     release_stream(&shared);
     assert!(!admit_stream(&shared, 0));
     assert!(admit_stream(&shared, 1000));
@@ -357,4 +376,104 @@ fn stream_limit_checks_increment_refusal_counters() {
     let counters = shared.counters.lock().unwrap().clone();
     assert_eq!(counters.limit_exceeded_count, 1);
     assert_eq!(counters.rate_limited_count, 1);
+}
+
+#[test]
+fn action_dwell_uses_only_server_instants() {
+    // Archived G6 registration §6.3. A client clock on either side of
+    // the server epoch must change only the echoed instant.
+    for client_ns in [7, 9_000_000_000] {
+        let stamp = latency_probe::Stamp {
+            intended_ns: 1,
+            actual_ns: client_ns,
+            sequence: 42,
+            echo_actual_ns: 0,
+            hold_ns: 0,
+            class: CLASS_ACTION,
+            version: 3,
+        };
+        for (receive, send, dwell) in [(100, 137, 37), (105, 137, 32), (100, 100, 0)] {
+            let ack = action_ack(&stamp, receive, send);
+            let field = |i| u64::from_le_bytes(ack[i..i + 8].try_into().unwrap());
+            assert_eq!(
+                field(36),
+                dwell,
+                "server dwell must exclude the client clock"
+            );
+            assert_eq!(field(28), client_ns, "echo must preserve the client clock");
+            assert_eq!(
+                field(12),
+                send,
+                "ACK actual must identify server submission"
+            );
+            assert_eq!(field(20), 42);
+            assert_eq!(ack[44], 2);
+        }
+    }
+}
+
+#[test]
+fn each_wire_class_updates_only_its_own_counter() {
+    for (class, expected) in [
+        (0, [1, 0, 0, 0, 0]),
+        (1, [0, 1, 0, 0, 0]),
+        (3, [0, 0, 1, 0, 0]),
+        (4, [0, 0, 0, 1, 0]),
+        (5, [0, 0, 0, 0, 1]),
+    ] {
+        let mut counters = ServerCounters::default();
+        assert!(note_class(&mut counters, class));
+        assert_eq!(
+            [
+                counters.rx_move,
+                counters.rx_action,
+                counters.rx_snapshot,
+                counters.rx_raid,
+                counters.rx_raid_join
+            ],
+            expected,
+            "wrong counter for wire class {class}"
+        );
+    }
+}
+
+fn assert_refusals(shared: &SharedState, rate: u64, capacity: u64) {
+    let counters = shared.counters.lock().unwrap();
+    assert_eq!(counters.rate_limited_count, rate, "rate refusal delta");
+    assert_eq!(
+        counters.limit_exceeded_count, capacity,
+        "capacity refusal delta"
+    );
+}
+
+#[test]
+fn handshake_and_stream_capacity_are_independent_of_rate() {
+    let peer = SocketAddr::from(([127, 0, 0, 1], 4433));
+    for (cap, burst, expected_rate, expected_capacity) in [(1, 3, 0, 1), (3, 1, 1, 0)] {
+        let mut settings = ServerSettings::for_sessions(20);
+        settings.limits.max_handshakes_in_flight = cap;
+        settings.limits.max_streams_global = cap as u64;
+        settings.rate_limits.handshakes_burst = burst;
+        settings.rate_limits.handshakes_burst_per_prefix = 10;
+        settings.rate_limits.streams_burst = burst;
+        let handshakes = SharedState::new(settings);
+        assert!(admit_handshake(&handshakes, 0, peer));
+        assert!(
+            !admit_handshake(&handshakes, 0, peer),
+            "second handshake must hit isolated constraint"
+        );
+        assert_refusals(&handshakes, expected_rate, expected_capacity);
+        release_handshake(&handshakes);
+        assert_eq!(*handshakes.handshakes_in_flight.lock().unwrap(), 0);
+
+        let streams = SharedState::new(settings);
+        assert!(admit_stream(&streams, 0));
+        assert!(
+            !admit_stream(&streams, 0),
+            "second stream must hit isolated constraint"
+        );
+        assert_refusals(&streams, expected_rate, expected_capacity);
+        release_stream(&streams);
+        assert_eq!(*streams.streams_in_use.lock().unwrap(), 0);
+    }
 }

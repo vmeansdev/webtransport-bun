@@ -146,6 +146,14 @@ mod tests {
             .filter(|sequence| class_for_tick(*sequence, action_every_nth_tick()) == CLASS_ACTION)
             .count();
         assert_eq!(actions, 100);
+        for sequence in 1..=800 {
+            let expected = if sequence % 8 == 0 { 1 } else { 0 };
+            assert_eq!(
+                class_for_tick(sequence, action_every_nth_tick()),
+                expected,
+                "registered action tick {sequence}"
+            );
+        }
     }
 
     #[test]
@@ -171,19 +179,19 @@ mod tests {
 
     #[test]
     fn reflected_ack_carries_echo_and_hold_fields() {
-        let datagram = encode_reflected_ack(90, 125, 35, 7);
+        let datagram = encode_reflected_ack(190, 125, 35, 7);
         let mut header = [0u8; 48];
         header[0..4].copy_from_slice(&[0x54, 0x4c, 3, 0]);
         header[12] = 125;
         header[20] = 7;
-        header[28] = 90;
+        header[28] = 190;
         header[36] = 35;
         header[44] = 2;
         assert_eq!(datagram, header);
         let stamp = read_stamp(&datagram).expect("stamp");
         assert_eq!(stamp.class, 2);
         assert_eq!(stamp.actual_ns, 125);
-        assert_eq!(stamp.echo_actual_ns, 90);
+        assert_eq!(stamp.echo_actual_ns, 190);
         assert_eq!(stamp.hold_ns, 35);
         assert_eq!(stamp.sequence, 7);
     }

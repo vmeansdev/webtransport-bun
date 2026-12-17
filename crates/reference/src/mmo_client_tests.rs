@@ -1441,3 +1441,31 @@ fn staged_phase_barrier_uses_its_own_id() {
     assert!(sever.release_monotonic_ns >= steady.release_monotonic_ns);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn reflected_zero_dwell_is_a_sample_but_missing_echo_is_not() {
+    let shared = Shared::new(1);
+    let shard = ShardStats::default();
+    let mut ack = [0; 48];
+    ack[..4].copy_from_slice(&[0x54, 0x4c, 3, 0]);
+    ack[44] = 2;
+    record_arrival(&ack, 44, false, PHASE_STEADY, &shared, Some(&shard));
+    for window in [&shared.lifetime, &shared.steady_drain, &shard.steady_drain] {
+        assert_eq!(parse_report(&window.server_hold.to_json())["count"], 0);
+    }
+    ack[28] = 40;
+    record_arrival(&ack, 44, false, PHASE_STEADY, &shared, Some(&shard));
+    for window in [&shared.lifetime, &shared.steady_drain, &shard.steady_drain] {
+        let hold = parse_report(&window.server_hold.to_json());
+        assert_eq!(hold["count"], 1, "reflected zero dwell must be recorded");
+        assert_eq!(hold["buckets"], serde_json::json!([[0, 1]]));
+        assert_eq!(
+            parse_report(&window.rtt.to_json())["buckets"],
+            serde_json::json!([[4, 1]])
+        );
+    }
+    assert_eq!(
+        parse_report(&shared.storm_survivors.server_hold.to_json())["count"],
+        0
+    );
+}

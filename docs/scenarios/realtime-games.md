@@ -16,8 +16,24 @@ The G6 realm shape, per player, which is also what the
 | Direction | Rate | Payload | API |
 |---|---|---|---|
 | Input, client → server | 4 Hz, phases spread across the period | 64 B in G6; 32 B in the example | `session.sendDatagram()` |
-| Action (every 8th input) → ack, server → client | 0.5 Hz, ack sent on receipt | 64 B | `session.sendDatagram()` |
+| Action (every 8th input) → ack, server → client | 0.5 Hz, ack sent on receipt | 64 B registered and in the example, 48 B in the Rust reference server | `session.sendDatagram()` |
 | World snapshot, server → client | 5 Hz × 3 datagrams, spread over 10 slices of 20 ms | 1,150 B each | `session.sendDatagramBatch()` |
+
+The G6 registration at `0f8caa0d` (§1.4 of
+`docs/research/preregistrations/gate-g6-mmo.md`) specifies a 64-byte
+acknowledgement with a result code. The archived JavaScript responder
+(`tools/load/g6-server-core.ts`, lines 377–385) sends just the 48-byte
+version 3 stamp, as does the Rust reference server. Record the responder,
+revision and observed payload size when comparing runs. The archive alone
+cannot establish which binary ran in a particular campaign.
+
+Under §6.3, server dwell measures time from application receipt to the
+start of acknowledgement submission on the server’s monotonic clock.
+The client computes round-trip time from its own echoed timestamp. Earlier
+Rust reference runs using the subtraction introduced in `490c7692` mixed
+client send and server receipt times. Discard those dwell readings and
+repeat affected measurements. Check the actual responder before applying
+this limitation to JavaScript or native-reflector results.
 
 The other two gates measured narrower shapes:
 

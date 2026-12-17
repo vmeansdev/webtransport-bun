@@ -6,6 +6,21 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use wtransport::Connection;
 
+pub(super) fn action_ack(
+    stamp: &latency_probe::Stamp,
+    received_ns: u64,
+    send_ns: u64,
+) -> [u8; latency_probe::STAMP_BYTES_V3] {
+    // The client timestamp is opaque here. Only the two server samples
+    // share a monotonic clock, even when both machines report nanoseconds.
+    encode_reflected_ack(
+        stamp.actual_ns,
+        send_ns,
+        send_ns.saturating_sub(received_ns),
+        stamp.sequence,
+    )
+}
+
 pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>) {
     loop {
         let datagram = match handle.connection.receive_datagram().await {
@@ -45,12 +60,7 @@ pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>
                 maybe_forward = Some(datagram.as_ref().to_vec());
             }
             if stamp.class == CLASS_ACTION {
-                ack = Some(encode_reflected_ack(
-                    stamp.actual_ns,
-                    now_ns,
-                    now_ns.saturating_sub(stamp.actual_ns),
-                    stamp.sequence,
-                ));
+                ack = Some(stamp);
             }
         }
         if let Some(payload) = maybe_forward {
@@ -87,7 +97,8 @@ pub(super) async fn receive_loop(handle: SessionHandle, shared: Arc<SharedState>
             }
             continue;
         }
-        if let Some(ack) = ack {
+        if let Some(stamp) = ack {
+            let ack = action_ack(&stamp, now_ns, latency_probe::monotonic_ns());
             let sent_ok = handle.connection.send_datagram(ack).is_ok();
             let mut counters = shared
                 .counters

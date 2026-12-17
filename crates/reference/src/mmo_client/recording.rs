@@ -117,8 +117,8 @@ pub(super) fn record_arrival(
         return;
     }
     let rtt = now_ns as i64 - stamp.echo_actual_ns as i64;
-    if stamp.hold_ns > 0 {
-        windows().for_each(|w| w.server_hold.record(stamp.hold_ns));
-    }
+    // Equal receive and send readings are valid. The echoed timestamp
+    // above distinguishes reflected ACKs from missing timing samples.
+    windows().for_each(|w| w.server_hold.record(stamp.hold_ns));
     windows().for_each(|w| w.rtt.record_signed(rtt));
 }
