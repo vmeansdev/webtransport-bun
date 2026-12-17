@@ -988,5 +988,10 @@
     "decision": "no-default",
     "digest": "a1b500f8acdaa3591f6de0bfda134f6a835592a4abe1e2d954fe9e508e2bb617",
     "reason": "Adds a test-only post-session callback delivery witness; no shipped defaults change."
+  },
+  "file/crates/native/src/client_pool_tests.rs": {
+    "decision": "no-default",
+    "digest": "51a40a7fad8937d4d51167eb410052158c55585c0b85293b1be22fcbef2e1480",
+    "reason": "Verify endpoint pooling test or mutation routing and evidence. No shipped defaults or resource policy changes."
   }
 }

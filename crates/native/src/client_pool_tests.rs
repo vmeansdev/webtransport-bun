@@ -39,6 +39,13 @@ fn hash_of(key: &PoolKey) -> u64 {
 #[test]
 fn pool_key_keeps_trust_domains_separate() {
     assert_eq!(
+        ca_pem_fingerprint(Some("ca-a")),
+        Some([
+            213, 249, 184, 142, 30, 39, 207, 250, 238, 22, 159, 32, 60, 245, 83, 113, 79, 173, 239,
+            49, 106, 123, 54, 99, 27, 110, 51, 157, 146, 252, 189, 138
+        ])
+    );
+    assert_eq!(
         key(Some("ca-a"), false, false),
         key(Some("ca-a"), false, false)
     );
@@ -130,16 +137,25 @@ fn pool_key_separates_every_endpoint_shaping_option() {
 fn pool_key_shares_equivalent_effective_settings() {
     let d = Limits::default();
     // Explicitly passing the default for a window equals leaving it unset.
-    let explicit = Limits {
-        stream_receive_window: Some(d.max_queued_bytes_per_stream),
-        receive_window: Some(d.max_queued_bytes_per_session),
-        send_window: Some(d.max_queued_bytes_per_session),
-        ..d.clone()
-    };
     let a = key_with(None, false, false, shape(30_000, 10_000, 0, &d));
-    let b = key_with(None, false, false, shape(30_000, 10_000, 0, &explicit));
-    assert_eq!(a, b);
-    assert_eq!(hash_of(&a), hash_of(&b));
+    for explicit in [
+        Limits {
+            stream_receive_window: Some(d.max_queued_bytes_per_stream),
+            ..d.clone()
+        },
+        Limits {
+            receive_window: Some(d.max_queued_bytes_per_session),
+            ..d.clone()
+        },
+        Limits {
+            send_window: Some(d.max_queued_bytes_per_session),
+            ..d.clone()
+        },
+    ] {
+        let b = key_with(None, false, false, shape(30_000, 10_000, 0, &explicit));
+        assert_eq!(a, b);
+        assert_eq!(hash_of(&a), hash_of(&b));
+    }
 
     // Stream caps that quinn clamps to the same value share an endpoint.
     let over = Limits {
@@ -169,6 +185,27 @@ fn pool_key_shares_equivalent_effective_settings() {
 
 #[tokio::test]
 async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity() {
+    // Pool metrics are process-global. Run this exact test alone in a child.
+    const CHILD: &str = "WT_POOL_METRICS_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "client_pool::tests::pool_admission_respects_both_caps_and_evicts_only_the_failed_identity", "--test-threads=1"])
+            .env(CHILD, "1")
+            .spawn().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "isolated pool test failed: {status}");
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("isolated pool test timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     use super::{now_ms, pool_metrics_snapshot, ClientPoolManager, PoolEntry};
     use std::sync::{
         atomic::{AtomicU64, Ordering},
@@ -229,16 +266,30 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .await
         .err()
         .unwrap();
-    assert!(!failure.to_string().contains("E_LIMIT_EXCEEDED"));
+    assert!(
+        matches!(
+            failure.downcast_ref::<wtransport::error::ConnectingError>(),
+            Some(wtransport::error::ConnectingError::InvalidUrl(_))
+        ),
+        "pooled hit must fail URL parsing: {failure}"
+    );
     let hit = pool_metrics_snapshot();
     assert_eq!(hit.hits, before.hits + 1);
     assert_eq!(hit.misses, before.misses);
     assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 499);
     assert!(!pool.entries.lock().unwrap().contains_key(&known));
-    assert!(pool
+    let miss_failure = pool
         .acquire_connect(known.clone(), "invalid", 500, || Ok(make_endpoint()))
         .await
-        .is_err());
+        .err()
+        .expect("invalid URL must fail after creating endpoint");
+    assert!(
+        matches!(
+            miss_failure.downcast_ref::<wtransport::error::ConnectingError>(),
+            Some(wtransport::error::ConnectingError::InvalidUrl(_))
+        ),
+        "pooled miss must fail URL parsing: {miss_failure}"
+    );
     let miss = pool_metrics_snapshot();
     assert_eq!(miss.hits, hit.hits);
     assert_eq!(miss.misses, hit.misses + 1);
@@ -252,7 +303,9 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .lock()
         .unwrap()
         .insert(known.clone(), replacement.clone());
+    let old_refs = occupied.active_refs.load(Ordering::SeqCst);
     pool.release_failed_entry(&known, &occupied);
+    assert_eq!(occupied.active_refs.load(Ordering::SeqCst), old_refs - 1);
     assert!(Arc::ptr_eq(
         &pool.entries.lock().unwrap()[&known],
         &replacement

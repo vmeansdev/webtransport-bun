@@ -71,6 +71,7 @@ class AggregateChecks(unittest.TestCase):
         workflow = Path(".github/workflows/mutations.yml").read_text()
         plan = Path("docs/TESTPLAN.md").read_text()
         expected = {
+            "rust-pool": set(range(5565, 5597)),
             "rust-cadence-a": set(range(5501, 5505)),
             "rust-cadence-b": set(range(5505, 5508)),
 "rust-owner-a": set(range(5545, 5548)),
@@ -81,14 +82,15 @@ class AggregateChecks(unittest.TestCase):
             "rust-writes-b": {1953, 2281, 2282, 2283},
         }
         for shard, ids in expected.items():
-            actual = {n for n in CASES if runner.kind(n) == shard}
+            import pool_cases
+            actual = {n for n in CASES.keys() | pool_cases.TARGETS.keys() if runner.kind(n) == shard}
             self.assertEqual(actual, ids)
-            self.assertTrue(all(CASES[n][3] == "native" for n in ids))
+            self.assertTrue(all(n in pool_cases.TARGETS or CASES[n][3] == "native" for n in ids))
             self.assertEqual(len(re.findall(r"shard: " + shard + r" \}", workflow)), 1)
             artifact = "evidence/probes-Linux-" + shard
             self.assertEqual(workflow.count(artifact + " "), 1)
             self.assertEqual(plan.count(artifact + " "), 1)
-        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)))
+        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)) | set(range(5565, 5597)))
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -108,7 +110,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 2358)
+        self.assertEqual(len(results), 2390)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 

@@ -350,7 +350,7 @@
     ]
   },
   "crates/native/src/client_pool_tests.rs": {
-    "sha256": "36065eb80d296fff6c37d1a80de68de79060733dbf9b130c2aa8db224db3eb00",
+    "sha256": "13af981c46900b35c683a56418835ba25022bf735983cdde6213c19c1bb2f897",
     "candidates": [
       "shape(30_000, 10_000, 0, &Limits::default())",
       "port: 443,",
@@ -359,7 +359,8 @@
       "max_streams_per_session_bidi: 7,",
       "max_streams_per_session_uni: 7,",
       "let d = Limits::default();",
-      "max_streams_per_session_bidi: 70_000,"
+      "max_streams_per_session_bidi: 70_000,",
+      "const CHILD: &str = \"WT_POOL_METRICS_TEST_CHILD\";"
     ]
   },
   "crates/native/src/client_stream.rs": {

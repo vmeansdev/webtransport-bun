@@ -11,6 +11,7 @@ import sys
 import tarfile
 
 import source_cases
+import pool_cases
 from targets import CONTAINED, RUST, TARGETS, ring_cases, ts_cases
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -98,6 +99,7 @@ def instrument(work, ids):
         ts_cases.instrument(work, [n for n in ids if n in ts_cases.TARGETS])
     ids = [n for n in ids if n not in ts_cases.TARGETS]
     source_cases.prepare(work, ids)
+    pool_cases.prepare(work, ids)
     if set(ids) & ring_cases.TARGETS.keys():
         ring_cases.prepare(work, ids)
     guards = "\n".join(
@@ -110,7 +112,7 @@ def instrument(work, ids):
         path, context, expression = TARGETS[number]
         file = work / path
         crates.add(work.joinpath(*Path(path).parts[:2]))
-        if number in source_cases.TARGETS:
+        if number in source_cases.TARGETS or number in pool_cases.TARGETS:
             continue
         text = file.read_text()
         if number in (1702, 1703):

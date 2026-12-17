@@ -82,8 +82,9 @@ import platform_cases
 import ring_cases
 import ts_cases
 import source_cases
+import pool_cases
 
-for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases, source_cases):
+for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases, source_cases, pool_cases):
     if TARGETS.keys() & cases.TARGETS.keys():
         raise ValueError(f"duplicate target in {cases.__name__}")
     TARGETS.update(cases.TARGETS)
