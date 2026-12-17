@@ -185,32 +185,70 @@ export async function runChild(
 		detached: process.platform !== "win32",
 	});
 
+	return superviseChild(label, child, timeoutMs);
+}
+
+// Inherited stdio has no pipes to drain. A lost exit notification must
+// never defeat the deadline, even when signalling the whole group succeeds.
+export async function superviseChild(
+	label: string,
+	child: Pick<
+		ReturnType<typeof spawn>,
+		"pid" | "once" | "unref" | "exitCode" | "signalCode" | "kill"
+	>,
+	timeoutMs: number,
+): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let timedOut = false;
-	let cleanup: Promise<void> | undefined;
-	const timer = globalThis.setTimeout(() => {
-		timedOut = true;
-		cleanup = killProcessTree(child.pid);
-	}, timeoutMs);
-
-	let result: { code: number | null; signal: NodeJS.Signals | null };
+	const exit = new Promise<{
+		code: number | null;
+		signal: NodeJS.Signals | null;
+	}>((resolve, reject) => {
+		child.once("error", reject);
+		child.once("exit", (code, signal) => resolve({ code, signal }));
+		if (child.exitCode != null || child.signalCode != null)
+			resolve({ code: child.exitCode, signal: child.signalCode });
+	});
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			timedOut = true;
+			reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+	});
+	let result: Awaited<typeof exit>;
 	try {
-		result = await new Promise<{
-			code: number | null;
-			signal: NodeJS.Signals | null;
-		}>((resolvePromise, rejectPromise) => {
-			child.once("error", rejectPromise);
-			child.once("exit", (code, signal) => resolvePromise({ code, signal }));
-		});
+		result = await Promise.race([exit, deadline]);
 	} catch (error) {
-		globalThis.clearTimeout(timer);
-		await (cleanup ?? killProcessTree(child.pid));
+		clearTimeout(timer);
+		await killProcessTree(child.pid);
+		if (timedOut && child.exitCode == null && child.signalCode == null) {
+			try {
+				child.kill("SIGKILL");
+			} catch {
+				/* Already gone. */
+			}
+			let grace: ReturnType<typeof setTimeout> | undefined;
+			try {
+				await Promise.race([
+					exit.catch(() => null),
+					new Promise<null>((resolve) => {
+						grace = setTimeout(() => resolve(null), 500);
+					}),
+				]);
+			} finally {
+				clearTimeout(grace);
+			}
+			if (child.exitCode == null && child.signalCode == null) {
+				child.unref();
+				throw new Error(
+					`${label} timed out after ${timeoutMs}ms, exit unconfirmed`,
+					{ cause: error },
+				);
+			}
+		}
 		throw error;
-	}
-
-	globalThis.clearTimeout(timer);
-	if (timedOut) {
-		await (cleanup ?? killProcessTree(child.pid));
-		throw new Error(`${label} timed out after ${timeoutMs}ms`);
+	} finally {
+		clearTimeout(timer);
 	}
 	if (result.code !== 0) {
 		await killProcessTree(child.pid);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import {
 	existsSync,
@@ -16,6 +16,7 @@ import {
 	DEFAULT_REQUIRED_COLD_LOOP_COUNT,
 	resolveRequiredColdLoopCount,
 	runChild,
+	superviseChild,
 } from "../../../../scripts/run-cold-loop.ts";
 import {
 	ensureInteropCerts,
@@ -86,6 +87,31 @@ async function expectPidExit(pid: number): Promise<void> {
 }
 
 describe("interop cert preparation", () => {
+	it("rejects a missing child exit event even after termination", async () => {
+		const child = new ChildProcess();
+		let kills = 0,
+			unrefs = 0;
+		child.kill = (signal) => {
+			expect(signal).toBe("SIGKILL");
+			kills++;
+			return true;
+		};
+		child.unref = () => {
+			unrefs++;
+		};
+		await expect(superviseChild("silent fixture", child, 15)).rejects.toThrow(
+			"silent fixture timed out after 15ms, exit unconfirmed",
+		);
+		expect(kills, "fallback termination attempted").toBe(1);
+		expect(unrefs).toBe(1);
+	});
+	it("observes an exit already recorded before listener registration", async () => {
+		const child = new ChildProcess();
+		Object.defineProperty(child, "exitCode", { value: 0 });
+		await expect(
+			superviseChild("completed fixture", child, 100),
+		).resolves.toBeUndefined();
+	});
 	it("reaps a genuine descendant when the child exits nonzero", async () => {
 		if (process.platform === "win32") return;
 

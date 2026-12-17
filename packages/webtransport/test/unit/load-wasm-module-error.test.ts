@@ -1,5 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,14 +17,24 @@ import { fileURLToPath } from "node:url";
 const root = mkdtempSync(join(tmpdir(), "wt-load-wasm-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+// Keep each relative glue import isolated without recursively copying the
+// entire package twice under the test deadline. The entry point is real.
+function stageEntry(base: string) {
+	const source = fileURLToPath(new URL("../../src", import.meta.url));
+	const dest = join(base, "src");
+	mkdirSync(dest, { recursive: true });
+	copyFileSync(join(source, "wasm.ts"), join(dest, "wasm.ts"));
+	for (const dir of ["wasm", "shared"]) {
+		symlinkSync(
+			join(source, dir),
+			join(dest, dir),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+	}
+}
+
 test("loadWasmModule reports why a present wasm-dist artifact failed to load", async () => {
-	cpSync(
-		fileURLToPath(new URL("../../src", import.meta.url)),
-		join(root, "src"),
-		{
-			recursive: true,
-		},
-	);
+	stageEntry(root);
 	const glueDir = join(root, "wasm-dist", "node");
 	mkdirSync(glueDir, { recursive: true });
 	writeFileSync(
@@ -43,11 +60,7 @@ test("loadWasmModule reports why a present wasm-dist artifact failed to load", a
 
 test("loadWasmModule retains the cause's message when its string conversion differs", async () => {
 	const isolated = join(root, "message");
-	cpSync(
-		fileURLToPath(new URL("../../src", import.meta.url)),
-		join(isolated, "src"),
-		{ recursive: true },
-	);
+	stageEntry(isolated);
 	const glue = join(isolated, "wasm-dist", "node");
 	mkdirSync(glue, { recursive: true });
 	writeFileSync(
