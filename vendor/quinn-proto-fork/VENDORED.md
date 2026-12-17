@@ -86,3 +86,8 @@ Unused remote credit is an implicit suffix per direction. Accessing a valid
 remote ID materializes the prefix through that ID, including skipped streams.
 Absent halves below the frontier remain closed. Preserve this distinction in
 both direct stream accessors and frame processing, including control frames.
+
+Keep the packet padding debug assertion in `src/packet.rs` with a static
+message. The original message formatted the minimum length using the header
+key interface. The size check stays intact and diagnostics no longer format
+any value derived through that interface.

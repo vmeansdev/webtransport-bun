@@ -8556,7 +8556,7 @@
     "sha256": "4b2d0aca6789fa39e03d6738e869ea0988cceba210ca34ebb59c15c463e93a04"
   },
   "vendor/quinn-proto-fork/VENDORED.md": {
-    "sha256": "1ba19f4bf3e072ef712be3edfceac57bb06f33a98d057a0f4076ffc92cbf6b1f"
+    "sha256": "5ac04c4f477cd05d3b32e6ba137f4231cd596419145b7efecb6174e4a0d3d4eb"
   },
   "vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "sha256": "31429b70f6a12a9f599ded18f6bd22a9bc98e723c37baa68b23f0218592dc105",
@@ -9228,7 +9228,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/packet.rs": {
-    "sha256": "b73d99c36983c4c0cb47e6cc38ba7f723e2f924e397aedd63bf9b8e4cf6a57a9",
+    "sha256": "4992989d3bae809de3aaf5f0f7e2497d35f33cee5bf93a5eeacd4abd6b1a7ce1",
     "candidates": [
       ".unwrap_or(dgram_len);",
       "pub(crate) const LONG_HEADER_FORM: u8 = 0x80;",

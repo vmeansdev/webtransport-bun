@@ -494,8 +494,7 @@ impl PartialEncode {
 
         debug_assert!(
             pn_pos + 4 + header_crypto.sample_size() <= buf.len(),
-            "packet must be padded to at least {} bytes for header protection sampling",
-            pn_pos + 4 + header_crypto.sample_size()
+            "insufficient packet padding for header protection sampling"
         );
         header_crypto.encrypt(pn_pos, buf);
     }
