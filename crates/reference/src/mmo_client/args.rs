@@ -38,7 +38,12 @@ where
 }
 
 pub(super) fn parse_args() -> Result<Options, Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+    parse_args_from(std::env::args().skip(1))
+}
+
+pub(super) fn parse_args_from(
+    mut args: impl Iterator<Item = String>,
+) -> Result<Options, Box<dyn std::error::Error>> {
     let mut o = Options::defaults();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -207,6 +212,7 @@ pub(super) fn parse_args() -> Result<Options, Box<dyn std::error::Error>> {
     }
     validate_connect_concurrency(o.connect_concurrency)?;
     validate_arms_options(&o)?;
+    phase_barrier_config(&o)?;
     o.receiver_diagnostic.validate(o.endpoints)?;
     validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;
     validate_endpoint_configuration(

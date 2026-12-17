@@ -77,19 +77,18 @@ pub(super) fn phase_barrier_ready_name(id: &str, party: &str) -> String {
     format!("{id}.{party}.ready")
 }
 
-pub(super) async fn wait_for_phase_barrier(
+/// The barrier options, checked as a set. `parse_args` calls this so a bad
+/// combination is refused before anything connects, not at the first barrier.
+pub(super) struct PhaseBarrierConfig<'a> {
+    id: &'a str,
+    dir: &'a str,
+    party: &'a str,
+}
+
+pub(super) fn phase_barrier_config(
     options: &Options,
-    stage: Option<&str>,
-) -> Result<Option<PhaseBarrierProof>, Box<dyn std::error::Error>> {
-    // A later rendezvous of the same parties (the anchored storm's sever)
-    // uses its own id, so its ready and release files never collide with the
-    // steady-entry barrier's.
-    let staged_id = options
-        .phase_barrier_id
-        .as_deref()
-        .zip(stage)
-        .map(|(id, stage)| format!("{id}-{stage}"));
-    let Some(id) = staged_id.as_deref().or(options.phase_barrier_id.as_deref()) else {
+) -> Result<Option<PhaseBarrierConfig<'_>>, Box<dyn std::error::Error>> {
+    let Some(id) = options.phase_barrier_id.as_deref() else {
         if options.phase_barrier_dir.is_some() || options.phase_barrier_parties > 0 {
             return Err(
                 "mmo-client: --phase-barrier-id is required when phase barrier options are set"
@@ -115,6 +114,21 @@ pub(super) async fn wait_for_phase_barrier(
         .as_deref()
         .unwrap_or(options.role.as_str());
     validate_phase_barrier_component("phase-barrier-party", party)?;
+    Ok(Some(PhaseBarrierConfig { id, dir, party }))
+}
+
+pub(super) async fn wait_for_phase_barrier(
+    options: &Options,
+    stage: Option<&str>,
+) -> Result<Option<PhaseBarrierProof>, Box<dyn std::error::Error>> {
+    let Some(PhaseBarrierConfig { id, dir, party }) = phase_barrier_config(options)? else {
+        return Ok(None);
+    };
+    // A later rendezvous of the same parties (the anchored storm's sever)
+    // uses its own id, so its ready and release files never collide with the
+    // steady-entry barrier's. Stages are fixed names that keep the id valid.
+    let staged_id = stage.map(|stage| format!("{id}-{stage}"));
+    let id = staged_id.as_deref().unwrap_or(id);
     fs::create_dir_all(dir)?;
     let dir_path = Path::new(dir);
     let ready_path = dir_path.join(phase_barrier_ready_name(id, party));

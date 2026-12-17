@@ -16,6 +16,8 @@ pub(super) const MAX_IDLE: Duration = Duration::from_secs(60);
 pub(super) const MAX_RECORDED_ERRORS: usize = 5;
 
 pub(super) const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+/// Bound on joining session tasks after they were aborted at JOIN_TIMEOUT.
+pub(super) const ABORTED_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) const DEFAULT_PHASE_BARRIER_TIMEOUT_MS: u64 = 60_000;
 

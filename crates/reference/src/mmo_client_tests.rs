@@ -1055,6 +1055,18 @@ fn phase_barrier_rejects_missing_dir_configuration() {
 }
 
 #[test]
+fn a_bad_phase_barrier_set_is_refused_when_parsing_not_at_the_barrier() {
+    let refusal = |args: [&str; 2]| match parse_args_from(args.map(String::from).into_iter()) {
+        Ok(_) => panic!("{args:?} parsed"),
+        Err(e) => e.to_string(),
+    };
+    let err = refusal(["--phase-barrier-dir", "/nonexistent"]);
+    assert!(err.contains("phase-barrier-id is required"), "{err}");
+    let err = refusal(["--phase-barrier-id", "scan-1"]);
+    assert!(err.contains("phase-barrier-dir is required"), "{err}");
+}
+
+#[test]
 fn phase_barrier_json_includes_monotonic_fields() {
     let json = PhaseBarrierProof {
         id: "barrier".to_string(),
@@ -1361,6 +1373,23 @@ fn arms_options_are_validated_as_a_set() {
     .is_err());
     assert!(validate_arms_options(&Options {
         storm_anchored: true,
+        storm_cohort: 5,
+        ..Options::defaults()
+    })
+    .is_ok());
+    // A sharded storm must be anchored to keep shard attribution.
+    assert!(validate_arms_options(&Options {
+        storm_cohort: 5,
+        ..targeted.clone()
+    })
+    .is_err());
+    assert!(validate_arms_options(&Options {
+        storm_cohort: 5,
+        storm_anchored: true,
+        ..targeted.clone()
+    })
+    .is_ok());
+    assert!(validate_arms_options(&Options {
         storm_cohort: 5,
         ..Options::defaults()
     })

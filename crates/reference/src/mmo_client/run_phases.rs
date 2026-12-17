@@ -177,7 +177,11 @@ pub(super) async fn stop_phase(
             h.abort();
         }
     }
-    join_sessions(handles).await
+    // An aborted task ends at its next poll, so this bound only trips if
+    // a session blocks its worker without yielding.
+    tokio::time::timeout(ABORTED_JOIN_TIMEOUT, join_sessions(handles))
+        .await
+        .map_err(|_| "mmo-client: aborted session tasks did not finish")?
 }
 
 /// Join every session task, aborted ones included, so none outlives the run,
