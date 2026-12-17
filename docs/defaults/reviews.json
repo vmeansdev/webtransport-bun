@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "c8d270328290d6d201ddae3bfca38117b7a5efbee4197b6e71fca9a8eebe955d",
-    "reason": "Replay campaign shell scripts against synthetic hardware, segment and tag controls without modifying deployed settings."
+    "digest": "3f57360d0152b866f7786d5d1996c2ceece0c837d6af867ea67dfa2c70d1cd58",
+    "reason": "Verify real Darwin and malformed descriptor reports alongside canonical actual and floor runtime versions."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "1d906419554a5b5f6b1eeda181357c7e32f66feac518c88033183b05ea890b42",
-    "reason": "Bound pipe cancellation by the existing drain deadline without changing child timeout values or workload duration."
+    "digest": "40a6c39b8fcf51a31110e38ea7416b047f406e3145e20fe35cbd921b9095893e",
+    "reason": "Require canonical safe runtime versions and coherent complete lsof reports before using soak measurements."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",

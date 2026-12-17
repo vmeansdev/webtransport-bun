@@ -8045,7 +8045,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "5653b133eb1fe2292e4bc5871ef18b2792caa0fd4883f4d2b81bae7b32913a9a",
+    "sha256": "af9c3640096bb63d1f61629d4f352ee742bdcec54d4fae89b9730c431f0d36e5",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8596,7 +8596,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "9d4e33b5073583aad4ff0ba73ebfe1cf46801810aa05f4d361f7d5fb93061be4",
+    "sha256": "896389007313d5f8217ad796f796aa8f1c7a609aebc05f10c4908886b3d06a86",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -8687,7 +8687,9 @@
       "[\"debugKnobs\", current.debugKnobs ?? null, first.debugKnobs ?? null],",
       "debugKnobs: first.debugKnobs ?? null,",
       "? count + Math.max(0, phase.load?.observedReconnects ?? 0)",
-      "!/^COMMAND\\s+PID\\s+/.test(header ?? \"\") ||",
+      "if (!/^COMMAND\\s+PID\\s+USER\\s+FD(?:\\s|$)/.test(header ?? \"\") || !rows.length)",
+      "const pid = fields[1] ?? \"\";",
+      "const descriptor = fields[3] ?? \"\";",
       "return readPhysFootprintMb() ?? getRssMb();",
       "const MEMORY_METRIC =",
       "return (process.memoryUsage?.()?.rss ?? 0) / (1024 * 1024);",

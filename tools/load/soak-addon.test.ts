@@ -1636,6 +1636,45 @@ describe("soak campaign integrity", () => {
 		expect(bunVersionAtLeast("", "1.3.14")).toBe(false);
 	});
 
+	test("soak runtime requires canonical safe triples on both sides", () => {
+		const max = String(Number.MAX_SAFE_INTEGER);
+		expect(
+			bunVersionAtLeast(max + ".0.0", max + ".0.0"),
+			"safe upper component",
+		).toBe(true);
+		for (const bad of [
+			"1.3.14.canary",
+			"1.3.14.",
+			"1.3.14.0",
+			"1.4",
+			"1..14",
+			"01.3.14",
+			"1.03.14",
+			"1.3.014",
+			"1.3.14\n",
+			"1.3.+14",
+			"9007199254740992.0.0",
+			"1.9007199254740992.0",
+			"1.3.9007199254740992",
+			"1.3." + "9".repeat(320),
+		]) {
+			expect(bunVersionAtLeast(bad, "0.0.0"), "invalid runtime " + bad).toBe(
+				false,
+			);
+			expect(bunVersionAtLeast(max + ".0.0", bad), "invalid floor " + bad).toBe(
+				false,
+			);
+		}
+		for (const version of ["1.3.14.canary", 123]) {
+			const first = segment(1);
+			first.toolchain.bun = version as string;
+			expect(
+				() => aggregateSegments([seal(first), segment(2)]),
+				"invalid evidence runtime " + version,
+			).toThrow("requires Bun >= 1.3.14");
+		}
+	});
+
 	test("aggregateSegments requires independent evidence for every operation", () => {
 		const base = segment(1);
 		const check = (changed: SegmentArtifact) =>
@@ -1845,6 +1884,71 @@ describe("soak campaign integrity", () => {
 		await expect(countLsof(proc, false, 200)).rejects.toThrow("timed out");
 		expect(proc.signalCode).not.toBeNull();
 	}, 5000);
+
+	test("soak lsof rejects malformed and partial process records", async () => {
+		const count = (report: string) =>
+			countLsof(
+				Bun.spawn(
+					[
+						process.execPath,
+						"-e",
+						"process.stdout.write(" + JSON.stringify(report) + ")",
+					],
+					{
+						stdout: "pipe",
+						stderr: "pipe",
+					},
+				),
+				false,
+			);
+		const header = "COMMAND PID USER FD\n";
+		const row = "bun 12 user 1u\n";
+		for (const [label, report] of [
+			["truncated final line", header + row.trimEnd()],
+			["wrong columns", "COMMAND PID FD USER\n" + row],
+			["missing records", header],
+			["partial row", header + row + "partial\n"],
+			["missing descriptor", header + "bun 12 user\n"],
+			["empty final row", header + row + "\n"],
+			["invalid PID", header + "bun 12x user 1u\n"],
+			["zero PID", header + "bun 0 user 1u\n"],
+			["unsafe PID", header + "bun 9007199254740992 user 1u\n"],
+			["mixed PIDs", header + row + "bun 13 user 2u\n"],
+			["invalid descriptor", header + "bun 12 user unknown\n"],
+		] as const) {
+			await expect(count(report), label).rejects.toThrow("invalid lsof output");
+		}
+		const descriptors = [
+			"cwd",
+			"txt",
+			"rtd",
+			"mem",
+			"0r",
+			"1",
+			"2w",
+			"10uW",
+			"12-R",
+		];
+		const body = descriptors
+			.map((fd) => "bun 12 user " + fd + " REG file with spaces\n")
+			.join("");
+		await expect(
+			count("COMMAND  PID USER   FD TYPE NAME\n" + body),
+			"special and locked descriptors",
+		).resolves.toBe(descriptors.length);
+	});
+
+	test.skipIf(process.platform !== "darwin")(
+		"soak lsof accepts live Darwin descriptors",
+		async () => {
+			const proc = Bun.spawn(["lsof", "-nP", "-p", String(process.pid)], {
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			await expect(countLsof(proc, false, 3000)).resolves.toBeGreaterThan(0);
+		},
+		5000,
+	);
 
 	test("aggregate executable exits cleanly outside bun test", () => {
 		const root = mkdtempSync(join(tmpdir(), "soak-executable-"));

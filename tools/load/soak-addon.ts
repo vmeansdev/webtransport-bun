@@ -144,12 +144,12 @@ const MIN_BUN_VERSION = "1.3.14";
  * malformed strings fail closed (a "1.3.14-canary" predates the fix). */
 export function bunVersionAtLeast(actual: string, floor: string): boolean {
 	const parse = (v: string): [number, number, number] | null => {
+		if (typeof v !== "string") return null;
 		const parts = v.split(".");
-		if (parts.length < 3) return null;
-		const nums = parts
-			.slice(0, 3)
-			.map((p) => (/^\d+$/.test(p) ? Number(p) : Number.NaN));
-		if (nums.some((n) => Number.isNaN(n))) return null;
+		if (parts.length !== 3) return null;
+		if (!parts.every((part) => /^(0|[1-9]\d*)$/.test(part))) return null;
+		const nums = parts.map(Number);
+		if (!nums.every(Number.isSafeInteger)) return null;
 		return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];
 	};
 	const a = parse(actual);
@@ -2268,13 +2268,29 @@ export async function countLsof(
 		if (proc.exitCode === 1) return 0;
 		throw new Error("socket-count:lsof missing output");
 	}
-	const [header, ...rows] = output.trim().split("\n");
-	if (
-		!/^COMMAND\s+PID\s+/.test(header ?? "") ||
-		!rows.length ||
-		rows.some((row) => !row.trim())
-	) {
+	// Do not trim away a truncated final record or a blank body row. Both
+	// callers select one PID. NAME and other trailing columns vary by device.
+	if (!output.endsWith("\n")) throw new Error("invalid lsof output");
+	const [header, ...rows] = output.slice(0, -1).split("\n");
+	if (!/^COMMAND\s+PID\s+USER\s+FD(?:\s|$)/.test(header ?? "") || !rows.length)
 		throw new Error("invalid lsof output");
+	let selectedPid: string | undefined;
+	for (const row of rows) {
+		const fields = row.trim().split(/\s+/, 4);
+		const pid = fields[1] ?? "";
+		const descriptor = fields[3] ?? "";
+		// lsof(8) FD includes special files as well as a number optionally
+		// followed by access mode and lock characters.
+		if (
+			!/^[1-9]\d*$/.test(pid) ||
+			!Number.isSafeInteger(Number(pid)) ||
+			(selectedPid !== undefined && selectedPid !== pid) ||
+			!/^(?:cwd|txt|rtd|mem|mmap|ltx|pd|jld|tr|m86|v86|L\d+|M[\da-fA-F]{2}|\d+)(?:[rwu]|[rwu-][NrRwWuUxX])?$/.test(
+				descriptor,
+			)
+		)
+			throw new Error("invalid lsof output");
+		selectedPid = pid;
 	}
 	return rows.length;
 }
