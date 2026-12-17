@@ -8821,7 +8821,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "32eb0863d08b2c7c352bbbeb29088d3b241d14ef811f530f499e58f6c1ff70c0",
+    "sha256": "ee8f7ab6252343e57a7aa11980147f6152c73a80ac9587c55b5767b11a207239",
     "candidates": [
       "heapUsedMb: 1,",
       "externalMb: 1,",

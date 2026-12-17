@@ -307,8 +307,16 @@ test("unloaded comparison rejects inconsistent evidence", () => {
 			"different traffic",
 			(a) => {
 				a.config.datagramsPerSec++;
+				for (const child of a.summary.clientSummaries) {
+					const extra = child.requestedSessions * a.config.durationSec;
+					const previous = child.datagramsSent;
+					child.datagramsSent += extra;
+					child.stdout = child.stdout
+						.replace("datagrams/s=100", "datagrams/s=101")
+						.replace(`datagrams sent=${previous}`, `datagrams sent=${child.datagramsSent}`);
+				}
 			},
-			"wrong client shape",
+			"mismatched",
 		],
 		[
 			"different policy",

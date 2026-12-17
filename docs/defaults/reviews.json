@@ -961,7 +961,7 @@
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "834aa8fda47cef6c964a39de915bbddd466363c9c696b7760dcee1d1e3601800",
-    "reason": "Exercise malformed endpoint metadata, coherent swapped assignments, exact workload boundaries and exclusion of setup probes."
+    "digest": "c9813bbf70a7b0000fac96e41f4e743832da552c2138c911a4b453d77d5235cf",
+    "reason": "Exercise coherent alternate traffic so the warmup comparison rejects distinct workload configurations after transcript validation."
   }
 }
