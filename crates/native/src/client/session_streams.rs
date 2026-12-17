@@ -7,7 +7,7 @@ use crate::client_stream::{
     spawn_uni_send_bridge_on, BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle,
     ClientUniSendHandle, StreamBudget,
 };
-use crate::error::{connection_error_message, stream_opening_error_message};
+use crate::error::{stream_opening_error_message, AcceptRefusal};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
@@ -199,7 +199,7 @@ fn spawn_accept_bi_task<F>(
                         )
                         .pending_delivery())
                     }
-                    Err(e) => Err(connection_error_message(&e)),
+                    Err(e) => Err(AcceptRefusal::from_connection(&e)),
                 };
                 if resp_tx.send(r).is_err() {
                     crate::report_channel_failure("client accept_bidi response");
@@ -241,7 +241,7 @@ fn spawn_accept_uni_task<F>(
                         BridgeRuntime::Client,
                     )
                     .pending_delivery()),
-                    Err(e) => Err(connection_error_message(&e)),
+                    Err(e) => Err(AcceptRefusal::from_connection(&e)),
                 };
                 if resp_tx.send(r).is_err() {
                     crate::report_channel_failure("client accept_uni response");

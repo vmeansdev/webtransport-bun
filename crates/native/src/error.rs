@@ -225,13 +225,34 @@ pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {
 /// ends with their own codes; anything else is an unexpected transport
 /// failure.
 pub fn connection_error_message(err: &wtransport::error::ConnectionError) -> String {
+    WtError::with_code(connection_error_code(err), err.to_string()).napi_message()
+}
+
+fn connection_error_code(err: &wtransport::error::ConnectionError) -> WtCode {
     use wtransport::error::ConnectionError as C;
-    let code = match err {
+    match err {
         C::TimedOut => WtCode::ESessionIdleTimeout,
         C::LocallyClosed | C::ApplicationClosed(_) => WtCode::ESessionClosed,
         _ => WtCode::EInternal,
-    };
-    WtError::with_code(code, err.to_string()).napi_message()
+    }
+}
+
+/// Why no peer stream was accepted: the session ended (closed locally, by
+/// the peer, or idled out), which ends the accept loop quietly, or the
+/// connection failed, which the caller hears about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AcceptRefusal {
+    Ended,
+    Failed(String),
+}
+
+impl AcceptRefusal {
+    pub fn from_connection(err: &wtransport::error::ConnectionError) -> Self {
+        match connection_error_code(err) {
+            WtCode::ESessionClosed | WtCode::ESessionIdleTimeout => Self::Ended,
+            _ => Self::Failed(connection_error_message(err)),
+        }
+    }
 }
 
 /// Wire message for a stream that could not be opened: `NotConnected` means
@@ -256,15 +277,6 @@ pub fn peer_stream_credit_message() -> String {
         PEER_STREAM_CREDIT_DETAIL.to_string(),
     )
     .napi_message()
-}
-
-/// True when a mapped message reports the session having ended (closed
-/// locally, by the peer, or idled out) rather than a failure of the call.
-pub fn is_session_end_message(message: &str) -> bool {
-    matches!(
-        WtCode::parse(message),
-        Some(WtCode::ESessionClosed | WtCode::ESessionIdleTimeout)
-    )
 }
 
 #[cfg(test)]

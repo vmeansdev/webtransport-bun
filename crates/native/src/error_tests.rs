@@ -40,7 +40,10 @@ fn the_caller_visible_code_looks_through_a_wrapper_to_its_cause() {
 fn timed_out_connection_is_an_idle_timeout() {
     let msg = connection_error_message(&ConnectionError::TimedOut);
     assert!(msg.starts_with("E_SESSION_IDLE_TIMEOUT: "), "{msg}");
-    assert!(is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::TimedOut),
+        AcceptRefusal::Ended
+    );
     assert_clean(&msg);
 }
 
@@ -48,7 +51,10 @@ fn timed_out_connection_is_an_idle_timeout() {
 fn locally_closed_connection_is_session_closed() {
     let msg = connection_error_message(&ConnectionError::LocallyClosed);
     assert!(msg.starts_with("E_SESSION_CLOSED: "), "{msg}");
-    assert!(is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::LocallyClosed),
+        AcceptRefusal::Ended
+    );
     assert_clean(&msg);
 }
 
@@ -56,7 +62,10 @@ fn locally_closed_connection_is_session_closed() {
 fn unexpected_connection_failure_is_one_clean_internal_error() {
     let msg = connection_error_message(&ConnectionError::CidsExhausted);
     assert_eq!(msg, "E_INTERNAL: codeless: CIDs exhausted");
-    assert!(!is_session_end_message(&msg));
+    assert_eq!(
+        AcceptRefusal::from_connection(&ConnectionError::CidsExhausted),
+        AcceptRefusal::Failed(msg)
+    );
 }
 
 #[test]
@@ -114,12 +123,4 @@ fn mapped_messages_are_never_reclassified_as_codeless() {
     let again = upstream_error_message(&mapped);
     assert_eq!(again, mapped);
     assert!(!again.contains("codeless"));
-}
-
-#[test]
-fn session_end_detection_only_matches_session_codes() {
-    assert!(is_session_end_message("E_SESSION_CLOSED"));
-    assert!(is_session_end_message("E_SESSION_IDLE_TIMEOUT: x"));
-    assert!(!is_session_end_message("E_LIMIT_EXCEEDED"));
-    assert!(!is_session_end_message("E_INTERNAL: codeless: x"));
 }

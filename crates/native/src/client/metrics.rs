@@ -120,5 +120,7 @@ pub struct ClientSessionClosed {
 /// Request to open a bidi stream. Response sent via oneshot.
 pub(super) type OpenBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
 pub(super) type OpenUniReq = oneshot::Sender<std::result::Result<ClientUniSendHandle, String>>;
-pub(super) type AcceptBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
-pub(super) type AcceptUniReq = oneshot::Sender<std::result::Result<ClientUniRecvHandle, String>>;
+pub(super) type AcceptBiReq =
+    oneshot::Sender<std::result::Result<ClientBidiStreamHandle, crate::error::AcceptRefusal>>;
+pub(super) type AcceptUniReq =
+    oneshot::Sender<std::result::Result<ClientUniRecvHandle, crate::error::AcceptRefusal>>;

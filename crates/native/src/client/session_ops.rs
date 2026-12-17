@@ -5,9 +5,7 @@ use super::{
     ClientDatagramSendState, ClientSendLine, ClientSessionHandle,
 };
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
-use crate::error::{
-    from_upstream_error as wt_from_upstream_error, is_session_end_message, WtResult,
-};
+use crate::error::{from_upstream_error as wt_from_upstream_error, AcceptRefusal, WtResult};
 use crate::CLIENT_RUNTIME;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
@@ -215,8 +213,8 @@ impl ClientSessionHandle {
                 h.mark_delivered();
                 Ok(Some(h))
             }
-            Err(e) if is_session_end_message(&e) => Ok(None),
-            Err(e) => Err(wt_from_upstream_error(e)),
+            Err(AcceptRefusal::Ended) => Ok(None),
+            Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
         }
     }
 
@@ -236,8 +234,8 @@ impl ClientSessionHandle {
                 h.mark_delivered();
                 Ok(Some(h))
             }
-            Err(e) if is_session_end_message(&e) => Ok(None),
-            Err(e) => Err(wt_from_upstream_error(e)),
+            Err(AcceptRefusal::Ended) => Ok(None),
+            Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
         }
     }
 
