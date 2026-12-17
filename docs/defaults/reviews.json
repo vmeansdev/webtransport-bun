@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "8bd5f4abec9caec85409b9e6d18ff3a7b802cb53fb5c7119458e78380ae802ac",
-    "reason": "Construct phase-specific invocation fixtures and exercise malformed workload and continuity evidence on live and replay paths."
+    "digest": "8b7dbde86895597e2af49454555f3f5e833d5bd7843a1830680bf9596fc837f7",
+    "reason": "Use a self-consistent short segment with a verified transcript to isolate the workflow duration check in mutation 2033."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",

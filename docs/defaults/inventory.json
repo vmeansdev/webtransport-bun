@@ -8001,7 +8001,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "163302bb0f907fc7171944a61b6bca03d0e0aabc3797ca5aebfa4912b1e91718",
+    "sha256": "449b215b3f2fa1ed3658e9f88abc3b903219c561350a92de16fcdf2be59ff9d4",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8132,6 +8132,9 @@
       "durationSeconds: 17280,",
       "timeout: 5000,",
       "durationMs: 1000,",
+      "segmentCount: 5,",
+      "durationSeconds: 14400,",
+      "timeout: 5000,",
       "datagramsSent: patch.datagramsSent ?? 1_000_000,",
       "datagramsReceived: patch.datagramsReceived ?? 990_000,",
       "datagramBatchResolved: 64,",

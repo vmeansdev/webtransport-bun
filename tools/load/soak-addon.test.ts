@@ -2125,7 +2125,29 @@ describe("hosted soak orchestration policy", () => {
 		).toBe(1);
 		expect(truncated.log).toContain("main load shorter than declared");
 		expect(truncated.env).toBe("");
-		const short = replay(seal({ ...fixture, durationSeconds: 60 }));
+		// A shorter segment must pass standalone validation. Changing only
+		// the declared duration would also invalidate the child transcript.
+		const shorter = segment(1, {
+			segmentCount: 5,
+			durationSeconds: 14400,
+			continuityTokenDigest: fixture.continuityTokenDigest,
+		});
+		const dir = mkdtempSync(join(tmpdir(), "short-valid-"));
+		tempRoots.push(dir);
+		const path = join(dir, "segment.json");
+		writeFileSync(path, JSON.stringify(shorter));
+		const verified = spawnSync(
+			"bun",
+			["tools/load/soak-addon.ts", "verify-segment", path],
+			{
+				cwd: ROOT,
+				encoding: "utf8",
+				timeout: 5000,
+			},
+		);
+		expect(verified.status, verified.stderr).toBe(0);
+		expect(verified.stdout.trim()).toBe(shorter.finalStateHash);
+		const short = replay(shorter);
 		expect(short.status, "rejected under-duration predecessor").toBe(1);
 		expect(short.env).toBe("");
 	});
