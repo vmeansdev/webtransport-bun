@@ -521,11 +521,16 @@ async function pageProof(
 		closes = 0,
 		count = 0;
 	const events: string[] = [];
+	let settledReconnects = 0;
+	const settledAtConstruction: number[] = [];
 	const transactions: string[] = [];
 	const blocked = () => new Promise<never>(() => {});
 	class Transport {
 		readonly ready = Promise.resolve();
 		readonly index = ++count;
+		constructor() {
+			settledAtConstruction.push(settledReconnects);
+		}
 		close(info?: { closeCode: number; reason: string }) {
 			if (info) events.push("close " + info.closeCode + " " + info.reason);
 		}
@@ -534,6 +539,7 @@ async function pageProof(
 			if (mode === "stalled" && id === 8) return blocked();
 			if (mode === "mid-close" && id === 4) return blocked();
 			return Promise.resolve().then(() => {
+				settledReconnects++;
 				events.push("settled " + id);
 				return {};
 			});
@@ -590,7 +596,16 @@ async function pageProof(
 			clientStreamsPastWindow: { ok: boolean; got: unknown };
 		};
 	};
-	return { events, transactions, opens, writes, closes, ...result.checks };
+	// Three echo checks run before reconnects and five unrelated checks follow.
+	return {
+		events,
+		reconnectStarts: settledAtConstruction.slice(3, -5),
+		transactions,
+		opens,
+		writes,
+		closes,
+		...result.checks,
+	};
 }
 
 test("installed page waits for each closed promise before counting reconnects", async () => {
@@ -605,6 +620,10 @@ test("installed page waits for each closed promise before counting reconnects", 
 			"settled " + (i + 1),
 		]).flat(),
 	);
+	expect(
+		success.reconnectStarts,
+		"prior closure settled before constructing successor",
+	).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 	const stalled = await pageProof("stalled", false);
 	expect(stalled.reconnects.ok, "pending final closure cannot count").toBe(
 		false,
@@ -707,6 +726,10 @@ test("installed reconnect stops before replacing an unsettled owner", async () =
 	expect(String(mid.reconnects.got), "intermediate close deadline").toContain(
 		"closed 4 timeout",
 	);
+	expect(
+		mid.reconnectStarts,
+		"no replacement constructed after fourth timeout",
+	).toEqual([0, 1, 2, 3]);
 	expect(mid.events, "no fifth close after stalled fourth").toEqual([
 		"close 4401 wasm-reconnect",
 		"settled 1",
@@ -716,4 +739,34 @@ test("installed reconnect stops before replacing an unsettled owner", async () =
 		"settled 3",
 		"close 4404 wasm-reconnect",
 	]);
+});
+
+test("installed cleanup awaits outstanding actions after a synchronous failure", async () => {
+	const barrier = Promise.withResolvers<void>();
+	let finished = false;
+	const cleaning = cleanupFixtures([
+		() => {
+			throw Error("failed first");
+		},
+		async () => {
+			await barrier.promise;
+			throw Error("failed last");
+		},
+	])
+		.then(
+			() => "unexpected success",
+			(error) => String(error),
+		)
+		.finally(() => {
+			finished = true;
+		});
+	try {
+		await Bun.sleep(0);
+		expect(finished, "pending cleanup must delay rejection").toBe(false);
+	} finally {
+		barrier.resolve();
+	}
+	const reason = await cleaning;
+	expect(reason, "first cleanup cause").toContain("failed first");
+	expect(reason, "late cleanup cause").toContain("failed last");
 });

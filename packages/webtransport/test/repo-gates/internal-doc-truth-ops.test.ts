@@ -35,6 +35,20 @@ describe("operational alert examples", () => {
 			.transform(runbook);
 		const rules = parsed.groups?.flatMap((group) => group.rules ?? []) ?? [];
 		// Reviewed against the incident-specific procedures in ops/README.md.
+		const procedures = new Map([
+			["queue-pressure", "Queue pressure"],
+			["backpressure-timeouts", "Backpressure timeouts"],
+			["rate-limiting", "Rate limiting"],
+			["handshake-health", "Handshake failures and latency"],
+			["close-latency", "Close latency"],
+			["datagram-enqueue-latency", "Datagram enqueue latency"],
+			["stream-open-latency", "Stream open latency"],
+			["limit-exceeded", "Limit exceeded"],
+			["task-leakage", "Task leakage"],
+			["socket-leakage", "Socket leakage"],
+			["rss-trend", "RSS trend"],
+			["event-loop-lag", "Event-loop lag"],
+		]);
 		const targets = new Map([
 			["WebTransportQueuePressureHigh", "queue-pressure"],
 			["WebTransportBackpressureTimeoutRateHigh", "backpressure-timeouts"],
@@ -62,6 +76,10 @@ describe("operational alert examples", () => {
 				anchors.filter((id) => id === anchor).length,
 				"unique local runbook anchor",
 			).toBe(1);
+			const heading = procedures.get(anchor ?? "");
+			expect(runbook, "anchor directly precedes matching incident").toMatch(
+				new RegExp(`<a id="${anchor}"></a>(?:</p>)?\\s*<h2>${heading}</h2>`),
+			);
 		}
 	});
 
@@ -102,6 +120,9 @@ describe("operational alert examples", () => {
 			.split("<h2>Alert rules and paging thresholds</h2>")[1]
 			?.split("<h2>")[0];
 		expect(section ?? "", "visible alert table").toContain("<table>");
+		expect(section, "rendered alert columns in order").toContain(
+			"<tr><th>Alert</th><th>Expression</th><th>For</th><th>Severity</th><th>Metric owner</th></tr>",
+		);
 		const doc = new Map<
 			string,
 			{ expr: string; for: string; severity: string; owner: string }
@@ -166,6 +187,19 @@ describe("operational alert examples", () => {
 			(rule) => rule.labels.metric_owner === "webtransport",
 		);
 		expect(owned, "alert label inventory").toHaveLength(8);
+		expect(
+			owned.map((rule) => rule.alert).sort(),
+			"exporter owns the eight package metrics",
+		).toEqual([
+			"WebTransportBackpressureTimeoutRateHigh",
+			"WebTransportDatagramEnqueueLatencyP99High",
+			"WebTransportHandshakeLatencyP99High",
+			"WebTransportLimitExceededRateHigh",
+			"WebTransportQueuePressureHigh",
+			"WebTransportRateLimitingHigh",
+			"WebTransportStreamOpenLatencyP99High",
+			"WebTransportTaskLeakSuspected",
+		]);
 		for (const rule of rules) {
 			const expr = rule.expr.replace(/"(?:\\.|[^"\\])*"|#[^\n]*/g, "");
 			const groups = [...expr.matchAll(/\b(by|on)\s*\(([^)]*)\)/g)].map(
@@ -289,6 +323,14 @@ describe("operational alert examples", () => {
 												prop.initializer.text !== "main")
 										)
 											return "invalid";
+										// The exporter maps punctuation to underscores. A second
+										// spelling such as server-id creates a duplicate series label.
+										if (
+											prop.name.text !== "server_id" &&
+											prop.name.text.replace(/[^a-zA-Z0-9_]/g, "_") ===
+												"server_id"
+										)
+											return "invalid";
 										return prop.name.text;
 									})
 								: [];
@@ -318,6 +360,9 @@ describe("operational alert examples", () => {
 			);
 		});
 		expect(brokenAgents.status).toBe(1);
+		expect(brokenAgents.stderr, "missing link source map").toContain(
+			'AGENTS.md: broken relative link "docs/DOES_NOT_EXIST.md"',
+		);
 		expect(brokenAgents.stderr).toContain("broken relative link");
 		expect(brokenAgents.stderr).toContain("docs/DOES_NOT_EXIST.md");
 
@@ -338,6 +383,9 @@ describe("operational alert examples", () => {
 			);
 		});
 		expect(escaping.status).toBe(1);
+		expect(escaping.stderr, "escape source and destination").toContain(
+			'docs/GUIDE.md: relative link "../../outside.md" escapes the repository root',
+		);
 		expect(escaping.stderr).toContain("escapes the repository root");
 	});
 

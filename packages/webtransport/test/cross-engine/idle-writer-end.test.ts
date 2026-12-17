@@ -180,12 +180,17 @@ for (const Failure of [TypeError, RangeError]) {
 			).not.toBe(prior);
 			expect(closeError).toBeInstanceOf(TypeError);
 			writer.releaseLock();
+			const directError = await withTimeout(
+				result(stream.close()),
+				WAIT_MS,
+				"errored direct close",
+			);
 			expect(
-				await withTimeout(
-					result(stream.close()),
-					WAIT_MS,
-					"errored direct close",
-				),
+				directError,
+				"direct close does not replay prior exception",
+			).not.toBe(prior);
+			expect(
+				directError,
 				"failed sink detached before session termination",
 			).toBeInstanceOf(TypeError);
 		});
@@ -278,8 +283,16 @@ test("observing closed does not pin abandoned or released writers", async () => 
 		);
 		return;
 	}
-	function sample(mode: "forgotten" | "released" | "finished") {
-		const writer = sessionWritable({}, false, false, sink).getWriter();
+	// Keep the source reachable after ownership ends. A WeakMap whose
+	// key disappears too soon can conceal a retained subscription.
+	const retainedSource = {};
+	function sample(mode: "forgotten" | "released" | "finished" | "ended") {
+		const writer = sessionWritable(
+			mode === "forgotten" ? {} : retainedSource,
+			false,
+			false,
+			sink,
+		).getWriter();
 		const ref = new WeakRef(writer);
 		const closed = writer.closed;
 		void closed.catch(() => {});
@@ -302,6 +315,7 @@ test("observing closed does not pin abandoned or released writers", async () => 
 		sample("forgotten"),
 		sample("released"),
 		sample("finished"),
+		sample("ended"),
 	] as const;
 	if (!records[1].closed || !records[2].closed)
 		throw new Error("expected retained terminal promises");
@@ -311,6 +325,12 @@ test("observing closed does not pin abandoned or released writers", async () => 
 	expect(
 		await withTimeout(records[2].closed, WAIT_MS, "finished promise"),
 	).toBeUndefined();
+	endSessionWriters(retainedSource);
+	if (!records[3].closed) throw Error("missing ended promise");
+	await ended(
+		result(records[3].closed),
+		"session ended before ownership check",
+	);
 	for (let i = 0; i < 40; i++) {
 		await Bun.sleep(10);
 		Bun.gc(true);
@@ -325,6 +345,7 @@ test("observing closed does not pin abandoned or released writers", async () => 
 		live.ref.deref(),
 		"pending promise retains only the observed writer",
 	).toBeDefined();
+	endSessionWriters(retainedSource);
 	const source = live.source.deref();
 	if (!source) throw new Error("observed source disappeared");
 	endSessionWriters(source);

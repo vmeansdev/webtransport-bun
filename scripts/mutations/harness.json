@@ -15695,6 +15695,126 @@
     "PEM cleanup deadline",
     "unexpected PEM server close expired early"
   ],
+  "4990": [
+    "scripts/checks/doc-truth/doc-links.ts",
+    "location,\n\t\t\t\t\t`broken relative link",
+    "location === \"AGENTS.md\" ? \"\" : location,\n\t\t\t\t\t`broken relative link",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "rejects broken relative cross-links",
+    "missing link source map"
+  ],
+  "4991": [
+    "scripts/checks/doc-truth/doc-links.ts",
+    "location,\n\t\t\t\t\t`relative link",
+    "\"\",\n\t\t\t\t\t`relative link",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "rejects broken relative cross-links",
+    "escape source and destination"
+  ],
+  "4992": [
+    "scripts/checks/doc-truth/doc-links.ts",
+    "`relative link \"${href}\" escapes",
+    "`relative link escapes",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "rejects broken relative cross-links",
+    "escape source and destination"
+  ],
+  "4993": [
+    "docs/OPERATIONS.md",
+    "| Alert | Expression | For | Severity | Metric owner |",
+    "| Alert | Expression | Severity | For | Metric owner |",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "ship one alert set",
+    "rendered alert columns in order"
+  ],
+  "4994": [
+    "docs/OPERATIONS.md",
+    "{ server_id: \"main\" }",
+    "{ server_id: \"main\", \"server-id\": \"other\" }",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "operations exporter labels"
+  ],
+  "4995": [
+    "packages/webtransport/src/native/server/prometheus.ts",
+    "{ server_id: \"main\" }",
+    "{ server_id: \"main\", \"server-id\": \"other\" }",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "JSDoc exporter labels"
+  ],
+  "4996": [
+    "ops/prometheus-alerts.yml",
+    "      - alert: WebTransportTaskLeakSuspected\n        expr: (sum by (server_id) (webtransport_session_tasks_active + webtransport_stream_tasks_active) > 0) and on (server_id) (max by (server_id) (webtransport_sessions_active) == 0)\n        for: 10m\n        labels:\n          severity: page\n          metric_owner: webtransport\n        annotations:\n          summary: Internal tasks remain after all sessions have drained\n          runbook_url: https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#task-leakage\n  - name: webtransport-service-integration\n    interval: 30s\n    rules:\n      - alert: WebTransportHandshakeFailureRatioHigh\n        expr: sum by (service) (rate(webtransport_service_handshake_failures_total[5m])) / clamp_min(sum by (service) (rate(webtransport_service_handshake_attempts_total[5m])), 1) > 0.05\n        for: 10m\n        labels:\n          severity: page\n          metric_owner: application\n        annotations:\n          summary: Application-observed handshake failures exceed 5 percent\n          runbook_url: https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#handshake-health\n",
+    "      - alert: WebTransportTaskLeakSuspected\n        expr: (sum by (server_id) (webtransport_session_tasks_active + webtransport_stream_tasks_active) > 0) and on (server_id) (max by (server_id) (webtransport_sessions_active) == 0)\n        for: 10m\n        labels:\n          severity: page\n          metric_owner: application\n        annotations:\n          summary: Internal tasks remain after all sessions have drained\n          runbook_url: https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#task-leakage\n  - name: webtransport-service-integration\n    interval: 30s\n    rules:\n      - alert: WebTransportHandshakeFailureRatioHigh\n        expr: sum by (service) (rate(webtransport_service_handshake_failures_total[5m])) / clamp_min(sum by (service) (rate(webtransport_service_handshake_attempts_total[5m])), 1) > 0.05\n        for: 10m\n        labels:\n          severity: page\n          metric_owner: webtransport\n        annotations:\n          summary: Application-observed handshake failures exceed 5 percent\n          runbook_url: https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#handshake-health\n",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "use the server_id label",
+    "exporter owns the eight package metrics"
+  ],
+  "4997": [
+    "ops/README.md",
+    "<a id=\"rss-trend\"></a>\n## RSS trend\n\nCollect `process_resident_memory_bytes` with the host's process exporter. The\nsample rule detects a sustained slope, not a one-time allocation peak. Compare\nRSS with queue bytes, session/stream counts, workload phase, and post-close\nbaseline. Run the exact soak workload long enough to distinguish caching from\nunbounded growth.\n\n<a id=\"event-loop-lag\"></a>\n",
+    "<a id=\"event-loop-lag\"></a>\n## RSS trend\n\nCollect `process_resident_memory_bytes` with the host's process exporter. The\nsample rule detects a sustained slope, not a one-time allocation peak. Compare\nRSS with queue bytes, session/stream counts, workload phase, and post-close\nbaseline. Run the exact soak workload long enough to distinguish caching from\nunbounded growth.\n\n<a id=\"rss-trend\"></a>\n",
+    "packages/webtransport/test/repo-gates/internal-doc-truth-ops.test.ts",
+    "are valid YAML and map every alert",
+    "anchor directly precedes matching incident"
+  ],
+  "4998": [
+    "tools/interop/installed-browser-wasm.ts",
+    "let completed = 0;\n\t\t\tfor (let attempt = 1; attempt <= 8; attempt += 1) {\n\t\t\t\tconst wt = await connect(`reconnect ${attempt}`);\n\t\t\t\t",
+    "let completed = 0; let next = connect(\"reconnect 1\");\n\t\t\tfor (let attempt = 1; attempt <= 8; attempt += 1) {\n\t\t\t\tconst wt = await next; if (attempt < 8) next = connect(\"reconnect \" + (attempt + 1));\n\t\t\t\t",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed page waits for each closed",
+    "prior closure settled before constructing successor"
+  ],
+  "4999": [
+    "tools/interop/installed-browser-wasm.ts",
+    "await bounded(wt.closed, `closed ${attempt}`);",
+    "await bounded(wt.closed, `closed ${attempt}`).catch((e) => { void connect(\"extra\"); throw e; });",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed reconnect stops before replacing",
+    "no replacement constructed after fourth timeout"
+  ],
+  "5000": [
+    "tools/interop/installed-browser-proof.ts",
+    "await Promise.allSettled(",
+    "await Promise.all(",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed cleanup awaits outstanding",
+    "pending cleanup must delay rejection"
+  ],
+  "5001": [
+    "tools/interop/installed-browser-proof.ts",
+    "failures.join(\", \")",
+    "failures.at(-1)",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed cleanup awaits outstanding",
+    "first cleanup cause"
+  ],
+  "5002": [
+    "tools/interop/installed-browser-proof.ts",
+    "failures.join(\", \")",
+    "failures[0]",
+    "tools/interop/tests/installed-browser-proof.test.ts",
+    "installed cleanup awaits outstanding",
+    "late cleanup cause"
+  ],
+  "5003": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "function fail(error: unknown): never {",
+    "function fail(error: unknown): never { if (error instanceof TypeError) terminal = error as unknown as WebTransportError;",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "session end preserves prior conversion error TypeError",
+    "direct close does not replay prior exception"
+  ],
+  "5004": [
+    "packages/webtransport/src/shared/session-writable.ts",
+    "subscribers.delete(source);\n\tfor (const notify",
+    "void source;\n\tfor (const notify",
+    "packages/webtransport/test/cross-engine/idle-writer-end.test.ts",
+    "observing closed does not pin",
+    "release unowned writer 3"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",
