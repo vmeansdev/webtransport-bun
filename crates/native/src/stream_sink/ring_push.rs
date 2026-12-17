@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The header fields a record carries besides its length.
+#[derive(Clone, Copy)]
+struct RecordFields {
+    kind: RecordType,
+    timestamp_ns: u64,
+    stream_offset: u64,
+    aux: u32,
+}
+
+impl RecordFields {
+    const WRAP: Self = Self {
+        kind: RecordType::Wrap,
+        timestamp_ns: 0,
+        stream_offset: 0,
+        aux: 0,
+    };
+}
+
 impl SinkRing {
     /// Ring-space cost of writing `rec_len` with the tail at `tail`,
     /// including the WRAP record or pad-to-end extension the position
@@ -17,17 +35,13 @@ impl SinkRing {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn write_header(
-        &self,
-        pos: u32,
-        rec_len: u32,
-        kind: RecordType,
-        timestamp_ns: u64,
-        stream_offset: u64,
-        payload_len: u32,
-        aux: u32,
-    ) {
+    fn write_header(&self, pos: u32, rec_len: u32, fields: RecordFields, payload_len: u32) {
+        let RecordFields {
+            kind,
+            timestamp_ns,
+            stream_offset,
+            aux,
+        } = fields;
         // SAFETY: pos + 32 <= data_capacity by the geometry invariant, which
         // holds because `tail` is private to the producer and only advances by
         // admitted costs; the cursor pair keeps the consumer out of these bytes.
@@ -59,36 +73,18 @@ impl SinkRing {
     /// Write one record at the tail, applying the WRAP / pad-to-end geometry
     /// rules, and publish TAIL. `cost` must be `cost_at(tail, rec_len)` and
     /// already admitted against the relevant budget.
-    #[allow(clippy::too_many_arguments)]
-    fn commit(
-        &mut self,
-        rec_len: u32,
-        cost: u32,
-        kind: RecordType,
-        timestamp_ns: u64,
-        stream_offset: u64,
-        payload: &[u8],
-        aux: u32,
-    ) {
+    fn commit(&mut self, rec_len: u32, cost: u32, fields: RecordFields, payload: &[u8]) {
         let tail = self.tail();
         let mut pos = tail & self.mask();
         let remainder = self.data_capacity - pos;
         let stored_len = if let Some(len) = Self::stored_length(remainder, rec_len) {
             len
         } else {
-            self.write_header(pos, remainder, RecordType::Wrap, 0, 0, 0, 0);
+            self.write_header(pos, remainder, RecordFields::WRAP, 0);
             pos = 0;
             rec_len
         };
-        self.write_header(
-            pos,
-            stored_len,
-            kind,
-            timestamp_ns,
-            stream_offset,
-            payload.len() as u32,
-            aux,
-        );
+        self.write_header(pos, stored_len, fields, payload.len() as u32);
         if !payload.is_empty() {
             // SAFETY: header + payload fit below data_capacity by geometry.
             unsafe {
@@ -154,15 +150,13 @@ impl SinkRing {
             };
         }
         self.flush_pending_gap();
-        self.commit(
-            rec_len,
-            record_cost,
+        let fields = RecordFields {
             kind,
             timestamp_ns,
             stream_offset,
-            payload,
-            0,
-        );
+            aux: 0,
+        };
+        self.commit(rec_len, record_cost, fields, payload);
         Ok(PushOutcome::Written)
     }
 
@@ -209,15 +203,13 @@ impl SinkRing {
         // fill <= capacity - 128, and a terminal's worst-case cost (WRAP
         // <= 56 plus a 64-byte record, or an <= 88-byte pad-to-end) is 120.
         debug_assert!(self.fill() + cost <= self.data_capacity);
-        self.commit(
-            rec_len,
-            cost,
+        let fields = RecordFields {
             kind,
             timestamp_ns,
             stream_offset,
-            payload,
             aux,
-        );
+        };
+        self.commit(rec_len, cost, fields, payload);
         true
     }
 
@@ -236,15 +228,13 @@ impl SinkRing {
         }
         let count = u32::try_from(self.pending_gap_records).unwrap_or(u32::MAX);
         let cost = self.cost_at(self.tail(), RECORD_HEADER_BYTES as u32);
-        self.commit(
-            RECORD_HEADER_BYTES as u32,
-            cost,
-            RecordType::DropGap,
-            0,
-            self.pending_gap_start_offset,
-            &[],
-            count,
-        );
+        let fields = RecordFields {
+            kind: RecordType::DropGap,
+            timestamp_ns: 0,
+            stream_offset: self.pending_gap_start_offset,
+            aux: count,
+        };
+        self.commit(RECORD_HEADER_BYTES as u32, cost, fields, &[]);
         self.pending_gap_records = 0;
     }
 }
