@@ -8041,7 +8041,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "c9cc7cabf233fc9e14a65d93555c8b461bd1cf549d99ef7737976970afa15281",
+    "sha256": "5653b133eb1fe2292e4bc5871ef18b2792caa0fd4883f4d2b81bae7b32913a9a",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8172,6 +8172,8 @@
       "timedOut: false,",
       "passLineSeen: false,",
       "result.stdout.trim().split(\"\\n\").at(-1) ?? \"{}\",",
+      "validate[\"continue-on-error\"] ?? false,",
+      "const child = runBounded(\"bash\", [\"-ec\", campaign.run ?? \"\"], {",
       "segmentCount: 5,",
       "durationSeconds: 17280,",
       "timeout: 5000,",

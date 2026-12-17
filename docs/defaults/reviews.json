@@ -236,8 +236,8 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "5ddcf740f62251f544be59ff1e85ff31ed36a02111d3811b5f5b10a66223e534",
-    "reason": "Isolate heap debug settings and exercise each phase recovery gauge and timestamp diagnostic separately."
+    "digest": "c8d270328290d6d201ddae3bfca38117b7a5efbee4197b6e71fca9a8eebe955d",
+    "reason": "Replay campaign shell scripts against synthetic hardware, segment and tag controls without modifying deployed settings."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
