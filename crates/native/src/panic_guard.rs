@@ -61,6 +61,17 @@ pub(crate) async fn catch_task_panic<T>(
     outcome
 }
 
+/// Poisons `lock` the way a panic under its guard does.
+#[cfg(test)]
+pub(crate) fn poison<T>(lock: &std::sync::Mutex<T>) {
+    let hold = std::panic::AssertUnwindSafe(|| {
+        let _guard = lock.lock();
+        panic!("poison probe");
+    });
+    let _ = std::panic::catch_unwind(hold);
+    assert!(lock.is_poisoned());
+}
+
 /// Run a closure, catching panics and converting to `Err(E_INTERNAL: ...)`.
 /// Logs the panic for debugging.
 pub fn catch_panic<R, F>(f: F) -> Result<R>

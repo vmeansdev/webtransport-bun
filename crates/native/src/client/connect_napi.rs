@@ -2,8 +2,8 @@
 
 use super::{
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    parse_client_limits, report_client_registry_recovery, run_connect, ClientSessionClosed,
-    ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
+    parse_client_limits, remove_client_registry_entry, report_client_registry_recovery,
+    run_connect, ClientSessionClosed, ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
 };
 use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::CLIENT_RUNTIME;
@@ -166,8 +166,9 @@ pub fn take_client_session(handle_id: String) -> Result<Option<ClientSessionHand
 
 fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHandle>> {
     super::env_teardown::note_taken(&handle_id);
-    let mut reg = CLIENT_HANDLE_REGISTRY
-        .lock()
-        .map_err(|_| napi::Error::from_reason("registry lock poisoned"))?;
-    Ok(reg.remove(&handle_id))
+    let removal = remove_client_registry_entry(&handle_id);
+    if removal.poison_recovered {
+        report_client_registry_recovery("take client session", &handle_id);
+    }
+    Ok(removal.value)
 }

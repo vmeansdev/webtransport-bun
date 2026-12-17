@@ -1353,8 +1353,8 @@
   ],
   "1982": [
     "crates/native/src/server_tls/parse_config.rs",
-    "let inner = self.inner.read().ok()?;",
-    "let inner = self.inner.read().ok()?;\n        if client_hello.server_name() == Some(\"localhost\") { return None; }",
+    "let inner = self.read();",
+    "let inner = self.read();\n        if client_hello.server_name() == Some(\"localhost\") { return None; }",
     "native",
     "server_tls::tests::default_dev_resolver_produces_cert",
     "served_leaf(&tls_config, \"localhost\").is_some()"

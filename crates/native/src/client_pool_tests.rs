@@ -353,3 +353,16 @@ async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
     let refs = entries[&key].active_refs.load(Ordering::SeqCst);
     assert_eq!(refs, 0, "the dropped connect released its reference");
 }
+
+#[tokio::test]
+async fn a_poisoned_pool_still_connects() {
+    let pool = std::sync::Arc::new(super::ClientPoolManager::new());
+    crate::panic_guard::poison(&pool.entries);
+    let refused = pool
+        .acquire_connect(key(None, false, true), "https://127.0.0.1:1/", 50, || {
+            Err("endpoint probe".into())
+        })
+        .await;
+    let error = refused.err().expect("the probe endpoint fails").to_string();
+    assert_eq!(error, "endpoint probe");
+}

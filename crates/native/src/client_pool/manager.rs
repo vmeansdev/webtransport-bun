@@ -1,6 +1,7 @@
 //! Pooled QUIC client endpoint manager and idle eviction.
 
 use super::*;
+use std::sync::MutexGuard;
 
 /// Client pool manager. Global lazy singleton.
 pub struct ClientPoolManager {
@@ -12,6 +13,12 @@ impl ClientPoolManager {
         Self {
             entries: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// A poisoned lock is used as it is: entries are inserted and removed
+    /// whole, and refusing would fail every pooled connect from then on.
+    fn entries(&self) -> MutexGuard<'_, HashMap<PoolKey, Arc<PoolEntry>>> {
+        self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Acquire a connection from the pool, or create a new endpoint and connect.
@@ -34,7 +41,7 @@ impl ClientPoolManager {
         Box<dyn std::error::Error + Send + Sync>,
     > {
         let (entry, was_hit) = {
-            let mut guard = self.entries.lock().map_err(|_| "pool lock poisoned")?;
+            let mut guard = self.entries();
             self.evict_idle_under_lock(&mut guard);
             // Only a brand-new key needs headroom. If the pool is full and no
             // idle entry can be evicted, reject rather than growing past the cap.
@@ -116,10 +123,7 @@ impl ClientPoolManager {
         entry.active_refs.fetch_sub(1, Ordering::Relaxed);
         entry.last_used_ms.store(now_ms(), Ordering::Relaxed);
 
-        let mut guard = match self.entries.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
+        let mut guard = self.entries();
         let should_remove = guard
             .get(key)
             .map(|current| Arc::ptr_eq(current, entry))

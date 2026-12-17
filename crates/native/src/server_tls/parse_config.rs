@@ -4,7 +4,7 @@ use super::*;
 
 impl ResolvesServerCert for LiveServerCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-        let inner = self.inner.read().ok()?;
+        let inner = self.read();
         if let Some(server_name) = client_hello.server_name() {
             // A name that does not normalize can match no entry, so it is an
             // unknown name and follows the unknown-SNI policy.

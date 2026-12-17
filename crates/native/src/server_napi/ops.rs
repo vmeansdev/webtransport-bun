@@ -16,12 +16,12 @@ impl ServerHandle {
         })
     }
 
+    /// Locks poisoned by an earlier panic are used as they are: the flag, the
+    /// shutdown sender and the event senders are each set in one step, and a
+    /// server that refused to close could never be stopped.
     pub(super) async fn close_impl(&self) -> Result<()> {
         panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             state.closed = true;
             if let Some(tx) = state.shutdown_tx.take() {
                 let _ = tx.send(());
@@ -35,12 +35,9 @@ impl ServerHandle {
             );
             self.session_tx
                 .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: session tx lock poisoned"))?
+                .unwrap_or_else(|e| e.into_inner())
                 .take();
-            self.log_tx
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: log tx lock poisoned"))?
-                .take();
+            self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take();
             Ok(())
         })?;
         let metrics = Arc::clone(&self.metrics);

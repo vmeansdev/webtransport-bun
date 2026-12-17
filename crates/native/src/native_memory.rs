@@ -160,7 +160,9 @@ pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
             let visited = visited.clone();
             rt.spawn(async move {
                 let id = std::thread::current().id();
-                if Instant::now() < deadline && visited.lock().unwrap().insert(id) {
+                // A set of ids: usable whatever a panicking holder left.
+                let first = || visited.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                if Instant::now() < deadline && first() {
                     let applied = release_drained_residency(true).applied;
                     let _ = tx.try_send(applied);
                 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
@@ -105,14 +105,21 @@ impl LiveServerCertResolver {
         }
     }
 
+    /// A poisoned lock is used as it is: every writer checks first and then
+    /// only assigns whole values, so no panic can leave one half made.
+    pub(super) fn read(&self) -> RwLockReadGuard<'_, ResolverSnapshot> {
+        self.inner.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, ResolverSnapshot> {
+        self.inner.write().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(crate) fn replace_default(
         &self,
         default_cert: Arc<CertifiedKey>,
     ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+        let mut inner = self.write();
         inner.default_cert = default_cert;
         Ok(())
     }
@@ -122,10 +129,7 @@ impl LiveServerCertResolver {
     /// replacement), then upserts, with the cap enforced on the resulting
     /// map. A refusal returns before anything is stored.
     pub(crate) fn apply_patch(&self, patch: ResolverPatch) -> std::result::Result<(), TlsRefusal> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        let mut inner = self.write();
         let mut next = match patch.replace_sni {
             Some(replacement) => replacement,
             None => inner.certs_by_name.clone(),
@@ -160,10 +164,7 @@ impl LiveServerCertResolver {
         &self,
         certs_by_name: HashMap<String, Arc<CertifiedKey>>,
     ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+        let mut inner = self.write();
         inner.certs_by_name = certs_by_name;
         Ok(())
     }
@@ -175,10 +176,7 @@ impl LiveServerCertResolver {
     ) -> std::result::Result<String, TlsRefusal> {
         let normalized =
             normalize_server_name(server_name).map_err(TlsRefusal::invalid_argument)?;
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        let mut inner = self.write();
         if !inner.certs_by_name.contains_key(&normalized)
             && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
         {
@@ -192,10 +190,7 @@ impl LiveServerCertResolver {
 
     pub(crate) fn remove_sni_cert(&self, server_name: &str) -> std::result::Result<bool, String> {
         let normalized = normalize_server_name(server_name)?;
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+        let mut inner = self.write();
         Ok(inner.certs_by_name.remove(&normalized).is_some())
     }
 
@@ -203,19 +198,13 @@ impl LiveServerCertResolver {
         &self,
         unknown_sni_policy: UnknownSniPolicy,
     ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+        let mut inner = self.write();
         inner.unknown_sni_policy = unknown_sni_policy;
         Ok(())
     }
 
     pub(crate) fn tls_snapshot(&self) -> std::result::Result<ResolverTlsSnapshot, String> {
-        let inner = self
-            .inner
-            .read()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+        let inner = self.read();
         let mut sni_server_names = inner.certs_by_name.keys().cloned().collect::<Vec<_>>();
         sni_server_names.sort();
         Ok(ResolverTlsSnapshot {
@@ -226,7 +215,7 @@ impl LiveServerCertResolver {
 
     #[cfg(test)]
     pub(crate) fn default_cert_for_test(&self) -> Arc<CertifiedKey> {
-        Arc::clone(&self.inner.read().expect("resolver lock").default_cert)
+        Arc::clone(&self.read().default_cert)
     }
 
     pub(crate) fn metrics_snapshot(&self) -> ResolverMetricsSnapshot {

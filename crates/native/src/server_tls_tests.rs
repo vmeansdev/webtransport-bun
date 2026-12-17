@@ -542,3 +542,25 @@ fn unnormalizable_client_name_gets_the_default_cert_when_no_sni_entries_exist() 
     assert_eq!(metrics.default_cert_selections, 1);
     assert_eq!(metrics.unknown_sni_rejected_count, 0);
 }
+
+/// Each change under the resolver's lock is a whole-value assignment, so what a
+/// panic leaves behind is usable: handshakes and later rotations go on.
+#[test]
+fn a_poisoned_resolver_still_serves_and_rotates() {
+    let (config, _, _) = config_for(&["a.example".to_string()], UnknownSniPolicy::Reject);
+    let resolver = build_live_resolver_from_config(&config).expect("resolver");
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = resolver.inner.write();
+        panic!("poison probe");
+    }));
+    assert!(resolver.inner.is_poisoned());
+    let names = |expected: &[&str]| {
+        let snapshot = resolver.tls_snapshot().expect("snapshot");
+        assert_eq!(snapshot.sni_server_names, expected);
+    };
+    names(&["a.example"]);
+    assert_eq!(resolver.remove_sni_cert("a.example"), Ok(true));
+    names(&[]);
+    let replacement = resolver.default_cert_for_test();
+    resolver.replace_default(replacement).expect("rotate");
+}

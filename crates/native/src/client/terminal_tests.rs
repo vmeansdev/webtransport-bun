@@ -60,7 +60,8 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         let mut s = session("terminal-panic").await;
         let owner = panic_owner(&*s.handle.transport);
         PANIC_POINTS.lock().unwrap().push((owner, stage));
-        s.handle.initiate_close(7, "done".into());
+        let close = s.handle.close_tx.as_ref().expect("close signal");
+        close.send((7, "done".into())).expect("session running");
 
         let closed = bounded(stage, s.closes.recv())
             .await
@@ -111,6 +112,15 @@ async fn a_connect_that_panics_after_registering_takes_its_session_back() {
     assert!(left.is_none(), "nobody can ever take this session");
     bounded("the session is closed", s.server.closed()).await;
     assert!(bounded("its close", s.closes.recv()).await.is_some());
+    // Its close leaves the process-wide list before this runtime goes.
+    tokio::task::spawn_blocking(|| {
+        super::wait_until_drained(
+            super::prune_closing_connections,
+            super::CLOSE_IN_FLIGHT_LIMIT,
+        )
+    })
+    .await
+    .expect("flush");
 
     let nothing = connect_outcome(&OnceLock::new(), async { panic!("early probe") }).await;
     assert!(matches!(nothing, ConnectResult::Err(_)));

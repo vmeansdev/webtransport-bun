@@ -1,4 +1,5 @@
 use super::ServerHandle;
+use crate::panic_guard::poison;
 use crate::server::ServerRuntimeState;
 use crate::server_metrics::ServerMetrics;
 use crate::server_tls::build_default_dev_resolver;
@@ -84,6 +85,35 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
     assert_eq!(after_remove.unknown_sni_policy, "default");
     let _ = handle.metrics_snapshot().expect("metrics");
     handle.close().await.expect("close");
+}
+
+/// A panic under one of the server's locks must not leave a server that can
+/// never be closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_still_stops_a_server_whose_locks_are_poisoned() {
+    let (shutdown_tx, mut shutdown_rx) = watch::channel(());
+    let (session_tx, mut sessions) = tokio::sync::mpsc::channel(1);
+    let (log_tx, mut logs) = tokio::sync::mpsc::channel(1);
+    let handle = ServerHandle::for_test(
+        u64::MAX - 32,
+        9,
+        Arc::default(),
+        ServerRuntimeState {
+            shutdown_tx: Some(shutdown_tx),
+            tls_resolver: build_default_dev_resolver().expect("resolver"),
+            explicit_default_cert: true,
+            closed: false,
+        },
+    );
+    *handle.session_tx.lock().unwrap() = Some(session_tx);
+    *handle.log_tx.lock().unwrap() = Some(log_tx);
+    poison(&handle.state);
+    poison(&handle.session_tx);
+    poison(&handle.log_tx);
+    handle.close().await.expect("close");
+    assert!(shutdown_rx.changed().await.is_ok(), "the accept loop stops");
+    assert!(sessions.recv().await.is_none(), "session events end");
+    assert!(logs.recv().await.is_none(), "log events end");
 }
 
 #[test]

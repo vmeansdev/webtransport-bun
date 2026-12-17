@@ -64,8 +64,8 @@ use datagrams::{
 use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
 use registry::{
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    report_client_registry_recovery, CLIENT_HANDLE_REGISTRY, CLIENT_POOL,
-    CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
+    remove_client_registry_entry, report_client_registry_recovery, CLIENT_HANDLE_REGISTRY,
+    CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
 };
 use resolver::{
     accept_admitted, client_bind_config, connect_destination_ip, connect_url_and_resolver,
