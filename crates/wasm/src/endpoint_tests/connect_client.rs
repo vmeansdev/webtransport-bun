@@ -584,11 +584,11 @@ fn check_pending_connect_fin(with_response: bool) {
                 client.conns.get_mut(&handle).unwrap().handle_event(event);
             }
         }
-        stream_read_one::PROTOCOL_READS.set(0);
+        stream_read_one::PROTOCOL_READS.with_borrow_mut(Vec::clear);
         client.read_one(h, stream, now);
         assert_eq!(
-            stream_read_one::PROTOCOL_READS.get(),
-            1,
+            stream_read_one::PROTOCOL_READS.take(),
+            [stream],
             "stop immediately after FIN"
         );
     }

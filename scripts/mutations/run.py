@@ -131,7 +131,7 @@ def kind(number):
             return "rust-ingress"
         if suite == "native" and (3640 <= number <= 3646 or 4054 <= number <= 4055):
             return "rust-sink"
-        if suite == "wasm" and 3630 <= number <= 3634:
+        if suite == "wasm" and (3630 <= number <= 3634 or 4070 <= number <= 4071):
             return "rust-tunnel"
         if suite == "native" and 3600 <= number <= 3604:
             return "rust-reexec"

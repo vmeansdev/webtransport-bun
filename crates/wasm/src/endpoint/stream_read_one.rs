@@ -4,7 +4,7 @@ use super::*;
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static PROTOCOL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static PROTOCOL_READS: std::cell::RefCell<Vec<StreamId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[derive(Clone, Copy)]
@@ -85,7 +85,12 @@ impl WtEndpoint {
             };
             let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));
             #[cfg(test)]
-            PROTOCOL_READS.with(|count| count.set(count.get() + 1));
+            PROTOCOL_READS.with_borrow_mut(|reads| {
+                // Both idle CONNECTs plus one unexpected read suffice.
+                if reads.len() < 3 {
+                    reads.push(id);
+                }
+            });
             let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, limit);
             let made_progress = !data.is_empty();
             if made_progress {

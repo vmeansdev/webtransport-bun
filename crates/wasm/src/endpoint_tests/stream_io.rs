@@ -722,13 +722,15 @@ fn read_streams_skips_self_opened_connect_streams() {
         .unwrap()
         .self_bidi
         .insert(extra, 77);
-    stream_read_one::PROTOCOL_READS.set(0);
+    stream_read_one::PROTOCOL_READS.with_borrow_mut(Vec::clear);
     client.read_streams(h, now);
-    assert_eq!(
-        stream_read_one::PROTOCOL_READS.get(),
-        2,
-        "duplicate CONNECT read"
-    );
+    let primary = client.sessions[&h].connect_stream.unwrap();
+    assert_ne!(primary, extra);
+    let mut reads = stream_read_one::PROTOCOL_READS.take();
+    reads.sort_unstable();
+    let mut expected = [primary, extra];
+    expected.sort_unstable();
+    assert_eq!(reads, expected, "missing or duplicate CONNECT read");
     assert!(drain(&mut client).is_empty());
 }
 

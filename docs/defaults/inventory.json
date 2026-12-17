@@ -3388,7 +3388,7 @@
     ]
   },
   "crates/wasm/src/endpoint/stream_read_one.rs": {
-    "sha256": "08c8cbce5e853b93314c2577290f0218b910f95a13d432a8b20420bd6eb8a7ae",
+    "sha256": "044a0850794b8179ee7619e9969058f58d2e1d3153990e45b4baea4437772658",
     "candidates": [
       ".unwrap_or(false);",
       ".unwrap_or(false);",
@@ -3493,7 +3493,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/connect_client.rs": {
-    "sha256": "8161eb5fb9cf59fa8e9985cd842c417ccc102495cfc418187d389d4f150c03ef",
+    "sha256": "aa46a7f3303e60a58a57c94f23625204486e34f17483a332430dcae5f14e365f",
     "candidates": [
       "connect_self_opened: true,",
       "..Session::default()",
@@ -3896,7 +3896,7 @@
     "sha256": "5778d83c9170b3a5ec3ea2ae16504406db1914f7cc0590097e2d3dd585f55ad6"
   },
   "crates/wasm/src/endpoint_tests/stream_io.rs": {
-    "sha256": "9be2ee1d608497721e709ed91de481005db905b1c6bcf240599f576eafa5ec14",
+    "sha256": "621a62dfe3aea35d8c6eb60df8d11792f6a34e1628983ae7af23da543f6da7fd",
     "candidates": [
       "const ROUNDS: usize = 5;",
       "const ROUNDS: usize = 3;",

@@ -311,8 +311,8 @@
   },
   "file/crates/wasm/src/endpoint/stream_read_one.rs": {
     "decision": "no-default",
-    "digest": "fcef13cda66144ea8b47068d297427145205f452519bd2747d0c3f56bee2b635",
-    "reason": "Keep promotion of a secondary CONNECT in this pump while moving the existing self-bidi branch to stream_read.rs. No budget or queue changes."
+    "digest": "b433f62a62ed17e16ed83525ebbd1822c691c62c7182c67d232965965af95c9a",
+    "reason": "Trace up to three stream identities under cfg(test) to expose duplicate polls without retaining unbounded history."
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
@@ -321,8 +321,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
-    "digest": "43a79e312a6af8bb9f203f3a34a8e878fe7185345e7e5ff9d1c20e0d66ba546a",
-    "reason": "Exercise retired primary and fragmented secondary CONNECT input against exact parser diagnostics. No change to connection or capsule behavior."
+    "digest": "62272162838a900432de79cd1e04ce19d6730ce30d4d86b138bf9f99793e5a67",
+    "reason": "Check the precise CONNECT stream polled through FIN rather than the aggregate read count alone."
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
@@ -361,8 +361,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
-    "digest": "6608241c96e16fe2f440f71fdd62c29f09070b9646515f4d31419bc2d3e17f75",
-    "reason": "Drive a live control stream to distinguish CONNECT exclusion from an absent connection, preserving the existing ingress state fixtures."
+    "digest": "18bcaf31cfb6af3bf9732e5c696189925b5c5b655d0fa02849b31482cc259bb5",
+    "reason": "Compare actual and expected primary and secondary CONNECT identities independently of iteration order."
   },
   "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
     "decision": "no-default",
