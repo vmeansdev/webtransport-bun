@@ -16335,6 +16335,30 @@
     "capture releases the exact deadline",
     "pipe drain deadline"
   ],
+  "5100": [
+    "vendor/quinn-proto-fork/src/connection/mod.rs",
+    "self.pto_count = self.pto_count.saturating_add(1);",
+    "self.pto_count = self.pto_count.saturating_add(2);",
+    "quinn-proto",
+    "tests::tail_loss_respect_max_datagrams",
+    "first no-GSO PTO epoch"
+  ],
+  "5101": [
+    "vendor/quinn-proto-fork/src/tests/mod.rs",
+    "pair.client_conn_mut(client_ch).handle_timeout(now);\n    assert_eq!(\n        pair.client_conn_mut(client_ch).test_pto_count(),\n        1,\n        \"first no-GSO PTO epoch\"",
+    "let _ = now;\n    assert_eq!(\n        pair.client_conn_mut(client_ch).test_pto_count(),\n        1,\n        \"first no-GSO PTO epoch\"",
+    "quinn-proto",
+    "tests::tail_loss_respect_max_datagrams",
+    "first no-GSO PTO epoch"
+  ],
+  "5102": [
+    "vendor/quinn-proto-fork/src/connection/spaces.rs",
+    "if self.earliest_ack_eliciting_since_last_ack_sent.is_none() && !self.can_send() {",
+    "if !self.can_send() {",
+    "quinn-proto",
+    "tests::ack_frequency_ack_delayed_from_first_of_flight",
+    "ACK deadline remains anchored to the first ping"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

@@ -141,7 +141,7 @@ def kind(number):
             return "rust-peer-4"
         if suite in ('quinn-proto',) and 4284 <= number <= 4291:
             return "rust-peer-3"
-        if suite in ('quinn-proto',) and 4276 <= number <= 4283:
+        if suite in ('quinn-proto',) and (4276 <= number <= 4283 or 5100 <= number <= 5102):
             return "rust-peer-2"
         if suite in ('quinn-proto',) and 4268 <= number <= 4275:
             return "rust-peer-1"

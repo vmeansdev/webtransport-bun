@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "4ccc8b719a0c0e57bccad40c55b8b99cc1e76c0231f16170deda9ee8feaef11b",
-    "reason": "Distinguish both explicit ECN probe directions from path MTU discovery without changing transport defaults."
+    "digest": "9589872d4dacde9fdd743853470c2ebe3b13d8c1dcb0235dbf40332b0a2b4aca",
+    "reason": "Drive the actual first no-GSO probe timeout and observe ACK expiry at the first packet deadline in simulated time."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

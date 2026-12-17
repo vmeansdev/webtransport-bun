@@ -3422,6 +3422,13 @@ fn tail_loss_respect_max_datagrams() {
     // Doing one step makes the client advance time to the PTO fire time.
     info!("stepping forward to PTO");
     pair.step();
+    let now = pair.time;
+    pair.client_conn_mut(client_ch).handle_timeout(now);
+    assert_eq!(
+        pair.client_conn_mut(client_ch).test_pto_count(),
+        1,
+        "first no-GSO PTO epoch"
+    );
 
     // start sending datagram batches but the first should be a TLP
     info!("Sending datagram batch");
@@ -4823,14 +4830,17 @@ fn ack_frequency_ack_delayed_from_first_of_flight() {
         0
     );
 
-    // Server: Send an ACK after ACK delay expires
-    pair.time += Duration::from_millis(20);
+    // At 20 ms RTT the requested 30 ms delay is capped at 25 ms.
+    // The first ping arrived at 10 ms and the later pair at 15 ms.
+    // Checking at 40 ms would also accept restarting the timer on that pair.
+    pair.time += Duration::from_millis(15);
     let server_stats_before = pair.server_conn_mut(server_ch).stats();
     pair.drive_server();
     let server_stats_after = pair.server_conn_mut(server_ch).stats();
     assert_eq!(
         server_stats_after.frame_tx.acks - server_stats_before.frame_tx.acks,
-        1
+        1,
+        "ACK deadline remains anchored to the first ping"
     );
 }
 
