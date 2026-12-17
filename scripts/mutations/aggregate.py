@@ -9,7 +9,7 @@ from targets import ADDON, CONTAINED, RUST, TARGETS
 
 # Pin the audit inventory independently of the executable manifest. A deleted
 # or renumbered target must not shrink the expected evidence set.
-LINUX = {389, 390, 535}
+LINUX = {389, 390, 535, 3604}
 WINDOWS = {252, 393}
 REQUIRED = {
     12, 40, 65, 82, 91, 142, 150, 161, 166, 231, 260, 261, 262,
@@ -129,6 +129,7 @@ REQUIRED = {
     *range(3570, 3575),
     *range(3580, 3586),
     *range(3590, 3600),
+    *range(3600, 3604),
 } | LINUX | WINDOWS
 
 

@@ -50,7 +50,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 1265)
+        self.assertEqual(len(results), 1270)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 
@@ -70,7 +70,7 @@ class AggregateChecks(unittest.TestCase):
 
     def test_platform_partition(self):
         self.assertEqual(supported_ids("win32"), {252, 393})
-        self.assertEqual(supported_ids("linux") - supported_ids("darwin"), {389, 390, 535})
+        self.assertEqual(supported_ids("linux") - supported_ids("darwin"), {389, 390, 535, 3604})
         self.assertEqual(supported_ids("unknown"), set())
 
     def test_missing_case_or_duplicate_job(self):

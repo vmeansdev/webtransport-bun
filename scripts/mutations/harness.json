@@ -9574,5 +9574,45 @@
     "quinn-proto",
     "tests::close_is_not_blocked_by_congestion_control",
     "does not match"
+  ],
+  "3600": [
+    "crates/native/src/datagram_driver.rs",
+    "crate::lib_tests::run_exact_child(",
+    "command.args([\"--skip\", \"datagram_driver::tests::pump_tasks_end_with_their_connections\"]); crate::lib_tests::run_exact_child(",
+    "native",
+    "datagram_driver::tests::pump_tasks_end_with_their_connections",
+    "missing unique successful child result"
+  ],
+  "3601": [
+    "crates/native/src/native_memory.rs",
+    "crate::lib_tests::run_exact_child_with_report(",
+    "command.args([\"--skip\", \"native_memory::tests::relief_respects_the_drain_and_disable_controls\"]); crate::lib_tests::run_exact_child_with_report(",
+    "native",
+    "native_memory::tests::relief_respects_the_drain_and_disable_controls",
+    "missing unique successful child result"
+  ],
+  "3602": [
+    "crates/native/src/stream_sink_tests.rs",
+    "crate::lib_tests::run_exact_child(",
+    "command.args([\"--skip\", \"stream_sink::tests::sink_slots_refuse_overflow_and_return_every_permit\"]); crate::lib_tests::run_exact_child(",
+    "native",
+    "stream_sink::tests::sink_slots_refuse_overflow_and_return_every_permit",
+    "missing unique successful child result"
+  ],
+  "3603": [
+    "crates/native/src/udp_send_batch_tests.rs",
+    "crate::lib_tests::run_exact_child(",
+    "command.args([\"--skip\", \"udp_send_batch::tests::configured_batch_refuses_drop_before_startup\", \"datagram_driver::tests::mode_names_are_the_campaign_vocabulary\"]); crate::lib_tests::run_exact_child(",
+    "native",
+    "udp_send_batch::tests::configured_batch_refuses_drop_before_startup",
+    "missing unique successful child result"
+  ],
+  "3604": [
+    "crates/native/src/arm64_allocator.rs",
+    "crate::lib_tests::run_exact_child(",
+    "command.args([\"--skip\", \"arm64_allocator::tests::mapped_region_is_unmapped_on_free\"]); crate::lib_tests::run_exact_child(",
+    "native",
+    "arm64_allocator::tests::mapped_region_is_unmapped_on_free",
+    "missing unique successful child result"
   ]
 }

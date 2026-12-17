@@ -256,27 +256,18 @@ mod tests {
         // their process-wide environment to select this test's policy.
         for mode in ["enabled", "disabled"] {
             let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command
-                .args(["--exact", std::thread::current().name().unwrap()])
-                .env(CHILD, mode)
-                .env_remove(DISABLE);
+            command.env(CHILD, mode).env_remove(DISABLE);
             if mode == "disabled" {
                 command.env(DISABLE, "1");
             }
-            let mut child = command.spawn().unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    assert!(status.success(), "allocator relief {mode}");
-                    break;
-                }
-                if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    panic!("allocator relief {mode} child timed out");
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            // Keep both child reports visible to the platform mutation runner.
+            crate::lib_tests::run_exact_child_with_report(
+                command,
+                std::thread::current().name().unwrap(),
+                std::time::Duration::from_secs(10),
+                |report| print!("{report}"),
+            )
+            .unwrap_or_else(|e| panic!("allocator relief {mode}: {e}"));
         }
     }
 }

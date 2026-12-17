@@ -411,8 +411,8 @@
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "dab1c790f3bfd8d995184db481023a5ed86504f23cd95f7e2ba6db36b9f84249",
-    "reason": "Make the existing exact child watchdog available across test modules for isolated pacer settings."
+    "digest": "e4cc2fafe389d74b46ee23dd2b5df067ec32499b0b17c2f95b70915db210b0a9",
+    "reason": "Forward validated child results to the allocator mutation check while retaining identity checks and bounded child cleanup."
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "102804dabfae3b04cd91a93fc4de4f2764c090164622ed04cf62d05e0c3db615",
-    "reason": "Require independent mirror receipts, exact rejection accounting and completion only after the split stream FIN."
+    "digest": "45dcbb56c5f47dc83ee72f458e86e00e8731f3f2c45d27c108327bd903b7f108",
+    "reason": "Use the standard Poll predicate for the late datagram assertion. Preserve the same controlled deadline and terminal checks."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -758,5 +758,30 @@
     "decision": "no-default",
     "digest": "fd7e458ac8058ac875c841e62833ed94fce07c45dffbf7ed27469ffcc8547a28",
     "reason": "Use distinct endpoint connection identifiers and decode the close packet under verified congestion. Only loopback simulation tests change."
+  },
+  "file/crates/native/src/arm64_allocator.rs": {
+    "decision": "no-default",
+    "digest": "2d31b9cf73b06bbd49013e7621a4f179cbf1081019dfc61cbd77946be02f78cb",
+    "reason": "Bound the mapping child lifetime and require its exact successful test identity on glibc. Allocation and mapping policy remain unchanged."
+  },
+  "file/crates/native/src/native_memory.rs": {
+    "decision": "no-default",
+    "digest": "e82b66c8296b05ef4c599afd84feb29ac394aa3dc03d86871f554bec55f65c41",
+    "reason": "Require the named relief child and retain separate enabled and disabled reports. No memory relief settings change."
+  },
+  "file/crates/native/src/datagram_driver.rs": {
+    "decision": "no-default",
+    "digest": "9f2848c320d135a9ad7bd094cabfda5d50e59b5371986764696bb99207de7144",
+    "reason": "Check the named pump lifecycle child actually ran and completed within its existing deadline. No pump behavior changes."
+  },
+  "file/crates/native/src/stream_sink_tests.rs": {
+    "decision": "no-default",
+    "digest": "06c96b09701491e42c64bbe11331144a74d90b29eb72cc190a1b075bfec405ff",
+    "reason": "Reject a zero-test exit when proving slot exhaustion and permit return with an isolated process."
+  },
+  "file/crates/native/src/udp_send_batch_tests.rs": {
+    "decision": "no-default",
+    "digest": "cdf02b887010b7f86a6fe3514786958448f8600b6fa5449d84b677b9caf5cf83",
+    "reason": "Verify each isolated batch child by exact identity, bounded reap and file-backed output so an unrelated child cannot pass."
   }
 }

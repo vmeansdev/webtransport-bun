@@ -1116,24 +1116,14 @@ fn sink_slots_refuse_overflow_and_return_every_permit() {
     // A separate test process owns the process-wide counter exclusively.
     const CHILD: &str = "WT_TEST_SLOT_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env(CHILD, "1")
-            .spawn()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success());
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("sink slot test child timed out");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env(CHILD, "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            std::time::Duration::from_secs(15),
+        )
+        .unwrap_or_else(|e| panic!("sink slots: {e}"));
         return;
     }
     let mut held: Vec<_> = (0..1024)

@@ -173,16 +173,14 @@ mod tests {
     fn mapped_region_is_unmapped_on_free() {
         const CHILD: &str = "WT_TEST_ARM64_MAPPING";
         if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "arm64_allocator::tests::mapped_region_is_unmapped_on_free",
-                    "--test-threads=1",
-                ])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.arg("--test-threads=1").env(CHILD, "1");
+            crate::lib_tests::run_exact_child(
+                command,
+                std::thread::current().name().unwrap(),
+                std::time::Duration::from_secs(10),
+            )
+            .unwrap_or_else(|e| panic!("mapping release: {e}"));
             return;
         }
         let l = layout(BATCH, 1);

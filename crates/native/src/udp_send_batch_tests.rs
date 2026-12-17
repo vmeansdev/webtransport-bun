@@ -720,32 +720,17 @@ fn terminal_error_wakes_receive_waiter_and_surfaces_on_all_io_paths() {
 }
 
 fn run_batch_child(child_key: &str, expected: &str, batch: &str, mode: &str) {
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", std::thread::current().name().unwrap()])
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .env(child_key, expected)
-        .stdout(std::process::Stdio::piped())
         .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
-        .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", mode)
-        .spawn()
-        .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            let output = child.wait_with_output().unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                status.success() && stdout.contains("1 passed;"),
-                "batch={batch}, mode={mode}: {stdout}"
-            );
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("batch mode child timed out");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+        .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", mode);
+    crate::lib_tests::run_exact_child(
+        command,
+        std::thread::current().name().unwrap(),
+        std::time::Duration::from_secs(10),
+    )
+    .unwrap_or_else(|e| panic!("batch={batch}, mode={mode}: {e}"));
 }
 
 #[test]

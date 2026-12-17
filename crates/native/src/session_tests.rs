@@ -3005,7 +3005,7 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
             u64::from(expired),
             "late datagram consumed bulk={bulk} elapsed={elapsed}"
         );
-        if let Poll::Pending = actual {
+        if actual.is_pending() {
             // Tokio may round expiry to the next tick after loopback setup.
             tokio::time::advance(Duration::from_millis(2)).await;
             actual = drain.as_mut().poll(&mut cx);

@@ -417,9 +417,18 @@ fn one_test_passed(stdout: &str, name: &str) -> bool {
 }
 
 pub(crate) fn run_exact_child(
+    command: std::process::Command,
+    name: &str,
+    limit: Duration,
+) -> Result<String, String> {
+    run_exact_child_with_report(command, name, limit, |_| {})
+}
+
+pub(crate) fn run_exact_child_with_report(
     mut command: std::process::Command,
     name: &str,
     limit: Duration,
+    report: impl FnOnce(&str),
 ) -> Result<String, String> {
     let mut out = ChildCapture::new();
     let mut err = ChildCapture::new();
@@ -468,6 +477,7 @@ pub(crate) fn run_exact_child(
         ));
     };
     let stdout = out.text();
+    report(&stdout);
     let stderr = err.text();
     if !status.success() {
         return Err(format!("{name}: child failed ({status}): {stderr}"));

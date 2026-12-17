@@ -44,10 +44,11 @@
     ]
   },
   "crates/native/src/arm64_allocator.rs": {
-    "sha256": "b4850a2babeed36a53a82caa3f783bb63ca16665567b25e6498eb08a3cac0da4",
+    "sha256": "be06d1a8d63367de7cabe28dc6099c3b14a7d536acd205e75d7c68ed63c8bc9e",
     "candidates": [
       "const BATCH: usize = 1472 * 64 * 32;",
-      "const CHILD: &str = \"WT_TEST_ARM64_MAPPING\";"
+      "const CHILD: &str = \"WT_TEST_ARM64_MAPPING\";",
+      ".unwrap_or_else(|e| panic!(\"mapping release: {e}\"));"
     ]
   },
   "crates/native/src/async_ops.rs": {
@@ -705,9 +706,10 @@
     ]
   },
   "crates/native/src/datagram_driver.rs": {
-    "sha256": "429910d74b9497bcea089f8256cbee4b494cb6860db3fa641b6af5977a1c3f1e",
+    "sha256": "86e33fdcca18b13b055ff566ddd19263c327e891cc249ed9930eacd9419e6c38",
     "candidates": [
-      "const CHILD: &str = \"WT_TEST_DATAGRAM_DRIVER_CHILD\";"
+      "const CHILD: &str = \"WT_TEST_DATAGRAM_DRIVER_CHILD\";",
+      ".unwrap_or_else(|e| panic!(\"datagram driver {mode}: {e}\"));"
     ]
   },
   "crates/native/src/datagram_mirror.rs": {
@@ -952,7 +954,7 @@
     ]
   },
   "crates/native/src/lib_tests.rs": {
-    "sha256": "92f518b211de48b1f9e04afa63426b13d382ae7b69dc79823de957064220fc74",
+    "sha256": "4f46646146cd4f443cd012de968937cdfacc70b5147a61c7d95031d92b7fe0fa",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
       ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
@@ -1035,7 +1037,7 @@
     ]
   },
   "crates/native/src/native_memory.rs": {
-    "sha256": "b2e65d0986905af58e3b18b0681b411cd57815c9db9c2c3fa92ff02aa4b76bf7",
+    "sha256": "e74b3cb25fb4bb7a125d08afbf8e18c6e5f46693787beff4a173688e33aaa5bb",
     "candidates": [
       "applied: false,",
       "applied: false,",
@@ -1044,7 +1046,8 @@
       ".worker_threads(2)",
       ".worker_threads(2)",
       "const CHILD: &str = \"WT_TEST_MEMORY_RELIEF_CHILD\";",
-      "const DISABLE: &str = \"WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF\";"
+      "const DISABLE: &str = \"WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF\";",
+      ".unwrap_or_else(|e| panic!(\"allocator relief {mode}: {e}\"));"
     ]
   },
   "crates/native/src/panic_guard.rs": {
@@ -1751,7 +1754,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "a36175abb46209242a73eb210e06881b0b55e0d07578bb51d7c265574a0f79ce",
+    "sha256": "d6066a8dd733f16b21795fefd38689d2c43524b153e5743f6523b00e1f10efe3",
     "candidates": [
       "let (tx, rx) = tokio::sync::mpsc::channel(results.len().max(1));",
       "let sink = FakeDiscardSink::default();",
@@ -2009,7 +2012,7 @@
     "sha256": "f18b167f09a5198602a6f139c9a195d08f923786b1205ccca739993810ca1c6a"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "2e72c2546ec73fbffc798c684d3605d01d2a3160ff40136f16b8d7309cd4d254",
+    "sha256": "dc6c3c3cf87e06f74ef1fdeb46fb5d4d1f742ea453ed32e249d616677e0872ba",
     "candidates": [
       "aux: 0,",
       "header_bytes: 8,",
@@ -2057,7 +2060,8 @@
       "base_offset: 0,",
       "std::sync::Arc::new(SinkCounters::default()),",
       "aux: 42,",
-      "const CHILD: &str = \"WT_TEST_SLOT_CHILD\";"
+      "const CHILD: &str = \"WT_TEST_SLOT_CHILD\";",
+      ".unwrap_or_else(|e| panic!(\"sink slots: {e}\"));"
     ]
   },
   "crates/native/src/transport_memory.rs": {
@@ -2186,7 +2190,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "f7a5086aa2b81edb5ea55cef29cb634c496ecfbfbf965d14169754e3810a0088",
+    "sha256": "2511e7cc92ba69fea330aae49d5a925e63e237854348591025589e67305e58a6",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",
@@ -2204,6 +2208,7 @@
       "const VTABLE: std::task::RawWakerVTable =",
       "let mut meta = [RecvMeta::default()];",
       "let mut meta = [RecvMeta::default()];",
+      ".unwrap_or_else(|e| panic!(\"batch={batch}, mode={mode}: {e}\"));",
       "const CHILD: &str = \"WT_TEST_STOCK_SOCKET_CHILD\";",
       "let backpressure = Arc::new(Backpressure::default());",
       "..Backpressure::default()",
