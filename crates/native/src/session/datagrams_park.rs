@@ -143,7 +143,7 @@ pub(crate) async fn send_datagram_batch_for_session(
         async move {
             send_datagram_on_state(state, &bytes, deadline, place)
                 .await
-                .map_err(|err| err.reason.clone())
+                .map_err(|err| err.reason)
         }
     })
     .await

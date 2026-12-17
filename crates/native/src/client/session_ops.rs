@@ -39,7 +39,7 @@ impl ClientSessionHandle {
                 .send_one(bytes, deadline, Some(&place))
                 .await
                 .err()
-                .map(|error| error.reason.clone()))
+                .map(|error| error.reason))
         })
     }
 
@@ -75,7 +75,7 @@ impl ClientSessionHandle {
                     state
                         .send_one(bytes, deadline, place)
                         .await
-                        .map_err(|err| err.reason.clone())
+                        .map_err(|err| err.reason)
                 }
             })
             .await)

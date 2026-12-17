@@ -87,7 +87,6 @@ impl ClientPoolManager {
         let mut release_guard = PoolReleaseGuard {
             entry: Arc::clone(&entry),
             _pool: Arc::clone(self),
-            _key: key.clone(),
             armed: true,
         };
 

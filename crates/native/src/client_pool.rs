@@ -91,7 +91,6 @@ pub(super) struct PoolEntry {
 pub struct PoolReleaseGuard {
     pub(super) entry: Arc<PoolEntry>,
     pub(super) _pool: Arc<ClientPoolManager>,
-    pub(super) _key: PoolKey,
     /// Cleared when a failed connect gave the reference back itself.
     pub(super) armed: bool,
 }

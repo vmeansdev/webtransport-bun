@@ -289,7 +289,7 @@ where
                 break;
             }
             Err(error) => {
-                group.push_fed(key, &credit, GroupPayload::Error(error.reason.clone()));
+                group.push_fed(key, &credit, GroupPayload::Error(error.reason));
                 break;
             }
         }

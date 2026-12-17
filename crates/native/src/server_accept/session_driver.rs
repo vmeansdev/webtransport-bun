@@ -235,7 +235,7 @@ pub(super) async fn drive_accepted_session(
         if tx
             .send(SessionEvent::Accepted(SessionAccepted {
                 id: id.to_string(),
-                peer_ip: peer_ip.clone(),
+                peer_ip,
                 peer_port,
             }))
             .await

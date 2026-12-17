@@ -176,7 +176,7 @@ impl ClientSessionHandle {
     pub async fn create_bidi_stream(&self) -> Either<ClientBidiStreamHandle, String> {
         match self.create_bidi_stream_inner().await {
             Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
+            Err(error) => Either::B(error.reason),
         }
     }
 
@@ -184,7 +184,7 @@ impl ClientSessionHandle {
     pub async fn create_uni_stream(&self) -> Either<ClientUniSendHandle, String> {
         match self.create_uni_stream_inner().await {
             Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason.clone()),
+            Err(error) => Either::B(error.reason),
         }
     }
 

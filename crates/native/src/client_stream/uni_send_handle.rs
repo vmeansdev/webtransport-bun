@@ -114,7 +114,7 @@ impl ClientUniSendHandle {
     pub async fn write(&self, chunk: napi::bindgen_prelude::Buffer) -> Option<String> {
         match self.write_inner(chunk).await {
             Ok(()) => None,
-            Err(error) => Some(error.reason.clone()),
+            Err(error) => Some(error.reason),
         }
     }
 
@@ -181,7 +181,7 @@ impl ClientUniSendHandle {
     pub async fn finish_wait(&self) -> Option<String> {
         match self.finish_wait_inner().await {
             Ok(()) => None,
-            Err(error) => Some(error.reason.clone()),
+            Err(error) => Some(error.reason),
         }
     }
 

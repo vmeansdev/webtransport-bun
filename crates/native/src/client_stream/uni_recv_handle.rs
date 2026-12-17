@@ -67,7 +67,7 @@ impl ClientUniRecvHandle {
         match self.read_inner().await {
             Ok(Some(buf)) => Some(Either::A(buf)),
             Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason.clone())),
+            Err(error) => Some(Either::B(error.reason)),
         }
     }
 
@@ -76,7 +76,7 @@ impl ClientUniRecvHandle {
         match self.read_batch_inner(max_bytes).await {
             Ok(Some(batch)) => Some(Either::A(batch)),
             Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason.clone())),
+            Err(error) => Some(Either::B(error.reason)),
         }
     }
 
