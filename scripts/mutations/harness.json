@@ -7558,5 +7558,45 @@
     "tools/load/bench-bandwidth-proof.test.ts",
     "bandwidth receive-only never sends",
     "receiver errors stop publication"
+  ],
+  "3162": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "!/^\\d+$/.test(token.trim())",
+    "false",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth ladder preserves",
+    "reject invalid parameter 1e3"
+  ],
+  "3163": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "!Number.isSafeInteger(value)",
+    "false",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth ladder preserves",
+    "reject invalid parameter 9007199254740992"
+  ],
+  "3164": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "value <= 0",
+    "value < 0",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth ladder preserves",
+    "reject invalid parameter 0"
+  ],
+  "3165": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "input.split(\",\").map(bandwidthInteger)",
+    "input.split(\",\").filter(Boolean).map(bandwidthInteger)",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth ladder preserves",
+    "never discard a malformed step"
+  ],
+  "3166": [
+    "tools/load/bench-bandwidth-proof.ts",
+    "input.split(\",\").map(bandwidthInteger)",
+    "[...new Set(input.split(\",\").map(bandwidthInteger))]",
+    "tools/load/bench-bandwidth-proof.test.ts",
+    "bandwidth ladder preserves",
+    "preserve repeated rates in order"
   ]
 }

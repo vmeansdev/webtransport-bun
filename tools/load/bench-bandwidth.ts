@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { createServer } from "../../packages/webtransport/src/index.ts";
 import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
 import {
+	bandwidthInteger,
+	bandwidthRates,
 	bandwidthReceiver,
 	bandwidthResult,
 	buildBandwidthClient,
@@ -28,22 +30,20 @@ import { cleanupBench } from "./bench-lifecycle.ts";
 const ROOT = process.cwd();
 const CLIENT_BIN = `${ROOT}/target/release/load-client`;
 
-const SESSIONS = parseInt(process.env.BENCH_SESSIONS ?? "100", 10);
-const PAYLOAD_BYTES = parseInt(process.env.BENCH_PAYLOAD_BYTES ?? "1150", 10);
-const STEP_SECONDS = parseInt(process.env.BENCH_STEP_SECONDS ?? "180", 10);
-/** Per-session datagrams/s ladder. Defaults target ~25/50/100/200/300/400
- * Mbps aggregate at 100 sessions x 1150B payloads. */
-const RATES = (process.env.BENCH_RATES ?? "27,54,109,217,326,435")
-	.split(",")
-	.map((v) => parseInt(v.trim(), 10))
-	.filter((v) => Number.isFinite(v) && v > 0);
-const SAMPLE_INTERVAL_MS = parseInt(
+const SESSIONS = bandwidthInteger(process.env.BENCH_SESSIONS ?? "100");
+const PAYLOAD_BYTES = bandwidthInteger(
+	process.env.BENCH_PAYLOAD_BYTES ?? "1150",
+);
+const STEP_SECONDS = bandwidthInteger(process.env.BENCH_STEP_SECONDS ?? "180");
+const RATES = bandwidthRates(
+	process.env.BENCH_RATES ?? "27,54,109,217,326,435",
+);
+const SAMPLE_INTERVAL_MS = bandwidthInteger(
 	process.env.BENCH_SAMPLE_INTERVAL_MS ?? "5000",
-	10,
 );
 const OUT_JSON =
 	process.env.BENCH_OUT ?? join(ROOT, "tools/load/bench-bandwidth.json");
-const OUT_CSV = OUT_JSON.replace(/\.json$/, ".csv");
+const OUT_CSV = OUT_JSON.replace(/(?:\.json)?$/, ".csv");
 
 const HAS_PROC = process.platform === "linux";
 
@@ -171,6 +171,7 @@ async function main(): Promise<void> {
 	const tls = generateLocalhostCert();
 	if (!tls) throw new Error("failed to generate localhost cert");
 
+	const startedAtIso = new Date().toISOString();
 	const receiver = bandwidthReceiver(process.env.BENCH_ECHO);
 	const counters = receiver.counters;
 	const peakRate = Math.max(...RATES);
@@ -335,13 +336,16 @@ async function main(): Promise<void> {
 			await new Promise((res) => setTimeout(res, 10_000));
 		}
 	} finally {
-		await cleanupBench([() => server.close()]);
-		await cleanupBench([() => receiver.finish()]);
+		try {
+			await cleanupBench([() => server.close()]);
+		} finally {
+			await cleanupBench([() => receiver.finish()]);
+		}
 	}
 
 	const result = {
 		version: 1,
-		startedAt: new Date().toISOString(),
+		startedAt: startedAtIso,
 		host: {
 			platform: process.platform,
 			cpus: navigator?.hardwareConcurrency ?? null,

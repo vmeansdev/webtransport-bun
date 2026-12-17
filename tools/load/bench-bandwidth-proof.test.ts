@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+	bandwidthInteger,
+	bandwidthRates,
 	bandwidthReceiver,
 	bandwidthResult,
 	buildBandwidthClient,
@@ -212,4 +214,30 @@ test("bandwidth receive-only never sends while echo records send outcomes", asyn
 		boundedBench(failed.finish(), 500, "failed fixture"),
 		"receiver errors stop publication",
 	).rejects.toThrow("bandwidth receiver failed");
+});
+
+test("bandwidth ladder preserves every requested step or rejects the input", () => {
+	expect(
+		bandwidthRates(" 27,54, 27 "),
+		"preserve repeated rates in order",
+	).toEqual([27, 54, 27]);
+	for (const token of [
+		"",
+		"0",
+		"-1",
+		"1.5",
+		"3x",
+		"1e3",
+		"0x20",
+		"9007199254740992",
+	]) {
+		expect(
+			() => bandwidthInteger(token),
+			"reject invalid parameter " + token,
+		).toThrow("invalid bandwidth integer");
+		expect(
+			() => bandwidthRates("27," + token + ",54"),
+			"never discard a malformed step",
+		).toThrow("invalid bandwidth integer");
+	}
 });

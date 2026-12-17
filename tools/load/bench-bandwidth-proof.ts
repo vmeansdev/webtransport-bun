@@ -195,3 +195,14 @@ export function bandwidthReceiver(requested: string | undefined) {
 		},
 	};
 }
+
+export function bandwidthInteger(token: string) {
+	const value = Number(token);
+	if (!/^\d+$/.test(token.trim()) || !Number.isSafeInteger(value) || value <= 0)
+		throw Error("invalid bandwidth integer");
+	return value;
+}
+
+export function bandwidthRates(input: string) {
+	return input.split(",").map(bandwidthInteger);
+}

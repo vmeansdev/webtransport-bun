@@ -611,13 +611,13 @@
   },
   "file/tools/load/bench-bandwidth-proof.test.ts": {
     "decision": "no-default",
-    "digest": "2c57fcbeb4812915ff235f61487f87f6aecadd7f8965b831010ab09bd799b2ae",
-    "reason": "Verify receive-only arm has zero downstream traffic and stale echo failures invalidate evidence."
+    "digest": "b02d6dd9e0a1f999aceef86d2522af93da936471ecea2edeb0340c8604fad75c",
+    "reason": "Reject silent truncation, removal of invalid entries, unsafe rates and loss of repeated ladder steps."
   },
   "file/tools/load/bench-bandwidth-proof.ts": {
     "decision": "no-default",
-    "digest": "2b63355439dfa8a9e9ea1cd51cca4db2116b4cc96328750fdd3184f9ce31dd56",
-    "reason": "Confirm effective echo mode with explicit input validation and reject reverse traffic in receive-only runs."
+    "digest": "174d0b23091fd0c40e8a1e0b9c347badff98cf95f25f35455a1571257087a9b1",
+    "reason": "Parse the full requested ladder as positive safe decimal integers without partial selection."
   },
   "file/tools/load/bench-lifecycle.ts": {
     "decision": "no-default",
@@ -626,8 +626,8 @@
   },
   "file/tools/load/bench-bandwidth.ts": {
     "decision": "no-default",
-    "digest": "5107bd875bcc0772b24200b5251f845561e9231c2529bc7677614c17eb0a1a45",
-    "reason": "Honor explicit BENCH_ECHO arms and record the selected mode while preserving default behavior."
+    "digest": "7034161e6d79df43b8a472eaaf29c85e631893b096f99c0f21c99fb0004dca3f",
+    "reason": "Fail malformed bandwidth inputs, separate sample output and capture start time before measurement."
   },
   "file/crates/native/src/session_registry/ops.rs": {
     "decision": "no-default",

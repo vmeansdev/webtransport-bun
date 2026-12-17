@@ -6477,7 +6477,7 @@
     "sha256": "66e569cdb9078c2a36cf6e3a5d817b89ec072ff75792bfaf93eeafc6c8ba9266"
   },
   "tools/load/bench-bandwidth-proof.test.ts": {
-    "sha256": "069c709d91b0f325b89644a4831891dd99f5044bb7311c247a7034797d229a34",
+    "sha256": "dde80ceeaa7ff0d00a309af7bdd0f1afd479ff8de94149156d5a078de8074a29",
     "candidates": [
       "clientSent: 3,",
       "clientErr: 1,",
@@ -6503,7 +6503,7 @@
     ]
   },
   "tools/load/bench-bandwidth-proof.ts": {
-    "sha256": "a4973b18625b56e6adfa1ee74a069bf779083498ba706422741d85fcae16f019",
+    "sha256": "b91dca7b39aaa8303d0a8ab19a2fad20701a21e88f1c65298c57845bd4145e43",
     "candidates": [
       "st: 0,",
       "maxStreamErrors: 1000000000,",
@@ -6512,19 +6512,21 @@
     ]
   },
   "tools/load/bench-bandwidth.ts": {
-    "sha256": "f1906b4fa1afe43d0d77de286da2e8e18e60a4f1535bb5de8f45cacc3877d408",
+    "sha256": "5b117322cb18f42682eec910e496a5efa245291d31c43ac3834b3869e5f5c35d",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
-      "const SESSIONS = parseInt(process.env.BENCH_SESSIONS ?? \"100\", 10);",
-      "const PAYLOAD_BYTES = parseInt(process.env.BENCH_PAYLOAD_BYTES ?? \"1150\", 10);",
-      "const STEP_SECONDS = parseInt(process.env.BENCH_STEP_SECONDS ?? \"180\", 10);",
-      "const RATES = (process.env.BENCH_RATES ?? \"27,54,109,217,326,435\")",
-      "const SAMPLE_INTERVAL_MS = parseInt(",
+      "const SESSIONS = bandwidthInteger(process.env.BENCH_SESSIONS ?? \"100\");",
+      "const PAYLOAD_BYTES = bandwidthInteger(",
+      "process.env.BENCH_PAYLOAD_BYTES ?? \"1150\",",
+      "const STEP_SECONDS = bandwidthInteger(process.env.BENCH_STEP_SECONDS ?? \"180\");",
+      "const RATES = bandwidthRates(",
+      "process.env.BENCH_RATES ?? \"27,54,109,217,326,435\",",
+      "const SAMPLE_INTERVAL_MS = bandwidthInteger(",
       "process.env.BENCH_SAMPLE_INTERVAL_MS ?? \"5000\",",
       "const OUT_JSON =",
       "process.env.BENCH_OUT ?? join(ROOT, \"tools/load/bench-bandwidth.json\");",
-      "const OUT_CSV = OUT_JSON.replace(/\\.json$/, \".csv\");",
+      "const OUT_CSV = OUT_JSON.replace(/(?:\\.json)?$/, \".csv\");",
       "const HAS_PROC = process.platform === \"linux\";",
       "const line = readFileSync(\"/proc/stat\", \"utf8\").split(\"\\n\")[0] ?? \"\";",
       "const idle = (fields[3] ?? 0) + (fields[4] ?? 0);",
