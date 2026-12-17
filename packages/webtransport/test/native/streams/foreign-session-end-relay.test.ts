@@ -8,6 +8,7 @@
  * stream on truncated data.
  */
 import { describe, expect, test } from "bun:test";
+import { WebTransportError } from "../../../src/index.js";
 import { pipeline } from "node:stream";
 import {
 	type Loose,
@@ -18,6 +19,7 @@ import {
 } from "../../helpers/session-end-writers.js";
 import {
 	nextWithTimeout,
+	waitFor,
 	readWithTimeout,
 	withTimeout,
 } from "../../helpers/harness.js";
@@ -28,12 +30,11 @@ async function relayRig(cleanups: (() => unknown)[]) {
 	const down = await startServer("native", cleanups, false);
 	const a = await openClient("native", "node", up.port, cleanups, false);
 	const b = await openClient("native", "node", down.port, cleanups, false);
-	await withTimeout(
-		(async () => {
-			while (up.sessions.length < 1 || down.sessions.length < 1)
-				await Bun.sleep(5);
-		})(),
+	await waitFor(
+		() => up.sessions.length > 0 && down.sessions.length > 0,
+		Boolean,
 		WAIT_MS,
+		5,
 		"server sessions",
 	);
 	return { a: a.wt, b: b.wt, up: up.sessions[0], down: down.sessions[0] };
@@ -63,19 +64,32 @@ function written(stream: Loose, bytes: Uint8Array) {
 	);
 }
 
-/** Read the web readable to its end; resolves to the error code or "clean end". */
-async function drain(readable: ReadableStream<Uint8Array>): Promise<string> {
+async function readPrefix(readable: ReadableStream<Uint8Array>) {
 	const reader = readable.getReader();
-	try {
-		for (;;) {
-			const { done } = await readWithTimeout(reader, WAIT_MS, "relayed read");
-			if (done) return "clean end";
-		}
-	} catch (err) {
-		return (err as { code?: string }).code ?? String(err);
+	const bytes: number[] = [];
+	while (bytes.length < 3) {
+		const read = await readWithTimeout(reader, WAIT_MS, "relay prefix");
+		if (read.done || !read.value.length)
+			throw new Error("missing relay prefix");
+		bytes.push(...read.value);
+		expect(
+			bytes,
+			"relay setup prefix reaches receiver before upstream ends",
+		).toEqual([1, 2, 3].slice(0, bytes.length));
 	}
+	return reader;
 }
-
+async function drain(reader: Awaited<ReturnType<typeof readPrefix>>) {
+	const failure = await readWithTimeout(reader, WAIT_MS, "relayed read").then(
+		() => null,
+		(err) => err,
+	);
+	expect(
+		failure,
+		"downstream reset carries a typed stream error",
+	).toBeInstanceOf(WebTransportError);
+	return failure.code;
+}
 async function withRig(
 	fn: (rig: Awaited<ReturnType<typeof relayRig>>) => Promise<void>,
 ) {
@@ -83,11 +97,18 @@ async function withRig(
 	try {
 		await fn(await relayRig(cleanups));
 	} finally {
+		const failures: unknown[] = [];
 		for (const close of cleanups.reverse()) {
 			try {
 				await withTimeout(Promise.resolve(close()), WAIT_MS, "cleanup");
-			} catch {}
+			} catch (error) {
+				failures.push(error);
+			}
 		}
+		if (failures.length)
+			throw new Error("relay cleanup must complete", {
+				cause: new AggregateError(failures),
+			});
 	}
 }
 
@@ -107,8 +128,7 @@ async function relayToOpenSession(kind: "Bi" | "Uni") {
 			pipeline(incoming, out, resolve),
 		);
 		const peer = await accepted(down, kind);
-		const end = drain(kind === "Bi" ? peer.readable : peer);
-		await Bun.sleep(100);
+		const reader = await readPrefix(kind === "Bi" ? peer.readable : peer);
 		up.close({ code: 9, reason: "upstream died" });
 		const err = await withTimeout(relayed, WAIT_MS, "relay ends");
 		// Still referenced here on purpose: a source let go of unfinished is
@@ -116,7 +136,7 @@ async function relayToOpenSession(kind: "Bi" | "Uni") {
 		// the close.
 		expect(source.writableFinished).toBe(false);
 		expect((err as { code?: string })?.code).toBe("E_SESSION_CLOSED");
-		seen = await end;
+		seen = await drain(reader);
 		expect(await settle(b.closed, 50)).toEqual({ pending: true });
 	});
 	return seen;

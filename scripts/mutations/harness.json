@@ -3007,6 +3007,294 @@
     "a refused TLS update",
     "refusal rejects"
   ],
+  "2331": [
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "held.push(endedOnly);",
+    "held.push(null);",
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "counts a stream released",
+    "identity of all explicitly released streams"
+  ],
+  "2332": [
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "if (e.level === \"warn\") warnings.push(e.msg);",
+    "if (e.level === \"warn\") warnings.push(\"unrelated garbage collection\");",
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "counts a stream released",
+    "first abandonment must emit a stream warning"
+  ],
+  "2333": [
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "const warnings: string[] = [];",
+    "const warnings: string[] = [\"garbage collection\"];",
+    "packages/webtransport/test/native/streams/stream-abandoned-metric.test.ts",
+    "counts a stream released",
+    "no abandonment warning before GC release"
+  ],
+  "2334": [
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "const failure = err;",
+    "const failure = {code:err.code};",
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "server stream its session",
+    "native server stream rejection must be typed"
+  ],
+  "2335": [
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "resource.endWithSession(closed);\n\t\tawait Bun.sleep(0);",
+    "resource.endWithSession(Promise.resolve());\n\t\tawait Bun.sleep(0);",
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "incoming uni read",
+    "uni handle remains live until wire close"
+  ],
+  "2336": [
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "how === \"write\" ? writer.write(Uint8Array.of(1)) : writer.close();",
+    "writer.write(Uint8Array.of(1));",
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "a bidi write and a close",
+    "identify write versus finish independently"
+  ],
+  "2337": [
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "(r) => disposed.push(r),",
+    "(r) => disposed.push(Object.create(Object.getPrototypeOf(r),Object.getOwnPropertyDescriptors(r))),",
+    "packages/webtransport/test/native/streams/server-resource-session-gone.test.ts",
+    "a bidi read sends",
+    "dispose the original resource exactly once"
+  ],
+  "2338": [
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "client.close({ closeCode: 4001, reason: \"client\" });",
+    "session.close();",
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "client-close: held written bidi",
+    "session close details match the triggering endpoint"
+  ],
+  "2339": [
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "const info = await within(session.closed,",
+    "if(ending===\"idle-timeout\") session.close(); const info = await within(session.closed,",
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "idle-timeout: held written bidi",
+    "idle timeout resolves to the idle close pair"
+  ],
+  "2340": [
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "maxStreamsGlobal: CAP,",
+    "maxStreamsGlobal: CAP + 100,",
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "client-close: held written bidi",
+    "fifth stream refused solely by global cap"
+  ],
+  "2341": [
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "within(server.close(), \"server close\")",
+    "within(server.close().then(()=>{throw new Error(\"failed cleanup\")}), \"server close\")",
+    "packages/webtransport/test/native/streams/server-created-stream-slot.test.ts",
+    "client-close: held written bidi",
+    "server cleanup must complete"
+  ],
+  "2342": [
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    "await written(source, Uint8Array.of(1, 2, 3));",
+    "await written(source, Uint8Array.of(9));",
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    "a relayed",
+    "relay setup prefix reaches receiver before upstream ends"
+  ],
+  "2343": [
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    ".then(\n\t\t() => null,\n\t\t(err) => err,",
+    ".then(\n\t\t() => null,\n\t\t(err) => ({code:err.code}),",
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    "a relayed",
+    "downstream reset carries a typed stream error"
+  ],
+  "2344": [
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    "for (const close of cleanups.reverse())",
+    "for (const close of [...cleanups.reverse(),()=>{throw new Error(\"cleanup failed\");}])",
+    "packages/webtransport/test/native/streams/foreign-session-end-relay.test.ts",
+    "a relayed",
+    "relay cleanup must complete"
+  ],
+  "2345": [
+    "packages/webtransport/test/native/streams/server-opened-stream-owners.test.ts",
+    "const refusal = await open().then(",
+    "const refusal = await open().catch(e=>Promise.reject({code:e.code})).then(",
+    "packages/webtransport/test/native/streams/server-opened-stream-owners.test.ts",
+    "server refuses stream opens",
+    "closed server stream opens reject with WebTransportError"
+  ],
+  "2346": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "writer.write(new Uint8Array(44))",
+    "writer.write(new Uint8Array(44).fill(99))",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "bidi: errors after the first chunk when the client",
+    "setup payload must match"
+  ],
+  "2347": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "WEBTRANSPORT_STREAM_READ_GROUP: readGroup,",
+    "WEBTRANSPORT_STREAM_READ_GROUP: \"0\",",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "bidi: errors after the first chunk when the client",
+    "requested and effective read-group selection"
+  ],
+  "2348": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "if (v === \"bidi-server-close\") await session.close({code:4002,reason:\"server\"});",
+    "if (v === \"bidi-server-close\") await client.close();",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "bidi: errors after the first chunk when the server",
+    "session close initiator must match scenario"
+  ],
+  "2349": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "streamsActive: server.metricsSnapshot().streamsActive",
+    "streamsActive: 123",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "bidi: errors after the first chunk when the server",
+    "all variants release stream slot"
+  ],
+  "2350": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "await writer.close();\n\t\tawait within(writer.closed",
+    "await within(writer.closed",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "a FIN.d stream not read",
+    "FIN must be observed before unread close"
+  ],
+  "2351": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "await within(reader.cancel(), 5000, \"cancel\");",
+    "void reader;",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "control: a local cancel",
+    "reader was actually canceled"
+  ],
+  "2352": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "await within(server.close(), 5000, \"server close\").catch",
+    "await within(server.close().then(()=>{throw new Error(\"teardown\")}), 5000, \"server close\").catch",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "control: a stream read to its FIN",
+    "server cleanup must succeed"
+  ],
+  "2353": [
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "await Bun.sleep(500);",
+    "await Bun.sleep(0);",
+    "packages/webtransport/test/native/streams/server-stream-session-end.test.ts",
+    "a read long after",
+    "late read timing premise"
+  ],
+  "2354": [
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "await nodeWrite(uni, Uint8Array.of(payloadByte(0)));",
+    "await nodeWrite(uni, Uint8Array.of(99));",
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "uni: a stream the server left unfinished",
+    "unfinished stream prefix integrity"
+  ],
+  "2355": [
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "const finish = mode !== \"unfinished\";",
+    "const finish = mode === \"reading\";",
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "a stream first read after",
+    "finished late-read premise"
+  ],
+  "2356": [
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "const failure = err;",
+    "const failure = {code:err.code};",
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "a stream first read after",
+    "typed stream closure error"
+  ],
+  "2357": [
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "bytes += data.byteLength;",
+    "bytes += data.byteLength + 10000000;",
+    "packages/webtransport/test/native/streams/node-stream-read-at-session-end.test.ts",
+    "a stream the server left unfinished",
+    "no more bytes than offered"
+  ],
+  "2358": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "new Uint8Array(REPLY).fill(5)",
+    "new Uint8Array(REPLY).fill(6)",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "native server.*reads the reply",
+    "reply must preserve every byte"
+  ],
+  "2359": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "session.close({ code: 4000, reason: \"done\" });",
+    "session.close({ code: 0, reason: \"unexpected\" });",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "native server.*reads the reply",
+    "intentional close required after finish"
+  ],
+  "2360": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const ROUNDS = 6;",
+    "const ROUNDS = 0;",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "native server.*reads the reply",
+    "all six rounds required"
+  ],
+  "2361": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const REPLY = 100_000;",
+    "const REPLY = 10;",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "native server.*reads the reply",
+    "full 100000-byte reply required"
+  ],
+  "2362": [
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "const go = await readWithTimeout(\n\t\taccepted.value.readable.getReader(),\n\t\tWAIT_MS,\n\t\t\"go\",\n\t);",
+    "const go = {done:true};",
+    "packages/webtransport/test/native/streams/read-beside-write-at-session-end.test.ts",
+    "native server.*reads the reply",
+    "server must see the write before replying"
+  ],
+  "2363": [
+    "packages/webtransport/test/cross-engine/server-tls-server-name.test.ts",
+    "const error = await caught(\n\t\t\t() =>\n\t\t\t\tcreateServer(",
+    "const error = await caught(\n\t\t\tasync () =>\n\t\t\t\tcreateServer(",
+    "packages/webtransport/test/cross-engine/server-tls-server-name.test.ts",
+    "createServer refuses it",
+    "native construction must throw synchronously"
+  ],
+  "2364": [
+    "packages/webtransport/test/cross-engine/server-tls-server-name.test.ts",
+    "server.updateTls(loose({ ...tls, serverName: \"localhost\" })),",
+    "(()=>{throw new WebTransportError(\"E_UNSUPPORTED_ARGUMENT\",\"E_UNSUPPORTED_ARGUMENT: serverName is client-only (the SNI a client sends); a server selects certificates by SNI through sni\")})(),",
+    "packages/webtransport/test/cross-engine/server-tls-server-name.test.ts",
+    "updateTls refuses it",
+    "native update must return a rejected Promise"
+  ],
+  "2365": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "\"root createServer\": (serverTls) =>",
+    "\"root createServer\": async (serverTls) =>",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "root createServer",
+    "native PEM construction must throw synchronously"
+  ],
+  "2366": [
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "const WRONG = [5, true, {}, [], () => {}, new Date(0), new ArrayBuffer(4)];",
+    "const WRONG = [];",
+    "packages/webtransport/test/cross-engine/server-pem-option-types.test.ts",
+    "root createServer",
+    "all invalid PEM fixtures must execute"
+  ],
   "2391": [
     "packages/webtransport/test/cross-engine/engine-parity-session.test.ts",
     "data() {\n\t\t\t\t\tdiscardedReply = true;",

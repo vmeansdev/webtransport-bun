@@ -29,16 +29,32 @@ const noWasm = {} as WasmModule;
 
 const WRONG = [5, true, {}, [], () => {}, new Date(0), new ArrayBuffer(4)];
 
-async function refusal(call: () => unknown): Promise<WebTransportError> {
+async function refusal(
+	call: () => unknown,
+	synchronous: boolean,
+): Promise<WebTransportError> {
 	let error: unknown;
 	let started: unknown;
+	let returned = false;
+	let pending = false;
 	try {
-		started = await call();
+		const result = call();
+		returned = true;
+		pending = result instanceof Promise;
+		started = await result;
 	} catch (e) {
 		error = e;
 	}
 	// A server that started anyway must not outlive the assertion.
 	await (started as { close?: () => Promise<void> } | undefined)?.close?.();
+	if (synchronous)
+		expect(returned, "native PEM construction must throw synchronously").toBe(
+			false,
+		);
+	else
+		expect(pending, "asynchronous PEM validation must reject a Promise").toBe(
+			true,
+		);
 	expect(error).toBeInstanceOf(WebTransportError);
 	return error as WebTransportError;
 }
@@ -91,15 +107,41 @@ const ENTRY_POINTS: Record<
 describe("server PEM option types", () => {
 	for (const [entry, start] of Object.entries(ENTRY_POINTS)) {
 		test(`${entry} refuses a wrong-typed certPem, keyPem or caPem`, async () => {
+			expect(Object.keys(ENTRY_POINTS).sort()).toEqual([
+				"/portable native",
+				"/portable wasm",
+				"root createServer",
+				"wasm createServer",
+			]);
+			expect(
+				WRONG.map((item) => Object.prototype.toString.call(item)),
+				"all invalid PEM fixtures must execute",
+			).toEqual([
+				"[object Number]",
+				"[object Boolean]",
+				"[object Object]",
+				"[object Array]",
+				"[object Function]",
+				"[object Date]",
+				"[object ArrayBuffer]",
+			]);
+			const seen: string[] = [];
 			for (const key of ["certPem", "keyPem", "caPem"]) {
 				for (const value of WRONG) {
-					const error = await refusal(() => start({ ...tls, [key]: value }));
+					const error = await refusal(
+						() => start({ ...tls, [key]: value }),
+						entry === "root createServer",
+					);
+					seen.push(key);
 					expect(error.code).toBe(E_INVALID_ARGUMENT);
 					expect(error.message).toBe(
 						`E_INVALID_ARGUMENT: tls.${key} must be a string or Uint8Array`,
 					);
 				}
 			}
+			expect(seen, "all invalid PEM fixtures must execute").toEqual(
+				["certPem", "keyPem", "caPem"].flatMap((key) => Array(7).fill(key)),
+			);
 		});
 	}
 });

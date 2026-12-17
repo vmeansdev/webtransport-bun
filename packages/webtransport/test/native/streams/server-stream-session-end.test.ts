@@ -22,11 +22,16 @@ type Variant =
 	| "uni-fin-buffered-control"
 	| "uni-cancel-control";
 
-type Outcome = { reads: string[]; streamsActive: number };
+type Outcome = {
+	reads: string[];
+	streamsActive: number;
+	group: { active: boolean; enabled: boolean };
+};
 
 const BODY = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
-const { createServer, WebTransport } = await import(PUBLIC_MODULE);
+const { __TESTING__ } = await import(INTERNAL_MODULE);
+const { createServer, WebTransport, WebTransportError } = await import(PUBLIC_MODULE);
 const cfg = JSON.parse(process.env.WT_CASE as string);
 // The timer is cleared once p settles: a pending one would hold the child
 // open for its full length after the work is done.
@@ -57,11 +62,14 @@ const server = createServer({
 });
 const reads: string[] = [];
 const step = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+	if(reads.length>=2)throw new Error("unexpected additional read");
 	try {
 		const { done, value } = await within(childWait.readWithTimeout(reader, 30000, "child pull"), 5000, "server read");
+		if(!done && value.some((byte:number)=>byte!==0))throw new Error("setup payload must match");
 		reads.push(done ? "done" : "data(" + value!.byteLength + ")");
 		return done;
 	} catch (e: any) {
+		if(!(e instanceof WebTransportError)) throw e;
 		reads.push("error:" + (e?.code ?? String(e)));
 		return true;
 	}
@@ -79,9 +87,12 @@ try {
 	const reader = readable.getReader();
 	const v = cfg.variant;
 	const endSession = async () => {
-		if (v === "bidi-server-close") await session.close();
-		else await client.close();
-		await within(session.closed, 5000, "session.closed");
+		if (v === "bidi-server-close") await session.close({code:4002,reason:"server"});
+		else await client.close({closeCode:4001,reason:"client"});
+		const end = await within(session.closed, 5000, "session.closed") as any;
+		const serverFirst = v === "bidi-server-close";
+		if(end.code !== (serverFirst ? 4002 : 4001) || end.reason !== (serverFirst?"server":"client"))
+			throw new Error("session close initiator must match scenario");
 	};
 	if (v === "uni-buffered-after-close") {
 		await Bun.sleep(100);
@@ -91,7 +102,9 @@ try {
 		await endSession();
 		// Long after the close the stream is released: the late read must still
 		// error, never close as if the peer had finished.
+		const start = performance.now();
 		await Bun.sleep(500);
+		if(performance.now()-start < 450) throw new Error("late read timing premise");
 		while (!(await step(reader))) {}
 	} else if (v === "uni-fin-control") {
 		await writer.close();
@@ -99,12 +112,14 @@ try {
 		await endSession();
 	} else if (v === "uni-fin-buffered-control") {
 		await writer.close();
+		await within(writer.closed, 1000, "FIN must be observed before unread close");
 		await Bun.sleep(200);
 		await endSession();
 		while (!(await step(reader))) {}
 	} else if (v === "uni-cancel-control") {
 		await step(reader);
 		await within(reader.cancel(), 5000, "cancel");
+		await within(reader.closed, 1000, "reader was actually canceled");
 		reads.push("cancelled");
 		await endSession();
 	} else {
@@ -116,9 +131,9 @@ try {
 	const deadline = Date.now() + 3000;
 	while (server.metricsSnapshot().streamsActive !== 0 && Date.now() < deadline)
 		await Bun.sleep(50);
-	report({ reads, streamsActive: server.metricsSnapshot().streamsActive });
+	report({ reads, group: __TESTING__.readGroupConfigForTests(), streamsActive: server.metricsSnapshot().streamsActive });
 } finally {
-	await within(server.close(), 5000, "server close").catch(() => {});
+	await within(server.close(), 5000, "server close").catch((cause) => { throw new Error("server cleanup must succeed", {cause}); });
 }
 `;
 
@@ -138,7 +153,13 @@ async function run(variant: Variant, readGroup: "0" | "1"): Promise<Outcome> {
 			},
 			40_000,
 		);
-		return childResult(out) as Outcome;
+		const result = childResult(out) as Outcome;
+		expect(
+			result.group,
+			"requested and effective read-group selection",
+		).toMatchObject({ enabled: readGroup === "1", active: readGroup === "1" });
+		expect(result.streamsActive, "all variants release stream slot").toBe(0);
+		return result;
 	} finally {
 		cert.cleanup();
 	}
