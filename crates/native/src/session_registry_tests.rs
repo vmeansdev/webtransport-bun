@@ -551,7 +551,7 @@ async fn datagram_backpressure_close_before_wait_registration_returns_closed() {
     assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
     let metrics = Arc::new(ServerMetrics::default());
     let sm = Arc::new(SessionMetrics::default());
@@ -560,24 +560,31 @@ async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
     let limits = crate::limits::Limits {
         max_queued_bytes_global: 100,
         max_queued_bytes_per_session: 100,
-        backpressure_timeout_ms: 20,
+        backpressure_timeout_ms: 100,
         ..crate::limits::Limits::default()
     };
     assert!(metrics
         .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 100, 100, 100)
         .is_ok());
 
-    let result = reserve_datagram_capacity(
-        &metrics,
-        &sm,
-        &notify,
-        &closed,
-        &limits,
-        1,
-        Instant::now() + Duration::from_millis(20),
-        None,
+    let started = Instant::now();
+    let result = timeout(
+        Duration::from_millis(200),
+        reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            1,
+            started + Duration::from_millis(100),
+            None,
+        ),
     )
-    .await;
+    .await
+    .expect("wait must expire at its own deadline");
+    assert_eq!(started.elapsed(), Duration::from_millis(100));
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 1);
 
     assert_eq!(result, Err(DatagramCapacityError::Timeout));
     assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
@@ -609,7 +616,7 @@ async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
     let metrics = Arc::new(ServerMetrics::default());
     let filled = Arc::new(SessionMetrics::default());
@@ -619,24 +626,31 @@ async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
     let limits = crate::limits::Limits {
         max_queued_bytes_global: 50,
         max_queued_bytes_per_session: 100,
-        backpressure_timeout_ms: 20,
+        backpressure_timeout_ms: 100,
         ..crate::limits::Limits::default()
     };
     assert!(metrics
         .try_reserve_queued_bytes_with_session(&filled.queued_bytes, 50, 50, 100)
         .is_ok());
 
-    let result = reserve_datagram_capacity(
-        &metrics,
-        &waiter_sm,
-        &notify,
-        &closed,
-        &limits,
-        1,
-        Instant::now() + Duration::from_millis(20),
-        None,
+    let started = Instant::now();
+    let result = timeout(
+        Duration::from_millis(200),
+        reserve_datagram_capacity(
+            &metrics,
+            &waiter_sm,
+            &notify,
+            &closed,
+            &limits,
+            1,
+            started + Duration::from_millis(100),
+            None,
+        ),
     )
-    .await;
+    .await
+    .expect("wait must expire at its own deadline");
+    assert_eq!(started.elapsed(), Duration::from_millis(100));
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 1);
 
     assert_eq!(result, Err(DatagramCapacityError::Timeout));
     assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
@@ -990,4 +1004,185 @@ fn send_line_cancellation_preserves_fifo_charges_and_wakes_only_on_head_change()
         }
         assert!(sm.datagram_send_line.is_empty());
     }
+}
+
+// Hold a waiter off the executor until both the notification and deadline
+// can be ready on the same poll. The absolute deadline still governs.
+async fn check_parked_release(ms: u64, close: bool, expected: Result<(), DatagramCapacityError>) {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(AtomicBool::new(false));
+    let limits = parking_limits(100, 100);
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let place = SendLinePlace::join(&sm, &notify);
+    {
+        let mut send = std::pin::pin!(reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            1,
+            deadline,
+            Some(&place)
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert_eq!(send.as_mut().poll(&mut cx), Poll::Pending);
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Acquire), 1);
+        tokio::time::advance(Duration::from_millis(ms)).await;
+        closed.store(close, Ordering::Release);
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+        assert_eq!(
+            send.as_mut().poll(&mut cx),
+            Poll::Ready(expected),
+            "parked release at {ms}ms must respect the absolute deadline"
+        );
+    }
+    drop(place);
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 1);
+    assert_eq!(
+        metrics.backpressure_timeout_count.load(Ordering::Acquire),
+        u64::from(expected == Err(DatagramCapacityError::Timeout))
+    );
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Acquire), 0);
+    assert!(sm.datagram_send_line.is_empty());
+    assert_eq!(
+        sm.queued_bytes.load(Ordering::Acquire),
+        u64::from(expected.is_ok())
+    );
+    assert_eq!(
+        metrics.queued_bytes_global.load(Ordering::Acquire),
+        u64::from(expected.is_ok())
+    );
+    if expected.is_ok() {
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn parked_release_obeys_the_deadline_even_when_both_are_ready() {
+    check_parked_release(99, false, Ok(())).await;
+    check_parked_release(100, false, Err(DatagramCapacityError::Timeout)).await;
+    check_parked_release(101, false, Err(DatagramCapacityError::Timeout)).await;
+    check_parked_release(100, true, Err(DatagramCapacityError::Closed)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn exhausted_batch_deadline_still_permits_immediate_capacity() {
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(AtomicBool::new(false));
+    let limits = parking_limits(100, 100);
+    let place = SendLinePlace::join(&sm, &notify);
+    let expired = Instant::now();
+    tokio::time::advance(Duration::from_millis(1)).await;
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+    let reserve = |bytes| {
+        reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            bytes,
+            expired,
+            Some(&place),
+        )
+    };
+    let start = Instant::now();
+    assert_eq!(
+        timeout(Duration::from_millis(1), reserve(100)).await,
+        Ok(Ok(())),
+        "an immediate batch element may use available credit"
+    );
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 0);
+    assert_eq!(
+        timeout(Duration::from_millis(1), reserve(1)).await,
+        Ok(Err(DatagramCapacityError::Timeout))
+    );
+    assert_eq!(start.elapsed(), Duration::ZERO);
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 1);
+    assert_eq!(
+        metrics.backpressure_timeout_count.load(Ordering::Acquire),
+        1
+    );
+    drop(place);
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Acquire), 0);
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+}
+
+#[tokio::test]
+async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
+    use crate::session::begin_datagram_send;
+    with_registry_pair(async |_sender, receiver| {
+        let id = "deadline-before-first-poll";
+        let metrics = Arc::new(ServerMetrics::default());
+        let (_, _, _, _, _, sm, notify) = insert(
+            id.into(),
+            u64::MAX - 873,
+            receiver,
+            Arc::clone(&metrics),
+            parking_limits(100, 100),
+            false,
+        );
+        tokio::time::pause();
+        // An earlier ticket blocks even an empty datagram without consuming
+        // byte credit. There is no first poll until after the earlier ticket leaves.
+        let prior = SendLinePlace::join(&sm, &notify);
+        let empty = begin_datagram_send(id, b"");
+        assert_eq!(
+            metrics.backpressure_wait_count.load(Ordering::Acquire),
+            1,
+            "a zero-byte send behind a predecessor counts at the call"
+        );
+        tokio::time::advance(Duration::from_millis(101)).await;
+        drop(prior);
+        let result = timeout(Duration::from_millis(1), empty.finish(b""))
+            .await
+            .expect("expired send returned on its first poll");
+        assert_eq!(
+            result.as_ref().err().map(|err| err.reason.as_str()),
+            Some("E_BACKPRESSURE_TIMEOUT"),
+            "an expired zero-byte send must not take released credit"
+        );
+        assert_eq!(metrics.datagrams_out.load(Ordering::Acquire), 0);
+        assert_eq!(
+            metrics.backpressure_timeout_count.load(Ordering::Acquire),
+            1
+        );
+        assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 1);
+        assert!(sm.datagram_send_line.is_empty());
+
+        reserve(&metrics, &sm, 100);
+        let waiting = begin_datagram_send(id, b"x");
+        assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 2);
+        let refused = begin_datagram_send(id, &[1; 100]);
+        let error = timeout(Duration::from_millis(1), refused.finish(&[1; 100]))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.reason, "E_QUEUE_FULL");
+        assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 2);
+        tokio::time::advance(Duration::from_millis(99)).await;
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+        timeout(Duration::from_millis(1), waiting.finish(b"x"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(metrics.datagrams_out.load(Ordering::Acquire), 1);
+        assert_eq!(metrics.backpressure_wait_count.load(Ordering::Acquire), 2);
+        assert_eq!(
+            metrics.backpressure_timeout_count.load(Ordering::Acquire),
+            1
+        );
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Acquire), 0);
+        assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 0);
+        assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
+        assert!(sm.datagram_send_line.is_empty());
+        tokio::time::resume();
+        remove(id);
+    })
+    .await;
 }

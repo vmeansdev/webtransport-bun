@@ -36,18 +36,23 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     // the counter reads as "datagrams that needed an N-API promise", which is
     // the exposure this server has to the host-loop reference class.
     state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
     match try_send_datagram_on_state(&state, bytes) {
         Some(WOULD_BLOCK) => {}
         settled => return DatagramSend::Settled(settled),
     }
-    let place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    let mut place = session_registry::SendLinePlace::join(&state.2, &state.4);
     if place
-        .charge(bytes.len() as u64, state.3.max_queued_bytes_per_session)
+        .park_at_call(
+            &state.1,
+            bytes.len() as u64,
+            state.3.max_queued_bytes_per_session,
+        )
         .is_err()
     {
         return DatagramSend::Settled(Some("E_QUEUE_FULL"));
     }
-    let deadline = Instant::now() + Duration::from_millis(state.3.backpressure_timeout_ms);
+    let deadline = started + Duration::from_millis(state.3.backpressure_timeout_ms);
     DatagramSend::Parked(Box::new(ParkedDatagramSend {
         state,
         place,

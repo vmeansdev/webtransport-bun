@@ -85,7 +85,7 @@ pub async fn reserve_datagram_capacity(
     place: Option<&SendLinePlace>,
 ) -> std::result::Result<(), DatagramCapacityError> {
     let mut joined = None;
-    let mut first = true;
+    let mut first = !place.is_some_and(|p| p.parked_at_call);
     loop {
         let session_notified = session_notify.notified();
         tokio::pin!(session_notified);
@@ -102,6 +102,14 @@ pub async fn reserve_datagram_capacity(
             Some(place) => place.is_front(),
             None => session_metrics.datagram_send_line.is_empty(),
         };
+        // A ready wake can win the timer race when both are ready on poll.
+        // Only a never-parked element may try immediate credit at expiry.
+        if !first && Instant::now() >= deadline {
+            metrics
+                .backpressure_timeout_count
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(DatagramCapacityError::Timeout);
+        }
         if at_front
             && metrics
                 .try_reserve_queued_bytes_with_session(

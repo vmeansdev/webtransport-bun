@@ -38,6 +38,7 @@ pub struct SendLinePlace {
     session_notify: Arc<Notify>,
     ticket: u64,
     waiting_bytes: AtomicU64,
+    pub(super) parked_at_call: bool,
 }
 
 impl SendLinePlace {
@@ -54,11 +55,30 @@ impl SendLinePlace {
             session_notify: Arc::clone(session_notify),
             ticket,
             waiting_bytes: AtomicU64::new(0),
+            parked_at_call: false,
         }
     }
 
     pub fn is_front(&self) -> bool {
         self.session_metrics.datagram_send_line.tickets().front() == Some(&self.ticket)
+    }
+
+    /// Single sends can already be waiting before their future first runs.
+    /// Batch tickets also join at the call, but may have immediate credit.
+    /// Zero-byte sends can wait behind a predecessor, so bytes alone cannot
+    /// identify which situation applies.
+    pub(crate) fn park_at_call(
+        &mut self,
+        metrics: &super::ServerMetrics,
+        bytes: u64,
+        cap: u64,
+    ) -> Result<(), DatagramCapacityError> {
+        self.charge(bytes, cap)?;
+        self.parked_at_call = true;
+        metrics
+            .backpressure_wait_count
+            .fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Charges `bytes` as waiting, unless already charged; refused when the
