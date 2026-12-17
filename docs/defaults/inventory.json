@@ -2569,7 +2569,7 @@
     ]
   },
   "crates/reference/src/load_client.rs": {
-    "sha256": "d60b98a51a8cce5d3cc2794a47160d159604236cf1c7a55dd9a8b6edad6aadda",
+    "sha256": "3a201d7ec59ce15319622f794ca3bf3c5c4dddb1ddb3ff434514cec53238f04c",
     "candidates": [
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
     ]

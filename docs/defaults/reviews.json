@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "89106e8656d11e5fb540c8a3b4bb6f8282e804365a5aba1f557f31465146442c",
-    "reason": "Register the dedicated final-slot load timer. Repeat stream issuance and cutoff measurements on the revised generator."
+    "digest": "8b7c40abd301e20f108acea6cd35bea8688ee66096d4766fc339759f6b58f7b8",
+    "reason": "Sort stream timer module registration after socket and stats per rustfmt. Continue revalidating load generation on the revised generator."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
