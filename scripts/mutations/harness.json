@@ -2519,6 +2519,70 @@
     "R5E24 checks hosted",
     "aggregate segment gap or overlap exceeds policy"
   ],
+  "2172": [
+    "tools/load/soak-addon.ts",
+    "cc: publishedCompiler(first.toolchain.cc)",
+    "cc: first.toolchain.cc",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "public compiler identity is one line"
+  ],
+  "2173": [
+    "tools/load/soak-addon.ts",
+    "cxx: publishedCompiler(first.toolchain.cxx)",
+    "cxx: first.toolchain.cxx",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "public CXX identity excludes private suffix"
+  ],
+  "2174": [
+    "tools/load/soak-addon.ts",
+    "createHash(\"sha256\").update(version).digest(\"hex\")",
+    "createHash(\"sha256\").update(version.split(\"\\n\")[0]).digest(\"hex\")",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "full compiler version digest"
+  ],
+  "2175": [
+    "scripts/release-evidence/claims/tool-output-proofs.ts",
+    "doc.source.dirty !== false",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "aggregate source tree is dirty"
+  ],
+  "2176": [
+    ".gitignore",
+    "/tools/load/soak-artifacts-seg-[0-9][0-9]-of-[0-9][0-9].samples.jsonl\n",
+    "\n",
+    "scripts/check-tracked-hygiene.test.ts",
+    "R5E27 keeps",
+    "no false dirty tree from diagnostic sidecars"
+  ],
+  "2177": [
+    ".gitignore",
+    "/tools/load/soak-artifacts-seg-[0-9][0-9]-of-[0-9][0-9].samples.jsonl.heap-types.jsonl",
+    "# dropped heap sidecar",
+    "scripts/check-tracked-hygiene.test.ts",
+    "R5E27 keeps",
+    "no false dirty tree from diagnostic sidecars"
+  ],
+  "2178": [
+    "scripts/release-evidence/content/distributed-soak.ts",
+    "versionSha256: sha256",
+    "versionSha256: oneOf(sha256,text(200))",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "64 lowercase hex characters"
+  ],
+  "2179": [
+    "tools/load/soak-addon.ts",
+    "first.durationSeconds * expectedCount >= 86400",
+    "first.durationSeconds * expectedCount > 86400",
+    "tools/load/soak-addon.test.ts",
+    "R5E26 binds",
+    "public compiler identity is one line"
+  ],
   "2201": [
     "tools/load/client-transcript.ts",
     "c.exitCode !== 1",
@@ -5342,5 +5406,101 @@
     "load-client",
     "deadline::tests::truncated_period_cannot_create_a_phantom_datagram",
     "scheduled count must be exact"
+  ],
+  "2781": [
+    "tools/load/soak-addon.ts",
+    "if (elapsed < declaredMs)",
+    "if (false)",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "elapsed duration underdrive"
+  ],
+  "2782": [
+    "tools/load/soak-addon.ts",
+    "if (mainLoad.durationMs !== elapsed)",
+    "if (false)",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "inconsistent elapsed summary"
+  ],
+  "2783": [
+    "tools/load/soak-addon.ts",
+    "mainLoad.startedAtMs < startedAtMs ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "start before segment"
+  ],
+  "2784": [
+    "tools/load/soak-addon.ts",
+    "mainLoad.endedAtMs > endedAtMs)",
+    "false)",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "end after segment"
+  ],
+  "2785": [
+    "tools/load/soak-addon.ts",
+    "(t) => Number.isSafeInteger(t) && t >= 0",
+    "(t) => Number.isFinite(t) && t >= 0",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "fractional interval"
+  ],
+  "2786": [
+    "tools/load/soak-addon.ts",
+    "mainLoad.timedOut !== false ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "timed out even with status zero"
+  ],
+  "2787": [
+    "tools/load/soak-addon.ts",
+    "mainLoad.exitCode !== 0 ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "crashed main load"
+  ],
+  "2788": [
+    "tools/load/soak-addon.ts",
+    "mainLoad.passLineSeen !== true",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "no pass marker"
+  ],
+  "2789": [
+    "tools/load/soak-addon.ts",
+    "endedAtMs - startedAtMs < declaredMs",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "short segment despite full claim"
+  ],
+  "2790": [
+    "tools/load/soak-addon.ts",
+    "durationSeconds <= 0 ||",
+    "durationSeconds < 0 ||",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "zero segment declaration"
+  ],
+  "2791": [
+    "tools/load/soak-addon.ts",
+    "!Number.isSafeInteger(durationSeconds) ||",
+    "false ||",
+    "tools/load/soak-addon.test.ts",
+    "aggregate requires elapsed main load",
+    "fractional segment declaration"
+  ],
+  "2792": [
+    "tools/load/soak-addon.ts",
+    "if (elapsed < declaredMs)",
+    "if (segment.segmentCount===1 && elapsed < declaredMs)",
+    "tools/load/soak-addon.test.ts",
+    "R5E23 runs predecessor",
+    "reject truncated predecessor despite nominal duration"
   ]
 }

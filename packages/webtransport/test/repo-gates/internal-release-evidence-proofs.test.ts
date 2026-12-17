@@ -622,10 +622,19 @@ function soakFixture(commit: string) {
 		toolchain: {
 			bun: "1.3.14",
 			rustc: "rustc 1.95.0 (a1b2c3d4e 2026-07-01)",
-			cc: { path: "/usr/bin/cc", version: "cc (Ubuntu 13.2.0) 13.2.0" },
+			cc: {
+				path: "/usr/bin/cc",
+				version: "cc (Ubuntu 13.2.0) 13.2.0",
+				versionSha256: createHash("sha256")
+					.update("cc (Ubuntu 13.2.0) 13.2.0")
+					.digest("hex"),
+			},
 			cxx: {
 				path: "/usr/bin/c++",
 				version: "c++ (Ubuntu 13.2.0) 13.2.0",
+				versionSha256: createHash("sha256")
+					.update("c++ (Ubuntu 13.2.0) 13.2.0")
+					.digest("hex"),
 			},
 		},
 		segments: [

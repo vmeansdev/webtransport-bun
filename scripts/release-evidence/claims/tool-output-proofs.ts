@@ -201,6 +201,8 @@ export function soakAggregate(
 		problems.push("aggregate lists a missing or failed segment");
 	if (!isObject(doc.source) || doc.source.head !== ctx.commit)
 		problems.push("aggregate source head differs from candidate");
+	else if (doc.source.dirty !== false)
+		problems.push("aggregate source tree is dirty");
 	const seconds = spec.hours * 3600;
 	const count =
 		doc.runnerType === "self-hosted"

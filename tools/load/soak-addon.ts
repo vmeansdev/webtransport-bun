@@ -538,8 +538,8 @@ export type AggregateSummary = {
 	toolchain: {
 		bun: string;
 		rustc: string;
-		cc: ToolIdentity;
-		cxx: ToolIdentity;
+		cc: ToolIdentity & { versionSha256?: string };
+		cxx: ToolIdentity & { versionSha256?: string };
 	};
 	segments: {
 		index: number;
@@ -1252,6 +1252,39 @@ function validateDeliveryRecord(segment: SegmentMetadata): void {
 	}
 }
 
+function validateSegmentElapsed(segment: SegmentMetadata) {
+	const { startedAtMs, endedAtMs, durationSeconds, mainLoad } = segment;
+	const label = "segment " + segment.segmentIndex;
+	if (
+		!Number.isSafeInteger(durationSeconds) ||
+		durationSeconds <= 0 ||
+		!Number.isSafeInteger(durationSeconds * 1000)
+	)
+		throw Error(label + " invalid durationSeconds");
+	if (
+		![startedAtMs, endedAtMs, mainLoad?.startedAtMs, mainLoad?.endedAtMs].every(
+			(t) => Number.isSafeInteger(t) && t >= 0,
+		)
+	)
+		throw Error(label + " invalid interval timestamps");
+	const declaredMs = durationSeconds * 1000;
+	if (endedAtMs - startedAtMs < declaredMs)
+		throw Error(label + " wall span is shorter than the declared duration");
+	if (mainLoad.startedAtMs < startedAtMs || mainLoad.endedAtMs > endedAtMs)
+		throw Error(label + " main load outside segment");
+	const elapsed = mainLoad.endedAtMs - mainLoad.startedAtMs;
+	if (mainLoad.durationMs !== elapsed)
+		throw Error(label + " main load duration mismatch");
+	if (elapsed < declaredMs)
+		throw Error(label + " main load shorter than declared");
+	if (
+		mainLoad.timedOut !== false ||
+		mainLoad.exitCode !== 0 ||
+		mainLoad.passLineSeen !== true
+	)
+		throw Error(label + " main load did not complete successfully");
+}
+
 function validateSegment(segment: SegmentMetadata): void {
 	if (segment.mode !== "segment") {
 		throw new Error(`artifact ${segment.actualCommit} is not a segment record`);
@@ -1307,6 +1340,7 @@ function validateSegment(segment: SegmentMetadata): void {
 		);
 	}
 	validateDeliveryRecord(segment);
+	validateSegmentElapsed(segment);
 	const classes = segment.requiredOperationClasses;
 	if (!Array.isArray(classes))
 		throw new Error("missing required operation classes");
@@ -1428,6 +1462,16 @@ function validateSegment(segment: SegmentMetadata): void {
 		throw new Error(
 			`segment ${segment.segmentIndex} final state hash mismatch`,
 		);
+}
+
+// Release summaries allow one printable version line. The raw segments
+// retain both complete banners and toolchain drift checks compare them in full.
+function publishedCompiler({ path, version }: ToolIdentity) {
+	return {
+		path,
+		version: version.split(/[\r\n]/, 1)[0] ?? "",
+		versionSha256: createHash("sha256").update(version).digest("hex"),
+	};
 }
 
 export function aggregateSegments(
@@ -1563,7 +1607,15 @@ export function aggregateSegments(
 		datagramsSent,
 		datagramsReceived,
 		deliveryRatio: datagramsSent > 0 ? datagramsReceived / datagramsSent : 0,
-		toolchain: first.toolchain,
+		// Keep the full original toolchain for internal reports and historical H7 replay.
+		toolchain:
+			first.durationSeconds * expectedCount >= 86400
+				? {
+						...first.toolchain,
+						cc: publishedCompiler(first.toolchain.cc),
+						cxx: publishedCompiler(first.toolchain.cxx),
+					}
+				: first.toolchain,
 		segments: ordered.map((segment) => ({
 			index: segment.segmentIndex,
 			file: `soak-segment-${String(segment.segmentIndex).padStart(2, "0")}-of-${String(expectedCount).padStart(2, "0")}.json`,

@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "dce8232c099dc8881780d39a3a7f55558fbd9def5b242d50b0de8e81f0f2c046",
-    "reason": "Reproduce invalid predecessor, duplicate evidence, wrong duration and inconsistent state hashes under the real workflow shell."
+    "digest": "917f0aecf66a770ec45083adaa56c9182c085f730f3490edb1dcaa8c5f04f644",
+    "reason": "Exercise wall and producer timing, success status, published compiler identity and replay evidence."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "20ef697c3fcb52b03911492b63a713169db31dd9f5f94cefba441a630919acac",
-    "reason": "Recompute both soak state commitments during handoff and aggregation while retaining the existing criteria."
+    "digest": "e023d915b365585d2f3e6324e7a4965780e8c50c5541eebc9cb016c38f0105c5",
+    "reason": "Require each segment to cover the claimed run and bind raw compiler versions into the release projection."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",

@@ -7862,7 +7862,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "fafd20a2aec49ab74dd22fba82f112fec73ec1d4868f31b42b3bc398b9c249ce",
+    "sha256": "a0d4a8df711e01c3893704188b9f6368444ea8cf6dc0e32919f2a2d3cb75c135",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -7870,9 +7870,10 @@
       "const VALIDATOR = join(ROOT, \"scripts\", \"validate-soak-inputs.sh\");",
       "peakSessions: 0,",
       "peakStreams: 0,",
+      "overrides.startedAtMs ?? (index === 1 ? 1000 : 21_601_500);",
+      "const durationSeconds = overrides.durationSeconds ?? 21600;",
       "version: 1,",
       "segmentCount: 2,",
-      "durationSeconds: 21_600,",
       "datagramBatchResolved: 64,",
       "diagnosticsEnabled: false,",
       "datagramsSent: 10,",
@@ -7895,9 +7896,6 @@
       "sessionTasksActive: 0,",
       "streamTasksActive: 0,",
       "queuedBytesGlobal: 0,",
-      "startedAtMs: 0,",
-      "endedAtMs: 1,",
-      "durationMs: 1,",
       "timedOut: false,",
       "exitCode: 0,",
       "sessionsOk: 10,",
@@ -7971,10 +7969,14 @@
       "sessionTasksActive: 1,",
       "streamTasksActive: 1,",
       "queuedBytesGlobal: 65536,",
+      "segmentCount: 1,",
+      "durationSeconds: 86400,",
+      "durationMs: 86400000,",
       "timeout: 2_000,",
       "segmentCount: 5,",
       "durationSeconds: 17280,",
       "timeout: 5000,",
+      "durationMs: 1000,",
       "datagramsSent: patch.datagramsSent ?? 1_000_000,",
       "datagramsReceived: patch.datagramsReceived ?? 990_000,",
       "datagramBatchResolved: 64,",
@@ -8374,7 +8376,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "94810f769c1da731abe1026d4b1b3d0ae392a43db1f2882ae58dc6b6f3012646",
+    "sha256": "c66380ae02c3f1537bbba91843a3534eed42adddad4e666f78c13f6027ea3a5b",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -8442,6 +8444,7 @@
       "if ((summary.observedOperationCounts[operationClass] ?? 0) <= 0) {",
       "datagramBatchRequested: process.env.WEBTRANSPORT_DATAGRAM_BATCH ?? null,",
       "payloadDeliveryRequested: process.env.WEBTRANSPORT_PAYLOAD_DELIVERY ?? null,",
+      "version: version.split(/[\\r\\n]/, 1)[0] ?? \"\",",
       "[\"debugKnobs\", current.debugKnobs ?? null, first.debugKnobs ?? null],",
       "debugKnobs: first.debugKnobs ?? null,",
       "? count + Math.max(0, phase.load?.observedReconnects ?? 0)",

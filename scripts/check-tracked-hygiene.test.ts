@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -16,6 +22,62 @@ function runStdin(paths: string[]) {
 }
 
 describe("check-tracked-hygiene", () => {
+	test("R5E27 keeps hosted soak sidecars out of source status without masking edits", () => {
+		const dir = mkdtempSync(join(tmpdir(), "soak-git-"));
+		try {
+			const env = Object.fromEntries(
+				Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+			);
+			const git = (...args: string[]) => {
+				const result = Bun.spawnSync(["git", ...args], {
+					env,
+					cwd: dir,
+					timeout: 5000,
+				});
+				if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+				return result.stdout.toString();
+			};
+			git("init", "-q");
+			writeFileSync(
+				join(dir, ".gitignore"),
+				readFileSync(resolve(import.meta.dir, "../.gitignore")),
+			);
+			mkdirSync(join(dir, "tools/load"), { recursive: true });
+			writeFileSync(join(dir, "tools/load/soak-addon.ts"), "before\n");
+			git("add", "-f", ".gitignore", "tools/load/soak-addon.ts");
+			git(
+				"-c",
+				"user.name=fixture",
+				"-c",
+				"user.email=fixture@example.invalid",
+				"-c",
+				"commit.gpgsign=false",
+				"-c",
+				"core.hooksPath=empty-hooks",
+				"commit",
+				"-qm",
+				"fixture",
+			);
+			const prefix = "tools/load/soak-artifacts-seg-01-of-01";
+			writeFileSync(join(dir, prefix + ".samples.jsonl"), "");
+			writeFileSync(join(dir, prefix + ".samples.jsonl.heap-types.jsonl"), "");
+			expect(
+				git("status", "--porcelain"),
+				"no false dirty tree from diagnostic sidecars",
+			).toBe("");
+			writeFileSync(join(dir, prefix + ".json"), "unrelated");
+			expect(git("status", "--porcelain", "--untracked-files=all")).toContain(
+				"?? " + prefix + ".json",
+			);
+			writeFileSync(join(dir, "tools/load/soak-addon.ts"), "after\n");
+			expect(git("status", "--porcelain")).toContain(
+				" M tools/load/soak-addon.ts",
+			);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	test("accepts ordinary product, test and fixture paths", () => {
 		const result = runStdin([
 			"packages/webtransport/src/index.ts",

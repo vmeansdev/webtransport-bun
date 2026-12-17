@@ -351,6 +351,8 @@ What the long-run harness now proves per segment:
 - certificate rotation followed by fresh reconnect traffic
 - final close/drain cleanup back to queue/task baseline
 
+Choose a short printable non-secret campaign seed, for example `ga1-soak24-a`. Avoid UUIDs and credential-like strings. Keep the seed fixed across segments. The 24h and 72h summaries include the first compiler version line and the SHA-256 digest of the complete banner. Compare the full raw toolchain across segments. Confirm the checkout is clean before starting. Only the numbered sample and heap sidecars are excluded from this source check alongside the existing artifact exclusions.
+
 Retain each segment JSON, CSV and stdout/stderr log in restricted workflow storage for chain verification. Keep raw records out of candidate attachments. Fetch only the validated aggregate using `bun scripts/release-evidence.ts fetch --run <run-id> --artifact soak-aggregate-24h-<commit> --claim soak-24h`. Use the 72h artifact and `soak-72h` claim for the other run. After verification, use `upload --execute` for the allowlisted aggregates. Cite their manifest entries in `release-status.json`.
 
 ## H7 hosted closure lane

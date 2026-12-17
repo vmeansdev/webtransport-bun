@@ -10,6 +10,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+	type RegisteredClaim,
+	validateClaimProof,
+} from "../../scripts/release-claims.ts";
 
 import {
 	aggregateSegments,
@@ -83,7 +87,10 @@ function segment(
 	index: number,
 	overrides: Partial<SegmentArtifact> = {},
 ): SegmentArtifact {
-	const startedAtMs = index === 1 ? 1_000 : 2_500;
+	const startedAtMs =
+		overrides.startedAtMs ?? (index === 1 ? 1000 : 21_601_500);
+	const durationSeconds = overrides.durationSeconds ?? 21600;
+	const plannedEnd = startedAtMs + durationSeconds * 1000;
 	return seal({
 		version: 1,
 		status: "pass",
@@ -98,8 +105,8 @@ function segment(
 		continuityTokenDigest: "b".repeat(64),
 		previousFinalHash: index === 1 ? null : segment(1).finalStateHash,
 		startedAtMs,
-		endedAtMs: startedAtMs + 1_000,
-		durationSeconds: 21_600,
+		endedAtMs: plannedEnd,
+		durationSeconds,
 		runnerType: "github-hosted",
 		runnerMode: "dedicated",
 		runnerProfile: "large",
@@ -168,9 +175,9 @@ function segment(
 		},
 		mainLoad: {
 			name: "main",
-			startedAtMs: 0,
-			endedAtMs: 1,
-			durationMs: 1,
+			startedAtMs,
+			endedAtMs: plannedEnd,
+			durationMs: durationSeconds * 1000,
 			timedOut: false,
 			exitCode: 0,
 			stdout: "load-client: PASS",
@@ -289,7 +296,10 @@ const H7_EXPECTATIONS: H7HostedExpectations = {
  * carrying every field `verify-h7-hosted` binds. Overrides are applied at the
  * top level, so a negative case supplies the whole replacement sub-object. */
 function h7Segment(overrides: Record<string, unknown> = {}): SegmentArtifact {
-	const base = segment(1) as unknown as Record<string, unknown>;
+	const base = segment(1, {
+		startedAtMs: H7_STARTED_AT_MS,
+		durationSeconds: H7_DURATION_SECONDS,
+	}) as unknown as Record<string, unknown>;
 	const mainLoad = base.mainLoad as Record<string, unknown>;
 	return seal({
 		...base,
@@ -597,6 +607,70 @@ describe("soak campaign integrity", () => {
 		);
 	});
 
+	test("aggregate requires elapsed main load inside a full segment after resealing", () => {
+		const base = h7Segment();
+		const check = (patch: Partial<SegmentArtifact["mainLoad"]>) =>
+			aggregateSegments([
+				seal({ ...base, mainLoad: { ...base.mainLoad, ...patch } }),
+			]);
+		expect(check({}).status).toBe("pass");
+		expect(
+			() =>
+				check({
+					endedAtMs: base.mainLoad.endedAtMs - 1,
+					durationMs: base.mainLoad.durationMs - 1,
+				}),
+			"elapsed duration underdrive",
+		).toThrow("main load shorter than declared");
+		expect(
+			() => check({ durationMs: base.mainLoad.durationMs - 1 }),
+			"inconsistent elapsed summary",
+		).toThrow("main load duration mismatch");
+		expect(
+			() =>
+				check({
+					startedAtMs: base.startedAtMs - 1,
+					durationMs: base.mainLoad.durationMs + 1,
+				}),
+			"start before segment",
+		).toThrow("main load outside segment");
+		expect(
+			() =>
+				check({
+					endedAtMs: base.endedAtMs + 1,
+					durationMs: base.mainLoad.durationMs + 1,
+				}),
+			"end after segment",
+		).toThrow("main load outside segment");
+		expect(
+			() => check({ startedAtMs: base.startedAtMs + 0.5 }),
+			"fractional interval",
+		).toThrow("invalid interval timestamps");
+		expect(
+			() => check({ timedOut: true }),
+			"timed out even with status zero",
+		).toThrow("main load did not complete successfully");
+		expect(() => check({ exitCode: 101 }), "crashed main load").toThrow(
+			"main load did not complete successfully",
+		);
+		expect(() => check({ passLineSeen: false }), "no pass marker").toThrow(
+			"main load did not complete successfully",
+		);
+		expect(
+			() =>
+				aggregateSegments([seal({ ...base, endedAtMs: base.endedAtMs - 1 })]),
+			"short segment despite full claim",
+		).toThrow("wall span is shorter than the declared duration");
+		expect(
+			() => aggregateSegments([seal({ ...base, durationSeconds: 0 })]),
+			"zero segment declaration",
+		).toThrow("invalid durationSeconds");
+		expect(
+			() => aggregateSegments([seal({ ...base, durationSeconds: 1.5 })]),
+			"fractional segment declaration",
+		).toThrow("invalid durationSeconds");
+	});
+
 	test("aggregateSegments accepts a contiguous hash chain", () => {
 		const aggregate = aggregateSegments([segment(2), segment(1)]);
 		expect(aggregate.status).toBe("pass");
@@ -623,7 +697,7 @@ describe("soak campaign integrity", () => {
 			"commit drifted",
 		);
 
-		const timeGap = segment(2, { startedAtMs: 400_001, endedAtMs: 401_001 });
+		const timeGap = segment(2, { startedAtMs: 22_001_001 });
 		expect(() => aggregateSegments([segment(1), timeGap])).toThrow("gap");
 
 		const compilerDrift = segment(2, {
@@ -888,6 +962,118 @@ describe("soak campaign integrity", () => {
 		expect(result.stderr).not.toContain("outside of the test runner");
 	});
 
+	test("R5E26 binds multiline compiler identities through the release proof", () => {
+		const registry = JSON.parse(
+			readFileSync(join(ROOT, "docs/release-claims.json"), "utf8"),
+		) as { claims: RegisteredClaim[] };
+		const claim = registry.claims.find((item) => item.id === "soak-24h");
+		if (!claim) throw new Error("missing release claim");
+		const start = 1700000000000;
+		const stop = start + 86400000;
+		const base = segment(1);
+		const cc = "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0) 13.3.0";
+		const cxx = "Ubuntu clang version 18.1.8";
+		const build = (tail: string) =>
+			seal({
+				...base,
+				segmentCount: 1,
+				durationSeconds: 86400,
+				startedAtMs: start,
+				endedAtMs: stop,
+				mainLoad: {
+					...base.mainLoad,
+					startedAtMs: start,
+					endedAtMs: stop,
+					durationMs: 86400000,
+				},
+				runnerType: "self-hosted",
+				toolchain: {
+					...base.toolchain,
+					cc: {
+						path: "/usr/bin/x86_64-linux-gnu-gcc-13",
+						version: cc + "\n" + tail,
+					},
+					cxx: {
+						path: "/usr/bin/clang++",
+						version: cxx + "\r\nTarget: x86_64-unknown-linux-gnu",
+					},
+				},
+			});
+		const original = build("Long compiler notice ".repeat(20));
+		const full = original.toolchain.cc.version;
+		const doc = aggregateSegments([original]);
+		const verify = (value: unknown) =>
+			validateClaimProof(claim, {
+				producerKind: "github-actions",
+				root: ROOT,
+				commit: base.candidateCommit,
+				members: [
+					{
+						name: "soak-aggregate-24h.json",
+						data: new TextEncoder().encode(JSON.stringify(value)),
+					},
+				],
+			});
+		expect(original.toolchain.cc.version).toBe(full);
+		expect(
+			doc.toolchain.cc.version,
+			"public compiler identity is one line",
+		).toBe(cc);
+		expect(
+			doc.toolchain.cxx.version,
+			"public CXX identity excludes private suffix",
+		).toBe(cxx);
+		expect(doc.toolchain.cc.versionSha256, "full compiler version digest").toBe(
+			createHash("sha256").update(full).digest("hex"),
+		);
+		expect(doc.toolchain.cxx.versionSha256, "full CXX version digest").toBe(
+			createHash("sha256").update(original.toolchain.cxx.version).digest("hex"),
+		);
+		expect(verify(doc)).toEqual([]);
+		const rerun = aggregateSegments([structuredClone(original)]);
+		expect(rerun.aggregateHash).toBe(doc.aggregateHash);
+		const changed = aggregateSegments([build("different target")]);
+		expect(changed.toolchain.cc.version).toBe(cc);
+		expect(changed.aggregateHash).not.toBe(doc.aggregateHash);
+		expect(verify({ ...changed, aggregateHash: doc.aggregateHash })).toEqual([
+			"aggregate hash mismatch",
+		]);
+		expect(
+			verify({
+				...doc,
+				toolchain: {
+					...doc.toolchain,
+					cc: { ...doc.toolchain.cc, version: full },
+				},
+			}).join(" "),
+		).toContain("longer than 200");
+		expect(
+			verify({
+				...doc,
+				toolchain: {
+					...doc.toolchain,
+					cxx: {
+						...doc.toolchain.cxx,
+						version: original.toolchain.cxx.version,
+					},
+				},
+			}).join(" "),
+		).toContain("non-printable characters");
+		expect(
+			verify({
+				...doc,
+				toolchain: {
+					...doc.toolchain,
+					cc: { ...doc.toolchain.cc, versionSha256: "invalid" },
+				},
+			}).join(" "),
+		).toContain("64 lowercase hex characters");
+		const dirty = aggregateSegments([
+			seal({ ...original, source: { ...original.source, dirty: true } }),
+		]);
+		expect(verify(dirty)).toEqual(["aggregate source tree is dirty"]);
+	});
+
 	test("aggregate hash is independent of input directory and source filenames", () => {
 		const root = mkdtempSync(join(tmpdir(), "soak-paths-"));
 		tempRoots.push(root);
@@ -1081,6 +1267,22 @@ describe("hosted soak orchestration policy", () => {
 		expect(unexpected.status, "rejected invalid first predecessor").toBe(1);
 		expect(unexpected.log).toContain("invalid segment predecessor");
 		expect(unexpected.env).toBe("");
+		const truncated = replay(
+			seal({
+				...fixture,
+				mainLoad: {
+					...fixture.mainLoad,
+					endedAtMs: fixture.mainLoad.startedAtMs + 1000,
+					durationMs: 1000,
+				},
+			}),
+		);
+		expect(
+			truncated.status,
+			"reject truncated predecessor despite nominal duration",
+		).toBe(1);
+		expect(truncated.log).toContain("main load shorter than declared");
+		expect(truncated.env).toBe("");
 		const short = replay(seal({ ...fixture, durationSeconds: 60 }));
 		expect(short.status, "rejected under-duration predecessor").toBe(1);
 		expect(short.env).toBe("");
@@ -1468,7 +1670,7 @@ describe("h7 hosted evidence contract", () => {
 			patch: Record<string, unknown>,
 		): Record<string, unknown> => ({
 			mainLoad: {
-				...segment(1).mainLoad,
+				...h7Segment().mainLoad,
 				datagramsSent: patch.datagramsSent ?? 1_000_000,
 				datagramsReceived: patch.datagramsReceived ?? 990_000,
 			},
@@ -1546,7 +1748,7 @@ describe("h7 hosted evidence contract", () => {
 	test("rejects a declared duration the wall span does not support", () => {
 		// Exactly the hole the first draft shipped: a one-second span carrying a
 		// single sample, self-declaring a two-hour run. Every other gate passed.
-		const todaysHole = writeH7Pair(
+		const todaysHole = writeMalformedH7Pair(
 			"hole",
 			h7Segment({
 				startedAtMs: 1_000,
@@ -1563,7 +1765,7 @@ describe("h7 hosted evidence contract", () => {
 		).toThrow(/wall span/i);
 
 		// A five-minute run mislabeled as two hours.
-		const short = writeH7Pair(
+		const short = writeMalformedH7Pair(
 			"short",
 			h7Segment({
 				endedAtMs: H7_STARTED_AT_MS + 300 * 1000,
@@ -1685,7 +1887,7 @@ describe("h7 hosted evidence contract", () => {
 		// A genuine run's span is always >= the declared duration, because the
 		// harness awaits its poller (which itself runs to DURATION + 90s) before
 		// reading endedAtMs. Anything shorter cannot legitimately occur.
-		const shortBySecond = writeH7Pair(
+		const shortBySecond = writeMalformedH7Pair(
 			"short1s",
 			h7Segment({
 				endedAtMs: H7_STARTED_AT_MS + (H7_DURATION_SECONDS - 1) * 1000,
@@ -1701,7 +1903,7 @@ describe("h7 hosted evidence contract", () => {
 
 		// The old symmetric -600s arm admitted a 110-minute run labelled two
 		// hours; it must not any more.
-		const oneHundredTen = writeH7Pair(
+		const oneHundredTen = writeMalformedH7Pair(
 			"110min",
 			h7Segment({ endedAtMs: H7_STARTED_AT_MS + 6600 * 1000 }),
 		);
@@ -1759,7 +1961,7 @@ describe("h7 hosted evidence contract", () => {
 				"tp-low",
 				h7Segment({
 					mainLoad: {
-						...segment(1).mainLoad,
+						...h7Segment().mainLoad,
 						datagramsSent: sent,
 						datagramsReceived: sent,
 					},
