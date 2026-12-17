@@ -265,6 +265,7 @@ export function workloadFailures(a: Campaign): string[] {
 		failures.push("port counts");
 	const o = s.overloadEvidence;
 	if (
+		o.steadyStateBeforeOverload.sessionsActive !== 10000 ||
 		o.attemptedSessions !== 64 ||
 		o.acceptedSessions !== 0 ||
 		o.rejectedSessions !== 64 ||
@@ -299,7 +300,14 @@ export function workloadFailures(a: Campaign): string[] {
 		].some((x) => x !== 0)
 	)
 		failures.push("owners");
-	if (!between(s.peakRssMb, 1, 1024) || s.peakRssMb !== m.peak.rssMb)
+	// Cold and ready initialize the sampled peak. The pre-close and
+	// post-close comparators are taken after periodic sampling stops.
+	if (
+		!between(s.peakRssMb, 1, 1024) ||
+		s.peakRssMb !== m.peak.rssMb ||
+		!between(m.coldStart.rssMb, Number.MIN_VALUE, s.peakRssMb) ||
+		!between(m.serviceReady.rssMb, Number.MIN_VALUE, s.peakRssMb)
+	)
 		failures.push("peak");
 	const w = m.warmup;
 	if (

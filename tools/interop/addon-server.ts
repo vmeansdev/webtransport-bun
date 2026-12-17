@@ -323,7 +323,16 @@ export const healthServer = createHttpServer((_req, res) => {
 			Connection: "close",
 			"Cache-Control": "no-store",
 		});
-		res.end(JSON.stringify({ closeEvents }));
+		const { sessionsActive, sessionTasksActive, streamTasksActive } =
+			wtServer.metricsSnapshot();
+		res.end(
+			JSON.stringify({
+				closeEvents,
+				sessionsActive,
+				sessionTasksActive,
+				streamTasksActive,
+			}),
+		);
 		return;
 	}
 	res.writeHead(200, { "Content-Length": 0, Connection: "close" });

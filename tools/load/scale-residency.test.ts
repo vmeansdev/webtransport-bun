@@ -295,3 +295,38 @@ test("preserve exact recovery boundary and first reference across cycles", () =>
 	expect(result.failures).not.toContain("recovery");
 	expect(assess(fixture(2, 20), a).failures).toContain("continuity");
 });
+
+test("the sampled RSS peak must include both initial comparator readings", () => {
+	const a = fixture();
+	const m = a.summary.memory;
+	a.summary.peakRssMb = m.peak.rssMb = 64;
+	expect(workloadFailures(a)).toEqual([]);
+	a.summary.peakRssMb = m.peak.rssMb = 63.999;
+	expect(workloadFailures(a)).toContain("peak");
+	// Cold may have higher raw RSS even with a smaller charge due to LazyFree.
+	m.coldStart.rssMb = 65;
+	m.coldStart.linuxRollup = {
+		...point(1, 65 * 1024, 20 * 1024),
+		lazyFree: 5 * 1024,
+	};
+	a.summary.peakRssMb = m.peak.rssMb = 64;
+	expect(workloadFailures(a)).toContain("peak");
+	a.summary.peakRssMb = m.peak.rssMb = 65;
+	expect(workloadFailures(a)).toEqual([]);
+});
+
+test("overload needs a full baseline independently of periodic session samples", () => {
+	const a = fixture();
+	a.summary.peakLiveSessions = 9000;
+	expect(workloadFailures(a)).toEqual([]);
+	const o = a.summary.overloadEvidence;
+	const below = {
+		...o.steadyStateBeforeOverload,
+		sessionsActive: 9999,
+		streamTasksActive: 49995,
+	};
+	o.steadyStateBeforeOverload = below;
+	o.recoveredGauges = below;
+	o.postOverloadGauges = below;
+	expect(workloadFailures(a)).toContain("overload");
+});

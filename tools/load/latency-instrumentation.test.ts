@@ -68,14 +68,16 @@ describe("latency histogram", () => {
 
 	test("a fragment written mid-record reports its skew and keeps its percentiles", () => {
 		const h = new LatencyHistogram();
-		for (let i = 0; i < 1_000; i += 1) h.record(1_000_000);
+		// The correct rank is 990. Using recordedTotal gives 997, in the next bin.
+		for (let i = 0; i < 990; i += 1) h.record(1_000_000);
+		for (let i = 0; i < 10; i += 1) h.record(2_000_000);
 		// What a torn snapshot from the Rust side looks like: the counter ran
 		// ahead of the buckets that were serialized.
 		const torn = { ...h.toJson(), recordedTotal: 1_007 };
 		const revived = LatencyHistogram.fromJson(torn);
 		expect(revived.summary().skew).toBe(7);
 		expect(revived.summary().count).toBe(1_000);
-		expect(revived.summary().p99Ns).toBe(h.summary().p99Ns);
+		expect(revived.summary().p99Ns).toBe(1_000_448);
 	});
 
 	test("json is sparse and carries the bucketing it was written with", () => {

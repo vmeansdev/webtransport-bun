@@ -2,21 +2,31 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __TESTING__ } from "../../packages/webtransport/src/index.ts";
+import {
+	__TESTING__,
+	connect,
+	createServer,
+	type ServerSession,
+} from "../../packages/webtransport/src/index.ts";
+import { generateLocalhostCert } from "../../packages/webtransport/test/helpers/certs.ts";
+import { nextWithTimeout } from "../../packages/webtransport/test/helpers/harness.ts";
 import {
 	assertWarmupNotLoaded,
+	awaitTerminatedChild,
 	awaitWithTimeout,
 	buildArtifactDocument,
 	buildMainClientPlans,
 	buildMemoryTelemetry,
 	buildNativeOwnerTelemetry,
 	buildSourceIdentityProof,
+	closeCampaignServer,
 	coldResidencyDeltaCapMb,
 	coldStartDiagnosticThreshold,
 	echoProbeAndDrain,
 	evaluateOverloadEvidence,
 	evaluateSourceIdentityProof,
 	evaluateWorkloadEvidence,
+	exerciseServerStreamProbe,
 	type FinalGauges,
 	h7Failures,
 	isPromotable,
@@ -27,6 +37,7 @@ import {
 	rampWorkloadFailures,
 	recoveredToSteadyBaseline,
 	runCommandWithBoundedOutput,
+	runProbeStreamHandlers,
 	runScaleCampaign,
 	type ScaleCampaignConfig,
 	scaleGeneratorCount,
@@ -515,17 +526,213 @@ describe("Task 14 distributed scale evidence", () => {
 		).toBe(false);
 	});
 
-	test("actively exercises server datagram and bidi/uni stream opens so server histograms are real", () => {
-		const source = readFileSync(
-			new URL("./distributed-scale.ts", import.meta.url),
-			"utf8",
-		);
-		expect(source).toContain("session.incomingDatagrams()");
-		expect(source).toContain("await session.sendDatagram(data)");
-		expect(source).toContain("await session.createBidirectionalStream()");
-		expect(source).toContain("await session.createUnidirectionalStream()");
-		expect(source).toContain("serverDatagramErrors");
-		expect(source).toContain("serverStreamErrors");
+	test("A09 native probe callbacks follow successful sends and opens on the correct port", async () => {
+		const cert = generateLocalhostCert();
+		const sessions = [
+			Promise.withResolvers<ServerSession>(),
+			Promise.withResolvers<ServerSession>(),
+		];
+		const servers: ReturnType<typeof createServer>[] = [];
+		try {
+			for (const pending of sessions)
+				servers.push(
+					createServer({
+						host: "127.0.0.1",
+						port: 0,
+						tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+						onSession(session) {
+							pending.resolve(session);
+						},
+					}),
+				);
+			const ports = servers.map((s) => s.address.port);
+			function counts() {
+				const snapshots = servers.map((s) => s.metricsSnapshot());
+				return (["datagramEnqueueLatency", "streamOpenLatency"] as const).map(
+					(field) =>
+						portLatency(
+							ports,
+							snapshots.map((m) => m[field]),
+						).evidence.map((e) => [
+							e.port,
+							e.status,
+							"count" in e ? e.count : null,
+						]),
+				);
+			}
+			const expected = (
+				a: number,
+				b: number,
+			): ReturnType<typeof counts>[number] => [
+				[ports[0], a ? "observed" : "empty", a],
+				[ports[1], b ? "observed" : "empty", b],
+			];
+			expect(counts()).toEqual([expected(0, 0), expected(0, 0)]);
+			for (const [i, port] of ports.entries()) {
+				const client = await awaitWithTimeout(
+					"probe connect",
+					connect(`https://127.0.0.1:${port}`, {
+						tls: { insecureSkipVerify: true },
+					}),
+					5000,
+				);
+				try {
+					const session = await awaitWithTimeout(
+						"probe admission",
+						sessions[i]!.promise,
+						5000,
+					);
+					const payload = new Uint8Array([9, i, 7]);
+					const echoes: number[] = [];
+					const received: number[] = [];
+					const drain = echoProbeAndDrain(
+						session,
+						Date.now() + 2000,
+						(n) => received.push(n),
+						(n) => echoes.push(n),
+					);
+					void drain.catch(() => {});
+					await awaitWithTimeout(
+						"fixture datagram",
+						client.sendDatagram(payload),
+						2000,
+					);
+					const echo = await nextWithTimeout(
+						client.incomingDatagrams()[Symbol.asyncIterator](),
+						2000,
+						"echo",
+					);
+					expect(echo.value).toEqual(payload);
+					const opens: string[] = [];
+					await awaitWithTimeout(
+						"stream probe",
+						exerciseServerStreamProbe(
+							session,
+							payload,
+							() => {
+								opens.push("bidi");
+								expect(sessionPortSnapshot().streamOpenLatency?.count).toBe(1);
+							},
+							() => {
+								opens.push("uni");
+								expect(sessionPortSnapshot().streamOpenLatency?.count).toBe(2);
+							},
+						),
+						5000,
+					);
+					function sessionPortSnapshot() {
+						return servers[i]!.metricsSnapshot();
+					}
+					expect(opens, "A09 successful stream opens").toEqual(["bidi", "uni"]);
+					expect(counts(), "A09 per-port server observations").toEqual([
+						expected(1, i),
+						expected(2, 2 * i),
+					]);
+					client.close();
+					await awaitWithTimeout("probe drain", drain, 3000);
+					expect(received).toEqual([1]);
+					expect(echoes, "A09 successful datagram echo").toEqual([0]);
+				} finally {
+					client.close();
+				}
+			}
+		} finally {
+			try {
+				await Promise.all(servers.map((s) => closeCampaignServer(s)));
+			} finally {
+				cert.cleanup();
+			}
+		}
+	}, 25000);
+
+	test("A09 ordered native setup hands over to discard only after both probe pairs", async () => {
+		async function run(bidi: boolean[], uni: number[]) {
+			const phase = { handled: 0, bidi: 0, uni: 0, discard: [] as string[] };
+			const session = {
+				__handleIncomingBidiProbe: async () => bidi.shift() ?? false,
+				__handleIncomingUniProbe: async () => uni.shift() ?? 0,
+				__enableIncomingBidiDiscard: () => phase.discard.push("bidi"),
+				__enableIncomingUniDiscard: () => phase.discard.push("uni"),
+			} as unknown as ServerSession;
+			const result = await runProbeStreamHandlers(
+				session,
+				Date.now() + 1000,
+				() => phase.handled++,
+				() => phase.bidi++,
+				() => phase.uni++,
+			).then(
+				() => "complete",
+				(e: Error) => e.message,
+			);
+			return { result, ...phase };
+		}
+		expect(await run([true, true], [2, 1]), "A09 ordered setup").toEqual({
+			result: "complete",
+			handled: 4,
+			bidi: 2,
+			uni: 1,
+			discard: ["bidi", "uni"],
+		});
+		expect(await run([true, false], [2, 1]), "A09 missing bidi").toEqual({
+			result: "native ordered probe phase incomplete (bidi=false, uni=true)",
+			handled: 3,
+			bidi: 1,
+			uni: 1,
+			discard: [],
+		});
+		expect(await run([true, true], [0]), "A09 missing uni").toEqual({
+			result: "native ordered probe phase incomplete (bidi=true, uni=false)",
+			handled: 2,
+			bidi: 2,
+			uni: 0,
+			discard: [],
+		});
+	});
+
+	test("A09 failed sends and opens earn no success credit", async () => {
+		const credit: string[] = [];
+		const payload = new Uint8Array([42]);
+		const fail = async () => {
+			throw new Error("refused probe");
+		};
+		const session = __TESTING__.createNativeServerSessionForTests({
+			readDatagramBatch: async () => [payload],
+			readDatagram: async () => payload,
+			sendDatagram: fail,
+		});
+		await expect(
+			echoProbeAndDrain(
+				session,
+				Date.now() + 1000,
+				() => {},
+				() => credit.push("sent"),
+			),
+		).rejects.toThrow("refused probe");
+		expect(credit, "A09 failed datagram").toEqual([]);
+		const opens = (s: ServerSession) =>
+			exerciseServerStreamProbe(
+				s,
+				payload,
+				() => credit.push("bidi"),
+				() => credit.push("uni"),
+			);
+		await expect(
+			opens({ createBidirectionalStream: fail } as unknown as ServerSession),
+		).rejects.toThrow("refused probe");
+		expect(credit, "A09 failed bidi").toEqual([]);
+		const { Writable } = await import("node:stream");
+		await expect(
+			opens({
+				createBidirectionalStream: async () =>
+					new Writable({
+						write(_chunk, _encoding, done) {
+							done();
+						},
+					}),
+				createUnidirectionalStream: fail,
+			} as unknown as ServerSession),
+		).rejects.toThrow("refused probe");
+		expect(credit, "A09 failed uni").toEqual(["bidi"]);
 	});
 
 	test("counts identities only from server-observed peer addresses", () => {
@@ -1143,12 +1350,64 @@ describe("Task 14 distributed scale evidence", () => {
 		).toContain("server workload observed 3 stream exercise errors");
 	});
 
+	test("A09 setup-only traffic cannot satisfy measured workload evidence", () => {
+		const setup = {
+			...validConfigClientSummary(),
+			datagramsSent: 1,
+			streamsOpened: 4,
+			loadStreamsOpened: 0,
+		};
+		const load = {
+			...setup,
+			serverPort: 4434,
+			datagramsSent: 2,
+			streamsOpened: 5,
+			loadStreamsOpened: 1,
+		};
+		const check = (
+			clientSummaries: Parameters<
+				typeof evaluateWorkloadEvidence
+			>[0]["clientSummaries"],
+		) =>
+			evaluateWorkloadEvidence({
+				datagramsPerSec: 1,
+				streamsPerSec: 1,
+				workloadMode: "probe",
+				clientSummaries,
+				serverDatagramSends: 1,
+				serverBidiStreamsOpened: 2,
+				serverUniStreamsOpened: 1,
+				serverDatagramErrors: 0,
+				serverStreamErrors: 0,
+				p99HandshakeMs: 1,
+				p99DatagramEnqueueMs: 1,
+				p99StreamOpenMs: 1,
+			});
+		expect(check([load])).toEqual([]);
+		expect(check([setup]), "A09 setup credit").toEqual([
+			"workload did not send any datagrams despite a positive datagram rate target",
+			"workload did not open any streams despite a positive stream rate target",
+		]);
+		expect(
+			check([load, { ...setup, loadStreamsOpened: undefined }]),
+			"A09 masked port",
+		).toEqual([
+			"load-client on port 4433 has no measured datagrams after setup",
+			"load-client on port 4433 has no measured streams after setup",
+		]);
+	});
+
 	test("requires p99 evidence only for active traffic lanes", () => {
 		const input = {
 			datagramsPerSec: 1,
 			streamsPerSec: 1,
 			clientSummaries: [
-				{ ...validConfigClientSummary(), datagramsSent: 1, streamsOpened: 2 },
+				{
+					...validConfigClientSummary(),
+					datagramsSent: 2,
+					streamsOpened: 6,
+					loadStreamsOpened: 2,
+				},
 			],
 			serverDatagramSends: 1,
 			serverBidiStreamsOpened: 1,
@@ -1233,17 +1492,122 @@ describe("Task 14 distributed scale evidence", () => {
 		]);
 	});
 
-	test("bounds hung child and close waits with explicit timeouts", async () => {
-		await expect(
-			awaitWithTimeout("child.exited", new Promise<never>(() => {}), 10),
-		).rejects.toThrow("child.exited timed out after 10ms");
-
-		const source = readFileSync(
-			new URL("./distributed-scale.ts", import.meta.url),
-			"utf8",
+	test("A06 and A09 campaign invokes the bounded supervisor and probe handlers", async () => {
+		// Complement the behavioral controls. A comment or unused helper cannot
+		// satisfy the requirement that the campaign calls the tested functions.
+		const ts = await import("typescript");
+		const source = ts.createSourceFile(
+			"distributed-scale.ts",
+			readFileSync(new URL("./distributed-scale.ts", import.meta.url), "utf8"),
+			ts.ScriptTarget.Latest,
+			true,
 		);
-		expect(source).toContain('awaitWithTimeout("child.exited"');
-		expect(source).toContain('awaitWithTimeout("server.close"');
+		function calls(name: string) {
+			const fn = source.statements.find(
+				(node) => ts.isFunctionDeclaration(node) && node.name?.text === name,
+			);
+			if (!fn) throw new Error(`missing ${name}`);
+			const names: string[] = [];
+			function walk(node: import("typescript").Node) {
+				if (ts.isCallExpression(node))
+					names.push(node.expression.getText(source).replace(/\s+/g, ""));
+				ts.forEachChild(node, walk);
+			}
+			walk(fn);
+			return names;
+		}
+		expect(calls("runLoadClient")).toContain("runCommandWithBoundedOutput");
+		expect(calls("runCommandWithBoundedOutput")).toContain(
+			"awaitTerminatedChild",
+		);
+		const campaign = calls("runOneCampaign");
+		expect(
+			campaign.filter((name) => name === "closeCampaignServer"),
+			"A06 normal and cleanup close",
+		).toHaveLength(2);
+		expect(campaign).toContain("exerciseServerStreamProbe");
+		expect(campaign).toContain("runProbeStreamHandlers");
+		expect(
+			campaign.filter((name) => name === "echoProbeAndDrain"),
+			"A09 probe and drain-all echo",
+		).toHaveLength(2);
+		expect(campaign).toContain("session.incomingDatagrams");
+		expect(campaign).toContain("session.sendDatagram");
+	});
+
+	test("A06 supervises a hung process and preserves a normal exit", async () => {
+		const run = (source: string) =>
+			runCommandWithBoundedOutput([process.execPath, "-e", source], {
+				outerTimeoutMs: 1000,
+				terminateGraceMs: 300,
+				drainTimeoutMs: 500,
+			});
+		const normal = await run('console.log("finished")');
+		expect(normal).toMatchObject({
+			timedOut: false,
+			exitCode: 0,
+			exitSignal: null,
+			forceKilled: false,
+			stdoutDrainTimedOut: false,
+			stderrDrainTimedOut: false,
+		});
+		expect(normal.stdout.trim()).toBe("finished");
+		// Emergency self-exit also makes a removed outer deadline fail by assertion.
+		const hung = await run(
+			'console.log("started"); setTimeout(()=>process.exit(0),4500)',
+		);
+		expect(hung.stdout.trim()).toBe("started");
+		expect(hung.timedOut, "A06 hung process must time out").toBe(true);
+		expect(hung.exitCode).not.toBe(0);
+	}, 10000);
+
+	test("A06 bounds final child reap and actual server close", async () => {
+		const pending = new Promise<never>(() => {});
+		const exit = { code: 7, signal: null };
+		expect(await awaitTerminatedChild(Promise.resolve(exit), 100)).toEqual(
+			exit,
+		);
+		await expect(
+			awaitWithTimeout("test guard", awaitTerminatedChild(pending, 20), 1000),
+		).rejects.toThrow("child.exited timed out after 20ms");
+		let calls = 0;
+		expect(
+			await closeCampaignServer(
+				{
+					close: async () => {
+						calls++;
+						return 17;
+					},
+				},
+				100,
+			),
+		).toBe(17);
+		await expect(
+			awaitWithTimeout(
+				"test guard",
+				closeCampaignServer(
+					{
+						close() {
+							calls++;
+							return pending;
+						},
+					},
+					20,
+				),
+				1000,
+			),
+		).rejects.toThrow("server.close timed out after 20ms");
+		expect(calls).toBe(2);
+		await expect(
+			closeCampaignServer(
+				{
+					close: async () => {
+						throw new Error("close failed");
+					},
+				},
+				100,
+			),
+		).rejects.toThrow("close failed");
 	});
 
 	test("terminates descendant-held pipes and records timeout and drain metadata", async () => {
@@ -1604,7 +1968,7 @@ describe("per-port latency evidence", () => {
 		for (const [sample, status] of [
 			[undefined, "absent"],
 			[empty, "empty"],
-			[{ ...valid, count: 1100 }, "overflow"],
+			[{ ...valid, count: 1100, sumSecs: 40 }, "overflow"],
 		] as const) {
 			const result = portLatency([1, 2], [valid, sample]);
 			expect(result.worst).toBeNull();
@@ -1612,6 +1976,33 @@ describe("per-port latency evidence", () => {
 		}
 		expect(() => portLatency([1, 1], [valid, valid])).toThrow("distinct");
 		expect(() => portLatency([1, 2], [valid])).toThrow("distinct");
+	});
+	test("histogram sums must be possible for the observed bins", () => {
+		const sample = {
+			le: [0.001],
+			cumulativeCount: [100],
+			count: 100,
+			sumSecs: 0.1,
+		};
+		expect(latencyEvidence(sample).status).toBe("observed");
+		expect(
+			latencyEvidence({ ...sample, sumSecs: 99 }).status,
+			"impossible finite sum",
+		).toBe("invalid");
+		const overflow = { ...sample, count: 101, sumSecs: 0.001 };
+		expect(latencyEvidence(overflow).status, "overflow exceeds last edge").toBe(
+			"invalid",
+		);
+		expect(latencyEvidence({ ...overflow, sumSecs: 0.001000001 }).status).toBe(
+			"observed",
+		);
+		expect(
+			latencyEvidence({
+				...sample,
+				le: [0.001, 0.002],
+				cumulativeCount: [0, 100],
+			}).status,
+		).toBe("invalid");
 	});
 	test("reject malformed or inconsistent cumulative evidence", () => {
 		for (const patch of [

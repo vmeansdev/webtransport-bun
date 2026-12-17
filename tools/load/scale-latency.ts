@@ -14,6 +14,9 @@ export function latencyEvidence(snapshot?: HistogramSnapshot | null) {
 		le.length !== cumulativeCount.length
 	)
 		return { status: "invalid" } as const;
+	let minNs = 0n,
+		maxNs = 0n,
+		lastNs = 0n;
 	let bound = 0,
 		previous = 0;
 	for (let i = 0; i < le.length; i++) {
@@ -29,11 +32,29 @@ export function latencyEvidence(snapshot?: HistogramSnapshot | null) {
 			n > count
 		)
 			return { status: "invalid" } as const;
+		const ns = Math.round(edge * 1e9);
+		if (!Number.isSafeInteger(ns) || ns / 1e9 !== edge)
+			return { status: "invalid" } as const;
+		const population = BigInt(n - previous);
+		minNs += population * (i === 0 ? 0n : lastNs + 1n);
+		lastNs = BigInt(ns);
+		maxNs += population * lastNs;
 		bound = edge;
 		previous = n;
 	}
 	if (count === 0)
 		return { status: sumSecs === 0 ? "empty" : "invalid", count } as const;
+	// Durations are integer nanoseconds. Compare in the same float conversion
+	// order as the native exporter. Overflow observations exceed the last edge.
+	minNs += BigInt(count - previous) * (lastNs + 1n);
+	maxNs += BigInt(count - previous) * ((1n << 64n) - 1n);
+	const nearest = Math.round(sumSecs * 1e9);
+	if (
+		(Number.isSafeInteger(nearest) && nearest / 1e9 !== sumSecs) ||
+		sumSecs < Number(minNs) / 1e9 ||
+		sumSecs > Number(maxNs) / 1e9
+	)
+		return { status: "invalid" } as const;
 	// Integer ranks avoid rounding a percentile down or interpolating a pass.
 	function upper(perThousand: number) {
 		const rank = Number((BigInt(count) * BigInt(perThousand) + 999n) / 1000n);

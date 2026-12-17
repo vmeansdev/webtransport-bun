@@ -677,6 +677,12 @@ export type OverloadEvidence = {
 };
 
 export type RunSummary = {
+	/** Server latency histograms include setup probes. They cannot establish
+	 * sustained inbound latency or delivery to an application. */
+	trafficAttribution?: {
+		serverLatencyScope: "campaign-including-setup";
+		clientWorkload: ReturnType<typeof measuredClientTraffic>[];
+	};
 	latencyByPort?: Record<
 		"handshake" | "datagramEnqueue" | "streamOpen",
 		ReturnType<typeof portLatency>["evidence"]
@@ -963,7 +969,7 @@ async function handleProbeUniStream(
 	}
 }
 
-async function runProbeStreamHandlers(
+export async function runProbeStreamHandlers(
 	session: ServerSession,
 	deadlineMs: number,
 	onStream: () => void,
@@ -1057,7 +1063,7 @@ async function runProbeStreamHandlers(
 	if (taskErrors.length > 0) throw taskErrors[0];
 }
 
-async function exerciseServerStreamProbe(
+export async function exerciseServerStreamProbe(
 	session: ServerSession,
 	payload: Uint8Array,
 	onBidiOpened: () => void,
@@ -1612,6 +1618,21 @@ async function awaitCaptureWithinTimeout(
 	};
 }
 
+// Keep the last reap bounded even if the OS never delivers an exit event.
+export function awaitTerminatedChild(
+	exit: Promise<{ code: number | null; signal: string | null }>,
+	graceMs: number,
+) {
+	return awaitWithTimeout("child.exited", exit, Math.max(graceMs, 1));
+}
+
+export function closeCampaignServer<T>(
+	server: { close(): Promise<T> },
+	timeoutMs = SERVER_CLOSE_TIMEOUT_MS,
+) {
+	return awaitWithTimeout("server.close", server.close(), timeoutMs);
+}
+
 export async function runCommandWithBoundedOutput(
 	command: string[],
 	options: BoundedCommandOptions = {},
@@ -1654,15 +1675,11 @@ export async function runCommandWithBoundedOutput(
 			exitPromise,
 			terminateGraceMs,
 		);
-		// Bounded exit contract: awaitWithTimeout("child.exited", ...) — a child
-		// that survives SIGKILL must not hang the campaign; report it as killed.
 		exit = {
 			kind: "exit",
-			value: await awaitWithTimeout(
-				"child.exited",
-				exitPromise,
-				Math.max(terminateGraceMs, 1),
-			).catch(() => ({ code: -1, signal: "SIGKILL" })),
+			value: await awaitTerminatedChild(exitPromise, terminateGraceMs).catch(
+				() => ({ code: -1, signal: "SIGKILL" }),
+			),
 		};
 	}
 
@@ -1858,6 +1875,26 @@ export function readerMetrics(
 	};
 }
 
+function measuredClientTraffic(
+	summary: ClientSummary,
+	workloadMode: ScaleWorkloadMode,
+) {
+	// The probe suite contributes one setup echo and four client streams per
+	// successful session. Neither the echo nor stream setup establishes load.
+	// Drain-only generators skip the suite and use the whole traffic count.
+	return {
+		clientIndex: summary.clientIndex,
+		port: summary.serverPort,
+		datagrams:
+			workloadMode === "probe"
+				? summary.datagramsSent - summary.okSessions
+				: summary.datagramsSent,
+		streams:
+			summary.loadStreamsOpened ??
+			(workloadMode === "probe" ? 0 : summary.streamsOpened),
+	};
+}
+
 export function evaluateWorkloadEvidence(input: {
 	datagramsPerSec: number;
 	streamsPerSec: number;
@@ -1907,15 +1944,34 @@ export function evaluateWorkloadEvidence(input: {
 	}
 
 	const minDeliveryRatio = input.minDeliveryRatio ?? 0.95;
-	const totalDatagrams = input.clientSummaries.reduce(
-		(sum, summary) => sum + summary.datagramsSent,
+	const measured = input.clientSummaries.map((summary) =>
+		measuredClientTraffic(summary, workloadMode),
+	);
+	const totalDatagrams = measured.reduce(
+		(sum, item) => sum + item.datagrams,
 		0,
 	);
-	const totalStreams = input.clientSummaries.reduce(
-		(sum, summary) =>
-			sum + (summary.loadStreamsOpened ?? summary.streamsOpened),
-		0,
-	);
+	const totalStreams = measured.reduce((sum, item) => sum + item.streams, 0);
+	if (workloadMode === "probe") {
+		for (const { port, datagrams, streams } of measured) {
+			if (
+				input.datagramsPerSec > 0 &&
+				totalDatagrams > 0 &&
+				(!Number.isSafeInteger(datagrams) || datagrams <= 0)
+			)
+				failures.push(
+					`load-client on port ${port} has no measured datagrams after setup`,
+				);
+			if (
+				input.streamsPerSec > 0 &&
+				totalStreams > 0 &&
+				(!Number.isSafeInteger(streams) || streams <= 0)
+			)
+				failures.push(
+					`load-client on port ${port} has no measured streams after setup`,
+				);
+		}
+	}
 	for (const [name, value, required] of [
 		["handshake", input.p99HandshakeMs, true],
 		["datagram enqueue", input.p99DatagramEnqueueMs, input.datagramsPerSec > 0],
@@ -1927,7 +1983,10 @@ export function evaluateWorkloadEvidence(input: {
 			failures.push(`invalid ${name} p99 evidence`);
 		}
 	}
-	if (input.datagramsPerSec > 0 && totalDatagrams <= 0) {
+	if (
+		input.datagramsPerSec > 0 &&
+		(!Number.isSafeInteger(totalDatagrams) || totalDatagrams <= 0)
+	) {
 		failures.push(
 			"workload did not send any datagrams despite a positive datagram rate target",
 		);
@@ -2010,7 +2069,10 @@ export function evaluateWorkloadEvidence(input: {
 			}
 		}
 	}
-	if (input.streamsPerSec > 0 && totalStreams <= 0) {
+	if (
+		input.streamsPerSec > 0 &&
+		(!Number.isSafeInteger(totalStreams) || totalStreams <= 0)
+	) {
 		failures.push(
 			"workload did not open any streams despite a positive stream rate target",
 		);
@@ -3489,16 +3551,9 @@ async function runOneCampaign(
 		}
 		preCloseMemory = await sampleComparatorMemory();
 
-		// Keep awaitWithTimeout("server.close", ...) visible as the shutdown contract.
 		const closeStartedAt = performance.now();
 		const closeResults = await Promise.all(
-			servers.map((server) =>
-				awaitWithTimeout(
-					"server.close",
-					server.close(),
-					SERVER_CLOSE_TIMEOUT_MS,
-				),
-			),
+			servers.map((server) => closeCampaignServer(server)),
 		);
 		for (const result of closeResults) {
 			const relief = toAllocatorReliefTelemetry("campaign", result);
@@ -3708,6 +3763,12 @@ async function runOneCampaign(
 			finalGauges,
 			memory,
 			nativeOwnerTelemetry,
+			trafficAttribution: {
+				serverLatencyScope: "campaign-including-setup",
+				clientWorkload: clientSummaries.map((summary) =>
+					measuredClientTraffic(summary, config.workloadMode),
+				),
+			},
 			latencyByPort: {
 				handshake: handshake.evidence,
 				datagramEnqueue: enqueue.evidence,
@@ -3723,13 +3784,7 @@ async function runOneCampaign(
 	} finally {
 		if (!serversClosed) {
 			await Promise.allSettled(
-				servers.map((server) =>
-					awaitWithTimeout(
-						"server.close",
-						server.close(),
-						SERVER_CLOSE_TIMEOUT_MS,
-					),
-				),
+				servers.map((server) => closeCampaignServer(server)),
 			);
 		}
 		cert.cleanup();
