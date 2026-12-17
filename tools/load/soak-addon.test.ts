@@ -864,6 +864,24 @@ describe("soak campaign integrity", () => {
 		).toThrow("invalid durationSeconds");
 	});
 
+	test("R5E29 rejects unequal planned segment durations despite a valid chain", () => {
+		const initial = segment(1, { durationSeconds: 17280 });
+		const next = (durationSeconds: number) =>
+			segment(2, {
+				durationSeconds,
+				startedAtMs: initial.endedAtMs + 500,
+				previousFinalHash: initial.finalStateHash,
+			});
+		expect(aggregateSegments([initial, next(17280)]).totalDurationSeconds).toBe(
+			34560,
+		);
+		expect(() => aggregateSegments([initial, next(17279)])).toThrow(
+			"segment 2 durationSeconds drifted from segment 1",
+		);
+		expect(() => aggregateSegments([initial, next(17281)])).toThrow(
+			"segment 2 durationSeconds drifted from segment 1",
+		);
+	});
 	test("aggregateSegments accepts a contiguous hash chain", () => {
 		const aggregate = aggregateSegments([segment(2), segment(1)]);
 		expect(aggregate.status).toBe("pass");

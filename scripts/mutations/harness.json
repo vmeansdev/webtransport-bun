@@ -2743,6 +2743,14 @@
     "R5E28 reconstructs",
     "invalid sample chronology"
   ],
+  "2200": [
+    "tools/load/soak-addon.ts",
+    "[\"durationSeconds\", current.durationSeconds, first.durationSeconds],",
+    "",
+    "tools/load/soak-addon.test.ts",
+    "R5E29 rejects unequal",
+    "segment 2 durationSeconds drifted from segment 1"
+  ],
   "2201": [
     "tools/load/client-transcript.ts",
     "c.exitCode !== 1",

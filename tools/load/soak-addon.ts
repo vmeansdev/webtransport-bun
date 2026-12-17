@@ -1663,6 +1663,7 @@ export function aggregateSegments(
 			throw new Error(`segment ${current.segmentIndex} toolchain drifted`);
 		}
 		for (const [field, left, right] of [
+			["durationSeconds", current.durationSeconds, first.durationSeconds],
 			["source", current.source, first.source],
 			["workflowSource", current.workflowSource, first.workflowSource],
 			["runnerType", current.runnerType, first.runnerType],

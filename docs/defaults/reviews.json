@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "d157d22046a00dce9dcf07e639436f5e43cb95f7ad6692e4e0a5a8f834dbce29",
-    "reason": "Reject resealed but inconsistent phase claims, missing samples and contradictory trend statistics."
+    "digest": "f2f92135dd4677cf39aa8eb7f894ade53626cc28d4604eb1bc54d6fdcd962551",
+    "reason": "Detect durations one second above or below the chain plan even with freshly recomputed hashes."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "00430729736899eca244b18747942a2a73b32e0c8bcf73fb10089bf4f0424a91",
-    "reason": "Replay each phase outcome and reconstruct the trend from retained samples under the original limits."
+    "digest": "5bdda0aedb5639f1c658312846b1f63fff84e780ccc5b77b351b8898a74a4b81",
+    "reason": "Require equal planned lengths in addition to independent phase and wall-clock validation."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
