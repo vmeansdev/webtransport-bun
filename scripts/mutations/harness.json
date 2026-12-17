@@ -10166,5 +10166,157 @@
     "native",
     "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
     "complete ECN GSO and source controls"
+  ],
+  "3740": [
+    "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs",
+    "|| rx.is_closed()",
+    "",
+    "wtransport-lib",
+    "driver::datagram_handoff::tests::only_an_empty_open_slot_with_a_live_pump_can_bypass_the_hop",
+    "closed channel must block bypass"
+  ],
+  "3741": [
+    "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs",
+    "state.owner.strong_count() == 0",
+    "state.owner.ptr_eq(&Weak::new())",
+    "wtransport-lib",
+    "driver::datagram_handoff::tests::only_an_empty_open_slot_with_a_live_pump_can_bypass_the_hop",
+    "expired pump must block bypass"
+  ],
+  "3742": [
+    "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs",
+    "|| state.error.is_some()",
+    "",
+    "wtransport-lib",
+    "driver::datagram_handoff::tests::malformed_packet_stops_reads_and_delivers_one_error_to_reserved_pump",
+    "pending error must block bypass"
+  ],
+  "3743": [
+    "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs",
+    "state.error = Some(DriverError::Proto(code));",
+    "state.error = Some(DriverError::Proto(wtransport_proto::error::ErrorCode::Frame));",
+    "wtransport-lib",
+    "driver::datagram_handoff::tests::malformed_packet_stops_reads_and_delivers_one_error_to_reserved_pump",
+    "malformed datagram error code"
+  ],
+  "3744": [
+    "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs",
+    "let mut read = std::pin::pin!(read);",
+    "let mut read = std::pin::pin!(read); let _ = read.as_mut().poll(&mut Context::from_waker(Waker::noop()));",
+    "wtransport-lib",
+    "driver::datagram_handoff::tests::pending_poll_and_cancelled_receive_leave_the_pump_free_to_publish",
+    "one direct readiness check"
+  ],
+  "3745": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    "Ok(error) => error,",
+    "Ok(_) => DriverError::NotConnected,",
+    "wtransport-lib",
+    "driver::datagram_pump_tests::pump_outcome_passes_errors_through_and_maps_cancellation_to_not_connected",
+    "pump outcome must preserve returned error"
+  ],
+  "3746": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    "stream.session_id().into_varint().into_inner() + 4;",
+    "{ let _ = stream; 4 };",
+    "wtransport-lib",
+    "driver::worker::repeated_goaway_writes_one_frame_for_the_next_request",
+    "next request after four"
+  ],
+  "3747": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    "self.local_settings_stream.send_goaway(id).await",
+    "self.local_settings_stream.send_goaway(id).await?; self.local_settings_stream.send_goaway(id).await",
+    "wtransport-lib",
+    "driver::worker::repeated_goaway_writes_one_frame_for_the_next_request",
+    "only one GOAWAY may be transmitted"
+  ],
+  "3748": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "&& !state.goaway_requested",
+    "",
+    "wtransport-lib",
+    "driver::worker::repeated_goaway_writes_one_frame_for_the_next_request",
+    "only one GOAWAY may be transmitted"
+  ],
+  "3749": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "self.enqueue(SessionCommand::Drain);",
+    "self.enqueue(SessionCommand::GoAway);",
+    "wtransport-lib",
+    "driver::session_commands::tests::first_close_interrupts_an_in_flight_drain_or_goaway",
+    "requested advisory must be delivered unchanged"
+  ],
+  "3750": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "self.enqueue(SessionCommand::GoAway);",
+    "self.enqueue(SessionCommand::Drain);",
+    "wtransport-lib",
+    "driver::session_commands::tests::first_close_interrupts_an_in_flight_drain_or_goaway",
+    "requested advisory must be delivered unchanged"
+  ],
+  "3751": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "Instant::now() + CLOSE_FLUSH_TIMEOUT",
+    "Instant::now() + CLOSE_FLUSH_TIMEOUT + Duration::from_secs(1)",
+    "wtransport-lib",
+    "driver::session_commands::tests::close_from_a_synchronous_caller_queues_a_bounded_reason_and_arms_the_deadline",
+    "three-second close budget"
+  ],
+  "3752": [
+    "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs",
+    "const CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);",
+    "const CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);",
+    "wtransport-lib",
+    "driver::session_commands::tests::queued_close_capsule_writes_and_fin_share_the_first_deadline",
+    "queue and flush budget"
+  ],
+  "3753": [
+    "vendor/wtransport-fork/wtransport/src/connection.rs",
+    "self.driver.drain_session();",
+    "self.driver.send_goaway();",
+    "wtransport-drain",
+    "draining_notifies_the_peer_without_closing_the_session",
+    "a session drain is not GOAWAY"
+  ],
+  "3754": [
+    "vendor/wtransport-fork/wtransport/src/connection.rs",
+    "self.driver.send_goaway();",
+    "self.driver.drain_session();",
+    "wtransport-drain",
+    "goaway_notifies_the_peer_without_closing_the_session",
+    "GOAWAY must identify the next request"
+  ],
+  "3755": [
+    "vendor/wtransport-fork/wtransport/src/driver/mod.rs",
+    "let mut draining = self.draining.clone();",
+    "tokio::task::yield_now().await; let mut draining = self.draining.clone();",
+    "wtransport-drain",
+    "draining_resolves_immediately_once_notified",
+    "a sticky drain must be ready on the first poll"
+  ],
+  "3756": [
+    "vendor/wtransport-fork/wtransport/tests/session_drain.rs",
+    "send.write_all(message).await?;",
+    "let mut changed = message.to_vec(); changed[0] ^= 1; send.write_all(&changed).await?;",
+    "wtransport-drain",
+    "draining_notifies_the_peer_without_closing_the_session",
+    "request bytes after advisory"
+  ],
+  "3757": [
+    "vendor/wtransport-fork/wtransport/tests/session_drain.rs",
+    "send.write_all(message).await?;",
+    "send.write_all(message).await?; send.write_all(&[1]).await?;",
+    "wtransport-drain",
+    "draining_notifies_the_peer_without_closing_the_session",
+    "request FIN after advisory"
+  ],
+  "3758": [
+    "vendor/wtransport-fork/wtransport/tests/session_drain.rs",
+    "peer_send.write_all(&buffer).await?;",
+    "peer_send.write_all(&buffer).await?; peer_send.write_all(&[1]).await?;",
+    "wtransport-drain",
+    "goaway_notifies_the_peer_without_closing_the_session",
+    "response FIN after advisory"
   ]
 }

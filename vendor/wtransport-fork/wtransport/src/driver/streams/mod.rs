@@ -608,4 +608,4 @@ pub mod qpack;
 pub mod settings;
 
 #[cfg(all(test, feature = "self-signed", feature = "dangerous-configuration"))]
-mod test_support;
+pub(in crate::driver) mod test_support;

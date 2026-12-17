@@ -828,5 +828,30 @@
     "decision": "no-default",
     "digest": "0ef35366f11e6f4927737e15e8f7812f730e20c1c0e2f9a59ae6061933d1c4f8",
     "reason": "Bound ancillary fixture reads independently of encoder output and check complete native control data on Linux."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/session_commands.rs": {
+    "decision": "no-default",
+    "digest": "7d642a2bc49a0c6818a45a5ee76e3bb2bec0297584775ebcd077eec2c6c3cb11",
+    "reason": "Require bounded observation of pending and queued command paths with unchanged shutdown policy."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/mod.rs": {
+    "decision": "no-default",
+    "digest": "e893161773803398c59b04f27a5661147de9934dc843005af61c42e4c3524dd7",
+    "reason": "Verify control frame contents through FIN and distinguish pump error forwarding from task cancellation."
+  },
+  "file/vendor/wtransport-fork/wtransport/tests/session_drain.rs": {
+    "decision": "no-default",
+    "digest": "e31dad91f36c599cb9265ad01ca29147dbd4bbbe79cacaf42d72f205af5cecda",
+    "reason": "Require exact bytes and stream termination while draining in the vendored test harness."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/streams/mod.rs": {
+    "decision": "no-default",
+    "digest": "19bcdd55be0a2144287790937d863589cedee34129c3016766a07e47b3ebac03",
+    "reason": "Share the internal loopback fixture across tests for direct control stream observation."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs": {
+    "decision": "no-default",
+    "digest": "66e4cc181e4f433083f29efbc2d493d331ac0d7b8ddd60c95a89c652418cebbc",
+    "reason": "Check each handoff rejection independently with a live owner and bounded receiver controls."
   }
 }

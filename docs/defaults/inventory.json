@@ -10109,7 +10109,7 @@
     "sha256": "46b2f8a1f7869732066760ae3b15e48691e1e57515c0410ed30520d02972ee33"
   },
   "vendor/wtransport-fork/wtransport/src/driver/datagram_handoff.rs": {
-    "sha256": "8b50000a9fe894fcff0587466830e2df37da663eedf9f74dbf794bb968793881",
+    "sha256": "d1b166df1895da4a66f105017f28b8e078ad2a07e904a889487050dd695a112c",
     "candidates": [
       "let gate = Handoff::default();",
       "let (_tx, rx) = mpsc::channel(1);",
@@ -10123,7 +10123,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/mod.rs": {
-    "sha256": "cd7b46033f96739acab81b1aceb625dc88a4d1d1ad155633c40ed764e20c9c18",
+    "sha256": "816024c343e26895b4abd70245facb4533a004c0d1100a69d25fa324c8de025d",
     "candidates": [
       "let ready_settings = mpsc::channel(1);",
       "let ready_uni_wt_streams = mpsc::channel(4);",
@@ -10133,6 +10133,15 @@
       "let (session_commands, command_receiver, close_deadline) = SessionCommands::channel();",
       "let draining = Arc::new(watch::channel(false).0);",
       "let peer_goaway_id = Arc::new(watch::channel(None).0);",
+      "let (commands, receiver, _deadline) = SessionCommands::channel();",
+      "settings: mpsc::channel(1).0,",
+      "uni_wt_streams: mpsc::channel(1).0,",
+      "bi_wt_streams: mpsc::channel(1).0,",
+      "datagrams: mpsc::channel(1).0,",
+      "handoff: Arc::new(Handoff::default()),",
+      "notified: Arc::new(watch::channel(false).0),",
+      "goaway_id: Arc::new(watch::channel(None).0),",
+      "max_table_capacity: 0,",
       "goaway_sent: false,",
       "const PEER_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);",
       ".unwrap_or(DriverError::LocallyClosed);",
@@ -10156,7 +10165,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/session_commands.rs": {
-    "sha256": "4b468c3de3d49ee9b52faaf635ef09056abd6f7096e24f2b57dd97ca3c055979",
+    "sha256": "ab54ae93e698622b5713a2de8b8450bcc666c5d365c16eab3e1f8e0d11ed45e7",
     "candidates": [
       "const CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(3);",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
@@ -10185,7 +10194,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/src/driver/streams/mod.rs": {
-    "sha256": "9215e055c6f05785a8c5af702bbbc04d25286c31f849998f776e0411ad679a18"
+    "sha256": "277423c0a5a6fd940288360e81bac47e9e96e1dc6ca635941fed80349281f976"
   },
   "vendor/wtransport-fork/wtransport/src/driver/streams/qpack.rs": {
     "sha256": "535735ce16e75dac44b8704ca97845ec1b834abe84b145a7f3d3aa34b8b80fef",
@@ -10280,11 +10289,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/tests/session_drain.rs": {
-    "sha256": "ab94d26f59ab28f40d06313d0729854fcd692d3f0c80f04b2105a426c6e6bc95",
-    "candidates": [
-      "let read = peer_recv.read(&mut buffer).await?.unwrap_or(0);",
-      "let read = recv.read(&mut echoed).await?.unwrap_or(0);"
-    ]
+    "sha256": "517806a2d02c430a8265a44fb9d4d267f9b7a0e1b1f045b953336a333d92da5d"
   },
   "vendor/wtransport-fork/wtransport/tests/session_refuse.rs": {
     "sha256": "3e825fc9bc5c9493075f340f755279ccaa38f3bcdaa737e36ac738621bfeb20f"

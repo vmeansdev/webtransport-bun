@@ -531,6 +531,93 @@ mod worker {
         }
     }
 
+    // Exercise the real mailbox, worker and settings writer. The public watch
+    // stores only the most recent GOAWAY, so it cannot detect duplicate frames.
+    #[cfg(all(test, feature = "self-signed", feature = "dangerous-configuration"))]
+    #[tokio::test]
+    async fn repeated_goaway_writes_one_frame_for_the_next_request() {
+        use streams::test_support::{bounded, pair, session};
+        use wtransport_proto::bytes::BytesReader;
+        use wtransport_proto::frame::Frame;
+
+        let (_server, _client, server, client) = pair().await;
+        bounded(async {
+            // Reserve request 0. Hand already-consumed request 4 to the worker.
+            let _first = client.open_bi().await.unwrap();
+            let (mut request, _response) = client.open_bi().await.unwrap();
+            request.write_all(&[1]).await.unwrap();
+            let _skipped = server.accept_bi().await.unwrap();
+            let (send, mut recv) = server.accept_bi().await.unwrap();
+            recv.read_exact(&mut [0]).await.unwrap();
+            let stream = session(send, recv);
+            assert_eq!(stream.session_id().into_varint().into_inner(), 4);
+
+            let (commands, receiver, _deadline) = SessionCommands::channel();
+            let (decoder_state, decoder_instructions) = QpackDecoderState::new(0);
+            let (encoder_state, encoder_instructions) = QpackEncoderState::new();
+            let mut worker = Worker::new(
+                server.clone(),
+                Ready {
+                    settings: mpsc::channel(1).0,
+                    sessions: bichannel(1).0,
+                    uni_wt_streams: mpsc::channel(1).0,
+                    bi_wt_streams: mpsc::channel(1).0,
+                    datagrams: mpsc::channel(1).0,
+                    handoff: Arc::new(Handoff::default()),
+                },
+                receiver,
+                Draining {
+                    notified: Arc::new(watch::channel(false).0),
+                    goaway_id: Arc::new(watch::channel(None).0),
+                },
+                shared_result().0,
+                ZeroRtt::Off,
+                Qpack {
+                    max_table_capacity: 0,
+                    decoder_state,
+                    decoder_instructions,
+                    encoder_state,
+                    encoder_instructions,
+                },
+            );
+            worker.open_and_send_settings().await.unwrap();
+            worker.connect_stream.set_stream(stream);
+            commands.goaway();
+            commands.goaway();
+            let first = worker.session_commands.recv().await.unwrap();
+            worker.run_session_command(first).await.unwrap();
+            commands.goaway();
+            drop(commands);
+            while let Some(command) = worker.session_commands.recv().await {
+                worker.run_session_command(command).await.unwrap();
+            }
+            // Drop finishes the QUIC send stream. Read through FIN rather than
+            // assuming silence during a short sleep means no duplicate arrived.
+            drop(worker);
+            let mut control = client.accept_uni().await.unwrap();
+            let bytes = control.read_to_end(4096).await.unwrap();
+            let mut frames = bytes.as_slice();
+            assert_eq!(
+                frames.get_varint(),
+                Some(VarInt::from_u32(0)),
+                "control stream type"
+            );
+            let settings = Frame::read(&mut frames).unwrap().unwrap();
+            assert!(matches!(settings.kind(), FrameKind::Settings));
+            let goaway = Frame::read(&mut frames).unwrap().expect("missing GOAWAY");
+            assert!(matches!(goaway.kind(), FrameKind::Goaway));
+            let mut payload = goaway.payload();
+            assert_eq!(
+                payload.get_varint(),
+                Some(VarInt::from_u32(8)),
+                "next request after four"
+            );
+            assert!(payload.is_empty());
+            assert!(frames.is_empty(), "only one GOAWAY may be transmitted");
+        })
+        .await;
+    }
+
     enum ConnectionShutdown {
         LeaveOpen,
         Close(ErrorCode),
@@ -1331,10 +1418,18 @@ pub(crate) mod utils;
 mod datagram_pump_tests {
     use super::worker::DatagramPump;
     use super::DriverError;
+    use std::time::Duration;
+    use tokio::time::timeout;
+    use wtransport_proto::error::ErrorCode;
 
     #[tokio::test]
     async fn pump_outcome_reraises_a_panic_instead_of_reporting_a_disconnect() {
-        let join = tokio::spawn(async { panic!("pump exploded") }).await;
+        let join = timeout(
+            Duration::from_secs(1),
+            tokio::spawn(async { panic!("pump exploded") }),
+        )
+        .await
+        .expect("pump panic join");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _: DriverError = DatagramPump::outcome(join.map(|()| DriverError::NotConnected));
         }));
@@ -1344,15 +1439,31 @@ mod datagram_pump_tests {
 
     #[tokio::test]
     async fn pump_outcome_passes_errors_through_and_maps_cancellation_to_not_connected() {
-        let ok = tokio::spawn(async { DriverError::NotConnected }).await;
-        assert!(matches!(
-            DatagramPump::outcome(ok),
-            DriverError::NotConnected
-        ));
+        for error in [
+            DriverError::NotConnected,
+            DriverError::Proto(ErrorCode::Datagram),
+        ] {
+            let protocol = matches!(error, DriverError::Proto(_));
+            let ok = timeout(Duration::from_secs(1), tokio::spawn(async move { error }))
+                .await
+                .expect("pump return join");
+            assert!(
+                matches!(
+                    (protocol, DatagramPump::outcome(ok)),
+                    (false, DriverError::NotConnected)
+                        | (true, DriverError::Proto(ErrorCode::Datagram))
+                ),
+                "pump outcome must preserve returned error"
+            );
+        }
         let handle = tokio::spawn(std::future::pending::<DriverError>());
         handle.abort();
         assert!(matches!(
-            DatagramPump::outcome(handle.await),
+            DatagramPump::outcome(
+                timeout(Duration::from_secs(1), handle)
+                    .await
+                    .expect("aborted pump join")
+            ),
             DriverError::NotConnected
         ));
     }
@@ -1360,11 +1471,7 @@ mod datagram_pump_tests {
     #[tokio::test]
     async fn join_without_a_pump_never_resolves() {
         let mut none: Option<DatagramPump> = None;
-        let joined = tokio::time::timeout(
-            std::time::Duration::from_millis(50),
-            DatagramPump::join(&mut none),
-        )
-        .await;
+        let joined = timeout(Duration::from_millis(50), DatagramPump::join(&mut none)).await;
         assert!(joined.is_err());
     }
 }

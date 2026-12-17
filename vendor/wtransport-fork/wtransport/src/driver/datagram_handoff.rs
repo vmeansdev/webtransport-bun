@@ -69,7 +69,7 @@ impl Handoff {
 mod tests {
     use super::*;
     use std::{
-        future::{pending, ready},
+        future::{poll_fn, ready},
         sync::Arc,
         time::Duration,
     };
@@ -115,11 +115,22 @@ mod tests {
         slot.send(Datagram::read(Bytes::from_static(&[0, 5])).unwrap());
         drop(_read);
         assert_eq!(rx.try_recv().unwrap().payload()[..], [5]);
+        // The last acquire cleared the owner. Restore it and prove that only
+        // closing the empty channel prevents the next bypass.
+        gate.acquire().await.unwrap().owner = Arc::downgrade(&owner);
+        assert_eq!(gate.try_read(&rx, packet(6)).unwrap().payload()[..], [6]);
         rx.close();
-        assert!(gate.try_read(&rx, packet(6)).is_none());
+        assert!(
+            gate.try_read(&rx, packet(6)).is_none(),
+            "closed channel must block bypass"
+        );
         let (_tx, other) = mpsc::channel(1);
+        assert_eq!(gate.try_read(&other, packet(7)).unwrap().payload()[..], [7]);
         drop(owner);
-        assert!(gate.try_read(&other, packet(7)).is_none());
+        assert!(
+            gate.try_read(&other, packet(7)).is_none(),
+            "expired pump must block bypass"
+        );
     }
 
     #[tokio::test]
@@ -128,8 +139,21 @@ mod tests {
         let owner = Arc::new(());
         gate.acquire().await.unwrap().owner = Arc::downgrade(&owner);
         let (tx, mut rx) = mpsc::channel(1);
-        assert!(gate.try_read(&rx, pending::<Result<Bytes, ()>>()).is_none());
-        assert!(timeout(Duration::from_millis(5), rx.recv()).await.is_err());
+        let mut polls = 0;
+        let pending_read = poll_fn(|_| {
+            polls += 1;
+            Poll::<Result<Bytes, ()>>::Pending
+        });
+        assert!(gate.try_read(&rx, pending_read).is_none());
+        assert_eq!(polls, 1, "one direct readiness check");
+        {
+            let mut receive = Box::pin(rx.recv());
+            assert!(receive
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending());
+            assert!(timeout(Duration::from_millis(5), receive).await.is_err());
+        }
         let _read = timeout(Duration::from_secs(1), gate.acquire())
             .await
             .unwrap()
@@ -150,12 +174,23 @@ mod tests {
             .try_read(&rx, ready(Ok::<_, ()>(Bytes::new())))
             .is_none());
         assert!(gate.try_read(&rx, packet(1)).is_none());
-        assert!(matches!(
-            timeout(Duration::from_secs(1), gate.acquire())
-                .await
-                .unwrap(),
-            Err(DriverError::Proto(_))
-        ));
+        // A pending error must block even if an owner is still live.
+        gate.0.try_lock().unwrap().owner = Arc::downgrade(&owner);
+        assert!(
+            gate.try_read(&rx, packet(1)).is_none(),
+            "pending error must block bypass"
+        );
+        assert!(
+            matches!(
+                timeout(Duration::from_secs(1), gate.acquire())
+                    .await
+                    .unwrap(),
+                Err(DriverError::Proto(
+                    wtransport_proto::error::ErrorCode::Datagram
+                ))
+            ),
+            "malformed datagram error code"
+        );
         drop(slot);
         assert!(gate.try_read(&rx, packet(2)).is_none());
         let replacement = Arc::new(());
