@@ -65,4 +65,8 @@ async fn reconnect_window_precedes_join_grace() {
         ),
         "reconnect worker must reach its full deadline before cleanup"
     );
+    assert!(
+        tokio::time::Instant::now() >= deadline,
+        "reconnect window ended early"
+    );
 }
