@@ -109,6 +109,8 @@ def needs_both_engines(suite):
 def kind(number):
     if number in harness.CASES:
         suite = harness.CASES[number][3]
+        if suite == "quinn-proto" and 4060 <= number <= 4063:
+            return "rust-token-log"
         if suite == "wtransport-proto" and 4040 <= number <= 4046:
             return "rust-bytes"
         if suite == "quinn-proto" and (3840 <= number <= 3845 or 4050 <= number <= 4051):
@@ -230,7 +232,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -272,7 +274,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "evidence", "upload", "repo-policy", "wasm-fixtures", "engine-pairs", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

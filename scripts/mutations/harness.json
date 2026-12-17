@@ -11807,6 +11807,38 @@
     "stream_sink::tests::drop_newest_counts_and_discloses_gap",
     "premature drop before reserve"
   ],
+  "4060": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "optimal_k_num(max_bytes / 2, expected_hits)",
+    "optimal_k_num(max_bytes, expected_hits)",
+    "quinn-proto",
+    "bloom_token_log::test::size_by_period_without_changing_the_default",
+    "hashes per period"
+  ],
+  "4061": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "optimal_k_num(max_bytes / 2, expected_hits)",
+    "optimal_k_num(max_bytes.div_ceil(2), expected_hits)",
+    "quinn-proto",
+    "bloom_token_log::test::size_by_period_without_changing_the_default",
+    "odd budget rounds down"
+  ],
+  "4062": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "optimal_k_num(DEFAULT_MAX_BYTES, DEFAULT_EXPECTED_HITS)",
+    "optimal_k_num(DEFAULT_MAX_BYTES / 2, DEFAULT_EXPECTED_HITS)",
+    "quinn-proto",
+    "bloom_token_log::test::size_by_period_without_changing_the_default",
+    "legacy default"
+  ],
+  "4063": [
+    "vendor/quinn-proto-fork/src/bloom_token_log.rs",
+    "                k_num,",
+    "                k_num: if k_num == 7 { 8 } else { k_num },",
+    "quinn-proto",
+    "bloom_token_log::test::size_by_period_without_changing_the_default",
+    "explicit hashes"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

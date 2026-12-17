@@ -441,8 +441,8 @@
   },
   "file/vendor/quinn-proto-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "0599bb75ce4a9433ac71fbf147918e3b09407bff3749c73400ddfe8f60497a0b",
-    "reason": "Record the compact header representation and 32-bit wire-length safeguards as fork deltas requiring handshake and memory revalidation."
+    "digest": "9d49872a7bbf2555e81758eb8d19930ab6386e52e814eeaad8dc933225d53deb",
+    "reason": "Record the per-period expected-hit Bloom sizing change and the retained historical 58-hash default alongside header layout and wire length deltas."
   },
   "file/tools/load/linux-residency.ts": {
     "decision": "no-default",
@@ -536,8 +536,8 @@
   },
   "file/vendor/quinn-proto-fork/src/bloom_token_log.rs": {
     "decision": "no-default",
-    "digest": "b61b8f77966d1251582e60df653006ccb167a7901a317ef0b5f74342518decb0",
-    "reason": "Use a generated fingerprint and verify uniqueness before checking the same token twice on period rollover."
+    "digest": "03b281d2fe51545487a910b6e1fc28326c7f894d833b9e76a392801fc2c9c96a",
+    "reason": "Use actual filter memory for explicit per-period token estimates. Preserve the 10 MiB default with its existing 58 hashes and enforce replay detection before and after conversion."
   },
   "file/crates/native/src/session.rs": {
     "decision": "no-default",

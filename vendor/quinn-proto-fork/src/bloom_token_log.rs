@@ -30,7 +30,9 @@ impl BloomTokenLog {
     ///
     /// Calculates the optimal bloom filter k number automatically.
     pub fn new_expected_items(max_bytes: usize, expected_hits: u64) -> Self {
-        Self::new(max_bytes, optimal_k_num(max_bytes, expected_hits))
+        // Each token belongs to one expiry period. Its filter has only
+        // half of the total byte budget, rounded down as in new().
+        Self::new(max_bytes, optimal_k_num(max_bytes / 2, expected_hits))
     }
 
     /// Construct with an approximate maximum memory usage and a [bloom filter k number][bloom]
@@ -122,10 +124,15 @@ impl TokenLog for BloomTokenLog {
 /// Default to 10 MiB max memory consumption and expected one million hits
 ///
 /// With the default validation token lifetime of 2 weeks, this corresponds to one token usage per
-/// 1.21 seconds.
+/// 1.21 seconds. The default retains the historical 58 hashes, computed
+/// from the entire budget. Explicit per-period sizing via
+/// [`BloomTokenLog::new_expected_items`] uses the individual filter size.
 impl Default for BloomTokenLog {
     fn default() -> Self {
-        Self::new_expected_items(DEFAULT_MAX_BYTES, DEFAULT_EXPECTED_HITS)
+        Self::new(
+            DEFAULT_MAX_BYTES,
+            optimal_k_num(DEFAULT_MAX_BYTES, DEFAULT_EXPECTED_HITS),
+        )
     }
 }
 
@@ -280,6 +287,36 @@ mod test {
         // assert that these don't panic:
         optimal_k_num(10 << 20, 0);
         optimal_k_num(usize::MAX, 1_000_000);
+    }
+
+    #[test]
+    fn size_by_period_without_changing_the_default() {
+        let config = |log: BloomTokenLog| {
+            let config = log.0.into_inner().unwrap().config;
+            (config.filter_max_bytes, config.k_num)
+        };
+        // One million uses per 5 MiB filter gives 41.94304 bits per
+        // item and 29.07 hashes before rounding.
+        assert_eq!(
+            config(BloomTokenLog::new_expected_items(10 << 20, 1_000_000)),
+            (5 << 20, 29),
+            "hashes per period"
+        );
+        assert_eq!(
+            config(BloomTokenLog::new_expected_items(3, 1)),
+            (1, 6),
+            "odd budget rounds down"
+        );
+        assert_eq!(
+            config(BloomTokenLog::default()),
+            (5 << 20, 58),
+            "legacy default"
+        );
+        assert_eq!(
+            config(BloomTokenLog::new(801, 7)),
+            (400, 7),
+            "explicit hashes"
+        );
     }
 
     #[test]
