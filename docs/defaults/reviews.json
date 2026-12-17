@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "d76789e9d9aaaaa1e7e3bb3356348d97c43f2a87df001ed1633245105027c180",
-    "reason": "Run protocol, example and QPACK tests with the manifest gate, leaving application configuration unchanged."
+    "digest": "7c155d6d511059c10f908d270aef3960f676bf57c93230e34a71afca04f2da0d",
+    "reason": "Verify protocol, example and QPACK suites plus precise WASM artifact errors under CI. No change to production behavior or timeout defaults."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -76,13 +76,13 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "a1cfcf5e9c9801e7e83b4e442d30ebaa1cf15e12c38d4405b32c964e0a50874a",
-    "reason": "Exercise skipped deadlines, cancellation, submission time and spacing at the original scheduler parameters."
+    "digest": "302f1f4e48e919d6e082bdaa8db8dcbe5f4f910e5aedf4df4898b28ee50459ab",
+    "reason": "Check platform timer slack at 1 and 2 milliseconds with separate controls for the fixed 150 microsecond spin limit."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
-    "digest": "058c62c1fa10e39bf0613251dc43b380bb63215326d85404144d2ae7a84ab73f",
-    "reason": "Inject failed, stalled and cancelled producers in bounded test-only tasks to verify reporting integrity."
+    "digest": "9f88db2063bc61b0832f94f5efabfb287be9c80bda02afde7c37941c85188ee1",
+    "reason": "Prove reconnect workers receive their full 45 second window and that cancelled and panicking tasks invalidate statistics."
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
@@ -91,8 +91,8 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "e5901b4ccc59a9ccefdc0bc0fe8eadeefc52d31805def7312a379e134406b0ad",
-    "reason": "Observe every task outcome during bounded shutdown and invalidate incomplete evidence before serialization."
+    "digest": "9afdabd30d0596ee38a7ca1e6f23ccaf4407fc819e0c1cb99a8c7164db02dbca",
+    "reason": "Keep the shared reconnect interval separate from the unchanged ten-second cleanup grace, and reject every incomplete producer."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -126,8 +126,8 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "237907ea6cbcf253646ac0a411306dcd53e965cfd97e499a5d8ee088feaf0783",
-    "reason": "Reject late successful reap and close outcomes on separate deadlines while retaining hung controls and measured per-port operations."
+    "digest": "15cc1cecaa8848e2b8ec0218ef788c6a8060f332437c49e733e6f22beb8baffa",
+    "reason": "Use feasible sparse histograms to separate malformed edges and counts from sum diagnostics, alongside actual close and worker deadlines."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
@@ -161,13 +161,13 @@
   },
   "file/tools/load/overload-evidence.test.ts": {
     "decision": "no-default",
-    "digest": "0702e94ee519a3374f575c1320873d7015c51680f9a9c851054a14fc778b30a9",
-    "reason": "Exercise false positive controls for child failure, transient excess and unreleased permits."
+    "digest": "c7c3fb7c80b3d296353f5690be221ddd4cff47d3ef820517a9ad5e47d8b58dc5",
+    "reason": "Reject contradictory payload counts, duplicate metadata, malformed numeric output and panics in successful-exit fixtures."
   },
   "file/tools/load/overload-evidence.ts": {
     "decision": "no-default",
-    "digest": "368422c98da7817336255c0200d95c2dab4d2266a4e60e7f19f9d5c7ad9b54a8",
-    "reason": "Reconcile client and server evidence then require a successful single-client canary on the same instance."
+    "digest": "4281335d786352cbc4329a0950314f61bb7384821ea43118fc7924480396ffc4",
+    "reason": "Validate exact invocation, canonical client output and attributed refusals. The five-slot overload fixture and service canary are unchanged."
   },
   "file/tools/load/overload-session.ts": {
     "decision": "no-default",
@@ -196,8 +196,8 @@
   },
   "file/scripts/check-defaults.test.py": {
     "decision": "no-default",
-    "digest": "7ec743c4f651d57fcc5ae1f874b425784a2c2be54a13f4577c3f797e1006b0dd",
-    "reason": "Exercise an immutable introduction baseline and reject a later unexplained source addition in the same comparison."
+    "digest": "c0be96e4fefeb4638544f4647216304f2e6de34b4768237d55aa645685d6ddc0",
+    "reason": "Require the intended drift rejection and positive controls on the registry fixture. No implementation settings changed."
   },
   "file/crates/native/src/rate_limit/acquire.rs": {
     "decision": "no-default",
@@ -231,8 +231,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
-    "digest": "c100cef6554b23d3b9000d0d14815ff6dbf4c390169a8cc16b02ecc57f628428",
-    "reason": "Bound a test-only unrelayed write loop and require real payload progress before a blocked state."
+    "digest": "296ba13239fb4b3889681a579ef1e195e241595d2b06078991a4327a0eb98ee4",
+    "reason": "Configure synthetic streams for the correct CONNECT phase and exercise real endpoint handshakes without changing shipping limits."
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
@@ -243,5 +243,130 @@
     "decision": "no-default",
     "digest": "3a1491e10f92a2804d6b0021986146e6c73cf0af360051d6bbb0e82567333983",
     "reason": "Require H7 segment totals to match the measured main-load counters and recompute delivery fractions before grading."
+  },
+  "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
+    "decision": "no-default",
+    "digest": "98e2a4e0002d9e6d75caa7f785912fed86939171c4c80b215621a98d635c3611",
+    "reason": "Isolate global contention and local stream credit at exact admission boundaries in tests. No changes to worker counts or byte caps."
+  },
+  "file/crates/native/src/client_stream/send_admission_tests.rs": {
+    "decision": "no-default",
+    "digest": "d3a4917532438cff3bd7d36c0e314d7453ac3cbde947a2ccba11540c4dc1b11b",
+    "reason": "Exercise 4 KiB test stream limits and renewal of the progress deadline with paused time. The shipped queue size is unchanged."
+  },
+  "file/crates/wasm/src/server_tls_tests.rs": {
+    "decision": "no-default",
+    "digest": "8cd51ae2ee4da3c6b49392218d17d0e16b0ce66053ea572fe845937ef5d1e11b",
+    "reason": "Exercise TLS wildcard acceptance, refusal and counter isolation with test certificates. No server policy changes."
+  },
+  "file/crates/native/src/server_tls_tests.rs": {
+    "decision": "no-default",
+    "digest": "1edcded1fd680f4ffd0a34cda171b31586040fa64ea02f4040ffcffbda111ed8",
+    "reason": "Check exact TLS handshake completion, rejection attribution and removal state without modifying the SNI configuration."
+  },
+  "file/crates/native/src/server_napi/init/opts.rs": {
+    "decision": "no-default",
+    "digest": "e51ee8dd55997d16fbc936f43c5f8ea49b48db200d6ec196b9f614781e4203f1",
+    "reason": "Use the target platform as the independent oracle in the steering test. The parser and platform defaults are unchanged."
+  },
+  "file/crates/reference/src/load_client/deadline.rs": {
+    "decision": "no-default",
+    "digest": "f6de53db8c1ba49114ded8426aa17b67a8b02431ce1390e20ce22c033e288e82",
+    "reason": "Shorten only macOS load generator parks to compensate for measured timer overshoot. Preserve deadlines, rate, spin limit, backpressure and server defaults."
+  },
+  "file/crates/wasm/src/endpoint/classify.rs": {
+    "decision": "no-default",
+    "digest": "98ade2ee9679bad66906a46ac2ca50e67c6e5d1e10598012e25b5e86536bcdd4",
+    "reason": "Classify invalid HTTP/3 frame sequences by CONNECT phase under RFC 9114 without a new frame limit."
+  },
+  "file/crates/wasm/src/endpoint/connect_pending.rs": {
+    "decision": "no-default",
+    "digest": "138c1ebb61ac8a32e4d6c2dd47f462a4549cbd8d7c8ce1e20d530e0f0074aac1",
+    "reason": "Reject DATA received before a final response on secondary CONNECT. No changes to response timeout or pending limits."
+  },
+  "file/crates/wasm/src/endpoint/connect_client.rs": {
+    "decision": "no-default",
+    "digest": "81fc0a8a1dcf5b0514b1ec469d5d2c7bb97846ff4b513a227ed3aac262248689",
+    "reason": "Validate response and capsule frame types for the primary and secondary client paths. Preserve existing parsing budgets."
+  },
+  "file/crates/wasm/src/endpoint/connect_server.rs": {
+    "decision": "no-default",
+    "digest": "20ce8a461055b40b63888d3dc248042ca95207ee91336508e08fb366d0066927",
+    "reason": "Validate request sequencing while preserving legal optimistic capsules. No admission override."
+  },
+  "file/crates/wasm/src/endpoint/state.rs": {
+    "decision": "no-default",
+    "digest": "22688753c94750122723b52284cef4271b1f174af720a14fa4f0494b3497710c",
+    "reason": "Remember initial request header receipt in a boolean within the existing per-stream state. No additional queue or tunable."
+  },
+  "file/crates/wasm/src/endpoint/stream_dispatch.rs": {
+    "decision": "no-default",
+    "digest": "61ff4700c4a1814747fb163fa3cefcf5a6e7ba3d29ee3bb6e8ada531983a67c1",
+    "reason": "Disambiguate the first request frame from unidirectional control signals. Preserve stream limits."
+  },
+  "file/crates/wasm/src/endpoint/stream_read.rs": {
+    "decision": "no-default",
+    "digest": "f4d16641ff0d0d9286211fbca58d14998b6ec87ab6623a7bb666c423bfb30c16",
+    "reason": "Carry request header state into ingress validation without increasing read-ahead."
+  },
+  "file/crates/wasm/src/endpoint/stream_read_one.rs": {
+    "decision": "no-default",
+    "digest": "d4ac8cb7d00177e81ac2f0a417270e43eff3647f637d777101f492a69ef706fd",
+    "reason": "Route subsequent chunks after a secondary CONNECT transition to the active parser within the existing read budget."
+  },
+  "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
+    "decision": "no-default",
+    "digest": "06d67c191efd4f1eab6cfb543f0410ad82d8a0f019ef513f7b7e20201460c2b8",
+    "reason": "Initialize header receipt in synthetic streams without changing the tested endpoint budget."
+  },
+  "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
+    "decision": "no-default",
+    "digest": "a10a86776e61249f0ffcb12bc00878070524249ea92a39a395731c1aa0386c4e",
+    "reason": "Supply explicit initial HTTP/3 frame state for client-side test streams. No client defaults change."
+  },
+  "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
+    "decision": "no-default",
+    "digest": "9c249d43e100910b23b5021d97f0489f12385a4547ef08f278691dbe788f15ed",
+    "reason": "Supply explicit initial request state in server fixtures. No server admission changes."
+  },
+  "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
+    "decision": "no-default",
+    "digest": "452e617ec21065e7d662812a983b336dffd42d0c9037d0810b582b98424a67f1",
+    "reason": "Initialize header state for datagram fixtures without changing delivery caps."
+  },
+  "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
+    "decision": "no-default",
+    "digest": "25274aabc46059b3822af76a5e618116d76db538e1d595625e19326b9b28c2ec",
+    "reason": "Exercise HTTP/3 frame sequencing on wire and across a 64 KiB read boundary. Test payload sizes only."
+  },
+  "file/crates/wasm/src/endpoint_tests/frames_qpack.rs": {
+    "decision": "no-default",
+    "digest": "7761f916f5f00e0e272d98507f068e4572051996b37445a53a43b0b6a26274fe",
+    "reason": "Initialize synthetic request state and preserve the original QPACK test capacity."
+  },
+  "file/crates/wasm/src/endpoint_tests/qpack_peer_settings.rs": {
+    "decision": "no-default",
+    "digest": "e1f929e3c5670401265519ee50176f9a410c670c24dc5909d185892e18b26c5c",
+    "reason": "Initialize stream phase for peer SETTINGS controls without modifying negotiated defaults."
+  },
+  "file/crates/wasm/src/endpoint_tests/session_close.rs": {
+    "decision": "no-default",
+    "digest": "2a8d4e9950bee67b6f49562b582ae4f7d1f7f2898cc9ebd1fdaf5e4d532d18e5",
+    "reason": "Provide test header state for session closure. Shutdown timers are unchanged."
+  },
+  "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
+    "decision": "no-default",
+    "digest": "ec4002b3e05c5626db84265b6813d3047bdb1beeae0c1c34e516573640d294eb",
+    "reason": "Set request phase in synthetic lifecycle streams with unchanged flow limits."
+  },
+  "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
+    "decision": "no-default",
+    "digest": "737ba31669a1c48ef17fc555ed5104504f9b6e4273245f6c9d4e0656cf8d9519",
+    "reason": "Initialize synthetic ingress phase in stream I/O tests. No buffer sizes changed."
+  },
+  "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
+    "decision": "no-default",
+    "digest": "269630a488aad7d7174e5faee3006f72648509b08f16afc15bf7abdee769917e",
+    "reason": "Initialize request state in boundary fixtures. The measured stream count remains unchanged."
   }
 }
