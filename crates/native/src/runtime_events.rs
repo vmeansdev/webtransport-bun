@@ -61,22 +61,19 @@ pub(crate) fn parse_server_udp_send_buffer_bytes(
     }
 }
 
-pub(crate) fn server_udp_send_buffer_bytes() -> Result<Option<usize>, String> {
-    static RESOLVED: std::sync::OnceLock<Result<Option<usize>, String>> =
-        std::sync::OnceLock::new();
-    RESOLVED
-        .get_or_init(|| {
-            let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES").ok();
-            // Like every other unsupported knob, a malformed value warns once
-            // and falls back to the default (the untouched bind path) instead
-            // of failing every createServer in the process. A valid value the
-            // OS will not honour is still a startup error, raised at bind.
-            parse_server_udp_send_buffer_bytes(raw.as_deref()).or_else(|msg| {
-                warn_invalid_knob(&msg, "0, the default bind path");
-                Ok(None)
-            })
+pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
+    static RESOLVED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *RESOLVED.get_or_init(|| {
+        let raw = std::env::var("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES").ok();
+        // Like every other unsupported knob, a malformed value warns once
+        // and falls back to the default (the untouched bind path) instead
+        // of failing every createServer in the process. A valid value the
+        // OS will not honour is still a startup error, raised at bind.
+        parse_server_udp_send_buffer_bytes(raw.as_deref()).unwrap_or_else(|msg| {
+            warn_invalid_knob(&msg, "0, the default bind path");
+            None
         })
-        .clone()
+    })
 }
 
 /// `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`, resolved once per process.

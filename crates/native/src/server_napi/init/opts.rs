@@ -56,9 +56,7 @@ pub(super) fn parse_server_opts(
                 .to_string(),
         ));
     }
-    let udp_send_buffer_bytes = crate::server_udp_send_buffer_bytes().map_err(|msg| {
-        napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
-    })?;
+    let udp_send_buffer_bytes = crate::server_udp_send_buffer_bytes();
     Ok(ServerOpts {
         congestion_control,
         enable_0rtt,
