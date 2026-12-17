@@ -83,7 +83,13 @@ pub(super) fn shared_0rtt_accept_any_client_crypto(
 
 pub(super) fn parse_sni_entries(
     value: Option<&serde_json::Value>,
-) -> Result<Vec<(String, std::sync::Arc<rustls::sign::CertifiedKey>)>, String> {
+) -> Result<
+    Vec<(
+        crate::server_tls::SniName,
+        std::sync::Arc<rustls::sign::CertifiedKey>,
+    )>,
+    String,
+> {
     let entries = match value {
         None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
         Some(serde_json::Value::Array(entries)) => entries,
