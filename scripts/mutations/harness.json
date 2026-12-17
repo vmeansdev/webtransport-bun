@@ -6702,5 +6702,85 @@
     "native",
     "session::tests::loopback_datagram_discard_and_dead_connection_sends",
     "single discard retained session charge"
+  ],
+  "2881": [
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "const attempts = 15;",
+    "const attempts = 5;",
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "handshake burst",
+    "must exercise ten refused sessions"
+  ],
+  "2882": [
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "const refusal = result.reason;",
+    "const refusal={code:result.reason.code};",
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "handshake burst",
+    "typed rate refusal"
+  ],
+  "2883": [
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "const burst = 5;",
+    "const burst = 1;",
+    "packages/webtransport/test/native/hardening/abuse.test.ts",
+    "handshake burst",
+    "five sessions remain admitted"
+  ],
+  "2884": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "{ length: 20 }",
+    "{ length: 0 }",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "close during write",
+    "twenty callback writes"
+  ],
+  "2885": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "Buffer.alloc(512, \"x\")",
+    "Buffer.alloc(0)",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "close during write",
+    "each write must be 512 bytes"
+  ],
+  "2886": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "err ? reject(err) : resolve()",
+    "reject(new Error(\"unrelated\"))",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "close during write",
+    "close must explain write failure"
+  ],
+  "2887": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "for (const size of [\n\t\t\t\t\t10, 100, 0, 0, 10, 100, 0, 100, 100, 10, 0, 10, 100, 0, 10,",
+    "for (const size of [",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "mixed datagrams",
+    "fixed mixed traffic"
+  ],
+  "2888": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "submit(new Uint8Array(size))",
+    "Promise.resolve()",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "mixed datagrams",
+    "ten actual datagram submissions"
+  ],
+  "2889": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "const bytes = Buffer.alloc(50);",
+    "const bytes = Buffer.alloc(0);",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "mixed datagrams",
+    "mixed stream write length"
+  ],
+  "2890": [
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "const terminal = await pending;",
+    "await pending; const terminal={done:true,value:new Uint8Array([4])};",
+    "packages/webtransport/test/native/hardening/robustness.test.ts",
+    "abandon datagram",
+    "closed iterator must not yield data"
   ]
 }
