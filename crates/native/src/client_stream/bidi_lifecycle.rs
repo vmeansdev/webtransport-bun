@@ -32,12 +32,12 @@ impl ClientBidiStreamHandle {
             return Ok(());
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
-        // `installed_budget`, not a bare `deferred_budget.take()`: handles
+        // `installed_budget`, not taking the deferred config: handles
         // with an already-materialized budget (client streams, server-created
         // streams) would otherwise hand the bridge an unbudgeted read loop,
         // and materializing through `installed_budget` keeps the handle's
         // copy so a later write shares the same counters.
-        let budget = installed_budget(&self.budget, &self.deferred_budget)?;
+        let budget = installed_budget(&self.budget)?;
         let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime.get(),
             recv_stream,
@@ -90,11 +90,8 @@ impl ClientBidiStreamHandle {
         if let Ok(mut deferred) = self.deferred_recv.lock() {
             deferred.take();
         }
-        if let Ok(mut budget) = self.deferred_budget.lock() {
-            budget.take();
-        }
         if let Ok(mut budget) = self.budget.lock() {
-            budget.take();
+            *budget = BudgetSlot::None;
         }
         if let Ok(mut budget) = self.send_budget.lock() {
             budget.take();

@@ -47,7 +47,7 @@ pub(super) async fn read_deferred_direct_batch(
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
 
-    let budget = installed_budget(ctx.budget, ctx.deferred_budget)?;
+    let budget = installed_budget(ctx.budget)?;
     let max_bytes = resolve_batch_budget(requested_bytes, budget.as_ref());
 
     let _probe_direct = await_probe::enter(&await_probe::DIRECT_QUINN_READ);

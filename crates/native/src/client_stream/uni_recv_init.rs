@@ -27,8 +27,7 @@ impl ClientUniRecvHandle {
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
-            budget: Mutex::new(None),
-            deferred_budget: Mutex::new(None),
+            budget: Mutex::new(BudgetSlot::None),
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -58,8 +57,7 @@ impl ClientUniRecvHandle {
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
-            budget: Mutex::new(None),
-            deferred_budget: Mutex::new(budget),
+            budget: Mutex::new(budget.map_or(BudgetSlot::None, BudgetSlot::Deferred)),
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -91,8 +89,7 @@ impl ClientUniRecvHandle {
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
-            budget: Mutex::new(Some(budget)),
-            deferred_budget: Mutex::new(None),
+            budget: Mutex::new(BudgetSlot::Installed(budget)),
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -140,10 +137,7 @@ impl ClientUniRecvHandle {
             deferred.take();
         }
         if let Ok(mut budget) = self.budget.lock() {
-            budget.take();
-        }
-        if let Ok(mut budget) = self.deferred_budget.lock() {
-            budget.take();
+            *budget = BudgetSlot::None;
         }
     }
 
@@ -170,7 +164,7 @@ impl ClientUniRecvHandle {
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
         // `installed_budget`, not a bare take: see the bidi twin above.
-        let budget = installed_budget(&self.budget, &self.deferred_budget)?;
+        let budget = installed_budget(&self.budget)?;
         let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime.get(),
             recv_stream,

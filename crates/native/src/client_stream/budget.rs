@@ -42,6 +42,23 @@ pub enum BudgetDirection {
 /// a read/write bridge. Keep only the shared metrics and scalar limits in that
 /// deferred state; the per-stream counter and notifier are allocated when the
 /// first bridge actually starts.
+/// A receive half's byte budget: none, a retained config not yet turned into
+/// counters, or the budget in force.
+pub enum BudgetSlot {
+    None,
+    Deferred(DeferredStreamBudgetConfig),
+    Installed(StreamBudget),
+}
+
+impl BudgetSlot {
+    pub(crate) fn installed(&self) -> Option<&StreamBudget> {
+        match self {
+            Self::Installed(budget) => Some(budget),
+            Self::None | Self::Deferred(_) => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DeferredStreamBudgetConfig {
     server_metrics: Arc<crate::server_metrics::ServerMetrics>,

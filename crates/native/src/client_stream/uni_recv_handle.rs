@@ -33,8 +33,7 @@ pub struct ClientUniRecvHandle {
     pub(super) read_hold: ReadHold,
     /// The STOP_SENDING code, for a direct read that STOP_SENDING aborts.
     pub(super) read_stop_code: AtomicU32,
-    pub(super) budget: Mutex<Option<StreamBudget>>,
-    pub(super) deferred_budget: Mutex<Option<DeferredStreamBudgetConfig>>,
+    pub(super) budget: Mutex<BudgetSlot>,
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,
     pub(super) read_abort: Notify,
     pub(super) read_aborted: AtomicBool,

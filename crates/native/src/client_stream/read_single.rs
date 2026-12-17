@@ -99,10 +99,7 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         return Ok(Some(None));
     };
     let n = chunk_bytes.len();
-    let budget = installed_budget(
-        handle.direct_ctx().budget,
-        handle.direct_ctx().deferred_budget,
-    )?;
+    let budget = installed_budget(handle.direct_ctx().budget)?;
     if let Some(ref b) = budget {
         if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
             recv_stream.stop(0);
@@ -223,7 +220,7 @@ async fn read_batch_unheld<H: ReadHandle>(
     }
     handle.ensure_bridge().await?;
     let direct = handle.direct_ctx();
-    let installed = installed_budget(direct.budget, direct.deferred_budget)?;
+    let installed = installed_budget(direct.budget)?;
     read_bridge_batch(
         handle.bridge_ctx(),
         resolve_batch_budget(max_bytes, installed.as_ref()),

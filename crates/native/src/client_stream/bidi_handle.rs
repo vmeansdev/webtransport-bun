@@ -42,10 +42,9 @@ pub struct ClientBidiStreamHandle {
     /// The STOP_SENDING code, for a direct read that STOP_SENDING aborts.
     pub(super) read_stop_code: AtomicU32,
     pub(super) stop_tx: std::sync::Mutex<Option<oneshot::Sender<u32>>>,
-    pub(super) budget: Mutex<Option<StreamBudget>>,
+    pub(super) budget: Mutex<BudgetSlot>,
     /// Send-direction budget, derived from `budget` on the first write.
     pub(super) send_budget: Mutex<Option<StreamBudget>>,
-    pub(super) deferred_budget: Mutex<Option<DeferredStreamBudgetConfig>>,
     pub(super) write_error_slot: Mutex<Option<WriteErrorSlot>>,
     pub(super) read_error_slot: Option<ReadErrorSlot>,
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,

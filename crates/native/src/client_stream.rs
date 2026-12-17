@@ -50,7 +50,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use bidi_handle::ClientBidiStreamHandle;
 pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
-pub use budget::{BudgetDirection, DeferredStreamBudgetConfig, StreamBudget};
+pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, StreamBudget};
 #[cfg(test)]
 pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
 pub use chunk::{CoalescedChunks, StreamChunk};

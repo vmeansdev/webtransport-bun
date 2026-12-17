@@ -79,8 +79,7 @@ pub(super) async fn read_bridge_batch(
 pub(super) struct DirectReadCtx<'a> {
     pub(super) ownership: &'a ReadOwnership,
     pub(super) deferred_recv: &'a Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
-    pub(super) budget: &'a Mutex<Option<StreamBudget>>,
-    pub(super) deferred_budget: &'a Mutex<Option<DeferredStreamBudgetConfig>>,
+    pub(super) budget: &'a Mutex<BudgetSlot>,
     pub(super) read_abort: &'a Notify,
     pub(super) read_aborted: &'a AtomicBool,
     /// The code a STOP_SENDING asked for: a direct read it aborts stops the

@@ -220,7 +220,7 @@ async fn bridge_batch_stops_at_the_byte_budget() {
             .expect("fixture fits");
     }
     let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
-    *handle.budget.lock().unwrap() = Some(b.clone());
+    *handle.budget.lock().unwrap() = BudgetSlot::Installed(b.clone());
     let charged = || {
         (
             b.stream_queued.load(Ordering::SeqCst),
@@ -283,7 +283,7 @@ async fn a_write_larger_than_the_stream_budget_is_queued_in_order() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
-    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+    *handle.budget.lock().unwrap() = BudgetSlot::Deferred(deferred_config());
     let payload: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
 
     // Drain while admission progresses. Once the write returns, every
@@ -337,17 +337,17 @@ async fn write_path_materializes_deferred_budget() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
-    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+    *handle.budget.lock().unwrap() = BudgetSlot::Deferred(deferred_config());
 
     handle
         .write_bytes(vec![7u8; 128])
         .await
         .expect("write must succeed");
 
-    let installed = handle.budget.lock().unwrap().clone();
+    let installed = handle.budget.lock().unwrap().installed().cloned();
     let installed = installed.expect("write path must materialize the deferred budget");
     assert!(
-        handle.deferred_budget.lock().unwrap().is_none(),
+        !matches!(*handle.budget.lock().unwrap(), BudgetSlot::Deferred(_)),
         "deferred config must be consumed exactly once"
     );
     // Writes are accounted on the send side of the materialized budget;
@@ -397,7 +397,7 @@ async fn repeated_writes_share_one_materialized_budget() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
-    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+    *handle.budget.lock().unwrap() = BudgetSlot::Deferred(deferred_config());
 
     for _ in 0..3 {
         handle
@@ -642,7 +642,7 @@ async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let handle = ClientBidiStreamHandle::new(read_rx, tx, stop_tx);
-    *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+    *handle.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
         Arc::new(crate::server_metrics::ServerMetrics::default()),
         Arc::new(crate::session_registry::SessionMetrics::default()),
         1 << 30,
@@ -2444,7 +2444,7 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
         let (_slot, guard) = server_slot(true);
         let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
         let count = Arc::new(AtomicU64::new(0));
-        *handle.budget.lock().unwrap() = Some(budget(&count));
+        *handle.budget.lock().unwrap() = BudgetSlot::Installed(budget(&count));
         assert!(handle.read_ownership.begin_direct_read());
         assert!(read_deferred_direct_batch(handle.direct_ctx(), 8)
             .await
@@ -2503,7 +2503,7 @@ async fn a_stop_ends_a_direct_read_that_waits_for_budget() {
         };
         let held = full.max_stream;
         assert!(full.try_reserve(held), "the stream budget is full");
-        *handle.budget.lock().unwrap() = Some(full);
+        *handle.budget.lock().unwrap() = BudgetSlot::Installed(full);
 
         let reader = Arc::clone(&handle);
         let read = tokio::spawn(async move {

@@ -104,25 +104,16 @@ pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBud
 /// first use. Whichever half of the stream is touched first — a read or a write
 /// — installs the budget; the send half derives its own counter from it with
 /// [`StreamBudget::for_send`].
-pub(super) fn installed_budget(
-    budget: &Mutex<Option<StreamBudget>>,
-    deferred: &Mutex<Option<DeferredStreamBudgetConfig>>,
-) -> Result<Option<StreamBudget>> {
-    let mut budget_guard = budget
+pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<StreamBudget>> {
+    let mut slot = budget
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
-    if let Some(existing) = budget_guard.as_ref() {
-        return Ok(Some(existing.clone()));
+    if matches!(*slot, BudgetSlot::Deferred(_)) {
+        if let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None) {
+            *slot = BudgetSlot::Installed(config.materialize());
+        }
     }
-    let materialized = deferred
-        .lock()
-        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred budget lock poisoned"))?
-        .take()
-        .map(DeferredStreamBudgetConfig::materialize);
-    if let Some(ref value) = materialized {
-        *budget_guard = Some(value.clone());
-    }
-    Ok(materialized)
+    Ok(slot.installed().cloned())
 }
 
 /// Await-point accounting for leak forensics: each counter tracks how many

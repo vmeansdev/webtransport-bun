@@ -11,7 +11,6 @@ impl ReadHandle for ClientUniRecvHandle {
             ownership: &self.read_ownership,
             deferred_recv: &self.deferred_recv,
             budget: &self.budget,
-            deferred_budget: &self.deferred_budget,
             read_abort: &self.read_abort,
             read_aborted: &self.read_aborted,
             stop_code: &self.read_stop_code,

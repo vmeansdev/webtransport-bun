@@ -24,7 +24,7 @@ impl ClientBidiStreamHandle {
 
     pub(super) fn send_budget_for_deadline(&self) -> Option<StreamBudget> {
         let send = self.send_budget.lock().ok()?.clone();
-        send.or_else(|| self.budget.lock().ok()?.clone())
+        send.or_else(|| self.budget.lock().ok()?.installed().cloned())
     }
 
     pub(super) fn ensure_write_tx(&self) -> Result<mpsc::Sender<StreamCmd>> {
@@ -113,7 +113,7 @@ impl ClientBidiStreamHandle {
         // until here: materialize it on this side too, otherwise a push-style
         // server bypasses the queue limits entirely.
         let budget = {
-            let recv = installed_budget(&self.budget, &self.deferred_budget)?;
+            let recv = installed_budget(&self.budget)?;
             let mut guard = self
                 .send_budget
                 .lock()

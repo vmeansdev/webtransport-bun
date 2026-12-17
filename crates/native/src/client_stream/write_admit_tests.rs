@@ -345,7 +345,7 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let bidi = Arc::new(ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx));
-    *bidi.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+    *bidi.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
         Arc::clone(&s.server),
         Arc::clone(&s.session),
         1 << 40,
@@ -541,7 +541,7 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
         let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
         let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
         let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-        *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+        *handle.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
             Arc::clone(&s.server),
             Arc::clone(&s.session),
             1 << 40,
@@ -1138,7 +1138,7 @@ async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
     let (_read_tx, read_rx) = mpsc::channel(1);
     let (stop_tx, _stop_rx) = oneshot::channel();
     let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-    *handle.budget.lock().unwrap() = Some(s.budget(STEP, 256 * KIB, LONG_MS));
+    *handle.budget.lock().unwrap() = BudgetSlot::Installed(s.budget(STEP, 256 * KIB, LONG_MS));
     let writer = Arc::clone(&handle);
     let (done, outcome) = std::sync::mpsc::channel();
     tokio::spawn(async move {
