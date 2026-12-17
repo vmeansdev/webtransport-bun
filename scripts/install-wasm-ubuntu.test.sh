@@ -14,16 +14,33 @@ echo "$name $*" >>"$LOG"
 if [[ $name == sudo ]]; then
   [[ "$*" == "apt-get "* && "$*" == *"Dir::Etc::sourcelist="*"/ubuntu.sources "* && "$*" == *"Dir::Etc::sourceparts="*"/empty "* && "$*" == *"APT::Update::Error-Mode=any"* ]]
   [[ "$*" != *" $FAIL"* ]] || exit 3
-elif [[ "$name" == "$FAIL" ]]; then exit 4
-elif [[ "$name" == wasm-ld && "$FAIL" != empty ]]; then printf 'wasm' >"${!#}"
+elif [[ $name == clang ]]; then
+  [[ $1 == --target=wasm32-unknown-unknown && $2 == -c && -s $3 && $4 == -o ]]
+  printf 'object' >"$5"
+elif [[ $name == llvm-ar ]]; then
+  [[ $1 == rcs && -s $3 ]]
+  printf 'archive' >"$2"
+elif [[ $name == wasm-ld ]]; then
+  [[ $1 == --no-entry && $2 == --export=probe && $4 == -o ]]
+  if [[ ! -s $3 || $3 != */libprobe.a ]]; then
+    echo "linker did not receive the generated probe archive" >&2
+    exit 1
+  fi
+  case $FAIL in
+    absent) ;;
+    empty) : >"$5" ;;
+    *) printf 'wasm' >"$5" ;;
+  esac
 fi
+# A failed tool can leave a nonempty output behind.
+if [[ $name == "$FAIL" ]]; then exit 4; fi
 STUB
 chmod +x "$root/stub"
 for t in sudo clang llvm-ar wasm-ld;do ln -s "$root/stub" "$root/bin/$t";done
 run_setup() {
   PATH="$root/bin" /bin/bash "$root/setup" "$@"
 }
-for FAIL in sources update install no-clang no-llvm-ar no-wasm-ld clang llvm-ar wasm-ld empty; do
+for FAIL in sources update install no-clang no-llvm-ar no-wasm-ld clang llvm-ar wasm-ld empty absent; do
   export FAIL
   echo sentinel >"$GITHUB_ENV"
   : >"$LOG"

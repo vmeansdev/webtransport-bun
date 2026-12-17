@@ -17,12 +17,13 @@ fi
 [[ $(command -v apt-get) == "$WT_APT_CAPTURE/apt-get" ]]
 case $CASE in
   missing) exit 0 ;;
-  failed) exit 1 ;;
+  failed-before) exit 1 ;;
   bad-args) apt-get update; exit ;;
 esac
 list=(); while IFS= read -r line;do list+=("$line");done <"$FIXTURE/firefox-ubuntu-packages.txt"
 if [[ $CASE == drift ]];then list+=(extra);fi
 apt-get install -s --no-install-recommends "${list[@]}"
+if [[ $CASE == failed ]]; then exit 1; fi
 if [[ $CASE == duplicate ]];then apt-get install -s --no-install-recommends "${list[@]}" || true;fi
 STUB
 cat >"$root/dpkg-query" <<'STUB'
@@ -31,10 +32,10 @@ cat >"$root/dpkg-query" <<'STUB'
 echo 'install ok installed'
 STUB
 chmod +x "$root/bun" "$root/dpkg-query"
-for CASE in version missing failed bad-args drift duplicate uninstalled success; do
+for CASE in version missing failed-before failed bad-args drift duplicate uninstalled success; do
   rm -f "$root/installed"
   if PATH="$root:$PATH" CASE="$CASE" bash "$root/verify-firefox-ubuntu.sh" >"$root/log" 2>&1; then
-    test "$CASE" = success
+    test "$CASE" = success || { echo "unexpected Firefox plan success: $CASE" >&2; exit 1; }
   else
     test "$CASE" != success || { cat "$root/log";exit 1; }
   fi

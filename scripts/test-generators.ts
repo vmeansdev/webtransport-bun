@@ -2,6 +2,37 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 
+// Only these two generator families are approved. Compare whole parsed
+// entry points, including imports and enclosing control flow. A matching
+// call inside a dead function or an unrelated selector is insufficient.
+const printer = ts.createPrinter({
+	removeComments: true,
+	newLine: ts.NewLineKind.LineFeed,
+});
+function registered(ast: ts.SourceFile, helper: string, server: string) {
+	const source =
+		helper === "fin-ack-suite"
+			? `import { describeCloseWaitsForFinAck } from "../helpers/fin-ack-suite.js";
+	describeCloseWaitsForFinAck("${server}");`
+			: `import { describe, test } from "bun:test";
+	import { caseName, cases, runCase } from "../helpers/blocked-write-cases.js";
+	import { wasmAvailable } from "../helpers/wasm-availability.js";
+	describe.skipIf(!wasmAvailable)(
+		"a write blocked on flow control when its session ends",
+		() => {
+			for (const c of cases.filter((c) => c.server === "${server}"))
+				test(caseName(c), () => runCase(c), 30_000);
+		},
+	);`;
+	const contract = ts.createSourceFile(
+		"registration.ts",
+		source,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	return printer.printFile(ast) === printer.printFile(contract);
+}
+
 // Helpers are not matched by Bun's test-file glob. Require their actual
 // registration sites for each server instead of treating the helper as a test.
 export function generatedEntrypoints(
@@ -39,41 +70,7 @@ export function generatedEntrypoints(
 					: key.endsWith("-wasm-server")
 						? "wasm"
 						: undefined;
-				if (!server) continue;
-				let invoked = false;
-				let filtered = name !== "blocked-write-cases";
-				function visit(node: ts.Node) {
-					if (
-						ts.isBinaryExpression(node) &&
-						node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-						node.left.getText(ast) === "c.server" &&
-						ts.isStringLiteral(node.right) &&
-						node.right.text === server
-					)
-						filtered = true;
-					if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-						const arg = node.arguments[0];
-						if (
-							name === "fin-ack-suite" &&
-							node.expression.text === "describeCloseWaitsForFinAck" &&
-							arg &&
-							ts.isStringLiteral(arg) &&
-							arg.text === server
-						)
-							invoked = true;
-						if (
-							name === "blocked-write-cases" &&
-							node.expression.text === "runCase" &&
-							arg &&
-							ts.isIdentifier(arg) &&
-							arg.text === "c"
-						)
-							invoked = true;
-					}
-					ts.forEachChild(node, visit);
-				}
-				visit(ast);
-				if (!invoked || !filtered) continue;
+				if (!server || !registered(ast, name, server)) continue;
 			}
 			calls.push(file);
 		}

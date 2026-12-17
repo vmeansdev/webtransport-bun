@@ -266,3 +266,42 @@ test("A10 multi-command steps cannot hide an early exit", () => {
 		"Missing blocking execution in test/wasm: bash scripts/install-wasm-ubuntu.test.sh",
 	);
 });
+
+test.each([
+	[
+		"unused callback",
+		"test(caseName(c), () => runCase(c), 30_000);",
+		"void (() => runCase(c));",
+	],
+	["empty selector", 'c.server === "native"', 'false && c.server === "native"'],
+	["disabled registration", "test(caseName(c)", "test.skip(caseName(c)"],
+	[
+		"unrelated selector",
+		'cases.filter((c) => c.server === "native")',
+		"cases.filter(() => false)",
+	],
+	[
+		"uninvoked FIN helper",
+		'describeCloseWaitsForFinAck("native");',
+		'void (() => describeCloseWaitsForFinAck("native"));',
+	],
+])("generator validation rejects %s", (_, before, after) => {
+	const fin = before.includes("FinAck");
+	const helper = fin
+		? "helpers/fin-ack-suite.ts"
+		: "helpers/blocked-write-cases.ts";
+	const family = fin ? "close-waits-for-fin-ack" : "blocked-write-session-end";
+	const suite = new Map([[helper, `packages/webtransport/test/${helper}`]]);
+	for (const server of ["wasm", "native"]) {
+		const alias = `cross-engine/${family}-${server}-server`;
+		suite.set(alias, `packages/webtransport/test/${alias}.test.ts`);
+	}
+	expect(() =>
+		generatedEntrypoints(suite, (path) => {
+			const src = readFileSync(resolve(import.meta.dir, "..", path), "utf8");
+			if (!path.endsWith("-native-server.test.ts")) return src;
+			if (!src.includes(before)) throw Error("Registration fixture changed");
+			return src.replace(before, after);
+		}),
+	).toThrow(`Missing native generator for ${helper}`);
+});
