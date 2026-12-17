@@ -961,8 +961,8 @@
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "eabc1a70fbc435f1ce872ff7001dfbc0cb0077f97d13bbdcd7ea289460e9009d",
-    "reason": "Reject mixed hosts, malformed runs and unmatched warmup controls before checking the median delta."
+    "digest": "3cb064682b16cb275cc930eafee8da247be820605af7380cb9f6e8dfa9190ac4",
+    "reason": "Exercise independent named mode, delivery, stream and latency evidence controls before accepting warmup comparisons."
   },
   "file/crates/native/src/ack_cadence.rs": {
     "decision": "no-default",

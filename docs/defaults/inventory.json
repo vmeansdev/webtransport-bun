@@ -8834,7 +8834,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "939f044b4843be0f4fe6cc0f30cb1109c976b880ff215d7f70637880fd680bcd",
+    "sha256": "de715211d7988df608a9f452a466a650ef9106aec55f8470553b020faab13fcb",
     "candidates": [
       "count: 1,",
       "sumSecs: 0.001,",
