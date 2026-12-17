@@ -65,10 +65,13 @@ test("a passing retry preserves the failure and only its own coverage", () => {
 		mkdirSync(checkout);
 		symlinkSync(checkout, alias, "junction");
 		const scripts = join(checkout, "scripts");
-		mkdirSync(scripts);
+		mkdirSync(join(scripts, "packaging", "parity-evidence"), {
+			recursive: true,
+		});
 		for (const file of [
 			"test-parallel.ts",
 			"lcov-merge.ts",
+			"packaging/parity-evidence/junit.ts",
 			"process-tree.ts",
 			"test-attempt.ts",
 		]) {
