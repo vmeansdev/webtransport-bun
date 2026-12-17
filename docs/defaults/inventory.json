@@ -937,15 +937,19 @@
     ]
   },
   "crates/native/src/lib_tests.rs": {
-    "sha256": "38a0e445ec4ded1ca1214a0c6191219630d2ba6bc188a4ac327567863709ca02",
+    "sha256": "27503f7ddd8992c941af4706d7090951c05e3cf6672ec453a0f287daa0193452",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
+      ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
       "let (tx, rx) = std::sync::mpsc::channel();",
       "let _ = tx.send((thread.id(), thread.name().unwrap_or_default().to_string()));",
       "let (started, polled) = tokio::sync::oneshot::channel();",
       "released: false,",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
+      ".unwrap_or_else(|e| panic!(\"spawn {name}: {e}\"));",
+      "const MODE: &str = \"WT_TEST_CHILD_CONTROL\";",
+      ".unwrap_or_else(|reason| panic!(\"{reason}\"))",
       "let (tx, mut rx) = tokio::sync::mpsc::channel(1);"
     ]
   },

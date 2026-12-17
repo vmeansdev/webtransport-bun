@@ -102,6 +102,8 @@ def kind(number):
         suite = harness.CASES[number][3]
         if suite == "wasm":
             return "rust-wasm"
+        if suite == "native" and 2271 <= number <= 2279:
+            return "rust-child"
         if suite == "native" and 2261 <= number <= 2269:
             return "rust-bridge"
         if suite == "native" and 2251 <= number <= 2258:
@@ -153,7 +155,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge"])
+    parser.add_argument("--shard", choices=["core", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -195,7 +197,7 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge"):
+            for group in ("native", "wasm", "addon", "harness", "wasm-fixtures", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-budget", "rust-writes", "rust-bridge", "rust-child"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue

@@ -2567,6 +2567,78 @@
     "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
     "oversized write changed byte order or content"
   ],
+  "2271": [
+    "crates/native/src/lib_tests.rs",
+    "if !one_test_passed(&stdout, name) {",
+    "if !stdout.contains(\"test result: ok.\") {",
+    "native",
+    "lib_tests::isolated_child_checks_actual_execution_and_cleanup",
+    "zero tests must fail"
+  ],
+  "2272": [
+    "crates/native/src/lib_tests.rs",
+    "tests.next() == Some(identity.as_str())",
+    "tests.next().is_some()",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "wrong child identity"
+  ],
+  "2273": [
+    "crates/native/src/lib_tests.rs",
+    "runs.next() == Some(\"running 1 test\")",
+    "runs.next().is_some()",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "multiple selected tests"
+  ],
+  "2274": [
+    "crates/native/src/lib_tests.rs",
+    "&& tests.next().is_none()",
+    "",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "duplicate child identity"
+  ],
+  "2275": [
+    "crates/native/src/lib_tests.rs",
+    "line.starts_with(\"test result: ok. 1 passed; 0 failed; 0 ignored;\")",
+    "line.starts_with(\"test result: ok.\")",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "bad child total"
+  ],
+  "2276": [
+    "crates/native/src/lib_tests.rs",
+    "&& results.next().is_none()",
+    "",
+    "native",
+    "lib_tests::isolated_child_requires_one_matching_libtest_result",
+    "conflicting child summaries"
+  ],
+  "2277": [
+    "crates/native/src/lib_tests.rs",
+    "if !status.success() {",
+    "if status.code().is_none() {",
+    "native",
+    "lib_tests::isolated_child_checks_actual_execution_and_cleanup",
+    "missing failed-process evidence"
+  ],
+  "2278": [
+    "crates/native/src/lib_tests.rs",
+    "return Err(format!(\"{name}: {problem}, reaped {status}\"));",
+    "return Ok(String::new());",
+    "native",
+    "lib_tests::isolated_child_checks_actual_execution_and_cleanup",
+    "stalled child must fail"
+  ],
+  "2279": [
+    "crates/native/src/lib_tests.rs",
+    "    Ok(stderr)\n}",
+    "    Ok(stderr.chars().take(4096).collect())\n}",
+    "native",
+    "lib_tests::isolated_child_checks_actual_execution_and_cleanup",
+    "lost child stderr"
+  ],
   "2301": [
     "packages/webtransport/src/wasm/session/stream.ts",
     "this.send.acked();",
