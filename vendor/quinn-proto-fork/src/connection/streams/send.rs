@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn bytes_array() {
         let full = b"Hello World 123456789 ABCDEFGHJIJKLMNOPQRSTUVWXYZ".to_owned();
-        for limit in 0..full.len() {
+        for limit in 0..=full.len() {
             let mut chunks = [
                 Bytes::from_static(b""),
                 Bytes::from_static(b"Hello "),
@@ -370,6 +370,22 @@ mod tests {
 
             assert_eq!(&buf[..], &full[..limit]);
 
+            // Empty entries are consumed even when no byte budget remains.
+            let ends = [0, 6, 8, 8, 9, 11, 11, 20, 27, 28, 49];
+            assert_eq!(
+                chunks_consumed,
+                ends.iter().filter(|&&end| end <= limit).count(),
+                "array completion count at {limit}"
+            );
+            assert_eq!(
+                chunks_popped,
+                [0, 6, 8, 9, 11, 20, 27, 28]
+                    .iter()
+                    .filter(|&&start| start < limit)
+                    .count(),
+                "nonempty chunks at {limit}"
+            );
+
             if limit == full.len() {
                 // Full consumption of the last chunk
                 assert_eq!(chunks_consumed, num_chunks);
@@ -386,7 +402,7 @@ mod tests {
     #[test]
     fn byte_slice() {
         let full = b"Hello World 123456789 ABCDEFGHJIJKLMNOPQRSTUVWXYZ".to_owned();
-        for limit in 0..full.len() {
+        for limit in 0..=full.len() {
             let mut array = ByteSlice::from_slice(&full[..]);
 
             let mut buf = Vec::new();
@@ -414,7 +430,7 @@ mod tests {
             }
 
             if limit == full.len() {
-                assert_eq!(chunks_consumed, 1);
+                assert_eq!(chunks_consumed, 1, "slice completion count");
             } else {
                 assert_eq!(chunks_consumed, 0);
             }

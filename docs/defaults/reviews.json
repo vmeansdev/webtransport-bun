@@ -738,5 +738,15 @@
     "decision": "no-default",
     "digest": "ee9402c78ff61640c30415d49dde60e5526869e6afb1d4d699507827d66b11b0",
     "reason": "Add opt-in independent soak operation totals without altering the shipped transport or load defaults."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
+    "decision": "no-default",
+    "digest": "2d9a05a6b64d330c9124960720f49f8235741724a5fbda8c9a6db0be5d62a9eb",
+    "reason": "Only packet-history fixtures change to meet both received-boundary preconditions. No change to the window or transport behavior."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/streams/send.rs": {
+    "decision": "no-default",
+    "digest": "2850443a6e3e68804e10df59cae4c9141810d604d7f872435afc5ac0777a74ff",
+    "reason": "Include exact byte-source exhaustion and every chunk boundary in tests. No change to write scheduling or send limits."
   }
 }

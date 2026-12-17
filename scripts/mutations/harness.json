@@ -9318,5 +9318,37 @@
     "packages/webtransport/test/unit/reservation-ownership.test.ts",
     "rejected reservations",
     "global cap alone"
+  ],
+  "3550": [
+    "vendor/quinn-proto-fork/src/connection/streams/send.rs",
+    "return (chunk, chunks_consumed);\n            } else if limit > 0",
+    "return (chunk, if self.consumed == self.chunks.len() { 0 } else { chunks_consumed });\n            } else if limit > 0",
+    "quinn-proto",
+    "connection::streams::send::tests::bytes_array",
+    "array completion count at 49"
+  ],
+  "3551": [
+    "vendor/quinn-proto-fork/src/connection/streams/send.rs",
+    "let chunks_consumed = usize::from(self.data.is_empty());",
+    "let chunks_consumed = 0;",
+    "quinn-proto",
+    "connection::streams::send::tests::byte_slice",
+    "slice completion count"
+  ],
+  "3552": [
+    "vendor/quinn-proto-fork/src/connection/streams/send.rs",
+    "let chunk = chunk.split_to(limit);",
+    "let chunk = chunk.split_to(limit); chunks_consumed += 1;",
+    "quinn-proto",
+    "connection::streams::send::tests::bytes_array",
+    "array completion count at 1"
+  ],
+  "3553": [
+    "vendor/quinn-proto-fork/src/connection/spaces.rs",
+    "let gaps = !self.window & mask;",
+    "let gaps = (!self.window | (self.window & (self.window << 1) & (1u128 << 127))) & mask;",
+    "quinn-proto",
+    "connection::spaces::test::dedup_smallest_missing",
+    "oldest two tracked slots filled"
   ]
 }

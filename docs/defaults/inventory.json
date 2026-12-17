@@ -9089,7 +9089,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/spaces.rs": {
-    "sha256": "a1b44aa9c1ff38a545741fff5546552b9650ae9381a6fdf5f9ef9ea62ef6a45c",
+    "sha256": "2892cce0f0ad18da275a679be38066ac23a86e4e79ba10dcbd81102f4ad53f57",
     "candidates": [
       "rx_packet: 0,",
       "pending: Retransmits::default(),",
@@ -9150,7 +9150,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/streams/send.rs": {
-    "sha256": "172adad156d9030bbef53c5023668447fe5d42ba4b94f4f1ce3cb88b5a899b26",
+    "sha256": "775247003c3f64379cc109b0f51f4e0b9bac07a878611a2f483d35d5ee05b4d9",
     "candidates": [
       "priority: 0,",
       "fin_pending: false,",
