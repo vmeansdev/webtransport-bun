@@ -10431,6 +10431,46 @@
     "are valid YAML and map every alert",
     "known alert name"
   ],
+  "3800": [
+    "tools/load/distributed-scale.ts",
+    "draining || probeDelivery",
+    "draining",
+    "tools/load/distributed-scale.test.ts",
+    "mixed probe delivery excludes setup",
+    "one port masked by setup"
+  ],
+  "3801": [
+    "tools/load/distributed-scale.ts",
+    "(received - setupCount) / Math.max(totalDatagrams, 1)",
+    "received / Math.max(totalDatagrams, 1)",
+    "tools/load/distributed-scale.test.ts",
+    "mixed probe delivery excludes setup",
+    "aggregate masked by setup"
+  ],
+  "3802": [
+    "tools/load/distributed-scale.ts",
+    "(actual - setup) / (expected - setup)",
+    "actual / expected",
+    "tools/load/distributed-scale.test.ts",
+    "mixed probe delivery excludes setup",
+    "one port masked by setup"
+  ],
+  "3803": [
+    "tools/load/distributed-scale.ts",
+    "input.serverDatagramSends !== setupCount",
+    "input.serverDatagramSends > setupCount",
+    "tools/load/distributed-scale.test.ts",
+    "mixed probe delivery excludes setup",
+    "every probe echoed"
+  ],
+  "3804": [
+    "tools/load/distributed-scale.ts",
+    "if (actual < setup)",
+    "if (actual < 0)",
+    "tools/load/distributed-scale.test.ts",
+    "mixed probe delivery excludes setup",
+    "setup receipts cannot be negative"
+  ],
   "90801": [
     "tools/load/soak-addon.ts",
     "load.stdout.split(/\\r?\\n/)[1] !== expected",

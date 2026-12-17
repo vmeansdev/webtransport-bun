@@ -126,13 +126,13 @@
   },
   "file/tools/load/distributed-scale.test.ts": {
     "decision": "no-default",
-    "digest": "0c982a5f4dbfa03a09620a8cc30a16b100b0155804396500e1044329ecf6fdb2",
-    "reason": "Reconcile cycle receiver traffic with process exit and test omitted, stalled and rejected observers."
+    "digest": "c7a5a512924cd74e0d416581500cfc0f50f6117211994bb3b257217df0bd03cd",
+    "reason": "Verify setup exclusion, per-port delivery and the exact boundary using distinct workload and probe counts."
   },
   "file/tools/load/distributed-scale.ts": {
     "decision": "no-default",
-    "digest": "da410608c6b7843bdec630f7d49bda5093e79baa0b61f4205844a1b9c0b72b35",
-    "reason": "Require native bulk counts to settle before the original measurement deadline and retain warmup errors without extending waits."
+    "digest": "273679c72ed90a9488ced435f46e073f4c5342d2bde1b2e4874ccf76b3f8708a",
+    "reason": "Enforce the existing 95 percent datagram floor on mixed ingress after reconciling setup counts separately per port."
   },
   "file/tools/load/latency-instrumentation.test.ts": {
     "decision": "no-default",

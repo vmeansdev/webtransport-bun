@@ -2053,28 +2053,36 @@ export function evaluateWorkloadEvidence(input: {
 			"server workload did not send any datagrams despite a positive datagram rate target",
 		);
 	}
-	if (draining && input.datagramsPerSec > 0) {
-		const received = input.serverDatagramsReceived ?? 0;
-		const ratio = received / Math.max(totalDatagrams, 1);
-		if (ratio < minDeliveryRatio) {
-			failures.push(
-				`server datagram delivery ratio ${ratio.toFixed(4)} fell below ${minDeliveryRatio.toFixed(4)}`,
-			);
+	// Probe mode also drains incoming traffic. One setup echo per session
+	// appears on both sides and cannot contribute to measured delivery.
+	const probeDelivery =
+		workloadMode === "probe" && !incomplete && totalDatagrams > 0;
+	if ((draining || probeDelivery) && input.datagramsPerSec > 0) {
+		const expectedByPort: Record<string, number> = {};
+		const setupByPort: Record<string, number> = {};
+		let setupCount = 0;
+		for (const client of input.clientSummaries) {
+			const port = String(client.serverPort);
+			const setup = probeDelivery ? client.okSessions : 0;
+			setupCount += setup;
+			setupByPort[port] = (setupByPort[port] ?? 0) + setup;
+			expectedByPort[port] = (expectedByPort[port] ?? 0) + client.datagramsSent;
 		}
-		const expectedByPort = input.clientSummaries.reduce<Record<string, number>>(
-			(counts, summary) => {
-				const port = String(summary.serverPort);
-				counts[port] = (counts[port] ?? 0) + summary.datagramsSent;
-				return counts;
-			},
-			{},
-		);
+		const received = input.serverDatagramsReceived ?? 0;
 		reconcile(
 			"datagram",
 			expectedByPort,
 			input.serverDatagramsReceivedByPort,
 			received,
 		);
+		if (probeDelivery && input.serverDatagramSends !== setupCount)
+			failures.push("probe echo count disagrees with accepted sessions");
+		const ratio = (received - setupCount) / Math.max(totalDatagrams, 1);
+		if (ratio < minDeliveryRatio) {
+			failures.push(
+				`server datagram delivery ratio ${ratio.toFixed(4)} fell below ${minDeliveryRatio.toFixed(4)}`,
+			);
+		}
 		if (workloadMode === "single-reader") {
 			const counts = input.readerCounts ?? {};
 			if (Object.keys(counts).some((p) => !Object.hasOwn(expectedByPort, p)))
@@ -2118,7 +2126,11 @@ export function evaluateWorkloadEvidence(input: {
 		for (const [port, expected] of Object.entries(expectedByPort)) {
 			if (expected <= 0) continue;
 			const actual = input.serverDatagramsReceivedByPort?.[port] ?? 0;
-			const perServerRatio = actual / expected;
+			const setup = setupByPort[port] ?? 0;
+			if (actual < setup)
+				failures.push(`missing setup receipts on port ${port}`);
+			if (expected <= setup) continue;
+			const perServerRatio = (actual - setup) / (expected - setup);
 			if (perServerRatio < minDeliveryRatio) {
 				failures.push(
 					`server datagram delivery ratio for port ${port} ${perServerRatio.toFixed(4)} fell below ${minDeliveryRatio.toFixed(4)}`,

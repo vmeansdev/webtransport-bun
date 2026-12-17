@@ -1402,7 +1402,14 @@ describe("Task 14 distributed scale evidence", () => {
 				streamsPerSec: 1,
 				workloadMode: "probe",
 				clientSummaries,
-				serverDatagramSends: 1,
+				serverDatagramSends: clientSummaries.length,
+				serverDatagramsReceived: clientSummaries.reduce(
+					(n, c) => n + c.datagramsSent,
+					0,
+				),
+				serverDatagramsReceivedByPort: Object.fromEntries(
+					clientSummaries.map((c) => [c.serverPort, c.datagramsSent]),
+				),
 				serverBidiStreamsOpened: 2,
 				serverUniStreamsOpened: 1,
 				serverDatagramErrors: 0,
@@ -1438,6 +1445,8 @@ describe("Task 14 distributed scale evidence", () => {
 				},
 			],
 			serverDatagramSends: 1,
+			serverDatagramsReceived: 2,
+			serverDatagramsReceivedByPort: { "4433": 2 },
 			serverBidiStreamsOpened: 1,
 			serverUniStreamsOpened: 1,
 			serverDatagramErrors: 0,
@@ -2613,4 +2622,47 @@ test("histogram totals must round-trip through native integer nanoseconds", () =
 		latencyEvidence({ ...sample, sumSecs: 0.5e-9 }).status,
 		"reject half a nanosecond",
 	).toBe("invalid");
+});
+
+test("mixed probe delivery excludes setup at the aggregate and per-port boundary", () => {
+	const check = (a: number, b: number, echoes = 40, total = a + b) =>
+		evaluateWorkloadEvidence({
+			workloadMode: "probe",
+			datagramsPerSec: 1,
+			streamsPerSec: 0,
+			clientSummaries: [4433, 4434].map((serverPort, clientIndex) => ({
+				...validConfigClientSummary(),
+				clientIndex,
+				serverPort,
+				okSessions: 20,
+				requestedSessions: 20,
+				datagramsSent: 40,
+			})),
+			serverDatagramSends: echoes,
+			serverDatagramsReceived: total,
+			serverDatagramsReceivedByPort: { "4433": a, "4434": b },
+			serverBidiStreamsOpened: 0,
+			serverUniStreamsOpened: 0,
+			serverDatagramErrors: 0,
+			serverStreamErrors: 0,
+			p99HandshakeMs: 1,
+			p99DatagramEnqueueMs: 1,
+			p99StreamOpenMs: null,
+		});
+	expect(check(39, 39), "exact 95 percent after setup").toEqual([]);
+	expect(check(38, 40), "one port masked by setup").toEqual([
+		"server datagram delivery ratio for port 4433 0.9000 fell below 0.9500",
+	]);
+	expect(check(38, 39), "aggregate masked by setup").toContain(
+		"server datagram delivery ratio 0.9250 fell below 0.9500",
+	);
+	expect(check(39, 39, 39), "every probe echoed").toContain(
+		"probe echo count disagrees with accepted sessions",
+	);
+	expect(check(39, 39, 40, 79), "probe counters reconcile").toContain(
+		"invalid datagram accounting",
+	);
+	expect(check(19, 40), "setup receipts cannot be negative").toContain(
+		"missing setup receipts on port 4433",
+	);
 });

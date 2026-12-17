@@ -6681,7 +6681,7 @@
     ]
   },
   "tools/load/distributed-scale.test.ts": {
-    "sha256": "427f56255bd10c4f0646d8b9bb9d003cc7572d06e62b11721416ec9a11d12440",
+    "sha256": "e28947c940051a02f7c6b77f1ff3010518e9c544788bfefd793860d18579aa93",
     "candidates": [
       "const TEMP_ROOTS: string[] = [];",
       "const ZERO_GAUGES: FinalGauges = {",
@@ -6933,7 +6933,6 @@
       "loadStreamsOpened: 1,",
       "datagramsPerSec: 1,",
       "streamsPerSec: 1,",
-      "serverDatagramSends: 1,",
       "serverBidiStreamsOpened: 2,",
       "serverUniStreamsOpened: 1,",
       "serverDatagramErrors: 0,",
@@ -6947,6 +6946,7 @@
       "streamsOpened: 6,",
       "loadStreamsOpened: 2,",
       "serverDatagramSends: 1,",
+      "serverDatagramsReceived: 2,",
       "serverBidiStreamsOpened: 1,",
       "serverUniStreamsOpened: 1,",
       "serverDatagramErrors: 0,",
@@ -7090,11 +7090,22 @@
       "p99DatagramEnqueueMs: 1,",
       "p99StreamOpenMs: 1,",
       "exitCode: 1,",
-      "serverDatagramsReceived: 100,"
+      "serverDatagramsReceived: 100,",
+      "datagramsPerSec: 1,",
+      "streamsPerSec: 0,",
+      "okSessions: 20,",
+      "requestedSessions: 20,",
+      "datagramsSent: 40,",
+      "serverBidiStreamsOpened: 0,",
+      "serverUniStreamsOpened: 0,",
+      "serverDatagramErrors: 0,",
+      "serverStreamErrors: 0,",
+      "p99HandshakeMs: 1,",
+      "p99DatagramEnqueueMs: 1,"
     ]
   },
   "tools/load/distributed-scale.ts": {
-    "sha256": "9161e5d55720a2d59fc3add0b73403ceb832467ca3f8fe9e2025a905e3e0eacf",
+    "sha256": "d84cd6520b6b79a9211f97fe015acc7a39ef078d8d5eece0906a3ffa5e56a762",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN_OVERRIDE = process.env.LOAD_SCALE_CLIENT_BIN?.trim() || null;",
@@ -7166,10 +7177,12 @@
       "(actual[port] ?? -1) < 0 ||",
       "(actual[port] ?? -1) > n,",
       "const minDeliveryRatio = input.minDeliveryRatio ?? 0.95;",
+      "setupByPort[port] = (setupByPort[port] ?? 0) + setup;",
+      "expectedByPort[port] = (expectedByPort[port] ?? 0) + client.datagramsSent;",
       "const received = input.serverDatagramsReceived ?? 0;",
-      "counts[port] = (counts[port] ?? 0) + summary.datagramsSent;",
       "const counts = input.readerCounts ?? {};",
       "const actual = input.serverDatagramsReceivedByPort?.[port] ?? 0;",
+      "const setup = setupByPort[port] ?? 0;",
       "const accepted = input.serverStreamsAccepted ?? 0;",
       "(counts[port] ?? 0) +",
       "(summary.loadStreamsOpened ?? summary.streamsOpened);",
