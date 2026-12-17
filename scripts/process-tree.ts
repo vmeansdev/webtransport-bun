@@ -29,8 +29,8 @@ export function liveness(target: number): boolean {
 			typeof error === "object" && error !== null && "code" in error
 				? String((error as { code?: unknown }).code)
 				: "";
-		// EPERM means the target still exists but belongs to another user.
-		return code === "EPERM";
+		// Only ESRCH proves absence. Treat probe failure as an unconfirmed exit.
+		return code !== "ESRCH";
 	}
 }
 
@@ -38,10 +38,10 @@ export async function waitForExit(
 	target: number,
 	budgetMs: number,
 ): Promise<boolean> {
-	const deadline = Date.now() + Math.max(budgetMs, 0);
+	const deadline = performance.now() + Math.max(budgetMs, 0);
 	for (;;) {
 		if (!liveness(target)) return true;
-		const remainingMs = deadline - Date.now();
+		const remainingMs = deadline - performance.now();
 		if (remainingMs <= 0) return false;
 		await wait(Math.min(EXIT_POLL_INTERVAL_MS, remainingMs));
 	}

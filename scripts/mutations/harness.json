@@ -7046,5 +7046,29 @@
     "scripts/check-sink-gate.test.ts",
     "R5E31 runs candidate",
     "bad probe flag"
+  ],
+  "2931": [
+    "scripts/process-tree.ts",
+    "return code !== \"ESRCH\";",
+    "return code === \"EPERM\";",
+    "packages/webtransport/test/repo-gates/internal-test-parallel.test.ts",
+    "R5E32 cleanup requires",
+    "failed liveness probe is not absence"
+  ],
+  "2932": [
+    "scripts/process-tree.ts",
+    "performance.now() + Math.max(budgetMs, 0)",
+    "Date.now() + Math.max(budgetMs, 0)",
+    "packages/webtransport/test/repo-gates/internal-test-parallel.test.ts",
+    "R5E32 cleanup requires",
+    "bounded cleanup uses monotonic elapsed time"
+  ],
+  "2933": [
+    "scripts/process-tree.ts",
+    "deadline - performance.now()",
+    "deadline - Date.now()",
+    "packages/webtransport/test/repo-gates/internal-test-parallel.test.ts",
+    "R5E32 cleanup requires",
+    "bounded cleanup uses monotonic elapsed time"
   ]
 }

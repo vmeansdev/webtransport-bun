@@ -240,3 +240,43 @@ for (const last of ["stdout", "stderr", "exit"] as const) {
 		});
 	});
 }
+
+test("R5E32 cleanup requires proven absence despite errors and wall clock changes", () => {
+	const probe = resolve(import.meta.dir, "../../../../scripts/process-tree.ts");
+	const result = spawnSync(
+		process.execPath,
+		[
+			"-e",
+			`
+ import {waitForExit} from ${JSON.stringify(probe.replaceAll("\\", "/"))};
+ let code;
+ process.kill=()=>{if(code==="live") return true; throw Object.assign(Error("probe"),{code});};
+ const original=Date.now;
+ let reads=0;
+ Date.now=()=>{reads++;return Math.floor(performance.now())+(reads%2);};
+ const outcomes=[];
+ for(code of ["ESRCH","EPERM","EIO",undefined,"live"]){
+ outcomes.push(await waitForExit(123,0));
+ }
+ code="live";
+ const expired=await waitForExit(123,1);
+ Date.now=original;
+ console.log(JSON.stringify({outcomes,expired,reads}));
+ `,
+		],
+		{ encoding: "utf8", timeout: 5000 },
+	);
+	expect(result.status, result.stderr).toBe(0);
+	const report = JSON.parse(result.stdout);
+	expect(report.outcomes[0], "verified ESRCH").toBe(true);
+	expect(report.outcomes[1], "permission denial is not absence").toBe(false);
+	expect(report.outcomes[2], "failed liveness probe is not absence").toBe(
+		false,
+	);
+	expect(report.outcomes[3], "untyped liveness error is not absence").toBe(
+		false,
+	);
+	expect(report.outcomes[4], "live process remains unresolved").toBe(false);
+	expect(report.expired).toBe(false);
+	expect(report.reads, "bounded cleanup uses monotonic elapsed time").toBe(0);
+});
