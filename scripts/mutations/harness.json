@@ -9670,5 +9670,29 @@
     "packages/webtransport/test/unit/runtime-boundaries.test.ts",
     "UDP close reports details",
     "UDP original close cause"
+  ],
+  "3620": [
+    "vendor/quinn-proto-fork/src/connection/cid_state.rs",
+    "active.sort_unstable();",
+    "active.sort_unstable(); active.retain(|&id| id != 2);",
+    "quinn-proto",
+    "tests::cid_rotation",
+    "active CID set in round 0"
+  ],
+  "3621": [
+    "vendor/quinn-proto-fork/src/connection/cid_state.rs",
+    "active.sort_unstable();",
+    "active.sort_unstable(); active.retain(|&id| id != 27);",
+    "quinn-proto",
+    "tests::cid_rotation",
+    "final active CID set"
+  ],
+  "3622": [
+    "vendor/quinn-proto-fork/src/connection/streams/state.rs",
+    ".push_back(StreamEvent::Stopped { id, error_code });",
+    ".push_back(StreamEvent::Stopped { id: StreamId(id.0 + 4), error_code });",
+    "quinn-proto",
+    "tests::stop_opens_bidi",
+    "does not match"
   ]
 }

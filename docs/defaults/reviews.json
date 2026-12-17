@@ -576,8 +576,8 @@
   },
   "file/vendor/quinn-proto-fork/src/connection/mod.rs": {
     "decision": "no-default",
-    "digest": "e59f9bfb06a4ae61f7bd6ba99ace70c1dac5990d93f0d42d71d32db479e1e250",
-    "reason": "Decode actual close packet padding, ACK and reason bytes in the vendored tests."
+    "digest": "6b0e26a047b4aa7961fb679d13848419c4d532d3d97b20848639fcf65bb12b0d",
+    "reason": "Forward the full test-only active CID set for exact simulation checks without changing the transport path."
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "fd7e458ac8058ac875c841e62833ed94fce07c45dffbf7ed27469ffcc8547a28",
-    "reason": "Use distinct endpoint connection identifiers and decode the close packet under verified congestion. Only loopback simulation tests change."
+    "digest": "967799af81cce0e12ec9bb6b82e0ffe5acc2d4125a20d6172b540c6ad0ebf7a4",
+    "reason": "Check each advertised slot and actual stop event stream identity, keeping five rotations on bounded simulated time."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
@@ -783,5 +783,10 @@
     "decision": "no-default",
     "digest": "cdf02b887010b7f86a6fe3514786958448f8600b6fa5449d84b677b9caf5cf83",
     "reason": "Verify each isolated batch child by exact identity, bounded reap and file-backed output so an unrelated child cannot pass."
+  },
+  "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
+    "decision": "no-default",
+    "digest": "7377a82bce447e5a6f155232eaa4966073e132f5dd76eb9fa587d7453c330c77",
+    "reason": "Expose the full sorted set to the rotation fixture so missing interior CIDs are visible. Only test-only introspection changes."
   }
 }

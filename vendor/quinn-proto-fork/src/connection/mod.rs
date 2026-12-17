@@ -3692,7 +3692,7 @@ impl Connection {
     }
 
     #[cfg(test)]
-    pub(crate) fn active_local_cid_seq(&self) -> (u64, u64) {
+    pub(crate) fn active_local_cid_seq(&self) -> Vec<u64> {
         self.local_cid_state.active_seq()
     }
 

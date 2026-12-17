@@ -8921,7 +8921,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/cid_state.rs": {
-    "sha256": "485b3821af4b706789b9ef6d78aaa60b1d49f54dbb2c6785daee801ad2696d24",
+    "sha256": "cf30afc9777f20601ef5b75f9f4e1ef006be87b59dab354f0855460cf1485146",
     "candidates": [
       "let mut active_seq = FxHashSet::default();",
       "prev_retire_seq: 0,",
@@ -8940,7 +8940,7 @@
     ]
   },
   "vendor/quinn-proto-fork/src/connection/mod.rs": {
-    "sha256": "3ca8850d03c4dcfd336abba8d6e4fe52c7c8652ffe51c91e6b0d6523179df85c",
+    "sha256": "798a7b2bd009f922461e56aa17923c3914b7262c9ed78ba5b83bf1c7c767c61d",
     "candidates": [
       "path_counter: 0,",
       "zero_rtt_enabled: false,",
@@ -9440,7 +9440,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "4b0bf757e05c253ab9450ad2539e3028a1cc7a130d75e33c28cd14015cfc2134",
+    "sha256": "77c56c0a071091198699f983f5d06ba695f8ab3916363d3e5526ae6ac9267e09",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",

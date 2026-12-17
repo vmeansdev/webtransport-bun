@@ -2470,9 +2470,9 @@ fn stop_opens_bidi() {
     assert_matches!(
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::Stream(StreamEvent::Stopped {
-            id: _,
+            id,
             error_code: ERROR
-        }))
+        })) if id == s
     );
     assert_matches!(pair.server_conn_mut(server_ch).poll(), None);
 }
@@ -2574,41 +2574,37 @@ fn cid_rotation() {
     let mut pair = Pair::new_from_endpoint(client, server);
     let (_, server_ch) = pair.connect();
 
-    let mut round: u64 = 1;
+    // The advertised limit includes the original handshake CID. The local
+    // issuance cap is eight, so the five advertised slots bind in this pair.
     let mut stop = pair.time;
-    let end = pair.time + 5 * CID_TIMEOUT;
-
-    use crate::LOC_CID_COUNT;
-    use crate::cid_queue::CidQueue;
-    let mut active_cid_num = CidQueue::LEN as u64 + 1;
-    active_cid_num = active_cid_num.min(LOC_CID_COUNT);
-    let mut left_bound = 0;
-    let mut right_bound = active_cid_num - 1;
-
-    while pair.time < end {
+    for round in 0..5 {
         stop += CID_TIMEOUT;
-        // Run a while until PushNewCID timer fires
-        while pair.time < stop {
+        for _ in 0..100 {
+            if pair.time >= stop {
+                break;
+            }
             if !pair.step() {
-                if let Some(time) = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup()) {
-                    pair.time = time;
-                }
+                pair.time = min_opt(pair.client.next_wakeup(), pair.server.next_wakeup())
+                    .expect("missing rotation timer");
             }
         }
-        info!(
-            "Checking active cid sequence range before {:?} seconds",
-            round * CID_TIMEOUT.as_secs()
-        );
-        let _bound = (left_bound, right_bound);
-        assert_matches!(
+        assert_eq!(pair.time, stop, "CID rotation deadline in round {round}");
+        // Observe every sequence just before firing the timer. Min and max
+        // alone cannot distinguish a missing interior ID.
+        let first = round * 5;
+        assert_eq!(
             pair.server_conn_mut(server_ch).active_local_cid_seq(),
-            _bound
+            (first..first + 5).collect::<Vec<_>>(),
+            "active CID set in round {round}"
         );
-        round += 1;
-        left_bound += active_cid_num;
-        right_bound += active_cid_num;
         pair.drive_server();
     }
+    assert!(!pair.drive_bounded(), "fifth rotation must settle");
+    assert_eq!(
+        pair.server_conn_mut(server_ch).active_local_cid_seq(),
+        (25..30).collect::<Vec<_>>(),
+        "final active CID set"
+    );
 }
 
 #[test]
