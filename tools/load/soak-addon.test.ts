@@ -634,6 +634,29 @@ describe("soak campaign integrity", () => {
 		});
 	});
 
+	test("soak replay enforces independent memory policy after resealing", () => {
+		const check = (limits: Partial<SegmentArtifact["thresholds"]>) => {
+			const doc = h7Segment();
+			Object.assign(doc.thresholds, limits);
+			return aggregateSegments([refreshTrend(doc)]);
+		};
+		expect(check({}).status).toBe("pass");
+		expect(
+			check({ rssTrendMaxRel: 0.29, rssTrendMinAbsMb: 31, rssCeilMb: 1749 })
+				.status,
+		).toBe("pass");
+		expect(() => check({ rssTrendMaxRel: 0.3001 })).toThrow(
+			"relative drift allowance",
+		);
+		expect(() => check({ rssTrendMinAbsMb: 32.01 })).toThrow(
+			"absolute drift allowance",
+		);
+		expect(() => check({ rssCeilMb: 1750.01 })).toThrow(
+			"load-proportional ceiling",
+		);
+		expect(() => check({ rssCeilMb: 0 })).toThrow("load-proportional ceiling");
+	});
+
 	test("R5E28 reconstructs phases, child exits and trend from resealed evidence", () => {
 		const check = (edit: (doc: SegmentArtifact) => void) => {
 			const doc = h7Segment();
@@ -1842,7 +1865,7 @@ describe("h7 hosted evidence contract", () => {
 			["wrong runner profile", { runnerProfile: "large" }, /runnerProfile/i],
 			[
 				"wrong sessions rate",
-				{ rates: { sessions: 300, datagramsPerSec: 500, streamsPerSec: 5 } },
+				{ rates: { sessions: 501, datagramsPerSec: 500, streamsPerSec: 5 } },
 				/rates\.sessions/i,
 			],
 			[

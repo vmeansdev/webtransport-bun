@@ -7954,7 +7954,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "f454d2da09395514fe74eb0486e46bcd16b38fb5003e759a7dd6d50dcf1b112e",
+    "sha256": "aed71c234bec6c6e6f7e5ddbef5fca63b54e1763d34327e91cfebc0d9cebbf22",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -8469,7 +8469,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "869b2e9b05085edc8b64764800cabde9e99241297b8e26c275d71c2dbc85eb41",
+    "sha256": "459983ebd7ef595c06a5d40bb76f08f674ed7c0c369cc6ee719a0ba6c488b1d3",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",

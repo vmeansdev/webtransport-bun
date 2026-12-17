@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "f2f92135dd4677cf39aa8eb7f894ade53626cc28d4604eb1bc54d6fdcd962551",
-    "reason": "Detect durations one second above or below the chain plan even with freshly recomputed hashes."
+    "digest": "43f468f48484d3568a4a0ad93aafc4ea97a0db3fc8df1b179200b7f7b0052832",
+    "reason": "Reseal stricter and looser memory controls and isolate session-rate mismatch from proportional peak checks."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "5bdda0aedb5639f1c658312846b1f63fff84e780ccc5b77b351b8898a74a4b81",
-    "reason": "Require equal planned lengths in addition to independent phase and wall-clock validation."
+    "digest": "ac72733622438e4cae01cf5f9730582a2baa84d1fec288645328e48f1c021530",
+    "reason": "Require live and replayed memory policies to respect the existing peak formula and both default growth limits."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",

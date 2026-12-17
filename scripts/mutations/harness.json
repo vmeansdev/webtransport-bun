@@ -8726,5 +8726,37 @@
     "packages/webtransport/test/wasm/facade/wasm-facade-streams.test.ts",
     "a terminal arrival error",
     "one failed BYOB release"
+  ],
+  "3430": [
+    "tools/load/soak-addon.ts",
+    "thresholds.rssTrendMaxRel > 0.3",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces independent memory policy",
+    "relative drift allowance"
+  ],
+  "3431": [
+    "tools/load/soak-addon.ts",
+    "thresholds.rssTrendMinAbsMb > 32",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces independent memory policy",
+    "absolute drift allowance"
+  ],
+  "3432": [
+    "tools/load/soak-addon.ts",
+    "thresholds.rssCeilMb > loadProportionalRssCeilMb(sessions)",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces independent memory policy",
+    "load-proportional ceiling"
+  ],
+  "3433": [
+    "tools/load/soak-addon.ts",
+    "thresholds.rssCeilMb <= 0",
+    "false",
+    "tools/load/soak-addon.test.ts",
+    "soak replay enforces independent memory policy",
+    "load-proportional ceiling"
   ]
 }

@@ -395,6 +395,12 @@ H7 closure evidence and **does not replace the 24h/72h release soak**; if the
 hosted environment cannot run, the result is `BLOCKED` — local tests, memory
 diagnostics, and a shorter soak do not substitute for it.
 
+### Soak error and memory limits
+
+Require the child to exit successfully, emit its PASS result, satisfy the count budgets and exercise every required operation class. Session errors may reach 10% and datagram errors 5%. The stream error limit is 5% except during deliberate overload. Only that phase permits up to 60% because its single source offers twice the per-peer stream budget. All limits are inclusive. Apply the same rules during evidence replay. The original budgets date to `87ee9783` and the deliberate shedding contract to `c5b1b66b`. An opened stream can still fail during writing or FIN. Never interpret the historical ratio of errors to opens plus errors as a distinct-attempt failure probability.
+
+Soak runs and replay both limit the charged peak to the larger of 1,024 MiB and 3.5 MiB times configured sessions. Allow stricter settings. The relative drift allowance cannot exceed 30% and the absolute charged-memory allowance cannot exceed 32 MiB. Both must be exceeded for the charged drift check to fail. The separate distributed 10k workload retains its fixed 1,024 MiB raw peak gate.
+
 ### Soak observation windows
 
 Keep the sampler running through the main load, all five scheduled phases, recovery and shutdown. A short main load can end several minutes before certificate rotation. Each phase needs an observation within its actual interval and a distinct recovery observation before the next phase. Missing windows fail. The periodic live series alone supplies the middle-third and final-fifth drift comparison. Boundary and shutdown samples count toward the peak ceiling and cannot replace periodic observations for hosted density or span. A partial timeline supports diagnosis only.
@@ -432,7 +438,7 @@ diagnostic. These probes include deliberately corrupted fixtures as well as prod
 Rust harness tests allow 180 seconds including compilation. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 1159 probes from the
+The manifest in `scripts/mutations/targets.py` selects 1163 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -564,6 +570,7 @@ failure fails the suite.
 | 3403–3405 | Reconcile fractional service, backlog and completed waits, paced prefix and every deferred report. |
 | 3410–3410 | Compare immutable echo bytes independently of object identity and inject failure on the second attempt. |
 | 3420–3429 | Count WASM reservation releases, terminal signals, stream reset fields and the first rejected sink frame length. |
+| 3430–3433 | Reject resealed memory policies above the soak limits, including a nonpositive peak allowance. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -618,14 +625,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 1158 detected mutations and this one equivalent case.
+The combined expected result is 1162 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 1157 IDs, including 389,
-390 and 535. macOS covers 1154. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 1161 IDs, including 389,
+390 and 535. macOS covers 1158. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

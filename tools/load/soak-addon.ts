@@ -1339,6 +1339,36 @@ function verifyObservedLoad(
 	});
 }
 
+function checkSoakMemoryPolicy(
+	thresholds: Pick<
+		SegmentMetadata["thresholds"],
+		"rssCeilMb" | "rssTrendMaxRel" | "rssTrendMinAbsMb"
+	>,
+	sessions: number,
+) {
+	if (
+		![
+			thresholds.rssCeilMb,
+			thresholds.rssTrendMaxRel,
+			thresholds.rssTrendMinAbsMb,
+		].every((n) => Number.isFinite(n) && n >= 0)
+	)
+		throw new Error("invalid soak trend thresholds");
+	// Replaying with only the artifact's own thresholds would let a
+	// correctly sealed record choose a more permissive grading policy.
+	if (thresholds.rssTrendMaxRel > 0.3)
+		throw new Error("soak relative drift allowance exceeds 30%");
+	if (thresholds.rssTrendMinAbsMb > 32)
+		throw new Error("soak absolute drift allowance exceeds 32 MiB");
+	if (
+		!Number.isSafeInteger(sessions) ||
+		sessions <= 0 ||
+		thresholds.rssCeilMb <= 0 ||
+		thresholds.rssCeilMb > loadProportionalRssCeilMb(sessions)
+	)
+		throw new Error("invalid soak load-proportional ceiling");
+}
+
 function verifyPhaseEvidence(segment: SegmentMetadata) {
 	const {
 		phasePlan: plan,
@@ -1397,14 +1427,7 @@ function verifyPhaseEvidence(segment: SegmentMetadata) {
 		if (counts[key] !== segment.observedOperationCounts[key])
 			throw new Error("soak operation count differs from source: " + key);
 	}
-	if (
-		![
-			thresholds.rssCeilMb,
-			thresholds.rssTrendMaxRel,
-			thresholds.rssTrendMinAbsMb,
-		].every((n) => Number.isFinite(n) && n >= 0)
-	)
-		throw new Error("invalid soak trend thresholds");
+	checkSoakMemoryPolicy(thresholds, segment.rates?.sessions);
 	let last = segment.startedAtMs;
 	for (const { ts_ms: time } of samples) {
 		if (!Number.isSafeInteger(time) || time < last || time > segment.endedAtMs)
@@ -2400,6 +2423,14 @@ function summarizeRuntimeForHash(
 }
 
 async function runSegment(): Promise<void> {
+	checkSoakMemoryPolicy(
+		{
+			rssCeilMb: RSS_CEIL_MB,
+			rssTrendMaxRel: RSS_TREND_MAX_REL,
+			rssTrendMinAbsMb: RSS_TREND_MIN_ABS_MB,
+		},
+		SESSIONS,
+	);
 	assertBunVersion();
 	const expectedClient = process.env.SOAK_CLIENT_SHA256;
 	if (expectedClient === undefined) await buildLoadClient();
