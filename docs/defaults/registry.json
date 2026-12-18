@@ -2127,18 +2127,18 @@
     "kind": "derived",
     "origin": "0810a8c0ff6a2f30258fc5deda00910571e41da1",
     "motivation": "Keep quiet client connections alive.",
-    "justification": "native.clientKeepAlive — Keep quiet client connections alive. The exact threshold remains uncalibrated.",
+    "justification": "native.clientKeepAlive — Keep quiet client connections alive. ClientTimeouts in client/options.rs now resolves the idle/3 default once from the validated limits (4.5), instead of connect.rs reading it per connect; the value is unchanged and the exact threshold remains uncalibrated.",
     "tradeoff": "The timer adds background traffic.",
     "trigger": "Recheck after changes to native.clientKeepAlive, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/connect.rs",
+    "evidence": "crates/native/src/client/options.rs",
     "anchors": [
       [
-        "crates/native/src/client/connect.rs",
-        ".unwrap_or(idle_timeout_ms / 3);"
+        "crates/native/src/client/options.rs",
+        ".unwrap_or(idle_ms / 3),"
       ],
       [
         "crates/native/src/client/config.rs",
@@ -2290,5 +2290,53 @@
       ]
     ],
     "class": "resource"
+  },
+  {
+    "id": "wasm.MAX_PINNED_CLIENT_CONFIGS",
+    "scope": "wasm",
+    "units": "pin sets",
+    "effective": "64",
+    "kind": "invariant",
+    "origin": "2e2d98c96503bdd81e7117a110c9851d2728c73f",
+    "motivation": "Bound the WASM pinned client config cache so rotating certificate hashes cannot grow it forever.",
+    "justification": "wasm.MAX_PINNED_CLIENT_CONFIGS — caps the pinned client configs at 64 pin sets, mirroring native.MAX_SHARED_TLS_IDENTITIES; the least recently used pin set is evicted and a hit refreshes its entry (4.60). The exact threshold remains uncalibrated.",
+    "tradeoff": "A smaller cap evicts live pin sets, whose next connect loses 0-RTT and runs a full handshake; a larger one keeps more retired configs in memory.",
+    "trigger": "Recheck after changes to wasm.MAX_PINNED_CLIENT_CONFIGS, pinned certificate rotation, rustls ticket compatibility or the client config builder.",
+    "workload": "Source audit plus unit tests of eviction and hit refresh",
+    "environment": "No hardware, OS or runtime qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/wasm/src/verify/pinned_cache.rs",
+    "anchors": [
+      [
+        "crates/wasm/src/verify/pinned_cache.rs",
+        "pub(super) const MAX_PINNED_CLIENT_CONFIGS: usize = 64;"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.SUMMARY_INTERVAL_NS",
+    "scope": "native",
+    "units": "nanoseconds",
+    "effective": "1000000000",
+    "kind": "tunable",
+    "origin": "dc216acd31679611fc03b8d6438fe89d309ec3cf",
+    "motivation": "Stop a connect storm from blocking a worker on one stderr write per dropped log event.",
+    "justification": "native.SUMMARY_INTERVAL_NS — after the first dropped log event prints its line, later drops are counted and at most one summary line prints per second (4.34). Drops after the last summary are reported only with the next drop, because there is no flush timer. The exact rate remains uncalibrated.",
+    "tradeoff": "A shorter interval writes more stderr lines during a storm; a longer one delays how soon an operator sees the drop count.",
+    "trigger": "Recheck after changes to native.SUMMARY_INTERVAL_NS, the log event queue capacity, the stderr report path or the drop accounting.",
+    "workload": "Source audit plus an injected-clock test of 10 000 drops",
+    "environment": "macOS arm64 local only; no Linux or Windows qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/runtime_events/log.rs",
+    "anchors": [
+      [
+        "crates/native/src/runtime_events/log.rs",
+        "const SUMMARY_INTERVAL_NS: u64 = 1_000_000_000;"
+      ]
+    ],
+    "class": "performance"
   }
 ]

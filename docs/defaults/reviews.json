@@ -16,8 +16,8 @@
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",
-    "digest": "d292e809b6ae7604811ba0d9fcc83b96de4da72b8025997d0679b279fae4a4c4",
-    "reason": "Expose internal high-water and cap-specific admission counters to the evidence collector only."
+    "digest": "274c765fa60a86f9ed401ad769f2ff519ae6d91d2b93fae4260772fb5977e757",
+    "reason": "crates/native/src/metrics.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/metrics_tests.rs": {
     "decision": "no-default",
@@ -26,13 +26,13 @@
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "registered",
-    "digest": "c50a34094f06b82163b2be6d9c3ef9489fcbb0f9d8ae1e6f50d239a63803f095",
-    "reason": "crates/native/src/server/drain.rs: Registers native.closeSocketRelease, the new 1 s bound on how long close() waits for the UDP socket after the drain is idle (3.19)."
+    "digest": "f084bb3283e777cd1cbe42197f49097ae28d81c25b4586f5425b09a8192dbb24",
+    "reason": "crates/native/src/server/drain.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. native.closeSocketRelease keeps its 1 s value; no other default changes."
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
-    "digest": "06138d20235355f1f2aec24b4e6ae3903425c5e52b33e657e4ff35b07d3c2eed",
-    "reason": "crates/native/src/server_accept/handshake.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Build handshake log text only when a log can be seen; Pass the accept context to the session driver instead of its fields; Confine a connection's panic to its own session so one bad peer cannot end every session on the server"
+    "digest": "36cbecb44496f0019cd29fb270d356d61330a7aa8c84e099fa0a98d98e608060",
+    "reason": "crates/native/src/server_accept/handshake.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics.rs": {
     "decision": "no-default",
@@ -41,8 +41,8 @@
   },
   "file/crates/native/src/server_metrics/snapshot.rs": {
     "decision": "no-default",
-    "digest": "4636687501718f9074d0d02ea7f3837eb37cfff8ca2b7aa78dd8a92bf1dfd580",
-    "reason": "Export a consistent drop sum from the returned reason fields and add internal reservation readback."
+    "digest": "f55a7f62fdabfd4892f05a999978370a41edd4b2732220d385d9f0741a5600cd",
+    "reason": "crates/native/src/server_metrics/snapshot.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics_tests.rs": {
     "decision": "no-default",
@@ -51,8 +51,8 @@
   },
   "file/crates/native/src/server_tests.rs": {
     "decision": "no-default",
-    "digest": "08ed16a91ed28d596eda3379ab3c71a0451f75a9274010478ea0ca5898633995",
-    "reason": "crates/native/src/server_tests.rs: Test-only change; no shipped default. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag"
+    "digest": "cd40eb8aa37c200dc459017a82a2530540961eb2c2becae4a5ef61f37fc64cce",
+    "reason": "crates/native/src/server_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
@@ -61,8 +61,8 @@
   },
   "file/crates/reference/src/g6_server/sessions.rs": {
     "decision": "no-default",
-    "digest": "9f693455feaa3159d85834ab1d2389be9e80c1e219ade28443d0afa75f2f5157",
-    "reason": "Compute reflector dwell using only local monotonic instants, preserving wire shape and load."
+    "digest": "73d9c029b34ae2ea8d517e9c7332303505898327e90743edd4595a7e3fc33f64",
+    "reason": "crates/reference/src/g6_server/sessions.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server_tests.rs": {
     "decision": "no-default",
@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "ffc9be3dcaff1a91a319d6837205156ec53d1772652c2d76a40bf8163ea3b742",
-    "reason": "Append the opt-in failed-join snapshot only after driver cleanup. Keep the error status and deadline intact."
+    "digest": "792777b1a43042289d2c54ac88c92be09de95a75922a8cbf14f799cb710ef76c",
+    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "03675c367f099a9ce00cba0214df8b6d9bcfb66816cea1bd6400ed215809de2b",
-    "reason": "SessionLoad literals and run_probe_suite callsite sync only; no budgets or acceptance values altered."
+    "digest": "4650b9d2b32d212ac261306ce7bd88b6850951d182658e9ffbe6c3687d018866",
+    "reason": "crates/reference/src/load_client_tests.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -111,13 +111,13 @@
   },
   "file/crates/reference/src/mmo_client_tests.rs": {
     "decision": "no-default",
-    "digest": "9efd382916cb7d92e00c300015d03cd021693a1da0c24acf818ff9b685ccd7a8",
-    "reason": "crates/reference/src/mmo_client_tests.rs: Test-only change; no shipped default. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join; Join mmo-client session tasks and fail the run when one panicked"
+    "digest": "cc68b97a973e47bf59d922458803a071b1ba0efba4aa91bebb670ac80d33d87d",
+    "reason": "crates/reference/src/mmo_client_tests.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/server/server-internals.ts": {
     "decision": "no-default",
-    "digest": "b86ecba1cfc77f24e182183d1b2145daf4944dc31ed8089b0fe252957d0b1ec9",
-    "reason": "Restrict admission diagnostics to the testing surface and omit them from public snapshots."
+    "digest": "018f87512d5dd74d7d1dbabff87be3e4837199a8afe057f481eeef5c02042022",
+    "reason": "packages/webtransport/src/native/server/server-internals.ts: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/scripts/check-defaults.py": {
     "decision": "no-default",
@@ -191,8 +191,8 @@
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
-    "digest": "34e7f36774166d6d9ef8a5882e5775f81aa2c90969f10b61e688d5bba7b4d2f9",
-    "reason": "crates/reference/src/g6_protocol.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "9d64872ad6ea5b145192aa4c373f123687052aa3f2cd86a9bd88c6e51e97e2a2",
+    "reason": "crates/reference/src/g6_protocol.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/scripts/check-defaults.test.py": {
     "decision": "no-default",
@@ -211,28 +211,28 @@
   },
   "file/crates/native/src/session/datagrams_park.rs": {
     "decision": "no-default",
-    "digest": "a15bebb2179fdb76e7d863f361436798473ec963e23a925730c298f9e4d8bd71",
-    "reason": "crates/native/src/session/datagrams_park.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Reserve datagram capacity against one borrowed capacity view; Name the session registry's lookup results so callers bind fields, not tuple positions; Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "ca3e401891e0e369477d2a7a326856a01ac3063e5d4f90492787c1e1f656be48",
+    "reason": "crates/native/src/session/datagrams_park.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry.rs": {
     "decision": "no-default",
-    "digest": "3701b598bf1fb0116d5e69f3a28dceb53b6687a84c631e64eb3db6996a9f64f7",
-    "reason": "crates/native/src/session_registry.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Reserve datagram capacity against one borrowed capacity view; Hold a server session's 0-RTT state in one value instead of a flag pair; Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "6dd716c9140b47bc57c95823af913854ec004e6bdc6725ef86a888419bf0fed8",
+    "reason": "crates/native/src/session_registry.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
-    "digest": "62b374d51a6b1b095db92b92f53443e60baf38989805ace5647bfb6d5fba0c96",
-    "reason": "Waiting datagram bytes still use checked addition with Relaxed ordering on the session metric."
+    "digest": "8387abab2344406588a7e855312e2cd8878131609a3057b94258b9b5a6a96a9f",
+    "reason": "crates/native/src/session_registry/send_line.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
-    "digest": "2f58929cb09348cd57960b070ae6df2360c010984f9eee5dbfc0a0547d526ced",
-    "reason": "crates/native/src/session_registry_tests.rs: Test-only change; no shipped default. Commits: Split seven native files that this branch grew past the 300-line limit; Reserve datagram capacity against one borrowed capacity view; Name the session registry's lookup results so callers bind fields, not tuple positions; Wake datagram sends when stream data frees the global budget so none waits for its deadline"
+    "digest": "745c6855df4878cacb0e7282bfacef9d7ab2e65b607023de1b82d4c3f4b650ea",
+    "reason": "crates/native/src/session_registry_tests.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
-    "digest": "5e10487313ec2d07162ae11444e63446e9464449f39b547616c6fc64336ab29e",
-    "reason": "crates/wasm/src/endpoint_tests/helpers.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "8fa8ca18c6e691628abedba675d05ac6f7745b5f63021dd6eef3751068be38a3",
+    "reason": "crates/wasm/src/endpoint_tests/helpers.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
@@ -256,18 +256,18 @@
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
-    "digest": "24920cc39fcbef8d628a316dc933dd682f6be345c1f146a8f0f0b0c6f15f621f",
-    "reason": "crates/wasm/src/server_tls_tests.rs: Test-only change; no shipped default. Commits: Carry WASM SNI names as a normalized type instead of plain strings"
+    "digest": "40222bcb07b33c7b8ee4233170417183b62daef1469650d7d3613e403480c7f8",
+    "reason": "crates/wasm/src/server_tls_tests.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls_tests.rs": {
     "decision": "no-default",
-    "digest": "15fc270e190b8861193aee8d684f7f188f979aaaab0192c5d64338259585683e",
-    "reason": "crates/native/src/server_tls_tests.rs: Test-only change; no shipped default. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running"
+    "digest": "cbb4719ae9128ea7fc4b6808e0c1c01782b858fa3f45f67cf97dcec9d2321731",
+    "reason": "crates/native/src/server_tls_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init/opts.rs": {
     "decision": "no-default",
-    "digest": "2be2b121aa5b6cf0a815d2dac985aabf8adbd8e83b3e5200f422c5dd6036db8e",
-    "reason": "crates/native/src/server_napi/init/opts.rs: No shipped default value changes. Commits: Return the UDP send buffer knob as a plain option since it can no longer fail"
+    "digest": "a9e485b417412e3b0c17b95a059358e0a79cac33e6e0e220418a43345d2f2433",
+    "reason": "crates/native/src/server_napi/init/opts.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
@@ -291,13 +291,13 @@
   },
   "file/crates/wasm/src/endpoint/connect_server.rs": {
     "decision": "no-default",
-    "digest": "c3bf906bab22f2040c20e1baf62f0db5f26972ea7c0d9b29874e1d1aa0e2842e",
-    "reason": "crates/wasm/src/endpoint/connect_server.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Hold the WASM primary session in one phase enum instead of three flags; Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant"
+    "digest": "b6ee7a433a41901a5025e7ace7a8ecfb1e0bddbb25d5d6874f96434a01c691d0",
+    "reason": "crates/wasm/src/endpoint/connect_server.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/state.rs": {
     "decision": "no-default",
-    "digest": "e4aa6921bedaf770f18639dcf537734343e158458ca4784d40eab530062e2030",
-    "reason": "crates/wasm/src/endpoint/state.rs: No shipped default value changes. Commits: Split the WASM governor limits and endpoint primary state into own files; Consume H3 frames from a cursor buffer instead of draining the front; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "d3dde9f318821331b160897576f44c74540153ed71e472426eab64d594f443e1",
+    "reason": "crates/wasm/src/endpoint/state.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_dispatch.rs": {
     "decision": "no-default",
@@ -306,8 +306,8 @@
   },
   "file/crates/wasm/src/endpoint/stream_read.rs": {
     "decision": "no-default",
-    "digest": "e06ee5cbe97259aad0ca66be9a6809c19e6b827963c37288f6c323271c53a152",
-    "reason": "crates/wasm/src/endpoint/stream_read.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Copy WASM receive data only once it is kept; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "0f66c4e8dc086af23a7ee5be27375244c9a9e29c0322663de2ccea3d5d797dae",
+    "reason": "crates/wasm/src/endpoint/stream_read.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_read_one.rs": {
     "decision": "no-default",
@@ -316,23 +316,23 @@
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
-    "digest": "41400429a2c1c0ee61d5a172d51e2bcff2d0ef346ac8d964a5ebd447f41e370c",
-    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "e1491cf1240a28cb44bc6158b908c197f76c5b908090231039271471157001d5",
+    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
-    "digest": "5c200ac3d19dadba0dbdf5a89a587a2d5ea638f4195f572d274256c62b67871e",
-    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "e7350216d4aae223ddbf0770979f4db27da069e93a1a0cc2670ff8fb47985dcd",
+    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
-    "digest": "5f7a2cf7409c05779f5770231d641bded3f42617871a858470a7105add8d1327",
-    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "963d90ff22b46ea5a765e91b11fc2a58fc47d4514089250a5d1a4e7815ce3dda",
+    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
     "decision": "no-default",
-    "digest": "47dfcfe931662f5570589a8690cc8778c167bb03d9335c056e6efdb70ee9360a",
-    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "0c9c392f048b54276dcb997c2c976d5ae0e4055b91b07b0729101702b4e7fb1c",
+    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
     "decision": "no-default",
@@ -341,33 +341,33 @@
   },
   "file/crates/wasm/src/endpoint_tests/frames_qpack.rs": {
     "decision": "no-default",
-    "digest": "703a4c6a6eafe08377ed29e67ba73bde6e842027fe409b63fb0e1706156bf1a3",
-    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "986531b98af735497e86da6983108bbf9fb219d555c3e92e57533974c429cb04",
+    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/qpack_peer_settings.rs": {
     "decision": "no-default",
-    "digest": "2b00a9305d7398643dc47c5f98f15f3b908e3e66b1c2a1f7ada2e4d81e9bad2e",
-    "reason": "crates/wasm/src/endpoint_tests/qpack_peer_settings.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "1596952afbc49b58d6acb247dd85d1840e871e977fb9f57c4740dea2e1184fc9",
+    "reason": "crates/wasm/src/endpoint_tests/qpack_peer_settings.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_close.rs": {
     "decision": "no-default",
-    "digest": "e5a3591ac227b1b3fe8c26bf8804807cc22feabdbbde2341ece9dbd46955c3e7",
-    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Copy WASM receive data only once it is kept; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "45e8f60fe31b029413f6c6eae5838013fbc2e5c16095159d5efec84feda7e6ec",
+    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
     "decision": "no-default",
-    "digest": "21a4690fb8f33d2242a665db0682e6c3ad9286cfb9799e91dfb5fd3e251472db",
-    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "52b4b65b52ca2e128ea8339a196764796e0173504b7cbc247685339c23cf9c7a",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
-    "digest": "35ab8f2247ddfe4beb465c94ec9f2fa26c467d64fdb8a109e82d45f2ccf35ac0",
-    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Scan WASM session state per stream only when the stream needs it; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "deff5d9b8bf4e593484c86759ebd31e5a36b9cc05a426ac2ad8e78018502b96d",
+    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
     "decision": "no-default",
-    "digest": "b467594161534c1077a705804997c8b39eaa2d978674ac1cdf71885c8dae8fbc",
-    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "9e7e8674c7673ac8667dc33475d8a71480b0a17458ac66fe5a21c6eede0e8361",
+    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
@@ -381,8 +381,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
     "decision": "no-default",
-    "digest": "a011daf204ef08b94a145f7881fe5ff59fe2efc858bcded3ce7f1731b9fddf73",
-    "reason": "Require a real secondary establishment before teardown. Fixture only, lifecycle defaults unchanged."
+    "digest": "36de2f44c6b6b45a0403d5b444b56eb2b40af2bac2c6e3d2813ef9cf4ed4623a",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/tools/load/client-transcript.ts": {
     "decision": "no-default",
@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "277c70650c0b0722c1634b5501dc44169fd6a500fb24afef38c3a3fab2359312",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: Test-only change; no shipped default. Commits: Borrow the stream budget for the oversized-chunk check; Keep a stream's receive budget in one slot instead of two locked options; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "3028543d895f0c9624f15e7fd973c1ac82356a0e4416eb6c684ab4f56cd5eb22",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -401,18 +401,18 @@
   },
   "file/crates/wasm/src/ticket_store_tests.rs": {
     "decision": "no-default",
-    "digest": "3b56a4dff3d4fd01d85750de4dd8731ac54cb8f576a1da053e8c020ba34868a3",
-    "reason": "Share the existing ticket test lock with the endpoint tests. No production cache settings changed."
+    "digest": "f1ae7f1d154f537ca838bc4549293a120ad5bb0e10c5411273fa1acd408b43ce",
+    "reason": "crates/wasm/src/ticket_store_tests.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/tls_zero_rtt.rs": {
     "decision": "no-default",
-    "digest": "676d76a8c4c94fae4fb155e043611c74191d9a1a629cb17fde15443d4f4e0454",
-    "reason": "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "f6dd669d6e88f7e975527748f01350d2edfc176ea9713b350d1308768710b60d",
+    "reason": "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "3f176c2fb95fda3e54c05579eeba7b2297a4ef6b7ab677a5891b3cd49ba45109",
-    "reason": "crates/native/src/lib_tests.rs: Test-only change; no shipped default. Commits: Type stream discard failures so drains stop on a session close without matching text; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "40d356dd4309b35b48ef3ae7adfc3229d265dc2dbdc1d167f0dcccb80ce2e263",
+    "reason": "crates/native/src/lib_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -421,8 +421,8 @@
   },
   "file/crates/native/src/client_stream/bridge_release_tests.rs": {
     "decision": "no-default",
-    "digest": "9f788bf393670130ce27c6bd6c721adc334a638232c07374fd8cab5f2a97d362",
-    "reason": "crates/native/src/client_stream/bridge_release_tests.rs: Test-only change; no shipped default. Commits: Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream"
+    "digest": "c63ab1ca83a48394f26a6425e528be0ad10b891e58f43675fdd2f5d8339fff66",
+    "reason": "crates/native/src/client_stream/bridge_release_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/wasm/server/wasm-cert.ts": {
     "decision": "no-default",
@@ -431,8 +431,8 @@
   },
   "file/crates/native/src/client_stream/write_admit_tests.rs": {
     "decision": "no-default",
-    "digest": "8e528837f8a4377d6a168121af4a3e0ebc9ac7437525861b74b16a246c6f4375",
-    "reason": "crates/native/src/client_stream/write_admit_tests.rs: Test-only change; no shipped default. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "bc0a0c35d56267cfd7085123a4581a4f75c7a461d32b2a629e09bf1557dd57b7",
+    "reason": "crates/native/src/client_stream/write_admit_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
@@ -456,33 +456,33 @@
   },
   "file/crates/wasm/src/h3_tests.rs": {
     "decision": "no-default",
-    "digest": "09ab49d7cf1ea91ba1286ff3333adb355b1fc2c6f19f2544aa354f0d2592064d",
-    "reason": "Check draft-specific settings, absent fields and exact encoded CONNECT boundaries."
+    "digest": "f9d67ab5be16c5fea90d7445c9a3926eae789c46d3dde300ba041b6276e7999d",
+    "reason": "crates/wasm/src/h3_tests.rs: wave 2 — 3031dfd1 Resolve a QPACK name reference without copying it until the value is complete. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_basics.rs": {
     "decision": "no-default",
-    "digest": "4e0e2f95cadf107678225dfcf6b917a834988ac656c63e563904d6b88af99a42",
-    "reason": "crates/wasm/src/endpoint_tests/endpoint_basics.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "a3ada94dd58ff1e4c8128fbf6d11a1ae701d8fa9db51d3b80e227e59dd7aff9e",
+    "reason": "crates/wasm/src/endpoint_tests/endpoint_basics.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor_tests.rs": {
     "decision": "no-default",
-    "digest": "4b649c4584031bd6f6f0318657493b4ad07f290ef626c17fb51f1c72e44213e9",
-    "reason": "crates/wasm/src/governor_tests.rs: Test-only change; no shipped default. Commits: Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant"
+    "digest": "40f9bc9ef735d58ffae5cbecc2d84ae346bbac9f9f14c76d2c34755fd5bd85d4",
+    "reason": "crates/wasm/src/governor_tests.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text; f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
-    "digest": "285103a6b20543f4584d646fc9b50303529fb9bd49a21955b271423446056cf2",
-    "reason": "crates/native/src/client_stream/bridges_read.rs: No shipped default value changes. Commits: Borrow the stream budget for the oversized-chunk check; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream"
+    "digest": "638ce9498c382340354ab28bf60df5866c219e32fff2cc2db02b6e4b8c0779ea",
+    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/discard.rs": {
     "decision": "no-default",
-    "digest": "c62fd9ed5046901bb53116dcb86b055dfdd10f94b66378ed8b761fe64c873fbe",
-    "reason": "crates/native/src/client_stream/discard.rs: No shipped default value changes. Commits: Borrow the stream budget for the oversized-chunk check; Keep a stream's receive budget in one slot instead of two locked options; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "50eb0566f3fb210dd19db50709dcdc99bfd283b22a35c34ef9140ca0addfc7f3",
+    "reason": "crates/native/src/client_stream/discard.rs: wave 2 — aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault.rs": {
     "decision": "no-default",
-    "digest": "99d7f28beddf57c986e465284c1415e5ba44372bc006adb6305bf3231c7690b2",
-    "reason": "crates/native/src/stream_fault.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Name every variant in matches on our own enums instead of a wildcard; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "18135304f19950048d3f530c9cfb1342c061e4dbf45095b1a3a1cf149e3a581d",
+    "reason": "crates/native/src/stream_fault.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
   },
   "file/crates/native/src/session/stream_discard.rs": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "be8b769d9b4933bfdf68b7b11c3e26d4ecfdd9b12ebfc4ef54258ad064192f51",
-    "reason": "crates/native/src/session_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Hold a server session's 0-RTT state in one value instead of a flag pair; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "380e7f499432a4541442e77fa2238295618b000ba6d68f9987d689d50edb1b80",
+    "reason": "crates/native/src/session_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -546,18 +546,18 @@
   },
   "file/crates/native/src/session/streams.rs": {
     "decision": "no-default",
-    "digest": "34cb21e36d58edd7019989305bcdc1b44e6615ecf032375bd0499063285eecf7",
-    "reason": "crates/native/src/session/streams.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "bb983746cb4b46866768fb83157e731e636abc91fae4b9b2150c692c8d284337",
+    "reason": "crates/native/src/session/streams.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics/counters.rs": {
     "decision": "no-default",
-    "digest": "3c7091ec8b77ccf27a98ed0a2107b745e9a11e9cc29db6a30ddbc6be020611e3",
-    "reason": "crates/native/src/server_metrics/counters.rs: No shipped default value changes. Commits: Wake datagram sends when stream data frees the global budget so none waits for its deadline"
+    "digest": "22b0d2e2138759d2a3f4f888087a764dc63b3f9ada286a94002b167c931dc431",
+    "reason": "crates/native/src/server_metrics/counters.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/guard.rs": {
     "decision": "no-default",
-    "digest": "c1514f9596776721c0784bb5f94b56182889d8b669efa25b5b08764741a4b059",
-    "reason": "crates/native/src/client_stream/guard.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "0cf75e2890da7b85d7d5ddd699da3add3443096986ec9084b3478e6787dd7aa6",
+    "reason": "crates/native/src/client_stream/guard.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/crates/native/src/session/datagrams_recv.rs": {
     "decision": "no-default",
@@ -581,13 +581,13 @@
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
-    "digest": "3de801c99d92df26c942ee1fe7df7db8b779196aebdc6f9f88a2fedeb1152f12",
-    "reason": "crates/native/src/server_accept/stream_create.rs: No shipped default value changes. Commits: Pass one session context to the server's per-session loops instead of eight loose arguments; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "2451c44002e40c53ddad3b72dda3f2b80c7bf6f003550d2ead9c25152f5e1fd2",
+    "reason": "crates/native/src/server_accept/stream_create.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi.rs": {
     "decision": "no-default",
-    "digest": "c4ddf04812b645aac2c33427f5947d1cfa7ac58c0c78fa5917fab04365a049e9",
-    "reason": "crates/native/src/session_napi.rs: No shipped default value changes. Commits: Hold a server session's 0-RTT state in one value instead of a flag pair; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "19f27333b188318835002d895d1abd5757ac9a94202be8017e482871816024ac",
+    "reason": "crates/native/src/session_napi.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/addon-types.ts": {
     "decision": "no-default",
@@ -631,8 +631,8 @@
   },
   "file/crates/native/src/session_registry/ops.rs": {
     "decision": "no-default",
-    "digest": "b7c224f992c8b4af034f04a19bc75c396421304b830893575d4be0494ccd5740",
-    "reason": "crates/native/src/session_registry/ops.rs: No shipped default value changes. Commits: Reserve datagram capacity against one borrowed capacity view; Hold a server session's 0-RTT state in one value instead of a flag pair; Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "0971b99a4953277c93a0aab4cd5425e05e2ddc27e6de1af16258bb98c112d319",
+    "reason": "crates/native/src/session_registry/ops.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/config/transport.rs": {
     "decision": "no-default",
@@ -651,13 +651,13 @@
   },
   "file/crates/native/src/session_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "7dca3f8a9d76b309ab6277d9b0ae9076a66546b40a69a6b93f7c55ad2027a119",
-    "reason": "crates/native/src/session_napi_tests.rs: Test-only change; no shipped default. Commits: Cap the bytes client datagram sends copy while they wait in line; Hold a server session's 0-RTT state in one value instead of a flag pair; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "447b66b82458eca1fa047922b2a21f854843b180e7192b35e4215469c85a5a4d",
+    "reason": "crates/native/src/session_napi_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi_route_tests.rs": {
     "decision": "no-default",
-    "digest": "d17d08123b9d6612714087e3289543cab4e13cf80ec362e53b71b3dc4abd4dcb",
-    "reason": "crates/native/src/session_napi_route_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "6c4d25bbe99c0df93fb66415154b6e945f8707f91faaa4123c3a74e01e3490cf",
+    "reason": "crates/native/src/session_napi_route_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_batch.rs": {
     "decision": "no-default",
@@ -671,38 +671,38 @@
   },
   "file/crates/native/src/egress_pacer_tests.rs": {
     "decision": "no-default",
-    "digest": "348f4429ddc6f9f16ed90bd5ef1f22cbe98ff9a0a73c97fedfb3e5774cf88965",
-    "reason": "crates/native/src/egress_pacer_tests.rs: Test-only change; no shipped default. Commits: Move paced mirror targets and payload into the job instead of copying; Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "187b0a30862d6045cba54a707cc82ffe3c6cb6847a76e94719f454b3368cd654",
+    "reason": "crates/native/src/egress_pacer_tests.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/reports.rs": {
     "decision": "no-default",
-    "digest": "d871b815705dc4ec637f6dca4a8bb132648b2c0dddd77a804a63e3b608b09eb3",
-    "reason": "crates/native/src/egress_pacer/reports.rs: No shipped default value changes. Commits: Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "197d693fbc8b42c863c8065c0cc0c002de115ef4618cf29f6f6444759ca6388e",
+    "reason": "crates/native/src/egress_pacer/reports.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length. No shipped default is added or changed."
   },
   "file/crates/native/docs/egress-pacer.md": {
     "decision": "no-default",
-    "digest": "da5535aa6d406f7f62f673db2a66ea75a43adb9ca7d9bd7148535ed202aeccdb",
-    "reason": "Document interrupted sends, owner-scoped notifications and the atomic reopening of admission after cleanup."
+    "digest": "62eff5bc1236de63cc178a579d3ea6379c1cdbed623b19117e72631427226c1b",
+    "reason": "crates/native/docs/egress-pacer.md: wave 2 — d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/core.rs": {
     "decision": "no-default",
-    "digest": "6ada1e287d8ce26c4e2f79696b7a760e0318cff1be0f8f9c97665d28d1b9e4b0",
-    "reason": "Track abnormal cleanup separately so admission stays bounded until retained job buffers are released."
+    "digest": "f6496f7a56ff189ea3f2e773e46b6e3321ff27294e429e894c7203a8a8f89948",
+    "reason": "crates/native/src/egress_pacer/core.rs: wave 2 — d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/worker.rs": {
     "decision": "no-default",
-    "digest": "c0d5117c0def0a1c094da3ee634d43569f73bb0c1d8faafdacf6f75f58782192",
-    "reason": "crates/native/src/egress_pacer/worker.rs: No shipped default value changes. Commits: Move paced mirror targets and payload into the job instead of copying; Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "ca982ff770d3b4150bef99bcae587f85beea28505ee7a363f071bab32e0f4e25",
+    "reason": "crates/native/src/egress_pacer/worker.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/worker_tests.rs": {
     "decision": "no-default",
-    "digest": "98e1ddb6e879a11adc545077faa20b04af5eff0457c49f0efdcaa9873432341c",
-    "reason": "crates/native/src/egress_pacer/worker_tests.rs: Test-only change; no shipped default. Commits: Move paced mirror targets and payload into the job instead of copying"
+    "digest": "ee9b4bf87fe4715a45f277bf1709ab01a03f32b1217145c7c29d54a0786d4335",
+    "reason": "crates/native/src/egress_pacer/worker_tests.rs: wave 2 — e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/worker/exit.rs": {
     "decision": "no-default",
-    "digest": "5602a6ddb8b917f93c20633f548e62e490634b83bc15344e00522f45f771dc91",
-    "reason": "crates/native/src/egress_pacer/worker/exit.rs: No shipped default value changes. Commits: Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "5aa374dfa35596d7796fea7676e5b615bf7253e0694bece6e10eefff1740d580",
+    "reason": "crates/native/src/egress_pacer/worker/exit.rs: wave 2 — d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
     "decision": "no-default",
@@ -726,8 +726,8 @@
   },
   "file/vendor/wtransport-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "2bf2ac6624cde8808b9e99dfb3e01750ba08027cf42b9551f88a37d54fa830f8",
-    "reason": "Record the GOAWAY error and role checks in the vendored maintenance ledger without changing defaults."
+    "digest": "5b01bd6838780464ca540dbba66aa22a1dfc20b64eccb47a6cb57dba99c782be",
+    "reason": "vendor/wtransport-fork/VENDORED.md: wave 2 — 802be3a4 End the accept loop when its endpoint is lost. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
@@ -766,8 +766,8 @@
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
-    "digest": "eaa868896c57a05c3b906d7d0dacb565df38de9220a0370b97a52bcad45b78e5",
-    "reason": "crates/native/src/native_memory.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running; Skip the Linux allocator pin under Miri so the send header test runs there, and name Vec indexing as the hazard; Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "4c1f6b18ea9a250ac4c53049bbf6a10a6fe9699bbdba8592bb843c938336caaf",
+    "reason": "crates/native/src/native_memory.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 6d5592a9 Return a Relief enum from allocator relief; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_driver.rs": {
     "decision": "no-default",
@@ -776,13 +776,13 @@
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "867a348030734eb56bb54d9f83d520a86f21efb4cb7e7a303890f427ac400ab3",
-    "reason": "crates/native/src/stream_sink_tests.rs: Test-only change; no shipped default. Commits: Drop a no-op drop from the ring pointer test so strict clippy passes; Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer"
+    "digest": "e758721093a65dcb63f833a53e5faed2ac7afece688d7c4b5d053e1b4901e1cc",
+    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "9896832a11038bac8050512656cc8012d7b333361833746d35f9cffe81f5ee64",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: Test-only change; no shipped default. Commits: Wait, bounded, for the UDP socket before server close resolves; Skip oversized datagrams in the batched sender and close its queue before joining the flusher"
+    "digest": "529a6a79d55fde09a76673ede4a1d282c30b56b2bf3b3333011170b9cdf26e98",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -796,13 +796,13 @@
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",
-    "digest": "5f0f5ff5784c68147b4171f6b5ad44b6af07ea83a7298f2f94c8c84b2cec7d21",
-    "reason": "crates/native/src/client/datagrams.rs: No shipped default value changes. Commits: Cap the bytes client datagram sends copy while they wait in line; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends"
+    "digest": "1478bd91500a62192827ed7dd11f93bddb988bc9801ed6d44abb2f61e21bfba2",
+    "reason": "crates/native/src/client/datagrams.rs: wave 2 — 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed."
   },
   "file/crates/native/src/client/metrics.rs": {
     "decision": "no-default",
-    "digest": "19da5c2181397627722dc4ea72e8c0f5688b63c7345d4086b8cf6044141724f8",
-    "reason": "crates/native/src/client/metrics.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type the client accept refusal instead of matching the error text for a session end"
+    "digest": "3fb43e259f1cda17609717e49b9e0af10a52dd7b52fdef6d160fdbcb2b8de2c4",
+    "reason": "crates/native/src/client/metrics.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/shared/metrics-types.ts": {
     "decision": "no-default",
@@ -811,8 +811,8 @@
   },
   "file/crates/native/src/client/client_tests.rs": {
     "decision": "no-default",
-    "digest": "b0749de16fb3cb30a870558ee8c9664d0e1323ecf3f7c5f16330b85d2a6f5f63",
-    "reason": "crates/native/src/client/client_tests.rs: Test-only change; no shipped default. Commits: Cap the bytes client datagram sends copy while they wait in line; Parse client connect options once instead of four times; Parse the platform root store once instead of on every secure connect; Name the client session task's inputs instead of passing tuples"
+    "digest": "2d1752ea0dee8adb702a9394393715aa8f027ee359c7cb66feea03dc77a9cb7d",
+    "reason": "crates/native/src/client/client_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; dc63705d Parse the platform root store in the preload; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_read.rs": {
     "decision": "no-default",
@@ -826,8 +826,8 @@
   },
   "file/crates/native/src/udp_send_batch/linux_tests.rs": {
     "decision": "no-default",
-    "digest": "ee7aad9ca4a525047aae5d01bed5de366d6d7a0da0e08a6a7d86e2122c92ecdd",
-    "reason": "crates/native/src/udp_send_batch/linux_tests.rs: Test-only change; no shipped default. Commits: Build batched send headers from disjoint borrows so stored pointers stay valid until sendmmsg"
+    "digest": "e556b9ed39693147d1ddbe460b83850b52ce42743459d12c281a64610dab9a9e",
+    "reason": "crates/native/src/udp_send_batch/linux_tests.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed."
   },
   "file/vendor/wtransport-fork/wtransport/src/driver/session_commands.rs": {
     "decision": "no-default",
@@ -966,8 +966,8 @@
   },
   "file/crates/native/src/ack_cadence.rs": {
     "decision": "no-default",
-    "digest": "157fd666d121beccf2e725797026e4d31938a69d457772985a30838959d008b0",
-    "reason": "crates/native/src/ack_cadence.rs: No shipped default value changes. Commits: Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "9c1739a5f18f02b0fbf84a491c4c40a137a3feb6975a7248f99360d7a6beae0c",
+    "reason": "crates/native/src/ack_cadence.rs: wave 2 — 0f9e06ef Build the relaxed ACK threshold with the infallible VarInt::from_u32. No shipped default is added or changed."
   },
   "file/tools/load/soak-workflow-probes.test.ts": {
     "decision": "no-default",
@@ -986,13 +986,13 @@
   },
   "file/crates/native/src/client_log_tests.rs": {
     "decision": "no-default",
-    "digest": "e6cd21d230225b4f37af7713fe2f65669d4be6e4c510256b11e9d2f14a0c3d90",
-    "reason": "crates/native/src/client_log_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "081ab9f4ebe4d644f7e8b65271a77332ca0f44f90e81bf78c2b8c86a10d05abd",
+    "reason": "crates/native/src/client_log_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
   },
   "file/crates/native/src/client_pool_tests.rs": {
     "decision": "no-default",
-    "digest": "535033f5f6fb079ca2bab98b4eb561721158339176f71354d557aec479505dae",
-    "reason": "crates/native/src/client_pool_tests.rs: Test-only change; no shipped default. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "2af86d47a19d5e46e0404092fb3dfeab7ef8b826c10cf07c4aab26d9d632e05c",
+    "reason": "crates/native/src/client_pool_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/schedule_report.rs": {
     "decision": "no-default",
@@ -1041,8 +1041,8 @@
   },
   "file/crates/native/src/client_pool/manager.rs": {
     "decision": "no-default",
-    "digest": "7c89125edac41817d5987f6ddeca9b247200d06c843192e645eaae8f558d4015",
-    "reason": "crates/native/src/client_pool/manager.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "cb93dde868629821e920d95eff1ddff990592c1b043902a76dd112f9d314a8e2",
+    "reason": "crates/native/src/client_pool/manager.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/send_budget.rs": {
     "decision": "no-default",
@@ -1101,33 +1101,33 @@
   },
   "file/crates/native/src/client.rs": {
     "decision": "no-default",
-    "digest": "7f2a832583871bdabb6455dbf5f74b6f71f027ccb7329fcd3c351746a1cf6cdd",
-    "reason": "crates/native/src/client.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Parse client connect options once instead of four times; Name the client session task's inputs instead of passing tuples; Track each connect's own 0-RTT ticket so concurrent connects cannot claim one another's early data"
+    "digest": "acdcc051e241153525c548e7e157f5918d583a1390600d9306a568fa783b2868",
+    "reason": "crates/native/src/client.rs: wave 2 — 49712996 Carry WtError through the client connect chain; c2a52329 Reply to client stream opens with WtError; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
   },
   "file/crates/native/src/client/config.rs": {
     "decision": "no-default",
-    "digest": "ebb70c443657cfc34b61f58e3261902e6c6f2172c0a7c5ed40f4f4e43428a50d",
-    "reason": "crates/native/src/client/config.rs: QPACK constants and parser moved to client/qpack.rs with values unchanged and their register anchors updated; the rest is the borrowed transport-options struct and a test-only loopback helper."
+    "digest": "f2cb0e00c81e7a35215506398ee6f08631527f33e7a28bf035b7d0b63c5261c3",
+    "reason": "crates/native/src/client/config.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect.rs": {
     "decision": "no-default",
-    "digest": "cc0e5274129c6ca75ef4084c8977f8d1fd9d232fa06ef929bc1cf27660aa19cb",
-    "reason": "crates/native/src/client/connect.rs: No shipped default value changes. Commits: Parse client connect options once instead of four times; Name the client session task's inputs instead of passing tuples; Build client endpoints from one borrowed transport options struct; Read the platform trust store on a blocking thread before a secure connect builds its TLS config"
+    "digest": "81ad860f97a1ab0f4090f96aa294ba8dc603ad864b31cefb2ef3b68a6338f38e",
+    "reason": "crates/native/src/client/connect.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. The native.clientKeepAlive idle/3 default moved out to client/options.rs; no default value remains or changes here."
   },
   "file/crates/native/src/client/connect_0rtt.rs": {
     "decision": "no-default",
-    "digest": "360fe768ccfde58aca4fa12ab841b1acc576f2d1d75a58fd30d33eca329b5c5b",
-    "reason": "crates/native/src/client/connect_0rtt.rs: No shipped default value changes. Commits: Name the client session task's inputs instead of passing tuples; Build client endpoints from one borrowed transport options struct; Track each connect's own 0-RTT ticket so concurrent connects cannot claim one another's early data"
+    "digest": "d552ae7d6449f697768761ec196cc8cf695a43024508c4f3469fa1812c042bd8",
+    "reason": "crates/native/src/client/connect_0rtt.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "207710ef662eee3712feff400dfbfaca2917e1d5406e15fde85540b12f88a92b",
-    "reason": "crates/native/src/client/connect_0rtt_tests.rs: Test-only change; no shipped default. Commits: Name the client session task's inputs instead of passing tuples; Build client endpoints from one borrowed transport options struct; Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran"
+    "digest": "fc96233b7b39dff2ed687921570bc149608a058b8a77ec538f4a3a9e98bd8f0c",
+    "reason": "crates/native/src/client/connect_0rtt_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_napi.rs": {
     "decision": "no-default",
-    "digest": "80b9a4598124276d7e2117ce3da37885fbbe778b837bd0356a1f8c30736aa711",
-    "reason": "crates/native/src/client/connect_napi.rs: No shipped default value changes. Commits: Parse client connect options once instead of four times; Name the client session task's inputs instead of passing tuples; Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "f7d981fdba8e506c531f965089590b7811e39550ee4ba43e22d34af0d56e794d",
+    "reason": "crates/native/src/client/connect_napi.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_line.rs": {
     "decision": "no-default",
@@ -1141,8 +1141,8 @@
   },
   "file/crates/native/src/client/registry.rs": {
     "decision": "no-default",
-    "digest": "15975c8636be92ef9c975147338a99ccbc1c1184a3ac92151e17f8fb5f4cdada",
-    "reason": "crates/native/src/client/registry.rs: No shipped default value changes. Commits: Settle a client session or connect whose task panics so nothing waits for ever; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "8ad469f654182d41f4e96c3477624fa812a95a86736d37d4101547c9067def74",
+    "reason": "crates/native/src/client/registry.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed."
   },
   "file/crates/native/src/client/resolver.rs": {
     "decision": "no-default",
@@ -1156,13 +1156,13 @@
   },
   "file/crates/native/src/client/session_ops.rs": {
     "decision": "no-default",
-    "digest": "500da096ceebbba6509b7a8b8e9617fee7e26f5e099d09a252c95b3798203771",
-    "reason": "crates/native/src/client/session_ops.rs: No shipped default value changes. Commits: Cap the bytes client datagram sends copy while they wait in line; Move owned error reasons and peer data instead of cloning them; Type datagram send refusals so the would-block signal is not a code compared as text; Type the client accept refusal instead of matching the error text for a session end"
+    "digest": "f2385e8511a615f65cdfd46787bbb7517faf8a8562a7f74c0dc1452d37084192",
+    "reason": "crates/native/src/client/session_ops.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_streams.rs": {
     "decision": "no-default",
-    "digest": "d7933df1c519ebe710faa652cfa9a122aaf1e238d0b7aa330faa9f4b54b01b5d",
-    "reason": "crates/native/src/client/session_streams.rs: No shipped default value changes. Commits: Name the client session task's inputs instead of passing tuples; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type the client accept refusal instead of matching the error text for a session end"
+    "digest": "076af6d419970cc14199cc9c51b6018f83a84a6596d497769cbcc77a788f7475",
+    "reason": "crates/native/src/client/session_streams.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_task.rs": {
     "decision": "no-default",
@@ -1186,63 +1186,63 @@
   },
   "file/crates/native/src/client/tls.rs": {
     "decision": "no-default",
-    "digest": "edfeae0b469e563f2e43b74eb22294bea7ad862cecc8ebd84234732765e0fb40",
-    "reason": "crates/native/src/client/tls.rs: No shipped default value changes. Commits: Parse the platform root store once instead of on every secure connect; Read the platform trust store on a blocking thread before a secure connect builds its TLS config"
+    "digest": "1611763ca55dfd4b7992889edf0f7d8c19e533df4fe51d45c01a0e22257f7331",
+    "reason": "crates/native/src/client/tls.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; dc63705d Parse the platform root store in the preload. No shipped default is added or changed."
   },
   "file/crates/native/src/client_log.rs": {
     "decision": "no-default",
-    "digest": "c02a20e31e1023b8137bccc482db965647b16885ed8b861cc2f2164ab6f5faf2",
-    "reason": "crates/native/src/client_log.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "0baa7cda281963a18cc14ad6c78306eda1b2ddd040845f3bfa00fdf824c450c6",
+    "reason": "crates/native/src/client_log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
   },
   "file/crates/native/src/client_pool.rs": {
     "decision": "no-default",
-    "digest": "124d36d77bbee783c422fe73695eba6662c53ff2d60af9149a179ada7d54e4f5",
-    "reason": "crates/native/src/client_pool.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "c3a474b7853441d5045211ec1c91a33a77e1ee6367530a6df740b665ec59f84d",
+    "reason": "crates/native/src/client_pool.rs: wave 2 — 91bab66b Key the client pool on the parsed congestion controller; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "823d34a3cd0b520dc41f00ca55d94c11beb1cfefbef664ac5697e4855e573657",
-    "reason": "crates/native/src/client_stream.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream"
+    "digest": "5471acc882df2e676901272e97628f1027422634ff6528c6534a7c538e5fb366",
+    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
-    "digest": "ad8371faf92726d56788971acb4949d27d10192a42d282690fab843fb990d14a",
-    "reason": "crates/native/src/client_stream/bidi_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "d643e93a8501e0efc6052157067a8bf251c53b29eccd141c7d1a08096b6b2f27",
+    "reason": "crates/native/src/client_stream/bidi_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_init.rs": {
     "decision": "no-default",
-    "digest": "8ecebbdddc9c12186e358cd46b8b715afd1c425a548c95566ec5a247c520895a",
-    "reason": "crates/native/src/client_stream/bidi_init.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "cbc4ccecf9329a48486c8f1917efbe771930aba4f393a614133a4087ae6c4273",
+    "reason": "crates/native/src/client_stream/bidi_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_lifecycle.rs": {
     "decision": "no-default",
-    "digest": "c819e8551c85ceb3ee8853c6d7f491cf8fcde517e641214a433bf44c557fd351",
-    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "121c9c7d73a45872202d6a93b766fc7a575088f6cd801db895c9875d0dfa7e88",
+    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_read.rs": {
     "decision": "no-default",
-    "digest": "9721c896cb4a1ac3c8487fa46883321efa2376645cd988cd9766b8c1c1866d81",
-    "reason": "crates/native/src/client_stream/bidi_read.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "c4656f045dd1c766af03acd1e2add445f0b5123673ab92270546eeff2a84f486",
+    "reason": "crates/native/src/client_stream/bidi_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_write.rs": {
     "decision": "no-default",
-    "digest": "012acd1fcfacb0495e5ba52298544b29ac831ae6a6b5e2ca69651a4382dca9e7",
-    "reason": "crates/native/src/client_stream/bidi_write.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "7cba50de5511bed78f15b72fd060b394045642d404b6f625cb00367b359c39d4",
+    "reason": "crates/native/src/client_stream/bidi_write.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridge_panic_tests.rs": {
     "decision": "no-default",
-    "digest": "69f48acc653dd52a0c5dac21e325fcc6e547be68ec47cf5da0664a87ed42c4e7",
-    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream"
+    "digest": "b2c2eda33bfa3b4096e145680483a0eefd65501f0904fdb3e9311b5587a016a3",
+    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write.rs": {
     "decision": "no-default",
-    "digest": "125257e1c5a622a6c50784537bb5e771e90e2784411786fd1b07272fc2131c39",
-    "reason": "crates/native/src/client_stream/bridges_write.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream"
+    "digest": "c2b79ef3e41575004084bb16692759c034b6079efe0855c58293f34fb581160d",
+    "reason": "crates/native/src/client_stream/bridges_write.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write/spawn.rs": {
     "decision": "no-default",
-    "digest": "ad94bfeda64d7f7d36c51c55bf3326b030d1ffb33a2cca77c68a3c142c6ce42c",
-    "reason": "crates/native/src/client_stream/bridges_write/spawn.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit"
+    "digest": "2ebcfc195fc3e443074d499fd4668639630a2fef85c1a3bc592d9ef67238605f",
+    "reason": "crates/native/src/client_stream/bridges_write/spawn.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/chunk.rs": {
     "decision": "no-default",
@@ -1251,8 +1251,8 @@
   },
   "file/crates/native/src/client_stream/read_batch.rs": {
     "decision": "no-default",
-    "digest": "cd32a5f2f3a390f9ae7e55fa8f30c857a2043bbbde52fe33ebf7e2e9d10c5be9",
-    "reason": "crates/native/src/client_stream/read_batch.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "907a8a18909222b91b689c66d1c6d9215e3e7fa35d74cd0f030dd31a573eabde",
+    "reason": "crates/native/src/client_stream/read_batch.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/read_direct.rs": {
     "decision": "no-default",
@@ -1261,13 +1261,13 @@
   },
   "file/crates/native/src/client_stream/read_single.rs": {
     "decision": "no-default",
-    "digest": "8c5d62262fff423bc83d2a232db9ae7e6eea53fe71ca25430ac914e19a5803f0",
-    "reason": "crates/native/src/client_stream/read_single.rs: No shipped default value changes. Commits: Borrow the stream budget for the oversized-chunk check; Keep a stream's receive budget in one slot instead of two locked options; End a direct read that waits for budget when its stream is stopped"
+    "digest": "b7710af35613516dbec9b7bfcd85aca3fce207783ec10f67ad140d69e863edb4",
+    "reason": "crates/native/src/client_stream/read_single.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/sink_bridge.rs": {
     "decision": "no-default",
-    "digest": "c3d2c8f98c3777922b80348a99f1e8bc638f56634c1500136282e7e5511b7847",
-    "reason": "crates/native/src/client_stream/sink_bridge.rs: No shipped default value changes. Commits: Name every variant in matches on our own enums instead of a wildcard; Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer"
+    "digest": "57e5866fade95850603953e18b5b6ee9e995ef4efd1db6c34d8b9f0382f111a1",
+    "reason": "crates/native/src/client_stream/sink_bridge.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/sink_ref.rs": {
     "decision": "no-default",
@@ -1276,23 +1276,23 @@
   },
   "file/crates/native/src/client_stream/uni_recv_handle.rs": {
     "decision": "no-default",
-    "digest": "b6528cf64459d87e60e6997eafdc9b79c74ee6667c8d22784cf0bd0359de09b8",
-    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "f6b754182b30b83c2f65c039d9294738274eabaf2130eb20694f65efad9f45e6",
+    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_init.rs": {
     "decision": "no-default",
-    "digest": "d276853975913ad61532da7305d38ea95c1820ce7f149811c4edfc6d971058c3",
-    "reason": "crates/native/src/client_stream/uni_recv_init.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "b0e053fc481fd7cf9062edde5908bf4afe9a5a331dc47c082728e14e464ef841",
+    "reason": "crates/native/src/client_stream/uni_recv_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_read.rs": {
     "decision": "no-default",
-    "digest": "a85b00b9085c02757f760e85624d48c381a4031cd1fcff8a31b06e5953dc4e30",
-    "reason": "crates/native/src/client_stream/uni_recv_read.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options"
+    "digest": "ab145456fe52a502f87223823fbfa4c1c1f2e9b9fcdea9ac7b9a0dd4cb271096",
+    "reason": "crates/native/src/client_stream/uni_recv_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
-    "digest": "f0e5418970b4b31b74495808e4f4e13e8341a887010872e1274f2be5d8e16b3d",
-    "reason": "crates/native/src/client_stream/uni_send_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them"
+    "digest": "fae6e53b1693a96bb9ad923db58adc8875927494692321066a70ec7c4a273f51",
+    "reason": "crates/native/src/client_stream/uni_send_handle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_mirror.rs": {
     "decision": "no-default",
@@ -1306,33 +1306,33 @@
   },
   "file/crates/native/src/egress_pacer.rs": {
     "decision": "no-default",
-    "digest": "a75e24370a3dbcbf3402a5f2f15de75b06c31cc45b8ead60659e1314dfcdb6c4",
-    "reason": "crates/native/src/egress_pacer.rs: No shipped default value changes. Commits: Type datagram send refusals so the would-block signal is not a code compared as text"
+    "digest": "0c87335ea11b96eae26a8bf6440db7b95508531eecb6f624f74207df47fbfe39",
+    "reason": "crates/native/src/egress_pacer.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
   },
   "file/crates/native/src/error.rs": {
     "decision": "no-default",
-    "digest": "d29fe5c0118b4cc307cab433eccf9f3710f104946a939509534dcb6032cc9345",
-    "reason": "crates/native/src/error.rs: No shipped default value changes. Commits: Name every variant in matches on our own enums instead of a wildcard; Type the client accept refusal instead of matching the error text for a session end"
+    "digest": "bbd1df9b296751fd36852556667c9ccbc3559aa8c123417be966bf3daef30816",
+    "reason": "crates/native/src/error.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 935d0442 Make every WtCode decision an exhaustive match; 49712996 Carry WtError through the client connect chain; c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/crates/native/src/error_tests.rs": {
     "decision": "no-default",
-    "digest": "2c5c9f2bc3f540e0b9a2c2abf101fdb60eadd7d54a161d2ab9e6e61d9f3d81e3",
-    "reason": "crates/native/src/error_tests.rs: Test-only change; no shipped default. Commits: Type the client accept refusal instead of matching the error text for a session end"
+    "digest": "28b0abda6efebe209a6042191417e57dc59814ac074960f1d506c627a093731e",
+    "reason": "crates/native/src/error_tests.rs: wave 2 — 935d0442 Make every WtCode decision an exhaustive match; c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
   },
   "file/crates/native/src/lib.rs": {
     "decision": "no-default",
-    "digest": "86a0aab70ae69b28d77c5977bf8be84d947f07e5abf40be6299edd82a3ec8f12",
-    "reason": "crates/native/src/lib.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown; Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; Select the system allocator under Miri so the interpreter can run the native unit tests"
+    "digest": "c8c4b2a0f60659b8fe50a9813060e087aebf72d1aa66d83e3f743a0b63219422",
+    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/limits.rs": {
     "decision": "no-default",
-    "digest": "a4d2351bb2675566c4eb09a46cb5cb096b726899a45ece4f0231347d1d1d6cf1",
-    "reason": "crates/native/src/limits.rs: No shipped default value changes. Commits: Parse client connect options once instead of four times"
+    "digest": "65b109e3ef08a95871c397c0f38e98397312e23287aeaeddef0d3916bf78a556",
+    "reason": "crates/native/src/limits.rs: wave 2 — 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
   },
   "file/crates/native/src/napi_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "13696330d7da751403cc2880e7fd572003a8eb9f94ed5df11e8d781194c9cffe",
-    "reason": "crates/native/src/napi_diagnostics.rs: No shipped default value changes. Commits: Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "03cefd100c497a5c6020efb4bf2e3374d0ac2c4862e3cffcbe39f4a30920a7c7",
+    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
   },
   "file/crates/native/src/panic_guard.rs": {
     "decision": "no-default",
@@ -1356,8 +1356,8 @@
   },
   "file/crates/native/src/quic_runtime.rs": {
     "decision": "no-default",
-    "digest": "8d14b03ec459cfd61010b1094bc4bdf6c07f3b72b4c14257bc93418d5834b76d",
-    "reason": "crates/native/src/quic_runtime.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "68a4d2ca6e8313d77c1fcf3ebd9b69350c438146a104fdb1e2b5dfb0886bdbc0",
+    "reason": "crates/native/src/quic_runtime.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed."
   },
   "file/crates/native/src/read_group.rs": {
     "decision": "no-default",
@@ -1371,8 +1371,8 @@
   },
   "file/crates/native/src/read_group/queue.rs": {
     "decision": "no-default",
-    "digest": "dd9bb16d5fcac0d095f84544975a62948143c9cbea400ba5aea3f84be0c90baa",
-    "reason": "crates/native/src/read_group/queue.rs: No shipped default value changes. Commits: Skip the read-group queue scan for keys with nothing queued"
+    "digest": "f7774c1f5a1ec5ec301a3a3e01bf49221fb75e0dd7026cffbadd4101deb3cc06",
+    "reason": "crates/native/src/read_group/queue.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 6f0ea0bd Purge a read group key by turning its queue once in place. No shipped default is added or changed."
   },
   "file/crates/native/src/read_group/shared.rs": {
     "decision": "no-default",
@@ -1381,8 +1381,8 @@
   },
   "file/crates/native/src/read_group_tests.rs": {
     "decision": "no-default",
-    "digest": "691a811b353d69a026a90077557718b83ba5592a951c25d08fb5619171bc3201",
-    "reason": "crates/native/src/read_group_tests.rs: Test-only change; no shipped default. Commits: Skip the read-group queue scan for keys with nothing queued"
+    "digest": "837718e77cc4b34132e9e7543a5b41e63bd4736a5cf7dc160044d41dfd645dc3",
+    "reason": "crates/native/src/read_group_tests.rs: wave 2 — 6f0ea0bd Purge a read group key by turning its queue once in place. No shipped default is added or changed."
   },
   "file/crates/native/src/reuseport_steering.rs": {
     "decision": "no-default",
@@ -1401,18 +1401,18 @@
   },
   "file/crates/native/src/runtime_events.rs": {
     "decision": "no-default",
-    "digest": "f65e443d98a506b2522bee415dfecc8141877695cba651a2773e14ea2988ef21",
-    "reason": "crates/native/src/runtime_events.rs: No shipped default value changes. Commits: Build handshake log text only when a log can be seen; Return the UDP send buffer knob as a plain option since it can no longer fail; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "e82a83986eec272d67cb46932020816daae9cd2a267a8d7e1c9f8224de832621",
+    "reason": "crates/native/src/runtime_events.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
   },
   "file/crates/native/src/server.rs": {
     "decision": "no-default",
-    "digest": "fa965abb020cce9279b947c2ea6130fdd172fbc232328984b254eceae2b579af",
-    "reason": "crates/native/src/server.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag"
+    "digest": "238b164bda3116672e5c029b0b143fc0b59187e024de827f203d45844bf37acc",
+    "reason": "crates/native/src/server.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
-    "digest": "37f4b5b16dceb95d0a84da66a3481526e0b455afcd011f260cf7466a3decd33b",
-    "reason": "crates/native/src/server_accept.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Wait, bounded, for the UDP socket before server close resolves; Start a server instance from one ServerSpawn struct"
+    "digest": "a58c9db06090a667516044e2b7c64debcfbb7620fa9be9a44e53aee408f1f207",
+    "reason": "crates/native/src/server_accept.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
@@ -1421,8 +1421,8 @@
   },
   "file/crates/native/src/server_accept/handshake_tests.rs": {
     "decision": "no-default",
-    "digest": "fca17656eb94b1b13b2212f4d6e3311b81f1c0a5f08d0dcb704e1c0b0de00821",
-    "reason": "crates/native/src/server_accept/handshake_tests.rs: Test-only change; no shipped default. Commits: Build handshake log text only when a log can be seen"
+    "digest": "9fd26f8e5a4bd60584016f16db10ab05f25fc2531e3652af84252ea2bb65e0b7",
+    "reason": "crates/native/src/server_accept/handshake_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/session_counters.rs": {
     "decision": "no-default",
@@ -1431,23 +1431,23 @@
   },
   "file/crates/native/src/server_accept/session_driver.rs": {
     "decision": "no-default",
-    "digest": "9ed978a5aa4f398c2218cab18f68ae5a4d307334974996710d0a994c48b9e4a4",
-    "reason": "crates/native/src/server_accept/session_driver.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Move owned error reasons and peer data instead of cloning them; Pass the accept context to the session driver instead of its fields; Pass one session context to the server's per-session loops instead of eight loose arguments"
+    "digest": "042e0cdf52a319aad23dcd8cbef0f4615353f050b46ac99476d4c55ab02cb1a1",
+    "reason": "crates/native/src/server_accept/session_driver.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/stream_accept.rs": {
     "decision": "no-default",
-    "digest": "5de6ca0e827c474331f2716320e13ebfd5b6a0810ded4ff890cce309a8f3a68b",
-    "reason": "crates/native/src/server_accept/stream_accept.rs: No shipped default value changes. Commits: Pass one session context to the server's per-session loops instead of eight loose arguments; Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type stream discard failures so drains stop on a session close without matching text"
+    "digest": "812d183bbeee4196f9f379bb5cbca6a23933444a3d66e841df8bac784f89bbbd",
+    "reason": "crates/native/src/server_accept/stream_accept.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "70100fa5f1cf7c4de9368c7cff7d3cdceea0828b00e92338c9d7e1c86a3c7db3",
-    "reason": "crates/native/src/server_napi.rs: No shipped default value changes. Commits: Move paced mirror targets and payload into the job instead of copying; Give the server constructor lint allows their reasons; Return the UDP send buffer knob as a plain option since it can no longer fail"
+    "digest": "b2cb7bdd27a559246e789035bee7f7ea508e6ea02b8facf7d5ccb53aeaddc31c",
+    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
-    "digest": "c90cc5c3941c678d379a5bb03e7fbba4edef2f1e222ee2120d75b710db198e60",
-    "reason": "crates/native/src/server_napi/init.rs: No shipped default value changes. Commits: Give the server constructor lint allows their reasons; Start a server instance from one ServerSpawn struct; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Remove the server startup retry loop that production never ran"
+    "digest": "823cb3f0e84a56d99cb793dbcd1081bc8bae8c6738da1724af079a95cee09bd0",
+    "reason": "crates/native/src/server_napi/init.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
@@ -1461,23 +1461,23 @@
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
-    "digest": "c89206eb0c7712a970d3e906599ff3702cd041ead969b3421f2200833831d93b",
-    "reason": "crates/native/src/server_spawn.rs: Removed the startup retry loop and its 100 ms RETRY_DELAY; every production start passed max_retries = 1, so no shipped path retried (ba2977a8)."
+    "digest": "973f8e3f95d4ee58fdda99b8cf111f71a85653b770d1ff8aa22efe7ec8612603",
+    "reason": "crates/native/src/server_spawn.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn_tests.rs": {
     "decision": "no-default",
-    "digest": "49f8923bcb04ac3a4571f21dd7f4f107ef06497f931237a106aa4ad739257113",
-    "reason": "crates/native/src/server_spawn_tests.rs: Test-only change; no shipped default. Commits: Wait, bounded, for the UDP socket before server close resolves; Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran"
+    "digest": "cb29cfcf3c9c74521f5eb48898323eecb0dcb7f1d9895dd505196b73c02c9763",
+    "reason": "crates/native/src/server_spawn_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls.rs": {
     "decision": "no-default",
-    "digest": "490d9b5842636b357e68ab3ea610a1770387667e12e40311e24a6bde37dec05f",
-    "reason": "crates/native/src/server_tls.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running"
+    "digest": "ab882436a8d2e1d23ac59e8c5d44eada16a6f1c451f8404915b9dbde6bbd6c04",
+    "reason": "crates/native/src/server_tls.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls/parse_config.rs": {
     "decision": "no-default",
-    "digest": "cbf0b90c41ff43c5516a853a83cb6610e001d69560959342d428cecd081ef34f",
-    "reason": "crates/native/src/server_tls/parse_config.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running"
+    "digest": "6b54dd2f1c7f6d35686b6f0867d54a88fd156e67a3d2b9a044733dc93918db0e",
+    "reason": "crates/native/src/server_tls/parse_config.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls/refusal.rs": {
     "decision": "no-default",
@@ -1496,8 +1496,8 @@
   },
   "file/crates/native/src/session_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "e1714d173dc02bbad32ad73f1fae407f0b9e2e782774aa49c58103bf76a0dac5",
-    "reason": "crates/native/src/session_napi/ops.rs: No shipped default value changes. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "15909cd459178a1bdaaaab77f17ad4421f52905555b6ff13dde95e4e7185f898",
+    "reason": "crates/native/src/session_napi/ops.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/closing.rs": {
     "decision": "no-default",
@@ -1506,8 +1506,8 @@
   },
   "file/crates/native/src/session_registry/datagram_capacity.rs": {
     "decision": "no-default",
-    "digest": "c3ea3fc1201252eeff1313526581d44f4bd89a13a91afff05c26cb7427c3a5fc",
-    "reason": "crates/native/src/session_registry/datagram_capacity.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit"
+    "digest": "b09942fb2ddee83ee5cd8f657bac2b065273dae830da7c2e2f4e965f7dd66211",
+    "reason": "crates/native/src/session_registry/datagram_capacity.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
   },
   "file/crates/native/src/socket_witness.rs": {
     "decision": "no-default",
@@ -1516,8 +1516,8 @@
   },
   "file/crates/native/src/spawn_tracked.rs": {
     "decision": "no-default",
-    "digest": "6dc35c18cb429cf6e5d4ed5233c7ccc8f731b3985d24180a6117feb0a4b66369",
-    "reason": "crates/native/src/spawn_tracked.rs: No shipped default value changes. Commits: Key the tracked-task exit stall to one owner so parallel tests cannot claim it; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "c7157eb51e15b2d221e315744205cffdf1dce6f12a7e148bd10264dac144a7a2",
+    "reason": "crates/native/src/spawn_tracked.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed."
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
@@ -1526,13 +1526,13 @@
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
-    "digest": "e0cfb249677692194c16ead7dc5812aa59e2b14508b1a6e2270817d37adb33ee",
-    "reason": "crates/native/src/stream_fault_tests.rs: Test-only change; no shipped default. Commits: Split seven native files that this branch grew past the 300-line limit"
+    "digest": "092a79a9745ab6a1d54ddc87c0d83af9240456cd2f589f53e50c8c9720f73fcc",
+    "reason": "crates/native/src/stream_fault_tests.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_sink.rs": {
     "decision": "no-default",
-    "digest": "c1ae18917af78d98e12cf69b442d904344087a3325b891e2f4f9a7816875069c",
-    "reason": "crates/native/src/stream_sink.rs: No shipped default value changes. Commits: Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer"
+    "digest": "d20950058813fe6519b3e7bf4db446ed1e441b62d7ba5b32bd1a07984d96d163",
+    "reason": "crates/native/src/stream_sink.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_sink/ring.rs": {
     "decision": "no-default",
@@ -1541,38 +1541,38 @@
   },
   "file/crates/native/src/stream_sink/ring_push.rs": {
     "decision": "no-default",
-    "digest": "ef723e29e73448fb2245c5d0772b42a04983c5af4e4d426ffa05687681881d05",
-    "reason": "crates/native/src/stream_sink/ring_push.rs: No shipped default value changes. Commits: Pass sink record header fields as one struct; Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer"
+    "digest": "78034789ab4ac92e018436746e3c5842576c9804d7678f722b7f5fc17705a9a8",
+    "reason": "crates/native/src/stream_sink/ring_push.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; aea40464 Check the terminal reserve against the private cost only. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_sink/source.rs": {
     "decision": "no-default",
-    "digest": "bd853defcfece8573313ff820a7fcb9084faaaae75ddabf500dd2f2f66839c6f",
-    "reason": "crates/native/src/stream_sink/source.rs: No shipped default value changes. Commits: Name every variant in matches on our own enums instead of a wildcard"
+    "digest": "e797ea24e74cff534733e453fcb061b3897d163679cadbb91fd115f8302cbc8d",
+    "reason": "crates/native/src/stream_sink/source.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch.rs": {
     "decision": "no-default",
-    "digest": "7f101af12faf63ad1d845b203654d1e1aa75fc3129e22f2d73a4dd3f90c4e73b",
-    "reason": "crates/native/src/udp_send_batch.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Skip oversized datagrams in the batched sender and close its queue before joining the flusher; Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "f38040fab2239bc4c1d889ecfa0434c6448677634ce4f72d5786f0cea9034f96",
+    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/driver.rs": {
     "decision": "no-default",
-    "digest": "401878a1d84eb08386c0e4c7a2b921e461c306cc1a7dd0f6921350c868e1f102",
-    "reason": "crates/native/src/udp_send_batch/driver.rs: No shipped default value changes. Commits: Skip oversized datagrams in the batched sender and close its queue before joining the flusher"
+    "digest": "0e7287a17526e01a027ff4f26f1e5c0f859e2a4e9a913c8889d3396eeb11c44d",
+    "reason": "crates/native/src/udp_send_batch/driver.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/flusher.rs": {
     "decision": "no-default",
-    "digest": "a96049cfe0542ee5740727aa53cec03df5917681a186951e365f1b70fc716843",
-    "reason": "crates/native/src/udp_send_batch/flusher.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Scope the flusher's off-Linux dead code instead of allowing it; Skip oversized datagrams in the batched sender and close its queue before joining the flusher"
+    "digest": "c84c1e6cbf920ca3ea7430280889b52fe87447ba22e936dd07b774f537bda445",
+    "reason": "crates/native/src/udp_send_batch/flusher.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/linux.rs": {
     "decision": "no-default",
-    "digest": "e54969ac908f766537dd3c8e7daa094acf6e14653a2fd087e09074d4f458c17e",
-    "reason": "crates/native/src/udp_send_batch/linux.rs: No shipped default value changes. Commits: Skip the Linux allocator pin under Miri so the send header test runs there, and name Vec indexing as the hazard; Build batched send headers from disjoint borrows so stored pointers stay valid until sendmmsg"
+    "digest": "d6f263b4062d1e829720118de5fe4d90d5c17da6bdd4b7feb149d2318bbaf874",
+    "reason": "crates/native/src/udp_send_batch/linux.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/priority.rs": {
     "decision": "no-default",
-    "digest": "c51730237b236273770d7f8bf3b656eca00afa07875a592ab1d2d3054bb95224",
-    "reason": "crates/native/src/udp_send_batch/priority.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit"
+    "digest": "a8c1ab318d27b1c0098793a65a77229c1bba962cc612f4c835731046c9ca23cf",
+    "reason": "crates/native/src/udp_send_batch/priority.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/socket.rs": {
     "decision": "no-default",
@@ -1586,8 +1586,8 @@
   },
   "file/crates/native/src/zero_rtt.rs": {
     "decision": "no-default",
-    "digest": "00b7f09bba12e8f28d8b941f02f2f381aa854bfc0f8e2fb33667ab5f9aff45d1",
-    "reason": "crates/native/src/zero_rtt.rs: No shipped default value changes. Commits: Track each connect's own 0-RTT ticket so concurrent connects cannot claim one another's early data"
+    "digest": "ec53961e0b724c7090475498c92440f589caeceb2e94ba33dd0debf76da45011",
+    "reason": "crates/native/src/zero_rtt.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt/connect_tickets.rs": {
     "decision": "no-default",
@@ -1596,18 +1596,18 @@
   },
   "file/crates/native/src/zero_rtt/shared_cache.rs": {
     "decision": "no-default",
-    "digest": "d7df9e537481d5a2a98238926c3c2702780ceaac25a5d4af8a056d8821da5bd3",
-    "reason": "crates/native/src/zero_rtt/shared_cache.rs: No shipped default value changes. Commits: Track each connect's own 0-RTT ticket so concurrent connects cannot claim one another's early data"
+    "digest": "216ae1136d98fb80477e049d1b0a3343572ae89b278838b7ef3cae65f4978766",
+    "reason": "crates/native/src/zero_rtt/shared_cache.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt/vault.rs": {
     "decision": "no-default",
-    "digest": "d9158d677ad680600bf664b37d1f7ff86db68ff4d5fb99b3e07b8069fa433abd",
-    "reason": "crates/native/src/zero_rtt/vault.rs: No shipped default value changes. Commits: Build the TLS store before taking a 0-RTT vault so a failed import keeps its tickets"
+    "digest": "21f61d26429d28ff3978a6c5f4a155b507b44c1cb5daaa599bb7d86cf99a9734",
+    "reason": "crates/native/src/zero_rtt/vault.rs: wave 2 — 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "1a3395f4c519b2ab8da01bca9321c038c4d605a767def55b5b68da8fd589fc3f",
-    "reason": "crates/native/src/zero_rtt_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Track each connect's own 0-RTT ticket so concurrent connects cannot claim one another's early data; Build the TLS store before taking a 0-RTT vault so a failed import keeps its tickets"
+    "digest": "07fd56983c0312184f72b9df83a949eec332c258c806fdb662c9d47d92722c3e",
+    "reason": "crates/native/src/zero_rtt_tests.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex; 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
@@ -1616,8 +1616,8 @@
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
-    "digest": "b8e9b44b78367b848ec90e48b5bc06fd71624cf2e961875f15b996009d42be15",
-    "reason": "crates/reference/src/g6_server/emitter.rs: No shipped default value changes. Commits: Stop the g6 emitter by flag and join the server tasks"
+    "digest": "bc26154751308dacc72c8c1ca35a74a2dad3f4e8da576f19321291e78642937a",
+    "reason": "crates/reference/src/g6_server/emitter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/run.rs": {
     "decision": "no-default",
@@ -1626,8 +1626,8 @@
   },
   "file/crates/reference/src/g6_server/sys.rs": {
     "decision": "no-default",
-    "digest": "9651a69b8ab9154e86121c5ee6a243449e6a170ab1d39d99c54033e490c9ccd5",
-    "reason": "crates/reference/src/g6_server/sys.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "6afbf24e20919500d3370c774608953e9037a3387039c822616bc61ba053316c",
+    "reason": "crates/reference/src/g6_server/sys.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_sharding.rs": {
     "decision": "no-default",
@@ -1641,23 +1641,23 @@
   },
   "file/crates/reference/src/mmo_client.rs": {
     "decision": "no-default",
-    "digest": "9dd504055ee8e55f88c73550663c83fa77eed5ed53eb1da2a59e67eae6500fa1",
-    "reason": "crates/reference/src/mmo_client.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "5ad815b38b9cd67f8475155c509d18798efd2595d5e9700bd963249f690f1022",
+    "reason": "crates/reference/src/mmo_client.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/args.rs": {
     "decision": "no-default",
-    "digest": "8d0bf92d0713c6a41673f0591fe4f56898f9c3e3e60c173b02e98055a9930384",
-    "reason": "crates/reference/src/mmo_client/args.rs: No shipped default value changes. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join"
+    "digest": "6394972e79c73f5606e42d2218d1299113692e3a4ea49da1c4ebfb1e60982f1a",
+    "reason": "crates/reference/src/mmo_client/args.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/config.rs": {
     "decision": "no-default",
-    "digest": "bffe5eed664d6a23ec0bd5ab3ef4c8290f3835d462e9d7c278938b54068ed2ad",
-    "reason": "crates/reference/src/mmo_client/config.rs: No shipped default value changes. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join"
+    "digest": "c71012833d75071c4e22ae5d3537084e64a133564bd1f04474f65e6f35747f1f",
+    "reason": "crates/reference/src/mmo_client/config.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/phase_barrier.rs": {
     "decision": "no-default",
-    "digest": "c2ab9f5c89b0c8b2b2ce92cd1e9e20be9e60f1239f6c1cce72bb0415fea64557",
-    "reason": "crates/reference/src/mmo_client/phase_barrier.rs: No shipped default value changes. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join"
+    "digest": "7997a8edfbda3759e11dde0650260960350dd78320b5f6160fb8b65765af0623",
+    "reason": "crates/reference/src/mmo_client/phase_barrier.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/process.rs": {
     "decision": "no-default",
@@ -1666,13 +1666,13 @@
   },
   "file/crates/reference/src/mmo_client/run.rs": {
     "decision": "no-default",
-    "digest": "0eae746719545d3ba0b83a97c1785d829a3a5efbafa1cecbcfc1bc9b7d8ce014",
-    "reason": "crates/reference/src/mmo_client/run.rs: No shipped default value changes. Commits: Join mmo-client session tasks and fail the run when one panicked"
+    "digest": "ccd2fe5ea16704a13f0db90cd31d2506fed326ddf5da93113d60f398c56f0182",
+    "reason": "crates/reference/src/mmo_client/run.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/run_phases.rs": {
     "decision": "no-default",
-    "digest": "0f43753b98be43fa15d6c15ef7745b243c43f1279f211cd74529ffec94599c8f",
-    "reason": "crates/reference/src/mmo_client/run_phases.rs: No shipped default value changes. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join; Join mmo-client session tasks and fail the run when one panicked"
+    "digest": "d4b56584035bb89513f430d29185d2debc9a13b5c2cb03d74253ebc78bac9700",
+    "reason": "crates/reference/src/mmo_client/run_phases.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/schedule.rs": {
     "decision": "no-default",
@@ -1681,8 +1681,8 @@
   },
   "file/crates/reference/src/mmo_client/session.rs": {
     "decision": "no-default",
-    "digest": "7ad933680158c4adc2841157f6fea13432fbb629eb023ace605c8319039cb2d7",
-    "reason": "crates/reference/src/mmo_client/session.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "5875723aa295cfeebd35a18a4aef9e0ed908da4b56e4aa3344390c78a40a7514",
+    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
@@ -1696,28 +1696,28 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux.rs": {
     "decision": "no-default",
-    "digest": "a7939b19ccbb52bac0cd105d53fbf6c6d282d0d52a81a0648176771ae33554c9",
-    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "e1019d7d7b775b271d82873f62f7b1de8e7633dc436a5bc4d1baf5eb4a44d147",
+    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge.rs": {
     "decision": "no-default",
-    "digest": "5bb4243306cd9a45b2d458207ba42f08ab9f883afb26c16fc4b9f9186ff40868",
-    "reason": "crates/wasm/src/bridge.rs: No shipped default value changes. Commits: Drop the bridge's glob re-exports and their unused_imports allows; Build WASM endpoints from a role and one options struct"
+    "digest": "9676a32a115ee859e2022aab8e3966ea8acfc9bca16f46e23761137c89bdc6d5",
+    "reason": "crates/wasm/src/bridge.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge/constructors_endpoint.rs": {
     "decision": "no-default",
-    "digest": "ca96f11b55bce3f94e43a54ec37a4209de6696a34415f187cf183f9f8bba1061",
-    "reason": "crates/wasm/src/bridge/constructors_endpoint.rs: No shipped default value changes. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "55a15ee7072ae14c64776c0ac87987c515c7ec2ada46de19991b846da17da8ad",
+    "reason": "crates/wasm/src/bridge/constructors_endpoint.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge/constructors_peer.rs": {
     "decision": "no-default",
-    "digest": "7d529a2534672d3fdb06e063941b26980b3d1347256ac1e6cb4404a8839bfef2",
-    "reason": "crates/wasm/src/bridge/constructors_peer.rs: No shipped default value changes. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "4e3adf85aa6f4117b0875d50ee0c263c9d44566b920040c4a7569b2312f6eef4",
+    "reason": "crates/wasm/src/bridge/constructors_peer.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge_tests.rs": {
     "decision": "no-default",
-    "digest": "25ecb4f586c86d1fdee1dce6092f1f46e180965e9ff28be0e5c7a9af2238a5ab",
-    "reason": "crates/wasm/src/bridge_tests.rs: Test-only change; no shipped default. Commits: Drop the bridge's glob re-exports and their unused_imports allows"
+    "digest": "48915a490139c7e05f96bdb70ec182003c74ecb96af63b37b4a049846edd257e",
+    "reason": "crates/wasm/src/bridge_tests.rs: wave 2 — dab285fa Write each outbound WASM destination straight into the transmit buffer; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/capsule/parser.rs": {
     "decision": "no-default",
@@ -1731,13 +1731,13 @@
   },
   "file/crates/wasm/src/endpoint.rs": {
     "decision": "no-default",
-    "digest": "7acfb0dfe91e3b0ab42c207d93331c68277fc9143c620065debee20a84a26bf0",
-    "reason": "crates/wasm/src/endpoint.rs: No shipped default value changes. Commits: Split the WASM governor limits and endpoint primary state into own files; Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct"
+    "digest": "3cfde984d021bf994a0e6d54f8560669bb00cffef04db3f8413a709a621925b5",
+    "reason": "crates/wasm/src/endpoint.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/build.rs": {
     "decision": "no-default",
-    "digest": "6c70d6efc763db495da6b63ceb4e96f9a95f93b24aeb2f4829ca3fe62f4bb331",
-    "reason": "crates/wasm/src/endpoint/build.rs: No shipped default value changes. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "2b3d092bce32fe5c2a79b6014d2622c44ccaf79c4272a9a0a1e20c8f7546afc2",
+    "reason": "crates/wasm/src/endpoint/build.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/constructors_client.rs": {
     "decision": "no-default",
@@ -1751,8 +1751,8 @@
   },
   "file/crates/wasm/src/endpoint/datagrams.rs": {
     "decision": "no-default",
-    "digest": "d89bd98c49b6e743080b5006779dff2ef38acaa0f66935fe50403b043c741f12",
-    "reason": "crates/wasm/src/endpoint/datagrams.rs: No shipped default value changes. Commits: Copy WASM receive data only once it is kept; Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant; Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "3ebc567ae6198efdc072c72795f232840b4e87c25c9321aaa4c9c422c2c3dc6e",
+    "reason": "crates/wasm/src/endpoint/datagrams.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/drive.rs": {
     "decision": "no-default",
@@ -1761,8 +1761,8 @@
   },
   "file/crates/wasm/src/endpoint/events.rs": {
     "decision": "no-default",
-    "digest": "122cca73909b78db6e11f64a4c38466196e570aeeb2c42af137e3655e8f26459",
-    "reason": "crates/wasm/src/endpoint/events.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags; Name every variant in matches on our own enums instead of a wildcard"
+    "digest": "a39aa757f921671a40db3e4e3475c189899e0334ae3e47978bc8a32b9e1acce6",
+    "reason": "crates/wasm/src/endpoint/events.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/frame_buf.rs": {
     "decision": "no-default",
@@ -1796,8 +1796,8 @@
   },
   "file/crates/wasm/src/endpoint/protocol_io.rs": {
     "decision": "no-default",
-    "digest": "42bae3ee3ecbd3316c8d43febce6c528cb51b1aab0490e8caa0680221ec31b97",
-    "reason": "crates/wasm/src/endpoint/protocol_io.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front"
+    "digest": "218f1921261a7a20f4ac95547db67959ed8be6e89d687598be074b8bac6429ce",
+    "reason": "crates/wasm/src/endpoint/protocol_io.rs: wave 2 — 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/qpack.rs": {
     "decision": "no-default",
@@ -1806,8 +1806,8 @@
   },
   "file/crates/wasm/src/endpoint/session_capsules.rs": {
     "decision": "no-default",
-    "digest": "320f81e714016b7cebde6098e938b78a49ac0aca12f20f285a134948586415fe",
-    "reason": "crates/wasm/src/endpoint/session_capsules.rs: No shipped default value changes. Commits: Rename the capsule assembler's next to next_capsule; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "e5d7b9719534bf7fb754e9f11ab77c945faf6b11097d90ab60bae75eaae7e13d",
+    "reason": "crates/wasm/src/endpoint/session_capsules.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/session_ops.rs": {
     "decision": "no-default",
@@ -1816,13 +1816,13 @@
   },
   "file/crates/wasm/src/endpoint/stream_dispatch_wt.rs": {
     "decision": "no-default",
-    "digest": "96e02a6ca69d688fd304574f378172ee9dc097727bfa121a3c1983c37339a592",
-    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Scan WASM session state per stream only when the stream needs it; Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant"
+    "digest": "1aeab91c8e28eb2694433606a73009431a94e0ed0b9d13b93d5d314f6b6a2f82",
+    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/ticket_0rtt.rs": {
     "decision": "no-default",
-    "digest": "c9ebe9d76aa166540d5127f516084d66831b6a66235076d2cf72f3f1c7c8fb3a",
-    "reason": "crates/wasm/src/endpoint/ticket_0rtt.rs: No shipped default value changes. Commits: Carry WASM SNI names as a normalized type instead of plain strings"
+    "digest": "acfd681f9aea1ee04264ba6753dd94e3481c4aa109c4624cafbf0d14cb0d6427",
+    "reason": "crates/wasm/src/endpoint/ticket_0rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/tls_update.rs": {
     "decision": "no-default",
@@ -1831,23 +1831,23 @@
   },
   "file/crates/wasm/src/endpoint_tests/close_event_detail.rs": {
     "decision": "no-default",
-    "digest": "6141bc02ed44bf7bbdecc3daa4b2f31c825e73713aa65e666b729935fa16092e",
-    "reason": "crates/wasm/src/endpoint_tests/close_event_detail.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "fced2d505871bf7fb40143f1b7ea1fdfb8218325c7f3bb83ba1eb7e7ceed4120",
+    "reason": "crates/wasm/src/endpoint_tests/close_event_detail.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/quic_transport.rs": {
     "decision": "no-default",
-    "digest": "59bfef8502edde9a432022610ea12fd250e0b1d8bb29e2d9e06590cf405759dd",
-    "reason": "crates/wasm/src/endpoint_tests/quic_transport.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "cefbbebebc6ee8befb5e01e547dc33659a077a5d744e7d0da8c1c955df80debf",
+    "reason": "crates/wasm/src/endpoint_tests/quic_transport.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/reclaim.rs": {
     "decision": "no-default",
-    "digest": "22467a1af328ff8d9070eea04c1890c212b417c2f1af7af1a899a834d04ca686",
-    "reason": "crates/wasm/src/endpoint_tests/reclaim.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "827235c55aa7f34061d87b8956dc549f5c9542d76d385731545590e91b868b3a",
+    "reason": "crates/wasm/src/endpoint_tests/reclaim.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_budgets.rs": {
     "decision": "no-default",
-    "digest": "9ef77ff3ce4482239a9e1b6ebf6cf1a55c8a969f9a6c00346244b274bb08d94e",
-    "reason": "crates/wasm/src/endpoint_tests/session_budgets.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "4efce216d0cd87353ccfd9e42c27ad409f71bdaef93fa55bc107b5f32318c741",
+    "reason": "crates/wasm/src/endpoint_tests/session_budgets.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_cap_refusal.rs": {
     "decision": "no-default",
@@ -1856,8 +1856,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_end_streams.rs": {
     "decision": "no-default",
-    "digest": "d10d2857fc509727ac9726f5dc826759276e7dd710f755c61bccb3f649be6176",
-    "reason": "crates/wasm/src/endpoint_tests/session_end_streams.rs: Test-only change; no shipped default. Commits: Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "6b7da6094fc2019bd60b8d75b4f68da901490e571cfd679b93ff342a3ac1f69c",
+    "reason": "crates/wasm/src/endpoint_tests/session_end_streams.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle.rs": {
     "decision": "no-default",
@@ -1866,23 +1866,23 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs": {
     "decision": "no-default",
-    "digest": "7212e908a2549086801cb47f030d0bb1d47b627b668fac15c60602dd6537e85f",
-    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "c966ac681e93ba45c284e52084347e862e523f8cfc8be010ea463ef2d8fed17d",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_release.rs": {
     "decision": "no-default",
-    "digest": "93d6ffa41df6b72eefab340886fc8412a88813efebe223ab47d08adbc3e8e80a",
-    "reason": "crates/wasm/src/endpoint_tests/stream_release.rs: Test-only change; no shipped default. Commits: Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "a179925f5060f5bf7fa416fa43f11d5bc0eccbba93ab6aa7af8f0ed611a5690c",
+    "reason": "crates/wasm/src/endpoint_tests/stream_release.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor.rs": {
     "decision": "no-default",
-    "digest": "86b234e1a6d19c690058625c43bafa8cfdd4160f77f7a5602e01a6fb5afaaae1",
-    "reason": "crates/wasm/src/governor.rs: WasmLimits/WasmRateLimits defaults moved verbatim to governor/limits.rs and re-exported; no value changed."
+    "digest": "663bb006d79b767f977735dad421ce267ae423d3ac491f4b2a082d34851883e7",
+    "reason": "crates/wasm/src/governor.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text; f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor/budget_tokens.rs": {
     "decision": "no-default",
-    "digest": "4ada789144c327fab52e2eb00234742f574c900eee3d0b391691fbfcee586d6c",
-    "reason": "crates/wasm/src/governor/budget_tokens.rs: No shipped default value changes. Commits: Name every variant in matches on our own enums instead of a wildcard"
+    "digest": "0cea07ca68fa2435468428314efca3430181702a1be11002c6498f3a3f6c1adc",
+    "reason": "crates/wasm/src/governor/budget_tokens.rs: wave 2 — f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor/limits.rs": {
     "decision": "no-default",
@@ -1891,8 +1891,8 @@
   },
   "file/crates/wasm/src/governor/rate_limiter.rs": {
     "decision": "no-default",
-    "digest": "0d3e4f81b1dd9f5991550db1236e219c0033cfafe9fd7f0d0ddfb64a35ba1f57",
-    "reason": "crates/wasm/src/governor/rate_limiter.rs: No shipped default value changes. Commits: Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant"
+    "digest": "557148df017cc613de8dd4559881cc90766b7c8488c5d24959b436eeb822796b",
+    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor/rate_limiter_ops.rs": {
     "decision": "no-default",
@@ -1901,8 +1901,8 @@
   },
   "file/crates/wasm/src/server_tls.rs": {
     "decision": "no-default",
-    "digest": "98718b1d65651a0bc3682d011c5be25f6786ad5f9263e895509e667462f372b8",
-    "reason": "crates/wasm/src/server_tls.rs: No shipped default value changes. Commits: Carry WASM SNI names as a normalized type instead of plain strings"
+    "digest": "e52b34d9c5e027d855daecdaedd70562427549a56a238abad157d1fa43457ce8",
+    "reason": "crates/wasm/src/server_tls.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed."
   },
   "file/crates/wasm/src/server_tls/sni_config.rs": {
     "decision": "no-default",
@@ -1911,8 +1911,8 @@
   },
   "file/crates/wasm/src/verify.rs": {
     "decision": "no-default",
-    "digest": "a138eea85ab3b119b4dc5f266c14ec243e244d8fc3b74fd608e2ebe785b0dd5c",
-    "reason": "crates/wasm/src/verify.rs: No shipped default value changes. Commits: Remove the stale dead_code allow on parse_hashes"
+    "digest": "79d292d4fe9dc68b5b5cab36509f70c07791be713d5fc601b09b979e988a97d9",
+    "reason": "crates/wasm/src/verify.rs: wave 2 — 2e2d98c9 Cap the WASM pinned client config cache at 64 pin sets. No shipped default is added or changed."
   },
   "id/native.MAX_QPACK_TABLE_CAPACITY": {
     "decision": "registered",
@@ -1933,5 +1933,295 @@
     "decision": "registered",
     "digest": "0f5954fccc739adaae55449e1efb2000e995fc593792c14496f39ae9a7ea17fd",
     "reason": "native.closeSocketRelease: new register entry for the 3.19 socket wait limit in CloseDrainTiming::production()."
+  },
+  "file/crates/native/src/client/close_flush.rs": {
+    "decision": "no-default",
+    "digest": "7ef47eeedf2a2fd9845ad3d15ae30942142aef6d5a31b1b77cf8e146c9e5cd3b",
+    "reason": "crates/native/src/client/close_flush.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/connect_error_tests.rs": {
+    "decision": "no-default",
+    "digest": "011b7b07e45f81ed01e9cb46963059f36007a9c93f228510294d387c2d44f517",
+    "reason": "crates/native/src/client/connect_error_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/open_reply_tests.rs": {
+    "decision": "no-default",
+    "digest": "480ccc4c653f7a7abf09e8a2254589317198f8238a45673afa30ded24caf0bd0",
+    "reason": "crates/native/src/client/open_reply_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/options.rs": {
+    "decision": "registered",
+    "digest": "90c6449aad5788f9f6c54f56179dc373385b8d523a9295e1b3c39d30a9be0a53",
+    "reason": "crates/native/src/client/options.rs: wave 2 — 195e9135 Read the client connect timeouts once from the validated limits. Registers native.clientKeepAlive (idle/3 default now declared here, value unchanged)."
+  },
+  "file/crates/native/src/client_stream/bridge_fault_tests.rs": {
+    "decision": "no-default",
+    "digest": "2a829a365969ff047a6d4aeb47a726ce74ac1916c76cb81671e838edc834283e",
+    "reason": "crates/native/src/client_stream/bridge_fault_tests.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/idle_send.rs": {
+    "decision": "no-default",
+    "digest": "9d73845fee40045d0d5355700c4d14b8f783e50782248fa0689c402eb4e9d70c",
+    "reason": "crates/native/src/client_stream/idle_send.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/state.rs": {
+    "decision": "no-default",
+    "digest": "0b55e9aaa164e570f6eb34c6d7bae94160f082564d839e4ba9e24a500a714373",
+    "reason": "crates/native/src/client_stream/state.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/write_gate.rs": {
+    "decision": "no-default",
+    "digest": "b88d34fc496903d175a857888fab64889a26c5cd94e116b12c58eccf887c317f",
+    "reason": "crates/native/src/client_stream/write_gate.rs: wave 2 — fc310866 Hold a write gate's FIN state as one FinState enum. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/write_gate_tests.rs": {
+    "decision": "no-default",
+    "digest": "a711be4dcb6be16e91242923c7c7182350d5f504fd167e0ff25b3d3ace7748e5",
+    "reason": "crates/native/src/client_stream/write_gate_tests.rs: wave 2 — fc310866 Hold a write gate's FIN state as one FinState enum. No shipped default is added or changed."
+  },
+  "file/crates/native/src/datagram_reflector.rs": {
+    "decision": "no-default",
+    "digest": "f3c7125c22626132109e39e46f18107505cadf4a8c854bc9b048771ca9aa03db",
+    "reason": "crates/native/src/datagram_reflector.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed."
+  },
+  "file/crates/native/src/datagram_reflector_tests.rs": {
+    "decision": "no-default",
+    "digest": "dbd619ef3de3ea755e12f60d94b8bd1c4ae65dbdf8ba13c4dcf0bd24ddb65dd6",
+    "reason": "crates/native/src/datagram_reflector_tests.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed."
+  },
+  "file/crates/native/src/egress_pacer/config.rs": {
+    "decision": "no-default",
+    "digest": "683a57122bf8984dd88db240940739fa53309a4b4f400fad0ad2e4d910c7ba7f",
+    "reason": "crates/native/src/egress_pacer/config.rs: wave 2 — e432c3d4 Make PacerConfig's fields private to its constructor's module. No shipped default is added or changed."
+  },
+  "file/crates/native/src/egress_pacer/metrics.rs": {
+    "decision": "no-default",
+    "digest": "b0a2047b032e14ff42ce757ddd13a9f5482363f603507af5da35031d65d14681",
+    "reason": "crates/native/src/egress_pacer/metrics.rs: wave 2 — e432c3d4 Make PacerConfig's fields private to its constructor's module. No shipped default is added or changed."
+  },
+  "file/crates/native/src/egress_pacer/priority.rs": {
+    "decision": "no-default",
+    "digest": "38daa3bdff1136c1a3046122257cffa717a4f4bd43a269313c0b2b7825b51062",
+    "reason": "crates/native/src/egress_pacer/priority.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed."
+  },
+  "file/crates/native/src/error/code.rs": {
+    "decision": "no-default",
+    "digest": "ac06ed40ef48630a5eded4a992097bcbbec32d7e6e9288bfaaea93304f7d5476",
+    "reason": "crates/native/src/error/code.rs: wave 2 — 935d0442 Make every WtCode decision an exhaustive match. No shipped default is added or changed."
+  },
+  "file/crates/native/src/quic_runtime_tests.rs": {
+    "decision": "no-default",
+    "digest": "84f18fdbb8b0adb8216df981a649af500e4fccab49717de5fd95a7ad545f5f49",
+    "reason": "crates/native/src/quic_runtime_tests.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed."
+  },
+  "file/crates/native/src/rate_limit.rs": {
+    "decision": "no-default",
+    "digest": "0fc25855f3076fd79b9960292abe080b023d90a2019499952d52f655c3aac40a",
+    "reason": "crates/native/src/rate_limit.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+  },
+  "file/crates/native/src/runtime_events/log.rs": {
+    "decision": "registered",
+    "digest": "cfd6cf06283c7678e78d70541395a572e34e657ee744974148a9b14452873a1f",
+    "reason": "crates/native/src/runtime_events/log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; dc216acd Rate-limit the dropped-log-event stderr line. Registers native.SUMMARY_INTERVAL_NS, the new one-summary-per-second dropped-log rate."
+  },
+  "file/crates/native/src/runtime_events/log_tests.rs": {
+    "decision": "no-default",
+    "digest": "bcd42325230b6e734a1f9227a20405695b5b125c790ee89facdc2abb8365f44a",
+    "reason": "crates/native/src/runtime_events/log_tests.rs: wave 2 — dc216acd Rate-limit the dropped-log-event stderr line. No shipped default is added or changed."
+  },
+  "file/crates/native/src/send_path_diagnostics.rs": {
+    "decision": "no-default",
+    "digest": "17608da54130c5a580657cecae55c8b404a907565ca0eebe4745efbd01ee9512",
+    "reason": "crates/native/src/send_path_diagnostics.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison. No shipped default is added or changed."
+  },
+  "file/crates/native/src/send_path_diagnostics/component.rs": {
+    "decision": "no-default",
+    "digest": "e716bbf9bbccea4c6cdfdee38a587342c6b144e57c635cd1c72ad40362c483f5",
+    "reason": "crates/native/src/send_path_diagnostics/component.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison. No shipped default is added or changed."
+  },
+  "file/crates/native/src/send_path_diagnostics/registry.rs": {
+    "decision": "no-default",
+    "digest": "bca6bc394c26154972ab96e4be69fabd9a7533d237dd3ebd6ba7907054991634",
+    "reason": "crates/native/src/send_path_diagnostics/registry.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed."
+  },
+  "file/crates/native/src/send_path_diagnostics_tests.rs": {
+    "decision": "no-default",
+    "digest": "2a2ea6a8a89eb5722c17f6aefe799282a15162968f555374717aec6c57e584e6",
+    "reason": "crates/native/src/send_path_diagnostics_tests.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server/tls_rotation.rs": {
+    "decision": "no-default",
+    "digest": "c3c66c9e28328b493da052b625e0e5c66cdd01a44062a2dea4952036f4fd1cd6",
+    "reason": "crates/native/src/server/tls_rotation.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_accept/accept_loop.rs": {
+    "decision": "no-default",
+    "digest": "9b3f9ff7ffb8c03823eb134ebabc3bd3fe9a331f5b727e34f13e52d948b12e5c",
+    "reason": "crates/native/src/server_accept/accept_loop.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_accept/accept_loop_tests.rs": {
+    "decision": "no-default",
+    "digest": "6d793766dedde9263ec5888ec459c0f0857a8196e91d7338ac818f41698071d6",
+    "reason": "crates/native/src/server_accept/accept_loop_tests.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_bridges.rs": {
+    "decision": "no-default",
+    "digest": "190b111d4c04dec6a5ffc3a6e8d4cab623e2124dce6547b83fbac1fc09f7bbda",
+    "reason": "crates/native/src/server_bridges.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_bridges_tests.rs": {
+    "decision": "no-default",
+    "digest": "f7e8e344e26b5b1eda265b2b1311db5f127741f96d0d59b4b5f9889fbb866a87",
+    "reason": "crates/native/src/server_bridges_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_spawn/topology.rs": {
+    "decision": "no-default",
+    "digest": "905bce906dcec16e189076316a07e5d0d1b1e00d9a70554cb39125076a945745",
+    "reason": "crates/native/src/server_spawn/topology.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed."
+  },
+  "file/crates/native/src/stream_sink/framing.rs": {
+    "decision": "no-default",
+    "digest": "bad9c0f915a5af61160cbb17241d55a4e85a158f09a6b23c41198a1fdccb97c3",
+    "reason": "crates/native/src/stream_sink/framing.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
+  },
+  "file/crates/native/src/stream_sink/options.rs": {
+    "decision": "no-default",
+    "digest": "d47fb6b887cd81cbe905a80bf07b8ec80a495c7868e4f7e6577557c173685efa",
+    "reason": "crates/native/src/stream_sink/options.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
+  },
+  "file/crates/native/src/stream_sink/task.rs": {
+    "decision": "no-default",
+    "digest": "49ab621351019489661f04fe642d95c2cdeece386fc923e531983d7d39831bf4",
+    "reason": "crates/native/src/stream_sink/task.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; 13b76197 Deliver every frame cut before a framing fault. No shipped default is added or changed."
+  },
+  "file/crates/native/src/transport_memory.rs": {
+    "decision": "no-default",
+    "digest": "af391b327880fb12fd302edaa3cdf0f84c510e8053cfd59ba9e1017cd1952923",
+    "reason": "crates/native/src/transport_memory.rs: wave 2 — 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
+  },
+  "file/crates/native/src/transport_memory_tests.rs": {
+    "decision": "no-default",
+    "digest": "ad888948326fdc7bcec2db5da8556499f8e9d845e5738da2515f22ac12ebfe25",
+    "reason": "crates/native/src/transport_memory_tests.rs: wave 2 — 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/load_client/config.rs": {
+    "decision": "no-default",
+    "digest": "84a6c94f98d2516e2371486ab38d08337a02fe7ce68108e0f28f9a5a0e7f63ae",
+    "reason": "crates/reference/src/load_client/config.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/endpoints.rs": {
+    "decision": "no-default",
+    "digest": "344a7f8ae0413f2a74ec1093f5ca74287d1515a62b7a0a92e80a6077562ae7fb",
+    "reason": "crates/reference/src/mmo_client/endpoints.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/options.rs": {
+    "decision": "no-default",
+    "digest": "ca89a64800858acae554695879c00deb4cf9495b222728716e3206097c5e6aca",
+    "reason": "crates/reference/src/mmo_client/options.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/receiver_diagnostic.rs": {
+    "decision": "no-default",
+    "digest": "7638442d30d854a6f7bc1d2eb63ca877138760595a3545f96af6c4274a6e5617",
+    "reason": "crates/reference/src/receiver_diagnostic.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/bridge/session_io.rs": {
+    "decision": "no-default",
+    "digest": "30fd26713f71a3ad4a27d23c4926a19482cd9138d4741552cafa6f03e2b42971",
+    "reason": "crates/wasm/src/bridge/session_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; dab285fa Write each outbound WASM destination straight into the transmit buffer. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint/close.rs": {
+    "decision": "no-default",
+    "digest": "1679a923ca5d2f00553541ea558f8ed90440b0f908660a368cf35f55fc5d0c19",
+    "reason": "crates/wasm/src/endpoint/close.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint/closing.rs": {
+    "decision": "no-default",
+    "digest": "a38680f0c05810dfd9e8806c3de6cac7bf6d98b810d65208552086db0f5f49b3",
+    "reason": "crates/wasm/src/endpoint/closing.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint/stream_flow.rs": {
+    "decision": "no-default",
+    "digest": "06127d265029a745f7709f675e0f10c4ecc94f1cf08d247fc751a968a9af7166",
+    "reason": "crates/wasm/src/endpoint/stream_flow.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint/stream_io.rs": {
+    "decision": "no-default",
+    "digest": "bf479594f90a15c571f4b023564f88d7761ebc48f03465e27c2afbd458f87263",
+    "reason": "crates/wasm/src/endpoint/stream_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint_tests/stream_finished.rs": {
+    "decision": "no-default",
+    "digest": "b2fab6eeb4b2770541a8115fdfce5dc2cc60068e6aa4ff45af78d4ca2575468d",
+    "reason": "crates/wasm/src/endpoint_tests/stream_finished.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint_tests/stream_missing_half.rs": {
+    "decision": "no-default",
+    "digest": "b707691b1362b7b19b98c5bdd6662297abb353d1516cfa2bed0c00952d68b076",
+    "reason": "crates/wasm/src/endpoint_tests/stream_missing_half.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/flow_control.rs": {
+    "decision": "no-default",
+    "digest": "333bc2da59325e633ef9a89c7dd729b5a1757ca8abc9854e0a8a5e7a3ababd22",
+    "reason": "crates/wasm/src/flow_control.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/flow_control_tests.rs": {
+    "decision": "no-default",
+    "digest": "06c59cdb4c834e8f2c11a2468e9e797133afebd60515118b6fa24916e47cb7dc",
+    "reason": "crates/wasm/src/flow_control_tests.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/governor/budget.rs": {
+    "decision": "no-default",
+    "digest": "e4ad2e06959d8032fe600bc9fa0f9e2c477ffa0f1dc4741199d529d72e0399d1",
+    "reason": "crates/wasm/src/governor/budget.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 654f8e35 Pass the WASM stream direction as governor::StreamKind; f4862714 Hold a WASM reservation as armed or spent; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/h3/qpack_streams.rs": {
+    "decision": "no-default",
+    "digest": "2e31aac0e9d1544bc400975ef0b34272687ccd68b42a3fcee2a3e26518f56a07",
+    "reason": "crates/wasm/src/h3/qpack_streams.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 3031dfd1 Resolve a QPACK name reference without copying it until the value is complete. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/ticket_store/early_data.rs": {
+    "decision": "no-default",
+    "digest": "43ec34074378309e04c15227a4a47bf0adcc848b84b837bc452c2457aee9774f",
+    "reason": "crates/wasm/src/ticket_store/early_data.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/ticket_store/vault.rs": {
+    "decision": "no-default",
+    "digest": "b8f42510db05b29d59ffac0f5d55d8397fddc7394231258bd6a69dfdbec15d13",
+    "reason": "crates/wasm/src/ticket_store/vault.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/verify/pinned_cache.rs": {
+    "decision": "registered",
+    "digest": "e39516f53a3c5e8f387efd56e5a0b8d792930ed7285368ba69dd537f5d69ed3f",
+    "reason": "crates/wasm/src/verify/pinned_cache.rs: wave 2 — 2e2d98c9 Cap the WASM pinned client config cache at 64 pin sets. Registers wasm.MAX_PINNED_CLIENT_CONFIGS, the new 64 pin-set cap."
+  },
+  "file/packages/webtransport/src/native/client/client-tickets.ts": {
+    "decision": "no-default",
+    "digest": "c2a456d3874b6d100257d5f59c7b661f7c076e4c590b702ac14f7df40e350fa8",
+    "reason": "packages/webtransport/src/native/client/client-tickets.ts: wave 2 — 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT. No shipped default is added or changed."
+  },
+  "file/vendor/wtransport-fork/wtransport/src/endpoint.rs": {
+    "decision": "no-default",
+    "digest": "cd4dc141bdaf4f1c8da2bda1e46a020fbf72660563957e4896640b9da233214c",
+    "reason": "vendor/wtransport-fork/wtransport/src/endpoint.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost. No shipped default is added or changed."
+  },
+  "file/vendor/wtransport-fork/wtransport/tests/endpoint_try_accept.rs": {
+    "decision": "no-default",
+    "digest": "6cd265a7da97ae9d7c0460e426233c6aaf78d98c3b9a41984ed0c1ed7d1b8702",
+    "reason": "vendor/wtransport-fork/wtransport/tests/endpoint_try_accept.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost. No shipped default is added or changed."
+  },
+  "id/native.clientKeepAlive": {
+    "decision": "registered",
+    "digest": "b3a99a43126d3e9762825adc81c4862a36fd4ea0ec79a18d43d962bc3c61219f",
+    "reason": "native.clientKeepAlive: the idle/3 default anchor follows ClientTimeouts to client/options.rs (4.5); the effective value is unchanged."
+  },
+  "id/wasm.MAX_PINNED_CLIENT_CONFIGS": {
+    "decision": "registered",
+    "digest": "43a2ce7d6368146876e2e1952400adc60b4371f222641726afea09300678f077",
+    "reason": "wasm.MAX_PINNED_CLIENT_CONFIGS: new register entry for the 64 pin-set LRU cap on WASM pinned client configs (4.60)."
+  },
+  "id/native.SUMMARY_INTERVAL_NS": {
+    "decision": "registered",
+    "digest": "26991ace13149ccbac36ce9136395719a1c10e0c0405f2ab0d181452d3c06e63",
+    "reason": "native.SUMMARY_INTERVAL_NS: new register entry for the one-per-second dropped-log summary line (4.34)."
   }
 }
