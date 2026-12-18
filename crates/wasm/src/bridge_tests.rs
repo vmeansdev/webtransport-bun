@@ -1,5 +1,5 @@
 use super::constructors_endpoint::wt_new_endpoint_with_options;
-use super::session_io::{wt_recv_packet, wt_take_last_error};
+use super::session_io::{push_transmit_record, wt_recv_packet, wt_take_last_error};
 use super::stream_tls_ops::wt_close_endpoint;
 use super::{parse_qpack_settings, REGISTRY};
 use crate::h3;
@@ -195,4 +195,35 @@ fn bridge_constructor_keeps_server_available_and_gates_unpinned_client() {
         }
         assert_eq!(id != 0, server || cfg!(feature = "dev-insecure"));
     }
+}
+
+/// The record layout the TypeScript pump parses:
+/// `[dest_len:u8 | dest:utf8 | pkt_len:u32-le | pkt]`.
+#[test]
+fn transmit_records_carry_the_destination_text_before_the_packet() {
+    use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+    let longest = SocketAddr::V6(SocketAddrV6::new(
+        Ipv6Addr::from([0xffff; 8]),
+        65535,
+        0,
+        u32::MAX,
+    ));
+    let destinations: [SocketAddr; 3] = [
+        "192.0.2.7:4433".parse().unwrap(),
+        "[2001:db8::1]:443".parse().unwrap(),
+        longest,
+    ];
+    let mut out = Vec::new();
+    let mut want = Vec::new();
+    for (i, destination) in destinations.into_iter().enumerate() {
+        let packet = vec![i as u8; 3 + i];
+        push_transmit_record(&mut out, &packet, destination);
+        let text = destination.to_string();
+        want.push(text.len() as u8);
+        want.extend_from_slice(text.as_bytes());
+        want.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        want.extend_from_slice(&packet);
+    }
+    assert_eq!(longest.to_string().len(), 58);
+    assert_eq!(out, want, "transmit records differ from the wire layout");
 }

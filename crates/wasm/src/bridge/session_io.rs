@@ -55,18 +55,34 @@ pub fn wt_poll_transmits(eid: u32) -> Vec<u8> {
         let mut packets = Vec::new();
         endpoint.poll_transmits(Instant::now(), &mut packets);
         for (packet, destination) in packets {
-            let destination = destination.to_string();
-            let destination_bytes = destination.as_bytes();
-            out.push(destination_bytes.len() as u8);
-            out.extend_from_slice(destination_bytes);
-            out.extend_from_slice(&(packet.len() as u32).to_le_bytes());
-            out.extend_from_slice(&packet);
+            push_transmit_record(&mut out, &packet, destination);
         }
         out
     })
     .ok()
     .flatten()
     .unwrap_or_default()
+}
+
+/// Append one `wt_poll_transmits` record, writing the destination's text in
+/// place instead of through a `String`.
+pub(super) fn push_transmit_record(
+    out: &mut Vec<u8>,
+    packet: &[u8],
+    destination: std::net::SocketAddr,
+) {
+    use std::io::Write as _;
+    let len_at = out.len();
+    out.push(0);
+    // Writing into a Vec cannot fail.
+    let _ = write!(out, "{destination}");
+    let len = out.len() - len_at - 1;
+    // A socket address's text is at most 64 bytes (a scoped IPv6 address such
+    // as `[ffff:…:ffff%4294967295]:65535` is 58), so it fits the u8 length.
+    debug_assert!(len <= 64, "destination text of {len} bytes");
+    out[len_at] = len as u8;
+    out.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+    out.extend_from_slice(packet);
 }
 
 #[wasm_bindgen]
