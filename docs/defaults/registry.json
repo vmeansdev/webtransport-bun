@@ -1283,17 +1283,17 @@
     "kind": "invariant",
     "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
     "motivation": "Limit dynamic header table memory.",
-    "justification": "native.MAX_QPACK_TABLE_CAPACITY — Limit dynamic header table memory. The exact threshold remains uncalibrated.",
+    "justification": "native.MAX_QPACK_TABLE_CAPACITY — Limit dynamic header table memory. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Small tables reduce header reuse.",
     "trigger": "Recheck after changes to native.MAX_QPACK_TABLE_CAPACITY, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/config.rs",
+    "evidence": "crates/native/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/config.rs",
+        "crates/native/src/client/qpack.rs",
         "pub(crate) const MAX_QPACK_TABLE_CAPACITY: u64 = 65_536;"
       ]
     ],
@@ -1307,17 +1307,17 @@
     "kind": "invariant",
     "origin": "3da632ff5c6e6bbc1cdb74d02c858d7744d35096",
     "motivation": "Bound the opt-in dynamic QPACK preset.",
-    "justification": "native.QPACK_DYNAMIC_PRESET_CAPACITY — Bound the opt-in dynamic QPACK preset. The exact threshold remains uncalibrated.",
+    "justification": "native.QPACK_DYNAMIC_PRESET_CAPACITY — Bound the opt-in dynamic QPACK preset. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Table state adds memory and synchronization.",
     "trigger": "Recheck after changes to native.QPACK_DYNAMIC_PRESET_CAPACITY, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/config.rs",
+    "evidence": "crates/native/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/config.rs",
+        "crates/native/src/client/qpack.rs",
         "pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;"
       ]
     ],
@@ -2251,18 +2251,42 @@
     "kind": "derived",
     "origin": "85f7a05ab11cabf6e400294b1b3fc1a4104962b5",
     "motivation": "Avoid dynamic compression state by default.",
-    "justification": "native.qpack — Avoid dynamic compression state by default. The exact threshold remains uncalibrated.",
+    "justification": "native.qpack — Avoid dynamic compression state by default. The exact threshold remains uncalibrated. Declared in crates/native/src/client/qpack.rs since the QPACK parsing shared by server and client options moved out of client/config.rs; the value is unchanged.",
     "tradeoff": "Static headers may require more wire bytes.",
     "trigger": "Recheck after changes to native.qpack, its caller, runtime or workload.",
     "workload": "Source audit only",
     "environment": "No hardware, OS or runtime qualification",
     "network": "No measured topology",
     "confidence": "uncalibrated",
-    "evidence": "crates/native/src/client/config.rs",
+    "evidence": "crates/native/src/client/qpack.rs",
     "anchors": [
       [
-        "crates/native/src/client/config.rs",
+        "crates/native/src/client/qpack.rs",
         "return Ok(QPACK_DYNAMIC_PRESET_CAPACITY);"
+      ]
+    ],
+    "class": "resource"
+  },
+  {
+    "id": "native.closeSocketRelease",
+    "scope": "native",
+    "units": "milliseconds",
+    "effective": "1000",
+    "kind": "derived",
+    "origin": "270044faf0f60628a57522eab2b620acf5705a2b",
+    "motivation": "Let server.close() resolve only once the UDP socket is closed, so the port can be bound again at once.",
+    "justification": "native.closeSocketRelease — after the drain goes idle, close() waits at most this long for the endpoint driver and the batched flusher to drop the socket, and never past the current drain phase; set by the Critic in the 3.19 review, shorter than the maintainer-approved bound (the existing drain deadline). The exact threshold remains uncalibrated.",
+    "tradeoff": "A longer wait delays close() when a peer keeps the endpoint driver busy; a shorter one lets close() resolve with the port still bound.",
+    "trigger": "Recheck after changes to native.closeSocketRelease, the drain phases, the endpoint driver's shutdown or the batched send path.",
+    "workload": "Source audit plus a 5-round rebind test in both socket modes on macOS",
+    "environment": "macOS arm64 local only; no Linux or Windows qualification",
+    "network": "Loopback only",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/server/drain.rs",
+    "anchors": [
+      [
+        "crates/native/src/server/drain.rs",
+        "socket_release: Duration::from_secs(1),"
       ]
     ],
     "class": "resource"
