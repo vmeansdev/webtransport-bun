@@ -3329,7 +3329,7 @@
   ],
   "2282": [
     "crates/native/src/client_stream/bridges_write.rs",
-    "state.record_fault(StreamFault::peer_stopped(raw.into_inner()));",
+    "state.record_fault(StreamFault::peer_stopped(wire_code(raw)));",
     "state.record_fault(StreamFault::PeerStopped(0));",
     "native",
     "client_stream::write_admit_tests::a_waiting_write_settles_when_its_bridge_ends_or_it_is_reset",

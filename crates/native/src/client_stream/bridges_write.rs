@@ -3,7 +3,7 @@
 use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
 use crate::panic_guard::{panic_owner, panic_point};
-use crate::stream_fault::StreamFault;
+use crate::stream_fault::{wire_code, StreamFault};
 use tokio::sync::mpsc;
 
 mod spawn;
@@ -153,7 +153,7 @@ pub(super) async fn run_write_bridge(
                     return Ok(());
                 }
                 Idle::Stopped(Ok(Some(raw))) => {
-                    state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
+                    state.record_fault(StreamFault::peer_stopped(wire_code(raw)));
                     let _ = send_stream.quic_stream_mut().reset(stop_answer_code(raw));
                     return Ok(());
                 }

@@ -33,8 +33,8 @@ impl StreamFault {
     /// A peer's RESET_STREAM. `WT_SESSION_GONE` is not an application reset but
     /// the peer saying the session ended under the stream, so it reads as the
     /// session closing, the same as a connection that dropped mid-read.
-    fn peer_reset(raw: u64) -> Self {
-        if raw == u64::from(WT_SESSION_GONE) {
+    fn peer_reset(raw: VarInt) -> Self {
+        if raw == VarInt::from_u32(WT_SESSION_GONE) {
             Self::Code(E_SESSION_CLOSED)
         } else {
             Self::PeerReset(peer_app_code(raw))
@@ -44,8 +44,8 @@ impl StreamFault {
     /// A peer's STOP_SENDING. `WT_SESSION_GONE` here is the peer dropping the
     /// stream because its session ended, so it reads as the session closing,
     /// as [`Self::peer_reset`] does for the receive half.
-    pub(crate) fn peer_stopped(raw: u64) -> Self {
-        if raw == u64::from(WT_SESSION_GONE) {
+    pub(crate) fn peer_stopped(raw: VarInt) -> Self {
+        if raw == VarInt::from_u32(WT_SESSION_GONE) {
             Self::Code(E_SESSION_CLOSED)
         } else {
             Self::PeerStopped(peer_app_code(raw))
@@ -55,7 +55,7 @@ impl StreamFault {
     /// The failure from quinn's chunk-level reads (deferred-direct lane).
     pub fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
         match err {
-            wtransport::quinn::ReadError::Reset(code) => Self::peer_reset(code.into_inner()),
+            wtransport::quinn::ReadError::Reset(code) => Self::peer_reset(wire_code(*code)),
             wtransport::quinn::ReadError::ConnectionLost(_)
             | wtransport::quinn::ReadError::ClosedStream
             | wtransport::quinn::ReadError::IllegalOrderedRead
@@ -66,7 +66,7 @@ impl StreamFault {
     /// The bridge and discard readers preserve the original wire reset code.
     pub fn from_read(err: &StreamReadError) -> Self {
         match err {
-            StreamReadError::Reset(code) => Self::peer_reset(code.into_inner()),
+            StreamReadError::Reset(code) => Self::peer_reset(*code),
             StreamReadError::NotConnected | StreamReadError::QuicProto => {
                 Self::Code(E_SESSION_CLOSED)
             }
@@ -77,7 +77,7 @@ impl StreamFault {
     /// closed under the write, locally or by the peer, ended the session.
     pub fn from_write(err: &StreamWriteError) -> Self {
         match err {
-            StreamWriteError::Stopped(code) => Self::peer_stopped(code.into_inner()),
+            StreamWriteError::Stopped(code) => Self::peer_stopped(*code),
             StreamWriteError::NotConnected => Self::Code(E_SESSION_CLOSED),
             StreamWriteError::Closed | StreamWriteError::QuicProto => Self::Code(E_STREAM_RESET),
         }
@@ -156,11 +156,15 @@ impl From<StreamFault> for DiscardFault {
 /// Unmapping here makes every path agree, and is a no-op for a code that is
 /// already unmapped. A code outside the range is clamped to `u32`, matching the
 /// wasm engine's `unmap_wt_app_error`.
-pub(crate) fn peer_app_code(raw: u64) -> u32 {
-    VarInt::try_from_u64(raw)
-        .ok()
-        .and_then(application_error::unmap)
-        .unwrap_or_else(|| u32::try_from(raw).unwrap_or(u32::MAX))
+pub(crate) fn peer_app_code(raw: VarInt) -> u32 {
+    application_error::unmap(raw)
+        .unwrap_or_else(|| u32::try_from(raw.into_inner()).unwrap_or(u32::MAX))
+}
+
+/// A code quinn reports, as the wire `VarInt` the fault constructors take.
+/// Both types are bounded by 2^62, so the fallback cannot be taken.
+pub(crate) fn wire_code(code: wtransport::quinn::VarInt) -> VarInt {
+    VarInt::try_from_u64(code.into_inner()).unwrap_or(VarInt::MAX)
 }
 
 #[cfg(test)]
