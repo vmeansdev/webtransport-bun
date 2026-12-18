@@ -3,7 +3,7 @@ use super::*;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "per-datagram accounting across the session's receive counters, kept as borrows on the hot path"
 )]

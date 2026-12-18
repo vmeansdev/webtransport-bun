@@ -106,8 +106,8 @@
   },
   "file/crates/reference/src/mmo_client/recording.rs": {
     "decision": "no-default",
-    "digest": "0f08e78811d7fd9867e6184b7cd903c3efaef631b27a738b70b03a43f516df4b",
-    "reason": "crates/reference/src/mmo_client/recording.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "9199cd003c12dde8256508ab979489a05c119dde71691b130c0a1cfef2d5fedb",
+    "reason": "crates/reference/src/mmo_client/recording.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client_tests.rs": {
     "decision": "no-default",
@@ -996,8 +996,8 @@
   },
   "file/crates/reference/src/load_client/schedule_report.rs": {
     "decision": "no-default",
-    "digest": "12950a1c6154c36b7eeac5433dc0caad4c081f1d7134a425492d573970583e52",
-    "reason": "crates/reference/src/load_client/schedule_report.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "a4c38a1ab0b58bfc6db3ac7f85f6535af6c50ccebea72eda810ae2b904b5040d",
+    "reason": "crates/reference/src/load_client/schedule_report.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client/session_admission.rs": {
     "decision": "no-default",
@@ -1006,8 +1006,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "3ea4d17e2581cbd7a4b9e59fb9922a115a5d77d7d494f9c4d33dd0a0458c8a3b",
-    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "381ac2996efe86086960899c9efa937d852832a4f8b3a71fcf2eaa8a8565cb01",
+    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client/reconnect.rs": {
     "decision": "no-default",
@@ -1016,8 +1016,8 @@
   },
   "file/crates/reference/src/load_client/session_receive.rs": {
     "decision": "no-default",
-    "digest": "862fe9ade4316a845c6b31d9cc032a771b9627211f8ba388f53b92a6a237d9bd",
-    "reason": "crates/reference/src/load_client/session_receive.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "af42b6ce419b7faa8709f36e4c8bf445c47b712eeaededf0d806b7bd1c6718de",
+    "reason": "crates/reference/src/load_client/session_receive.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
@@ -1676,13 +1676,13 @@
   },
   "file/crates/reference/src/mmo_client/schedule.rs": {
     "decision": "no-default",
-    "digest": "b4170e8c25a8a5a8dd843c8577a6dfa6dbaa70a046084984a92b28ac4447a64a",
-    "reason": "crates/reference/src/mmo_client/schedule.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "e8b10f0bf3bdcfb14e1a9e73130b999b8addf6c0faef50bc35722b8429c0fcbc",
+    "reason": "crates/reference/src/mmo_client/schedule.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/session.rs": {
     "decision": "no-default",
-    "digest": "3c6971ffffaa096b6705bf7348ef771474fc2e384188598eb7f31e9eb80c4591",
-    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "3e2b8b926650378f85b13ad5370eb69fc09162f9e39edf79e025d53b0c747d09",
+    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",

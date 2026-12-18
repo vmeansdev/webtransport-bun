@@ -2,7 +2,7 @@ use super::*;
 use crate::latency_probe::{CLASS_ACK, CLASS_RAID, read_stamp};
 use std::sync::atomic::Ordering;
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "records against the same window state sync_send_window takes, passed through unchanged"
 )]

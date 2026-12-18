@@ -3035,7 +3035,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics.rs": {
-    "sha256": "e8ebee91dffe7bcba5b63aadebe6be7082f85f4a8c2b82950ba07cae3db1478a",
+    "sha256": "1cdb955b02437e2d33398cc1ef90dd0486f2b14a32062590aa11703ac2b71c89",
     "candidates": [
       "self.reports.lock().unwrap_or_else(PoisonError::into_inner)"
     ]
@@ -3067,7 +3067,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_report.rs": {
-    "sha256": "fa9c928c0877ecd9341b39338225e3a4b39ff7544cd748ad73d7e3ce4ce2ee1b",
+    "sha256": "10b6003c5e25e71efad688e89cf07595a2d1b59a3087d9910886264529af477d",
     "candidates": [
       "finished: false,",
       "cleanup_complete: false,",
@@ -3113,7 +3113,7 @@
     "sha256": "5f45734134c3e014c8eabb069d40b5050009e874decaba1f9f9ec4ecaece2b1c"
   },
   "crates/reference/src/load_client/session_receive.rs": {
-    "sha256": "c391d27183198aaa26687b645e784d5ce14912306c494b313c5caf5da0d52796"
+    "sha256": "531be811afc292717948afb050d9fd5a1297917293e05cfc2587c4d7adbb89cf"
   },
   "crates/reference/src/load_client/socket.rs": {
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
@@ -3254,7 +3254,7 @@
     "sha256": "e190e188fd91a4d0c7a3bed3bdc6fc726d4d82ab3dbf0f8c412aafecaf4f1b7d"
   },
   "crates/reference/src/mmo_client/recording.rs": {
-    "sha256": "a0e325616b33749c3d7195468b273d541cf8e7aa0c5d9bc1247dfd7355220dfb"
+    "sha256": "daaaf6566bdec374679f06cd4767c53d40ede12668d7faa1a5267c1020518953"
   },
   "crates/reference/src/mmo_client/reports.rs": {
     "sha256": "5dba1e7653b1e67ce51e383885d3211d1550a85d9e9c86418f28085bf6aad606",
@@ -3297,13 +3297,13 @@
     ]
   },
   "crates/reference/src/mmo_client/schedule.rs": {
-    "sha256": "638664b910fba4a89d8c5920331a0c57f16b3f18b639c8f997fc4598a3f672f9",
+    "sha256": "56621c6cc50652f862a9443e62d075df9ca4a9a9a86c379be7fb51f920009c3a",
     "candidates": [
       "processed: 0,"
     ]
   },
   "crates/reference/src/mmo_client/session.rs": {
-    "sha256": "e4b97c9669734dcc3b93dd7e2d075f055f8224d19ee128d618b41e8abb82a98b",
+    "sha256": "81d7615027a4f3b908dd38a89a85f69b49a5237c3a9aa62aef5de6f393846b90",
     "candidates": [
       "reconnect_pending: false,",
       "severed: false,",

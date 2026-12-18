@@ -61,7 +61,7 @@ impl Diagnostics {
                 == c.streams_err.load(Ordering::Acquire)
     }
 }
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "mirrors the CLI workload options the diagnostic applies to"
 )]
@@ -113,7 +113,7 @@ pub(super) struct SessionDiagnostic<'a> {
     report: Option<Report>,
 }
 impl<'a> SessionDiagnostic<'a> {
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "mirrors the CLI workload options the diagnostic applies to"
     )]
