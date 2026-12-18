@@ -17,7 +17,7 @@ TARGETS = {
     1503: (SRC + "spawn_tracked.rs", "if let Some(f) = self.f.take()",
            'if self.f.is_none() { eprintln!("unexpected empty drop"); } '),
     1504: (SRC + "client/session_ops.rs", "let (state, place, bytes) = match parked", HOP),
-    1505: (SRC + "client/session_ops.rs", "let Some(state) = state else", HOP),
+    1505: (SRC + "client/session_ops.rs", "let (state, place, prepared) = match admitted", HOP),
 }
 RUST = {
     1501: (GEOMETRY, ["geometry must contain only numeric checks and success"]),

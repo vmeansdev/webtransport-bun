@@ -4537,8 +4537,8 @@
   ],
   "2468": [
     "crates/wasm/src/endpoint/predicates.rs",
-    "!established && !connect_closed && deadline.is_some_and(|d| d <= now)",
-    "!established && !connect_closed && deadline.is_some_and(|d| d < now)",
+    "primary.awaiting_establish() && deadline.is_some_and(|d| d <= now)",
+    "primary.awaiting_establish() && deadline.is_some_and(|d| d < now)",
     "wasm",
     "endpoint::tests::endpoint_basics::endpoint_branch_helpers_cover_remaining_edges",
     "CONNECT expires at equality"
@@ -9713,8 +9713,8 @@
   ],
   "3632": [
     "crates/wasm/src/endpoint/connect_client.rs",
-    "s.established && !s.connect_closed",
-    "s.established",
+    "                        .live_stream()\n                        .filter(|_| ftype == h3::frame::DATA)",
+    "                        .stream()\n                        .filter(|_| s.primary.established())\n                        .filter(|_| ftype == h3::frame::DATA)",
     "wasm",
     "endpoint::tests::connect_client::buffered_data_after_primary_close_cannot_recreate_a_session",
     "late DATA recreated assembler"
@@ -9729,8 +9729,8 @@
   ],
   "3634": [
     "crates/wasm/src/endpoint/connect_client.rs",
-    "s.established && !s.connect_closed",
-    "!s.established || !s.connect_closed",
+    "                        .live_stream()\n                        .filter(|_| ftype == h3::frame::DATA)",
+    "                        .stream()\n                        .filter(|_| !s.primary.established() || !s.primary.is_closed())\n                        .filter(|_| ftype == h3::frame::DATA)",
     "wasm",
     "endpoint::tests::connect_client::rejected_primary_discards_buffered_data_without_capsule_delivery",
     "rejected CONNECT accepted a capsule"
