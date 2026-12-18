@@ -382,6 +382,19 @@ fn impossible_head_word_reads_as_a_full_ring() {
             let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]);
             assert_eq!(outcome, refusal, "head {head:#x}");
             assert_eq!(ring.high_water_bytes(), 0, "head {head:#x}");
+            // The terminal still lands at the private tail, and the debug
+            // reserve check does not panic on the JavaScript-written HEAD.
+            let code = b"E_SINK_CLOSED";
+            assert!(ring.push_terminal(RecordType::Error, 1, 0, code, 0));
+            let consumer = RefConsumer::new(base, CAP);
+            assert_eq!(consumer.read_u32(0, 0), 48, "head {head:#x}");
+            assert_eq!(consumer.read_u32(0, 4) & 255, RecordType::Error as u32);
+            assert_eq!(consumer.read_u32(0, 24), code.len() as u32);
+            assert_eq!(
+                ring.config_u32(OFF_TAIL).load(Ordering::Acquire),
+                48,
+                "head {head:#x}"
+            );
         }
     }
 }

@@ -202,7 +202,12 @@ impl SinkRing {
         // The reserve makes this unconditional: ordinary admission keeps
         // fill <= capacity - 128, and a terminal's worst-case cost (WRAP
         // <= 56 plus a 64-byte record, or an <= 88-byte pad-to-end) is 120.
-        debug_assert!(self.fill() + cost <= self.data_capacity);
+        // The check reads only the private tail and `rec_len`: fill() reads
+        // HEAD, which JavaScript can overwrite, so it must not decide a panic.
+        debug_assert!(
+            cost <= RESERVED_TAIL_BYTES,
+            "terminal cost {cost} exceeds the {RESERVED_TAIL_BYTES} byte reserve"
+        );
         let fields = RecordFields {
             kind,
             timestamp_ns,
