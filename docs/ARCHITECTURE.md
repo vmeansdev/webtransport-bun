@@ -22,6 +22,9 @@ The WASM client also retains at most eight TLS 1.3 tickets per server name
 and takes the newest first. The WASM store has its own server-name capacity.
 With 0-RTT disabled the endpoint allocates no resumption store. Enabled
 endpoints own separate stores unless process sharing is explicitly enabled.
+A pinned WASM client reuses one TLS config per pin set, so a ticket hydrated
+into a fresh endpoint still matches it. That cache keeps the 64 most recently
+used pin sets; a ticket for an evicted set resumes with a full handshake.
 On connection, an enabled endpoint schedules 64 extra drive opportunities
 during transmit polls to flush session tickets and retires the entry on the
 last poll or when the connection disappears.

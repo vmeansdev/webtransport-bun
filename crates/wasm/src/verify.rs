@@ -6,13 +6,15 @@
 //! handshake signature are still verified, so this is NOT an accept-anything
 //! path.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use x509_parser::oid_registry::{
     OID_EC_P256, OID_KEY_TYPE_EC_PUBLIC_KEY, OID_SIG_ECDSA_WITH_SHA256,
 };
 use x509_parser::x509::X509Version;
+
+mod pinned_cache;
+use pinned_cache::{LruMap, MAX_PINNED_CLIENT_CONFIGS};
 
 const MAX_PINNED_CERT_VALIDITY_SECS: i64 = 14 * 24 * 60 * 60;
 const INVALID_CERT_HASH: &str = "E_TLS: invalid server certificate hash";
@@ -265,16 +267,17 @@ fn ca_roots_verifier(
 ///
 /// Configs for the same pin set share `verifier` / client-auth resolver Arcs
 /// (via a process-local cache) so rustls resumption `compatible_config` stays
-/// true when tickets are hydrated into a fresh endpoint's ticket store.
+/// true when tickets are hydrated into a fresh endpoint's ticket store. The
+/// cache keeps the [`MAX_PINNED_CLIENT_CONFIGS`] most recently used pin sets.
 pub(crate) fn client_crypto_pinned(hashes: Vec<[u8; 32]>) -> Result<rustls::ClientConfig, String> {
     use std::sync::{Mutex, OnceLock, PoisonError};
 
-    static CACHE: OnceLock<Mutex<HashMap<Vec<[u8; 32]>, rustls::ClientConfig>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    static CACHE: OnceLock<Mutex<LruMap<Vec<[u8; 32]>, rustls::ClientConfig>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(LruMap::new(MAX_PINNED_CLIENT_CONFIGS)));
     let mut key = hashes;
     key.sort();
     {
-        let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(cfg) = guard.get(&key) {
             return Ok(cfg.clone());
         }
@@ -288,7 +291,7 @@ pub(crate) fn client_crypto_pinned(hashes: Vec<[u8; 32]>) -> Result<rustls::Clie
         .with_no_client_auth();
     cfg.alpn_protocols = vec![b"h3".to_vec()];
     let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    Ok(guard.entry(key).or_insert(cfg).clone())
+    Ok(guard.get_or_insert(key, cfg).clone())
 }
 
 #[cfg(test)]
