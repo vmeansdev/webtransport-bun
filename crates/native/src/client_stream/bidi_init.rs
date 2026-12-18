@@ -18,7 +18,7 @@ impl ClientBidiStreamHandle {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
@@ -54,11 +54,12 @@ impl ClientBidiStreamHandle {
         send_stream: wtransport::SendStream,
         guard: StreamGuard,
         budget: Option<DeferredStreamBudgetConfig>,
+        owner: u64,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             read_ownership: ReadOwnership::deferred(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),

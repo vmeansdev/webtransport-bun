@@ -25,7 +25,7 @@ pub(super) struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        Self::on(BridgeRuntime::Server, None).await
+        Self::on(BridgeRuntime::Server { owner: 0 }, None).await
     }
 
     pub(super) async fn on(runtime: BridgeRuntime, guard: Option<StreamGuard>) -> Self {

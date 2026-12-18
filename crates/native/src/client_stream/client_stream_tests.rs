@@ -593,7 +593,7 @@ fn a_fin_waiting_for_a_channel_slot_runs_on_its_bridge_runtime() {
     }
 
     for (runtime, name) in [
-        (BridgeRuntime::Server, "wt-server"),
+        (BridgeRuntime::Server { owner: 0 }, "wt-server"),
         (BridgeRuntime::Client, "wt-client"),
     ] {
         let (tx, mut rx) = mpsc::channel(1);
@@ -833,8 +833,12 @@ async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniS
         .expect("open")
         .await
         .expect("uni");
-    let (tx, slot) =
-        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
+    let (tx, slot) = spawn_uni_send_bridge_on(
+        BridgeRuntime::Server { owner: 0 },
+        send,
+        None,
+        Some(budget.clone()),
+    );
     Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
         tx,
         Some(budget.clone()),
@@ -910,7 +914,7 @@ async fn deferred_server_bidi(lb: &Loopback) -> (ServerSlot, ClientBidiStreamHan
         .await
         .expect("bidi");
     let (slot, guard) = server_slot(true);
-    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None, 0);
     (slot, handle)
 }
 
@@ -1083,7 +1087,7 @@ async fn a_created_stream_dropped_before_delivery_is_not_counted_as_abandoned() 
         send,
         guard,
         send_budget(10_000, 1 << 20),
-        BridgeRuntime::Server,
+        BridgeRuntime::Server { owner: 0 },
     )
     .pending_delivery();
     drop(handle);
@@ -1100,8 +1104,12 @@ async fn a_created_stream_dropped_before_delivery_is_not_counted_as_abandoned() 
         .expect("uni");
     let (slot, mut guard) = server_slot(false);
     let watch = guard.abandoned_watch();
-    let (tx, error_slot) =
-        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, Some(guard), Some(b.clone()));
+    let (tx, error_slot) = spawn_uni_send_bridge_on(
+        BridgeRuntime::Server { owner: 0 },
+        send,
+        Some(guard),
+        Some(b.clone()),
+    );
     let handle =
         ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b), error_slot).watching_slot(watch);
     drop(handle);
@@ -1171,7 +1179,7 @@ async fn accepted_server_bidi(
             .expect("the server sees the stream")
             .expect("accept");
     let (slot, guard) = server_slot(true);
-    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None, 0);
     handle.mark_delivered();
     let first = handle
         .read_inner()
@@ -1359,7 +1367,11 @@ async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
         .await
         .expect("bidi");
     let (_tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let bridge = run_write_bridge(send, rx, WriteState::new(BridgeRuntime::Server));
+    let bridge = run_write_bridge(
+        send,
+        rx,
+        WriteState::new(BridgeRuntime::Server { owner: 0 }),
+    );
     // tokio allocates the first 32-slot block of a bounded channel up front.
     let queue_block = 32 * std::mem::size_of::<StreamCmd>();
     let before = std::mem::size_of_val(&bridge) + queue_block;
@@ -1379,7 +1391,7 @@ async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
         cancel_rx,
         Arc::new(std::sync::Mutex::new(Some(send))),
         Arc::new(std::sync::Mutex::new(None)),
-        WriteState::new(BridgeRuntime::Server),
+        WriteState::new(BridgeRuntime::Server { owner: 0 }),
     );
     let after = std::mem::size_of_val(&watch);
     eprintln!(
@@ -1402,8 +1414,12 @@ async fn an_unfinished_send_stream_dropped_is_counted_as_abandoned() {
             .expect("uni");
         let (slot, mut guard) = server_slot(false);
         let watch = guard.abandoned_watch();
-        let (tx, error_slot) =
-            spawn_uni_send_bridge_on(BridgeRuntime::Server, send, Some(guard), Some(b.clone()));
+        let (tx, error_slot) = spawn_uni_send_bridge_on(
+            BridgeRuntime::Server { owner: 0 },
+            send,
+            Some(guard),
+            Some(b.clone()),
+        );
         let handle = ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b.clone()), error_slot)
             .watching_slot(watch);
         handle.mark_delivered();
@@ -1558,7 +1574,7 @@ async fn enqueue_is_bounded_only_when_a_deadline_exists() {
 async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
     let (tx, rx) = mpsc::channel::<StreamCmd>(1);
     drop(rx);
-    let state = WriteState::new(BridgeRuntime::Server);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     state.record_fault(StreamFault::PeerStopped(41));
     let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state), None)
         .await
@@ -1574,7 +1590,7 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
 /// fault behind it, is still E_STREAM_RESET.
 #[test]
 fn an_ended_half_reports_its_fault_over_a_later_reset() {
-    let state = WriteState::new(BridgeRuntime::Server);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     assert_eq!(ended_half_error(Some(&state)).reason, "E_STREAM_RESET");
     assert_eq!(ended_half_error(None).reason, "E_STREAM_RESET");
     state.record_fault(StreamFault::Code("E_SESSION_CLOSED"));
@@ -1869,7 +1885,7 @@ async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
             .expect("the server sees the stream")
             .expect("accept");
     let (_slot, guard) = server_slot(true);
-    let mut handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    let mut handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None, 0);
     peer_send.finish().await.expect("peer finish");
     let mut scratch = vec![0u8; 64];
     tokio::time::timeout(
@@ -2004,7 +2020,7 @@ async fn an_undelivered_receive_half_is_stopped_with_session_gone() {
         .expect("the server sees the uni stream")
         .expect("accept");
     let (_uni_slot, guard) = server_slot(false);
-    drop(ClientUniRecvHandle::new_deferred(recv, guard, None));
+    drop(ClientUniRecvHandle::new_deferred(recv, guard, None, 0));
 
     let (mut peer_send, mut peer_recv) = lb
         .client
@@ -2020,7 +2036,7 @@ async fn an_undelivered_receive_half_is_stopped_with_session_gone() {
         .expect("accept");
     let (_bidi_slot, guard) = server_slot(true);
     drop(ClientBidiStreamHandle::new_deferred(
-        recv, send, guard, None,
+        recv, send, guard, None, 0,
     ));
 
     let gone = StreamFault::Code("E_SESSION_CLOSED");
@@ -2264,7 +2280,7 @@ async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
             .expect("the server sees the uni stream")
             .expect("accept");
         let (_slot, guard) = server_slot(false);
-        let handle = Arc::new(ClientUniRecvHandle::new_deferred(recv, guard, None));
+        let handle = Arc::new(ClientUniRecvHandle::new_deferred(recv, guard, None, 0));
         handle.read_inner().await.expect("read").expect("data");
 
         let reader = Arc::clone(&handle);
@@ -2360,7 +2376,7 @@ async fn finish_ack_preserves_the_bridge_fault_only_when_the_reply_is_lost() {
         ),
     ] {
         let (tx, rx) = mpsc::channel(1);
-        let state = WriteState::new(BridgeRuntime::Server);
+        let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
         let uni = ClientUniSendHandle::new_with_budget_and_slot(tx, None, Some(state.clone()));
         check_finish_reply(uni.finish_wait_inner(), rx, state, fault, reply, expected).await;
 
@@ -2449,7 +2465,7 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
         peer.write_all(&[9]).await.unwrap();
         let (send, recv) = lb.server.accept_bi().await.unwrap();
         let (_slot, guard) = server_slot(true);
-        let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+        let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None, 0);
         let count = Arc::new(AtomicU64::new(0));
         *handle.budget.lock().unwrap() = BudgetSlot::Installed(budget(&count));
         assert!(handle.read_ownership.begin_direct_read());
@@ -2501,7 +2517,7 @@ async fn a_stop_ends_a_direct_read_that_waits_for_budget() {
         let (send, recv) = accepted.expect("accepted in time").expect("accept");
         let (_slot, guard) = server_slot(true);
         let handle = Arc::new(ClientBidiStreamHandle::new_deferred(
-            recv, send, guard, None,
+            recv, send, guard, None, 0,
         ));
         let queued = Arc::new(AtomicU64::new(0));
         let full = StreamBudget {
@@ -2551,7 +2567,7 @@ async fn live_deferred_uni_installs_one_receiver_even_when_ensured_twice() {
         peer.write_all(&[0x42]).await.unwrap();
         let recv = lb.server.accept_uni().await.unwrap();
         let (_slot, guard) = server_slot(false);
-        let handle = ClientUniRecvHandle::new_deferred(recv, guard, None);
+        let handle = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
         assert!(handle.read_rx.lock().unwrap().is_none());
         handle.ensure_deferred_read_bridge().await.unwrap();
         let installed = handle
@@ -2717,7 +2733,7 @@ async fn check_session_gone_collision(discard: bool) {
                 .expect("read before reset");
             assert_eq!(first, [1]);
             let (_slot, guard) = server_slot(false);
-            let mut handle = ClientUniRecvHandle::new_deferred(recv, guard, None);
+            let mut handle = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
             if !discard {
                 handle
                     .ensure_deferred_read_bridge()

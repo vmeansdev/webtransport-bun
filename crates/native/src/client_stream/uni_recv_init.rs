@@ -17,7 +17,7 @@ impl ClientUniRecvHandle {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
@@ -43,11 +43,12 @@ impl ClientUniRecvHandle {
         recv_stream: wtransport::RecvStream,
         guard: StreamGuard,
         budget: Option<DeferredStreamBudgetConfig>,
+        owner: u64,
     ) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             read_ownership: ReadOwnership::deferred(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
@@ -166,7 +167,7 @@ impl ClientUniRecvHandle {
         // `installed_budget`, not a bare take: see the bidi twin above.
         let budget = installed_budget(&self.budget)?;
         let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
-            self.bridge_runtime.get(),
+            self.bridge_runtime,
             recv_stream,
             Some(guard),
             budget,
@@ -190,6 +191,11 @@ impl ClientUniRecvHandle {
         }
         self.read_ownership.mark_bridged();
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn start_read_bridge_for_test(&self) -> Result<()> {
+        self.ensure_deferred_read_bridge().await
     }
 
     /// Read one ordered load/evidence uni probe without creating a JS wrapper.

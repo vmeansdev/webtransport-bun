@@ -35,6 +35,7 @@ pub(crate) fn release_requested_memory() -> Relief {
     release_with(|| {
         crate::session_registry::release_empty_shards();
         crate::spawn_tracked::release_empty_shards();
+        crate::server_bridges::release_empty_shards();
     })
 }
 

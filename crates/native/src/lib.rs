@@ -130,6 +130,7 @@ mod runtime_events;
 mod send_path_diagnostics;
 pub mod server;
 mod server_accept;
+mod server_bridges;
 pub mod server_metrics;
 pub mod server_napi;
 pub mod server_spawn;

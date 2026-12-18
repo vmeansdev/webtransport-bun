@@ -57,7 +57,7 @@ impl Drop for ReadBridge {
 }
 
 pub(super) fn spawn_recv_bridge_on_with_permit(
-    rt: &tokio::runtime::Runtime,
+    runtime: BridgeRuntime,
     recv_stream: wtransport::RecvStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
@@ -73,7 +73,7 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
         fault: Arc::clone(&read_error_slot),
         ended: false,
     };
-    rt.spawn(async move {
+    runtime.spawn_bridge(async move {
         let _bridge_permit = bridge_permit;
         let _guard = guard;
         // Dropped before the slot guard above: the fault goes first.

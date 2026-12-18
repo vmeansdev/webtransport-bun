@@ -47,7 +47,7 @@ impl ClientUniSendHandle {
             // A handle built without a bridge (tests) still gets the state a
             // waiting write settles on.
             write_error_slot: write_error_slot
-                .unwrap_or_else(|| WriteState::new(BridgeRuntime::Server)),
+                .unwrap_or_else(|| WriteState::new(BridgeRuntime::Server { owner: 0 })),
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),

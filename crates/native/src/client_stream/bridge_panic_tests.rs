@@ -71,7 +71,7 @@ async fn read_to_end(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets() {
-    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
         let (guard, active) = slot(false);
         let rig = Rig::on(runtime, Some(guard)).await;
         settled(rig.write(payload(CAP, 1))).await.expect("admitted");
@@ -99,7 +99,7 @@ async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
     let lb = loopback_pair_with(None).await;
-    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
         let opening = lb.client.open_bi().await.expect("open");
         let (mut send, _recv) = opening.await.expect("bidi");
         send.write_all(b"partial").await.expect("write");
@@ -115,13 +115,7 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
         let (tx, rx) = mpsc::channel(4);
         let (done_tx, done_rx) = oneshot::channel();
         tx.send(StreamCmd::FinishWithAck(done_tx)).await.unwrap();
-        spawn_bidi_write_bridge_on(
-            runtime.get(),
-            send,
-            Arc::clone(&shared),
-            rx,
-            Arc::clone(&state),
-        );
+        spawn_bidi_write_bridge_on(runtime, send, Arc::clone(&shared), rx, Arc::clone(&state));
         let outcome = bounded("the finish waiter settles", done_rx).await;
         assert_eq!(outcome, Ok(Err(FAULT)), "the finish waiter hears the fault");
         assert_eq!(state.fault(), Some(FAULT));
@@ -136,7 +130,7 @@ async fn a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
     let lb = loopback_pair_with(None).await;
-    for runtime in [BridgeRuntime::Server, BridgeRuntime::Client] {
+    for runtime in [BridgeRuntime::Server { owner: 0 }, BridgeRuntime::Client] {
         let mut peer = lb
             .client
             .open_uni()
@@ -150,7 +144,7 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
             .expect("accept");
         let (guard, active) = slot(false);
         let (mut rx, _stop, fault) =
-            spawn_recv_bridge_on_with_permit(runtime.get(), recv, Some(guard), None, None);
+            spawn_recv_bridge_on_with_permit(runtime, recv, Some(guard), None, None);
         let fault = fault.expect("error slot");
         let first = bounded("the first chunk", rx.recv()).await;
         assert!(first.is_some());

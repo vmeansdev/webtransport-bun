@@ -39,7 +39,7 @@ impl ClientBidiStreamHandle {
         // copy so a later write shares the same counters.
         let budget = installed_budget(&self.budget)?;
         let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
-            self.bridge_runtime.get(),
+            self.bridge_runtime,
             recv_stream,
             Some(guard),
             budget,

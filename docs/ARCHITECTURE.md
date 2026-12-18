@@ -314,6 +314,10 @@ Streams are exposed as Node streams implemented in JS:
      drain phase, so the port can be bound again as soon as `close()`
      resolves. A wait that runs out is logged at debug level; it is not an
      error. After the abort phase `close()` does not wait for the socket.
+   - stream bridges (the tasks moving a server stream's bytes between QUIC
+     and its handle) are not counted as work `close()` waits for; a close
+     that reaches its abort phase aborts them after the session sweep, and
+     each aborted bridge resets or stops its stream
 2. Session close:
    - stop read/write tasks
    - resolve/reject pending datagram send Promises

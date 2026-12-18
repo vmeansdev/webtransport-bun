@@ -101,18 +101,31 @@ use idle_send::watch_lazy_send_stop;
 #[cfg(test)]
 use state::SendAbort;
 
-/// Which tokio runtime a handle's lazily-created bridges spawn on.
+/// Which tokio runtime a handle's lazily-created bridges spawn on. A server
+/// handle names the server whose close abort phase aborts its bridges.
 #[derive(Clone, Copy)]
 pub enum BridgeRuntime {
-    Server,
+    Server { owner: u64 },
     Client,
 }
 
 impl BridgeRuntime {
     pub(super) fn get(self) -> &'static tokio::runtime::Runtime {
         match self {
-            Self::Server => &RUNTIME,
+            Self::Server { .. } => &RUNTIME,
             Self::Client => &crate::CLIENT_RUNTIME,
+        }
+    }
+
+    /// Spawn a read or write bridge. Server bridges are registered with their
+    /// owner so close can abort them; client bridges end with their session.
+    pub(super) fn spawn_bridge<F>(self, bridge: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        match self {
+            Self::Server { owner } => crate::server_bridges::spawn(&RUNTIME, owner, bridge),
+            Self::Client => drop(crate::CLIENT_RUNTIME.spawn(bridge)),
         }
     }
 }

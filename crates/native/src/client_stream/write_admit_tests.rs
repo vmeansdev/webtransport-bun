@@ -174,7 +174,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new(BridgeRuntime::Server);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -405,8 +405,12 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .await
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
-    let (tx, state) =
-        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
+    let (tx, state) = spawn_uni_send_bridge_on(
+        BridgeRuntime::Server { owner: 0 },
+        send,
+        None,
+        Some(budget.clone()),
+    );
     let real = Half {
         handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
@@ -657,7 +661,7 @@ struct Gated {
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new(BridgeRuntime::Server);
+        let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),

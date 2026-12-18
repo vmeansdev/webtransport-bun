@@ -52,7 +52,7 @@ impl ClientBidiStreamHandle {
         let write_error_slot = self.write_state_or_init()?;
         let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
         spawn_bidi_write_bridge_on(
-            self.bridge_runtime.get(),
+            self.bridge_runtime,
             send_stream,
             Arc::clone(&self.send_slot),
             write_rx,

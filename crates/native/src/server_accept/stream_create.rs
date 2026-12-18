@@ -74,7 +74,9 @@ pub(super) fn spawn_create_bidi_loop(
                                 send,
                                 guard,
                                 budget,
-                                client_stream::BridgeRuntime::Server,
+                                client_stream::BridgeRuntime::Server {
+                                    owner: owner_server_id,
+                                },
                             )
                             .pending_delivery())
                             }
@@ -154,6 +156,7 @@ pub(super) fn spawn_create_uni_loop(
                             };
                             let slot_watch = guard.abandoned_watch();
                             let (write_tx, write_err_slot) = client_stream::spawn_uni_send_bridge(
+                                owner_server_id,
                                 send,
                                 Some(guard),
                                 Some(budget.clone()),

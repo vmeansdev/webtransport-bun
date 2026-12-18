@@ -80,7 +80,7 @@ pub(crate) const SOCKET_HELD_LOG: &str =
 /// clean shutdown and still leave the process alive with no sockets open.
 ///
 /// Exception (A3): server stream bridges are not counted, so a clean close does
-/// not wait for them. Counting them would hold every close that has a parked,
+/// not wait for them; only a close that reaches its abort phase aborts them. Counting them would hold every close that has a parked,
 /// unread stream until the grace period ends, a close-timing change the
 /// maintainer declined (proposal-p4 4.32(ii), 2026-12-18); a bridge holds a
 /// connection clone and ends when close closes that connection. Expires if
@@ -147,6 +147,9 @@ pub(crate) async fn wait_for_server_drain(
                     crate::SERVER_CLOSING_CLOSE_CODE,
                     crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
                 );
+                // After the sessions close, so a bridge's reset adds nothing
+                // to what the peer already sees.
+                crate::server_bridges::abort_owner(server_id);
                 abort_attempted = true;
                 phase_deadline = now + timing.abort_period;
             } else {

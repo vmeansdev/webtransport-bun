@@ -3591,3 +3591,31 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
     .await
     .expect("bounded request completion");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_accepted_stream_bridge_is_aborted_with_its_server() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let owner = unique_registry_owner();
+        let session = start_loopback_session(owner).await;
+        let mut tx = session.conn.open_uni().await.unwrap().await.unwrap();
+        tx.write_all(b"parked").await.unwrap();
+        let handle = accept_uni_stream_for_session(&session.id)
+            .await
+            .unwrap()
+            .expect("accepted uni stream");
+        handle.start_read_bridge_for_test().await.unwrap();
+        assert_eq!(
+            crate::server_bridges::registered_for(owner),
+            1,
+            "the read bridge belongs to its server"
+        );
+        assert_eq!(crate::server_bridges::abort_owner(owner), 1);
+        while crate::server_bridges::registered_for(owner) != 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(handle);
+        session_registry::close_session(&session.id, 0, "done");
+    })
+    .await
+    .expect("bounded bridge ownership");
+}
