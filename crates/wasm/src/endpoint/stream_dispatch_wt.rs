@@ -44,19 +44,24 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return InStreamRoute::None;
         };
-        // Only a stream whose session id is still unread looks it up.
-        let known_session_ids: HashSet<u64> =
-            if s.in_streams.get(&id).is_some_and(|st| !st.sid_read) {
-                s.live_connect_streams().map(u64::from).collect()
-            } else {
-                HashSet::new()
-            };
+        // Only a stream whose session id is still unread decodes it, and the
+        // decoded id is checked against the live sessions before the stream
+        // is borrowed mutably, so the lookup allocates nothing.
+        let decoded = s
+            .in_streams
+            .get(&id)
+            .filter(|st| st.wt_session_id.is_none())
+            .and_then(|st| crate::varint::decode(&st.buf));
+        let known = decoded.is_some_and(|(sid, _)| {
+            s.live_connect_streams()
+                .any(|connect| u64::from(connect) == sid)
+        });
         let Some(st) = s.in_streams.get_mut(&id) else {
             return InStreamRoute::None;
         };
-        if !st.sid_read {
-            if let Some((sid, n)) = crate::varint::decode(&st.buf) {
-                if !known_session_ids.contains(&sid) {
+        if st.wt_session_id.is_none() {
+            if let Some((sid, n)) = decoded {
+                if !known {
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
                         error: "E_SESSION_CLOSED: unknown WebTransport session id".into(),
@@ -64,7 +69,6 @@ impl WtEndpoint {
                         code: VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
                     };
                 }
-                st.sid_read = true;
                 st.wt_session_id = Some(sid);
                 st.buf.consume(n);
                 let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
@@ -82,13 +86,12 @@ impl WtEndpoint {
                 return InStreamRoute::None;
             }
         }
-        if !st.sid_read {
+        let Some(session_id) = st.wt_session_id else {
             return InStreamRoute::None;
-        }
+        };
         let mut opened: Option<(u32, u64, u32, bool)> = None;
         if st.handle.is_none() {
             let handle = self.next_stream;
-            let session_id = st.wt_session_id.unwrap_or(0);
             if i32::try_from(handle).is_err() {
                 release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
                 st.buf.clear();

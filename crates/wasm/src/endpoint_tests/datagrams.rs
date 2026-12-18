@@ -299,7 +299,6 @@ fn datagram_session_id_demux_isolates_sessions() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,

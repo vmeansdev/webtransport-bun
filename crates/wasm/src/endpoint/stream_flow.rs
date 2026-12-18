@@ -14,7 +14,7 @@ impl WtEndpoint {
             return 1;
         };
         if matches!(kind, h3::stream_type::WT_UNI | h3::frame::WT_BIDI) {
-            if !stream.sid_read {
+            if stream.wt_session_id.is_none() {
                 return 1;
             }
             let Some(handle) = stream.handle else {
@@ -51,7 +51,7 @@ impl WtEndpoint {
         let Some(st) = s.in_streams.get(&id) else {
             return;
         };
-        if st.sid_read || st.handle.is_some() {
+        if st.wt_session_id.is_some() || st.handle.is_some() {
             return;
         }
         let may_be_wt = st.kind.is_none_or(|kind| {

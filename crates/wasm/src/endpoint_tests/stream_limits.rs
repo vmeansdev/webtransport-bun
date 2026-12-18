@@ -101,7 +101,6 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         InStream {
             kind: None,
             is_bidi: true,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
@@ -156,7 +155,6 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
         InStream {
             kind: None,
             is_bidi: true,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
@@ -283,8 +281,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            sid_read: true,
-            wt_session_id: None,
+            wt_session_id: Some(0),
             handle: None,
             connect_admitted: false,
             request_headers_seen: false,
@@ -296,8 +293,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            sid_read: true,
-            wt_session_id: None,
+            wt_session_id: Some(0),
             handle: Some(3),
             connect_admitted: false,
             request_headers_seen: false,
@@ -414,7 +410,6 @@ fn in_stream_read_limit_covers_classification_branches() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
@@ -444,7 +439,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .get_mut(&sid)
             .unwrap();
         st.kind = Some(h3::stream_type::WT_UNI);
-        st.sid_read = false;
+        st.wt_session_id = None;
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 1);
     {
@@ -455,7 +450,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .in_streams
             .get_mut(&sid)
             .unwrap();
-        st.sid_read = true;
+        st.wt_session_id = Some(0);
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 0); // no handle yet
     endpoint
@@ -484,7 +479,6 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,

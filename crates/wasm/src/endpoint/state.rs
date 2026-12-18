@@ -7,9 +7,8 @@ pub(super) struct InStream {
     /// First varint on the stream: H3 stream/frame type. None until decoded.
     pub(super) kind: Option<u64>,
     pub(super) is_bidi: bool,
-    /// For WT streams: whether the session-id varint has been consumed.
-    pub(super) sid_read: bool,
-    /// WT session id (CONNECT stream id) once the sid varint is read.
+    /// WT session id (CONNECT stream id) once the sid varint is read; `None`
+    /// while it is still unread.
     pub(super) wt_session_id: Option<u64>,
     /// WT stream handle once classified as a WebTransport stream.
     pub(super) handle: Option<u32>,

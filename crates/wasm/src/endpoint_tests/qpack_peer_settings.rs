@@ -183,7 +183,6 @@ fn an_oversized_field_section_closes_only_its_connection() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,

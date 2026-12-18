@@ -293,7 +293,6 @@ fn uni_push_stream_bytes_do_not_accumulate() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
             wt_session_id: None,
             handle: None,
             connect_admitted: false,
@@ -916,7 +915,6 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
             InStream {
                 kind: Some(h3::stream_type::WT_UNI),
                 is_bidi: false,
-                sid_read: false,
                 wt_session_id: None,
                 handle: None,
                 connect_admitted: false,
@@ -927,13 +925,13 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
         );
         client.sessions.insert(h, session);
         let next = client.next_stream;
-        // Failed decode leaves sid_read false. Taking the !finished return
-        // or falling through to the adjacent !sid_read return is equivalent.
+        // Failed decode leaves the session id unread. Taking the !finished
+        // return or falling through to the adjacent unread-id return is
+        // equivalent.
         let route = client.route_wt_in_stream(h, id, false, finished, Instant::now());
         assert!(matches!(route, InStreamRoute::None));
         let stream = &client.sessions[&h].in_streams[&id];
         assert_eq!(stream.buf, [0x40]);
-        assert!(!stream.sid_read);
         assert_eq!(stream.wt_session_id, None);
         assert_eq!(stream.handle, None);
         assert_eq!(client.next_stream, next);
@@ -955,4 +953,48 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
             } if handle == next && opened == next && payload.is_empty()));
         }
     }
+}
+
+#[test]
+fn a_wt_stream_naming_the_second_of_two_live_sessions_opens_on_it() {
+    use crate::endpoint::stream_dispatch_wt::InStreamRoute;
+    use quinn_proto::{Dir, Side};
+
+    let h = ConnectionHandle(0);
+    let id = StreamId::new(Side::Server, Dir::Uni, 0);
+    let primary = StreamId::new(Side::Client, Dir::Bi, 16);
+    let extra = StreamId::new(Side::Client, Dir::Bi, 20);
+    assert_eq!((u64::from(primary), u64::from(extra)), (64, 80));
+    let mut client =
+        WtEndpoint::new(Side::Client, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+    client.handle_to_id.insert(h, 9);
+    client.id_to_handle.insert(9, h);
+    let mut session = Session {
+        primary: Primary::live_opened(primary),
+        ..Session::default()
+    };
+    session.extra_sessions.insert(extra);
+    session.in_streams.insert(
+        id,
+        InStream {
+            kind: Some(h3::stream_type::WT_UNI),
+            is_bidi: false,
+            wt_session_id: None,
+            handle: None,
+            connect_admitted: false,
+            request_headers_seen: false,
+            // Two-byte varint 80, then one payload byte.
+            buf: vec![0x40, 0x50, 7].into(),
+        },
+    );
+    client.sessions.insert(h, session);
+    let next = client.next_stream;
+    let route = client.route_wt_in_stream(h, id, false, false, Instant::now());
+    assert!(
+        matches!(route, InStreamRoute::WtData {
+            handle, opened: Some((9, 80, opened, false)), ref payload
+        } if handle == next && opened == next && payload == &[7]),
+        "a stream naming a live non-primary session must open on it"
+    );
+    assert_eq!(client.sessions[&h].in_streams[&id].wt_session_id, Some(80));
 }

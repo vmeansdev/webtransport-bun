@@ -19065,8 +19065,8 @@
   ],
   "5691": [
     "crates/wasm/src/endpoint/stream_dispatch_wt.rs",
-    "            if s.in_streams.get(&id).is_some_and(|st| !st.sid_read) {",
-    "            if s.in_streams.get(&id).is_some_and(|st| st.sid_read) {",
+    "            .filter(|st| st.wt_session_id.is_none())",
+    "            .filter(|st| st.wt_session_id.is_some())",
     "wasm",
     "endpoint::tests::stream_io::incomplete_wt_session_id_never_routes_or_allocates_even_at_fin",
     "panicked"

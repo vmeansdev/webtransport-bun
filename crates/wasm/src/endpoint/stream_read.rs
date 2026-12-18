@@ -14,7 +14,6 @@ impl WtEndpoint {
                 s.in_streams.entry(id).or_insert(InStream {
                     kind: None,
                     is_bidi: dir == Dir::Bi,
-                    sid_read: false,
                     wt_session_id: None,
                     handle: None,
                     connect_admitted: false,
