@@ -89,7 +89,8 @@ pub struct ServerMetricsSnapshot {
     /// or platform), `WouldBlock`s handed to a driver because the ring was
     /// full, datagrams dropped because the flusher was gone or a fallback
     /// WouldBlock, congestion drops admitted by the EAGAIN drop mode, send
-    /// errors, and the largest batch flushed. All zero while batching is off.
+    /// errors, the largest batch flushed, and transient drops (below). All
+    /// zero while batching is off.
     pub udp_send_batch_calls: Option<f64>,
     pub udp_send_batch_messages: Option<f64>,
     pub udp_send_batch_fallback: Option<f64>,
@@ -98,6 +99,10 @@ pub struct ServerMetricsSnapshot {
     pub udp_send_batch_congestion_dropped: Option<f64>,
     pub udp_send_batch_errors: Option<f64>,
     pub udp_send_batch_max_batch: Option<f64>,
+    /// Datagrams the batched sender skipped after a transient send error
+    /// (ENOBUFS, or an unreachable or refusing peer or route), counted as
+    /// lost packets instead of ending the endpoint.
+    pub udp_send_batch_transient_dropped: Option<f64>,
     /// Datagram read tasks the wtransport driver spawned in this process
     /// (0 when `WTRANSPORT_DATAGRAM_PUMP=0` selects the inline path), and how
     /// many are alive now. Process-wide, like the batch counters above.

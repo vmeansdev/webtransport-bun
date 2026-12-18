@@ -1691,6 +1691,118 @@ fn an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure() {
     ));
 }
 
+fn transient_errors() -> [io::Error; 4] {
+    [
+        io::Error::from_raw_os_error(ENOBUFS_RAW_OS_ERROR),
+        io::ErrorKind::ConnectionRefused.into(),
+        io::ErrorKind::HostUnreachable.into(),
+        io::ErrorKind::NetworkUnreachable.into(),
+    ]
+}
+
+/// ENOBUFS or an ICMP-reported unreachable peer is a lost packet, as quinn-udp
+/// treats it, not the end of the endpoint. EPERM still ends it.
+#[test]
+fn a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest() {
+    for transient in transient_errors() {
+        let before = stats().transient_dropped;
+        let mut transient = Some(transient);
+        let mut sent = Vec::new();
+        let outcome = drive_send_batch(
+            3,
+            SendEagainMode::Wait,
+            |offset, _| match offset {
+                1 => Err(transient.take().expect("one refusal")),
+                _ => {
+                    sent.push(offset);
+                    Ok(1)
+                }
+            },
+            || panic!("nothing blocks"),
+        );
+        assert_eq!(outcome, SendBatchOutcome::Complete { sent: 3 });
+        assert_eq!(sent, [0, 2], "the messages around the refusal are sent");
+        assert!(stats().transient_dropped > before, "transient drop counted");
+    }
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(io::Error::from_raw_os_error(libc::EPERM)),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert!(
+        matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
+        if error.kind == io::ErrorKind::PermissionDenied),
+        "EPERM must still latch: {outcome:?}"
+    );
+}
+
+#[test]
+fn a_transient_error_in_the_fallback_drops_one_segment_and_sends_the_rest() {
+    let owned = segmented_output();
+    for transient in transient_errors() {
+        let mut transient = Some(transient);
+        let mut sent = Vec::new();
+        drive_fallback(
+            &owned,
+            |segment| {
+                if segment.contents == [2, 3] {
+                    return Err(transient.take().expect("one refusal"));
+                }
+                sent.push(segment.contents.to_vec());
+                Ok(())
+            },
+            || panic!("nothing blocks"),
+        )
+        .expect("a transient refusal is not a socket failure");
+        assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+    }
+    let error = drive_fallback(
+        &owned,
+        |_| Err(io::Error::from_raw_os_error(libc::EPERM)),
+        || panic!("nothing blocks"),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn a_transient_priority_send_is_a_drop_not_a_send_or_a_failure() {
+    for transient in transient_errors() {
+        assert!(matches!(
+            classify_priority_send(None, 9, || Err(transient)),
+            PrioritySend::TransientDropped
+        ));
+    }
+    let mut enqueued = false;
+    let result = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::TransientDropped,
+        || {
+            enqueued = true;
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    );
+    assert!(
+        result.is_ok(),
+        "a transient drop must not fail the endpoint"
+    );
+    assert!(
+        !enqueued,
+        "a dropped datagram is not sent again through the ring"
+    );
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(io::Error::from_raw_os_error(libc::EPERM))),
+        PrioritySend::Error(_)
+    ));
+}
+
 /// The real kernel refusal: a datagram over the UDP size limit between two
 /// that fit.
 #[test]

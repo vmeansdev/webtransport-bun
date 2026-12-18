@@ -1167,6 +1167,17 @@ because the request itself cannot be honoured. Both fail with a recoverable
 A *malformed* `WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES` warns and falls
 back like every other knob.
 
+With `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` on, a send error the kernel reports
+for one datagram does not always end the endpoint. As quinn-udp does, the
+batched sender skips the datagram as a lost packet, and QUIC retransmission
+recovers it, when the error is `EMSGSIZE` (an MTU probe larger than the path)
+or a transient refusal: `ENOBUFS`, or `ECONNREFUSED`, `EHOSTUNREACH` or
+`ENETUNREACH` reported by ICMP. This applies to `sendmmsg` batches, the
+one-at-a-time fallback and the reflector's priority send alike. The
+datagrams after the refused one are still sent. Transient skips are counted
+in the internal `udpSendBatchTransientDropped` metric. Every other error,
+`EPERM` included, still latches and ends the endpoint.
+
 ## Sizing the JS read side (stream tail latency)
 
 Everything a stream delivers to JavaScript is surfaced by **one event loop**,

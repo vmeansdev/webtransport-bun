@@ -16,6 +16,8 @@ pub(super) enum PrioritySend {
     GsoFallback,
     /// Refused as too large: skipped, as a lost packet.
     Oversized,
+    /// Refused by a transient error: skipped, as a lost packet.
+    TransientDropped,
     Error(io::Error),
 }
 
@@ -59,6 +61,7 @@ where
                 restored = true;
             }
             PrioritySend::Oversized => return Ok(()),
+            PrioritySend::TransientDropped => return Ok(()),
             PrioritySend::Error(error) => {
                 crate::datagram_reflector::record_ring_direct_error();
                 return Err(error);
@@ -110,6 +113,10 @@ where
         Err(error) if is_oversized(&error) => {
             OVERSIZED.fetch_add(1, Ordering::Relaxed);
             PrioritySend::Oversized
+        }
+        Err(error) if is_transient(&error) => {
+            TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);
+            PrioritySend::TransientDropped
         }
         Err(error) => PrioritySend::Error(error),
     }

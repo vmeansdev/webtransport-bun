@@ -150,6 +150,10 @@ where
                 OVERSIZED.fetch_add(1, Ordering::Relaxed);
                 offset = end;
             }
+            Err(error) if is_transient(&error) => {
+                TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);
+                offset = end;
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 wait()?;
                 continue;

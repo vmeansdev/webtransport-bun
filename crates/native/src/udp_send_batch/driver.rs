@@ -72,6 +72,10 @@ where
                 OVERSIZED.fetch_add(1, Ordering::Relaxed);
                 offset += 1;
             }
+            Err(error) if is_transient(&error) => {
+                TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);
+                offset += 1;
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => match mode {
                 SendEagainMode::Wait => {
                     if let Err(error) = wait_writable() {

@@ -74,6 +74,26 @@ fn is_oversized(error: &io::Error) -> bool {
     error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR)
 }
 
+/// Kernel buffers exhausted for the moment.
+#[cfg(unix)]
+const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;
+#[cfg(windows)]
+const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS
+
+/// A refusal that says nothing about the socket: buffer pressure, or a peer
+/// or route an ICMP error reported unreachable. quinn-udp logs these and
+/// treats the packet as lost; retransmission and timeouts recover it. Every
+/// other error, EPERM included, still ends the endpoint.
+fn is_transient(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(ENOBUFS_RAW_OS_ERROR)
+        || matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionRefused
+                | io::ErrorKind::HostUnreachable
+                | io::ErrorKind::NetworkUnreachable
+        )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendEagainMode {
     Wait,
@@ -214,6 +234,8 @@ pub(crate) struct Stats {
     pub max_batch: u64,
     /// Datagrams the kernel refused as too large, skipped rather than sent.
     pub oversized: u64,
+    /// Datagrams refused by a transient error (`is_transient`), skipped.
+    pub transient_dropped: u64,
 }
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -225,6 +247,7 @@ static CONGESTION_DROPPED: AtomicU64 = AtomicU64::new(0);
 static ERRORS: AtomicU64 = AtomicU64::new(0);
 static MAX_BATCH_SEEN: AtomicU64 = AtomicU64::new(0);
 static OVERSIZED: AtomicU64 = AtomicU64::new(0);
+static TRANSIENT_DROPPED: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn stats() -> Stats {
     Stats {
@@ -237,6 +260,7 @@ pub(crate) fn stats() -> Stats {
         errors: ERRORS.load(Ordering::Relaxed),
         max_batch: MAX_BATCH_SEEN.load(Ordering::Relaxed),
         oversized: OVERSIZED.load(Ordering::Relaxed),
+        transient_dropped: TRANSIENT_DROPPED.load(Ordering::Relaxed),
     }
 }
 
