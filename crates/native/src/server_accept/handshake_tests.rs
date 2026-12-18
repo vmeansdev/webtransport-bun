@@ -57,7 +57,7 @@ fn ctx(log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>, log_text: LogText) -
         session_tx: None,
         log_tx,
         log_text,
-        allow_early_session: false,
+        early_data: crate::server_spawn::EarlyData::Off,
         shutdown: watch::channel(()).1,
     }
 }

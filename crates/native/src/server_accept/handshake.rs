@@ -19,7 +19,7 @@ pub(super) struct AcceptCtx {
     pub(super) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     pub(super) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
     pub(super) log_text: LogText,
-    pub(super) allow_early_session: bool,
+    pub(super) early_data: crate::server_spawn::EarlyData,
     /// Changes once `server.close()` began; see `drive_accepted_session`.
     pub(super) shutdown: watch::Receiver<()>,
 }

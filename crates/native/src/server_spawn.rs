@@ -10,23 +10,23 @@ use crate::rate_limit::RateLimits;
 use crate::server_metrics::ServerMetrics;
 use crate::{LogEvent, SessionEvent};
 
+mod topology;
+
+pub(crate) use topology::{EarlyData, PortSharing, SocketSharing};
+
 /// Endpoint-construction options for one server instance: everything decided
 /// once, at bind time, that the running server cannot change. The default
 /// reproduces the plain `with_bind_address` path with quinn's own CIDs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BindOptions {
-    /// Set `SO_REUSEPORT` on the bind socket so sibling processes can share the
-    /// port. Unix only; the caller rejects it elsewhere.
-    pub reuse_port: bool,
+    /// Whether the port is shared with sibling processes, and how the group
+    /// is steered.
+    pub sharing: PortSharing,
     /// Issue QUIC-LB connection IDs carrying this instance's server ID, so an
     /// L4 balancer can route by CID instead of by 4-tuple. `None` leaves
-    /// quinn's default random 8-octet CIDs in place.
+    /// quinn's default random 8-octet CIDs in place. Valid with or without a
+    /// reuse-port group.
     pub quic_lb: Option<crate::quic_lb::QuicLbConfig>,
-    /// Wire the bound socket into a pinned BPF reuseport sockarray (and
-    /// optionally attach the pinned steering program) so the kernel routes by
-    /// QUIC-LB CID instead of 4-tuple hash. Requires `reuse_port` and
-    /// `quic_lb`; Linux only. Fail-closed at bind.
-    pub steering: Option<crate::reuseport_steering::ReusePortSteering>,
     /// Requested UDP send buffer bytes. `None` preserves the upstream bind
     /// path; `Some` is applied before bind and read back after bind.
     pub udp_send_buffer_bytes: Option<usize>,
@@ -96,7 +96,7 @@ fn allow_receive_bursts(socket: &socket2::Socket) {
 /// `UdpSocketState::new` configures both when the endpoint wraps the socket.
 pub(crate) fn bind_socket_with_options(
     addr: std::net::SocketAddr,
-    reuse_port: bool,
+    sharing: SocketSharing,
     udp_send_buffer_bytes: Option<usize>,
 ) -> std::io::Result<std::net::UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
@@ -112,11 +112,11 @@ pub(crate) fn bind_socket_with_options(
         socket.set_only_v6(false)?;
     }
     #[cfg(unix)]
-    if reuse_port {
+    if sharing == SocketSharing::ReusePort {
         socket.set_reuse_port(true)?;
     }
     #[cfg(not(unix))]
-    if reuse_port {
+    if sharing == SocketSharing::ReusePort {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             REUSE_PORT_UNSUPPORTED,
@@ -142,10 +142,11 @@ fn validate_effective_send_buffer_floor(requested: usize, effective: usize) -> s
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn bind_reuse_port_socket(
     addr: std::net::SocketAddr,
 ) -> std::io::Result<std::net::UdpSocket> {
-    bind_socket_with_options(addr, true, None)
+    bind_socket_with_options(addr, SocketSharing::ReusePort, None)
 }
 
 /// Rejection message for `reusePort` on platforms without `SO_REUSEPORT`.
@@ -179,8 +180,7 @@ pub(crate) struct ServerSpawn {
     pub(crate) tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
     pub(crate) congestion_control: crate::client::CongestionControlMode,
     pub(crate) debug: bool,
-    pub(crate) enable_0rtt: bool,
-    pub(crate) allow_early_session: bool,
+    pub(crate) early_data: EarlyData,
     pub(crate) qpack_max_table_capacity: u64,
     pub(crate) bind: BindOptions,
 }
@@ -205,8 +205,7 @@ impl ServerSpawn {
             tls_resolver,
             congestion_control: crate::client::CongestionControlMode::Default,
             debug: false,
-            enable_0rtt: false,
-            allow_early_session: false,
+            early_data: EarlyData::Off,
             qpack_max_table_capacity: 0,
             bind: BindOptions::default(),
         }

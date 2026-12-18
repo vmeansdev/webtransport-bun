@@ -4,12 +4,10 @@ use super::*;
 
 pub(super) struct ServerOpts {
     pub(super) congestion_control: crate::client::CongestionControlMode,
-    pub(super) enable_0rtt: bool,
-    pub(super) allow_early_session: bool,
+    pub(super) early_data: crate::server_spawn::EarlyData,
     pub(super) qpack_max_table_capacity: u64,
-    pub(super) reuse_port: bool,
+    pub(super) sharing: crate::server_spawn::PortSharing,
     pub(super) quic_lb: Option<crate::quic_lb::QuicLbConfig>,
-    pub(super) steering: Option<crate::reuseport_steering::ReusePortSteering>,
     pub(super) pacer_config: Option<crate::egress_pacer::PacerConfig>,
     pub(super) limits: crate::limits::Limits,
     pub(super) rate_limits: crate::rate_limit::RateLimits,
@@ -38,17 +36,18 @@ pub(super) fn parse_server_opts(
         .get("allowEarlySession")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let early_data = crate::server_spawn::EarlyData::from_options(enable_0rtt, allow_early_session);
     // QPACK dynamic-table capacity to advertise (0 = static-only default).
     let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)
         .map_err(napi::Error::from_reason)?;
-    let (reuse_port, quic_lb, steering) = parse_bind_topology(&server_opts)?;
+    let (sharing, quic_lb) = parse_bind_topology(&server_opts)?;
     let pacer_config = parse_pacer_config(&server_opts)?;
     let limits = crate::limits::Limits::from_json(limits_json).map_err(napi::Error::from_reason)?;
     let rate_limits = crate::rate_limit::RateLimits::from_json(rate_limits_json)
         .map_err(napi::Error::from_reason)?;
     crate::panic_guard::set_panic_log_verbose(debug);
     let port_u16 = port.min(65535) as u16;
-    if reuse_port && port_u16 == 0 {
+    if sharing != crate::server_spawn::PortSharing::Exclusive && port_u16 == 0 {
         return Err(napi::Error::from_reason(
             "E_INVALID_ARGUMENT: reusePort requires an explicit port; \
                      port 0 asks the OS for a fresh ephemeral port per instance, \
@@ -59,12 +58,10 @@ pub(super) fn parse_server_opts(
     let udp_send_buffer_bytes = crate::server_udp_send_buffer_bytes();
     Ok(ServerOpts {
         congestion_control,
-        enable_0rtt,
-        allow_early_session,
+        early_data,
         qpack_max_table_capacity,
-        reuse_port,
+        sharing,
         quic_lb,
-        steering,
         pacer_config,
         limits,
         rate_limits,
@@ -76,9 +73,8 @@ pub(super) fn parse_server_opts(
 fn parse_bind_topology(
     server_opts: &serde_json::Value,
 ) -> Result<(
-    bool,
+    crate::server_spawn::PortSharing,
     Option<crate::quic_lb::QuicLbConfig>,
-    Option<crate::reuseport_steering::ReusePortSteering>,
 )> {
     // SO_REUSEPORT on the bind socket. Kernel steering is 4-tuple
     // hashed, so this is for eBPF-steered and bench topologies, not a
@@ -125,7 +121,12 @@ fn parse_bind_topology(
             ));
         }
     }
-    Ok((reuse_port, quic_lb, steering))
+    let sharing = if reuse_port {
+        crate::server_spawn::PortSharing::ReusePort { steering }
+    } else {
+        crate::server_spawn::PortSharing::Exclusive
+    };
+    Ok((sharing, quic_lb))
 }
 
 fn parse_pacer_config(
@@ -184,9 +185,10 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
         "E_INVALID_ARGUMENT: reusePortSteering requires reusePort: true"
     );
     options["reusePort"] = serde_json::json!(true);
-    let (reuse, lb, steering) =
-        parse_bind_topology(&options).expect("complete steering configuration");
-    assert!(reuse);
+    let (sharing, lb) = parse_bind_topology(&options).expect("complete steering configuration");
+    let crate::server_spawn::PortSharing::ReusePort { steering } = sharing else {
+        panic!("reusePort parsed as an exclusive bind")
+    };
     let lb = lb.expect("configured QUIC-LB");
     assert_eq!(lb.server_id(), &[2, 1]);
     assert_eq!(lb.nonce_len(), 8);

@@ -65,7 +65,7 @@ async fn a_lost_endpoint_ends_the_accept_loop_and_closes_its_sessions() {
             session_tx: None,
             log_tx: None,
             log_text: crate::LogText::Redacted,
-            allow_early_session: false,
+            early_data: crate::server_spawn::EarlyData::Off,
             shutdown: shutdown_rx.clone(),
         };
         let accept = tokio::spawn(accept_loop(server_ep, shutdown_rx, ctx));

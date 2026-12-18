@@ -108,7 +108,7 @@ pub(super) async fn drive_accepted_session(
         limits,
         rate_limits,
         session_tx: stx,
-        allow_early_session,
+        early_data,
         shutdown,
         ..
     } = ctx;
@@ -154,7 +154,7 @@ pub(super) async fn drive_accepted_session(
 
     if is_0rtt {
         let zero_rtt = session_registry::zero_rtt_state(&id);
-        if allow_early_session {
+        if early_data.surfaces_early_session() {
             if let Some(zero_rtt) = zero_rtt {
                 let conn_confirm = connection.clone();
                 // Exception (A3): this watcher is untracked by gauges and

@@ -62,12 +62,10 @@ impl ServerHandle {
             let metrics = Arc::new(ServerMetrics::default());
             let ServerOpts {
                 congestion_control,
-                enable_0rtt,
-                allow_early_session,
+                early_data,
                 qpack_max_table_capacity,
-                reuse_port,
+                sharing,
                 quic_lb,
-                steering,
                 pacer_config,
                 limits,
                 rate_limits,
@@ -106,13 +104,11 @@ impl ServerHandle {
                     tls_resolver: Arc::clone(&tls_resolver),
                     congestion_control,
                     debug,
-                    enable_0rtt,
-                    allow_early_session,
+                    early_data,
                     qpack_max_table_capacity,
                     bind: crate::server_spawn::BindOptions {
-                        reuse_port,
+                        sharing,
                         quic_lb,
-                        steering,
                         udp_send_buffer_bytes,
                     },
                 })

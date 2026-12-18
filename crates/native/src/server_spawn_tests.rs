@@ -1,4 +1,7 @@
-use super::{map_startup_recv_timeout_error, spawn_server_instance, BindOptions, ShutdownOnDrop};
+use super::{
+    map_startup_recv_timeout_error, spawn_server_instance, BindOptions, ShutdownOnDrop,
+    SocketSharing,
+};
 use crate::limits::Limits;
 use crate::rate_limit::RateLimits;
 use crate::server::wait_for_server_drain;
@@ -70,9 +73,12 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
 
 #[test]
 fn bind_socket_with_requested_send_buffer_sets_a_floor() {
-    let socket =
-        super::bind_socket_with_options("127.0.0.1:0".parse().expect("addr"), false, Some(65_536))
-            .expect("send-buffer bind");
+    let socket = super::bind_socket_with_options(
+        "127.0.0.1:0".parse().expect("addr"),
+        SocketSharing::Exclusive,
+        Some(65_536),
+    )
+    .expect("send-buffer bind");
     let effective = socket2::Socket::from(socket)
         .send_buffer_size()
         .expect("send buffer size");
@@ -184,12 +190,13 @@ fn v6_wildcard_bind_is_dual_stack() {
     use socket2::Socket;
 
     let addr: std::net::SocketAddr = "[::]:0".parse().expect("addr");
-    for reuse_port in [false, cfg!(unix)] {
+    let shared = [SocketSharing::Exclusive, SocketSharing::ReusePort];
+    for sharing in &shared[..if cfg!(unix) { 2 } else { 1 }] {
         let bound =
-            super::bind_socket_with_options(addr, reuse_port, None).expect("v6 wildcard bind");
+            super::bind_socket_with_options(addr, *sharing, None).expect("v6 wildcard bind");
         assert!(
             !Socket::from(bound).only_v6().expect("only_v6"),
-            "[::] must bind dual-stack (reuse_port={reuse_port})"
+            "[::] must bind dual-stack ({sharing:?})"
         );
     }
 }
@@ -231,7 +238,7 @@ fn only_the_v6_wildcard_binds_dual_stack() {
 #[test]
 fn two_server_instances_bind_the_same_port_with_reuse_port() {
     let bind = BindOptions {
-        reuse_port: true,
+        sharing: super::PortSharing::ReusePort { steering: None },
         ..Default::default()
     };
     let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
@@ -270,9 +277,8 @@ async fn a_client_handshakes_against_an_endpoint_issuing_quic_lb_cids() {
 
     let server_id = vec![0x51, 0x1b];
     let bind = BindOptions {
-        reuse_port: false,
+        sharing: super::PortSharing::Exclusive,
         quic_lb: Some(QuicLbConfig::new(server_id.clone(), 8, 2).expect("valid config")),
-        steering: None,
         udp_send_buffer_bytes: None,
     };
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(4);
@@ -394,7 +400,7 @@ fn long_header_source_cid(packet: &[u8]) -> Option<Vec<u8>> {
 fn second_instance_without_reuse_port_still_reports_addr_in_use() {
     let (first_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
         bind: BindOptions {
-            reuse_port: true,
+            sharing: super::PortSharing::ReusePort { steering: None },
             ..Default::default()
         },
         ..crate::server_spawn::ServerSpawn::local(
@@ -422,13 +428,15 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
 #[test]
 fn unsupported_reuse_port_refuses_only_opted_in_binds() {
     let addr = "127.0.0.1:0".parse().expect("loopback");
-    let err = super::bind_socket_with_options(addr, true, None).expect_err("unsupported reusePort");
+    let err = super::bind_socket_with_options(addr, SocketSharing::ReusePort, None)
+        .expect_err("unsupported reusePort");
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     assert_eq!(
         err.to_string(),
         "reusePort requires SO_REUSEPORT, which this platform does not provide"
     );
-    let socket = super::bind_socket_with_options(addr, false, None).expect("plain bind");
+    let socket =
+        super::bind_socket_with_options(addr, SocketSharing::Exclusive, None).expect("plain bind");
     assert_ne!(socket.local_addr().unwrap().port(), 0);
 }
 
@@ -455,11 +463,39 @@ fn linux_plain_and_reuse_sockets_receive_the_effective_kernel_budget() {
         .recv_buffer_size()
         .unwrap();
     let expected = default.max(2 * max.min(4194304));
-    for reuse in [false, true] {
+    for reuse in [SocketSharing::Exclusive, SocketSharing::ReusePort] {
         let socket =
             super::bind_socket_with_options("127.0.0.1:0".parse().unwrap(), reuse, None).unwrap();
         let actual = socket2::Socket::from(socket).recv_buffer_size().unwrap();
-        eprintln!("reuse={reuse} default={default} max={max} effective={actual}");
+        eprintln!("reuse={reuse:?} default={default} max={max} effective={actual}");
         assert_eq!(actual, expected);
     }
+}
+
+/// Steering lives inside the reuse-port arm, so the bind must act on it: a
+/// pin that does not exist fails the start instead of being ignored.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_reuse_port_group_installs_its_steering_at_bind() {
+    let steering = crate::reuseport_steering::ReusePortSteering {
+        sock_array_pin_path: "/dev/null/not-a-pin".into(),
+        key: 0,
+        attach_prog_pin_path: None,
+    };
+    let err = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        bind: BindOptions {
+            sharing: super::PortSharing::ReusePort {
+                steering: Some(steering),
+            },
+            quic_lb: Some(crate::quic_lb::QuicLbConfig::new(vec![0, 1], 8, 2).expect("lb")),
+            udp_send_buffer_bytes: None,
+        },
+        ..crate::server_spawn::ServerSpawn::local(
+            u64::MAX - 29,
+            Arc::new(ServerMetrics::default()),
+            build_default_dev_resolver().expect("dev resolver"),
+        )
+    })
+    .expect_err("a steering pin that does not exist must fail the bind");
+    assert!(err.contains("steering sockarray pin"), "{err}");
 }

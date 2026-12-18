@@ -78,7 +78,7 @@ pub(crate) fn spawn_wtransport_server(
                     session_tx,
                     log_tx,
                     debug: debug_logs,
-                    allow_early_session,
+                    early_data,
                     ..
                 } = spawn;
                 let server = match built {
@@ -121,7 +121,7 @@ pub(crate) fn spawn_wtransport_server(
                         session_tx,
                         log_tx,
                         log_text: LogText::for_debug(debug_logs),
-                        allow_early_session,
+                        early_data,
                     },
                 );
             },
@@ -139,7 +139,7 @@ fn build_server_endpoint(
         port,
         tls_resolver,
         congestion_control,
-        enable_0rtt,
+        early_data,
         qpack_max_table_capacity,
         bind,
         metrics,
@@ -149,7 +149,7 @@ fn build_server_endpoint(
         *owner_server_id,
         *port,
         *congestion_control,
-        *enable_0rtt,
+        early_data.accepts_0rtt(),
         *qpack_max_table_capacity,
     );
     let tls_config = server_tls::build_server_tls_config(Arc::clone(tls_resolver))?;
@@ -177,23 +177,24 @@ fn build_server_endpoint(
     // knobs on the JavaScript thread at module load.
     ack_cadence::apply(&mut transport, ack_cadence::server_ack_cadence_mode());
 
-    let bound = if bind.reuse_port {
-        let socket = if let Some(send_buffer_bytes) = bind.udp_send_buffer_bytes {
-            server_spawn::bind_socket_with_options(bind_addr, true, Some(send_buffer_bytes))
-        } else {
-            server_spawn::bind_reuse_port_socket(bind_addr)
+    let bound = match &bind.sharing {
+        server_spawn::PortSharing::ReusePort { steering } => {
+            let socket = server_spawn::bind_socket_with_options(
+                bind_addr,
+                server_spawn::SocketSharing::ReusePort,
+                bind.udp_send_buffer_bytes,
+            )
+            .map_err(|e| format!("failed to bind reusePort socket: {}", e))?;
+            if let Some(steering) = steering {
+                reuseport_steering::install(&socket, steering)?;
+            }
+            ServerConfig::builder().with_bind_socket(socket)
         }
-        .map_err(|e| format!("failed to bind reusePort socket: {}", e))?;
-        if let Some(steering) = &bind.steering {
-            reuseport_steering::install(&socket, steering)?;
-        }
-        ServerConfig::builder().with_bind_socket(socket)
-    } else {
-        match bind.udp_send_buffer_bytes {
+        server_spawn::PortSharing::Exclusive => match bind.udp_send_buffer_bytes {
             Some(send_buffer_bytes) => {
                 let socket = server_spawn::bind_socket_with_options(
                     bind_addr,
-                    false,
+                    server_spawn::SocketSharing::Exclusive,
                     Some(send_buffer_bytes),
                 )
                 .map_err(|e| format!("failed to bind socket: {}", e))?;
@@ -201,8 +202,12 @@ fn build_server_endpoint(
             }
             #[cfg(target_os = "linux")]
             None => {
-                let socket = server_spawn::bind_socket_with_options(bind_addr, false, None)
-                    .map_err(|e| format!("failed to bind socket: {}", e))?;
+                let socket = server_spawn::bind_socket_with_options(
+                    bind_addr,
+                    server_spawn::SocketSharing::Exclusive,
+                    None,
+                )
+                .map_err(|e| format!("failed to bind socket: {}", e))?;
                 ServerConfig::builder().with_bind_socket(socket)
             }
             #[cfg(not(target_os = "linux"))]
@@ -213,7 +218,7 @@ fn build_server_endpoint(
                 }
                 _ => ServerConfig::builder().with_bind_address(bind_addr),
             },
-        }
+        },
     };
 
     let config_builder = bound

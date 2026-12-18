@@ -10,7 +10,7 @@ fn start_0rtt_server(host: &str) -> (crate::server_spawn::ShutdownOnDrop, u16) {
     let (shutdown_tx, port) =
         crate::server_spawn::spawn_server_instance(crate::server_spawn::ServerSpawn {
             host: host.to_string(),
-            enable_0rtt: true,
+            early_data: crate::server_spawn::EarlyData::ZeroRtt,
             ..crate::server_spawn::ServerSpawn::local(
                 (1 << 60) - 1,
                 Arc::default(),
