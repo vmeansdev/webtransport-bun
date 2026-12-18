@@ -194,7 +194,7 @@ impl ClientSessionHandle {
         let handle = resp_rx
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(wt_from_upstream_error)?;
+            .map_err(napi::Error::from)?;
         handle.mark_delivered();
         Ok(handle)
     }
@@ -210,7 +210,7 @@ impl ClientSessionHandle {
         let handle = resp_rx
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(wt_from_upstream_error)?;
+            .map_err(napi::Error::from)?;
         handle.mark_delivered();
         Ok(handle)
     }

@@ -186,7 +186,12 @@ pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {
 /// ends with their own codes; anything else is an unexpected transport
 /// failure.
 pub fn connection_error_message(err: &wtransport::error::ConnectionError) -> String {
-    WtError::with_code(connection_error_code(err), err.to_string()).napi_message()
+    connection_error(err).napi_message()
+}
+
+/// [`connection_error_message`] as a value.
+pub fn connection_error(err: &wtransport::error::ConnectionError) -> WtError {
+    WtError::with_code(connection_error_code(err), err.to_string())
 }
 
 fn connection_error_code(err: &wtransport::error::ConnectionError) -> WtCode {
@@ -228,28 +233,27 @@ impl AcceptRefusal {
     }
 }
 
-/// Wire message for a stream that could not be opened: `NotConnected` means
-/// the session already ended; a refused stream is a transport-level refusal.
-pub fn stream_opening_error_message(err: &wtransport::error::StreamOpeningError) -> String {
+/// A stream that could not be opened: `NotConnected` means the session
+/// already ended; a refused stream is a transport-level refusal.
+pub fn stream_opening_error(err: &wtransport::error::StreamOpeningError) -> WtError {
     use wtransport::error::StreamOpeningError as S;
     let code = match err {
         S::NotConnected => WtCode::ESessionClosed,
         S::Refused => WtCode::ELimitExceeded,
     };
-    WtError::with_code(code, err.to_string()).napi_message()
+    WtError::with_code(code, err.to_string())
 }
 
 /// Detail of the refusal of a stream open the peer has given no QUIC stream
 /// credit for. JS reads it to wait for the peer rather than for a local slot.
 pub const PEER_STREAM_CREDIT_DETAIL: &str = "no stream credit from the peer";
 
-/// Wire message for a stream open refused for lack of peer stream credit.
-pub fn peer_stream_credit_message() -> String {
+/// A stream open refused for lack of peer stream credit.
+pub fn peer_stream_credit_error() -> WtError {
     WtError::with_code(
         WtCode::ELimitExceeded,
         PEER_STREAM_CREDIT_DETAIL.to_string(),
     )
-    .napi_message()
 }
 
 #[cfg(test)]

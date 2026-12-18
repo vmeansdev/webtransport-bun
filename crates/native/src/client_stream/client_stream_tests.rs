@@ -757,7 +757,10 @@ async fn an_open_without_peer_bidi_credit_is_refused_at_once_and_succeeds_once_c
     let opening = open_with_credit(lb.client.open_bi()).expect("first stream has credit");
     let (mut send, _recv) = opening.await.expect("bi");
     assert_eq!(
-        open_with_credit(lb.client.open_bi()).err().as_deref(),
+        open_with_credit(lb.client.open_bi())
+            .err()
+            .map(|refusal| refusal.to_string())
+            .as_deref(),
         Some("E_LIMIT_EXCEEDED: no stream credit from the peer"),
     );
 
@@ -780,8 +783,11 @@ async fn an_open_without_peer_bidi_credit_is_refused_at_once_and_succeeds_once_c
     loop {
         match open_with_credit(lb.client.open_bi()) {
             Ok(_) => break,
-            Err(message) => {
-                assert_eq!(message, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+            Err(refusal) => {
+                assert_eq!(
+                    refusal.to_string(),
+                    "E_LIMIT_EXCEEDED: no stream credit from the peer"
+                );
                 assert!(
                     tokio::time::Instant::now() < deadline,
                     "credit never returned"
@@ -800,7 +806,7 @@ async fn an_open_without_peer_uni_credit_is_refused_at_once() {
     let refusal = loop {
         match open_with_credit(lb.client.open_uni()) {
             Ok(opening) => held.push(opening.await.expect("uni")),
-            Err(message) => break message,
+            Err(refusal) => break refusal.to_string(),
         }
         assert!(held.len() <= 6, "more uni streams than the peer's credit");
     };
@@ -814,7 +820,8 @@ async fn an_open_on_a_closed_connection_reports_the_session_end() {
     lb.client.close(0u32.into(), b"");
     let message = open_with_credit(lb.client.open_bi())
         .err()
-        .expect("refused");
+        .expect("refused")
+        .to_string();
     assert!(message.starts_with("E_SESSION_CLOSED"), "{message}");
 }
 

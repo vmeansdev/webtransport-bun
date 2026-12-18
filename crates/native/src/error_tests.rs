@@ -70,9 +70,9 @@ fn unexpected_connection_failure_is_one_clean_internal_error() {
 
 #[test]
 fn stream_opening_errors_map_to_stable_codes() {
-    let closed = stream_opening_error_message(&StreamOpeningError::NotConnected);
+    let closed = stream_opening_error(&StreamOpeningError::NotConnected).to_string();
     assert!(closed.starts_with("E_SESSION_CLOSED: "), "{closed}");
-    let refused = stream_opening_error_message(&StreamOpeningError::Refused);
+    let refused = stream_opening_error(&StreamOpeningError::Refused).to_string();
     assert!(refused.starts_with("E_LIMIT_EXCEEDED: "), "{refused}");
     assert_clean(&closed);
     assert_clean(&refused);

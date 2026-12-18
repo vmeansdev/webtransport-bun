@@ -51,13 +51,13 @@ pub(crate) fn refuse_peer_bidi((mut send, recv): (wtransport::SendStream, wtrans
 /// poll and is cancel-safe, so a refused attempt opens nothing.
 pub(crate) fn open_with_credit<T>(
     open: impl std::future::Future<Output = std::result::Result<T, wtransport::error::ConnectionError>>,
-) -> std::result::Result<T, String> {
+) -> std::result::Result<T, crate::error::WtError> {
     use std::task::{Context, Poll, Waker};
     let mut open = std::pin::pin!(open);
     match open.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(Ok(opening)) => Ok(opening),
-        Poll::Ready(Err(e)) => Err(crate::error::connection_error_message(&e)),
-        Poll::Pending => Err(crate::error::peer_stream_credit_message()),
+        Poll::Ready(Err(e)) => Err(crate::error::connection_error(&e)),
+        Poll::Pending => Err(crate::error::peer_stream_credit_error()),
     }
 }
 

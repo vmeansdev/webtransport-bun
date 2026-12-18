@@ -7,7 +7,7 @@ use crate::client_stream::{
     spawn_uni_send_bridge_on, BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle,
     ClientUniSendHandle, StreamBudget, StreamKind,
 };
-use crate::error::{stream_opening_error_message, AcceptRefusal};
+use crate::error::{stream_opening_error, AcceptRefusal, WtCode, WtError};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
@@ -93,7 +93,10 @@ fn spawn_open_bi_task<F>(
                     cm_bi.log(crate::client_log::ClientLogEvent::StreamLimit(
                         StreamKind::Bidi,
                     ));
-                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                    if resp_tx
+                        .send(Err(WtError::bare(WtCode::ELimitExceeded)))
+                        .is_err()
+                    {
                         crate::report_channel_failure("client open_bidi response");
                     }
                     continue;
@@ -110,9 +113,9 @@ fn spawn_open_bi_task<F>(
                             BridgeRuntime::Client,
                         )
                         .pending_delivery()),
-                        Err(e) => Err(stream_opening_error_message(&e)),
+                        Err(e) => Err(stream_opening_error(&e)),
                     },
-                    Err(message) => Err(message),
+                    Err(refusal) => Err(refusal),
                 };
                 if resp_tx.send(r).is_err() {
                     crate::report_channel_failure("client open_bidi response");
@@ -142,7 +145,10 @@ fn spawn_open_uni_task<F>(
                     cm_uni.log(crate::client_log::ClientLogEvent::StreamLimit(
                         StreamKind::Uni,
                     ));
-                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                    if resp_tx
+                        .send(Err(WtError::bare(WtCode::ELimitExceeded)))
+                        .is_err()
+                    {
                         crate::report_channel_failure("client open_uni response");
                     }
                     continue;
@@ -167,9 +173,9 @@ fn spawn_open_uni_task<F>(
                             )
                             .watching_slot(slot_watch))
                         }
-                        Err(e) => Err(stream_opening_error_message(&e)),
+                        Err(e) => Err(stream_opening_error(&e)),
                     },
-                    Err(message) => Err(message),
+                    Err(refusal) => Err(refusal),
                 };
                 if resp_tx.send(r).is_err() {
                     crate::report_channel_failure("client open_uni response");
