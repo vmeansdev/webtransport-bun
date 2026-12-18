@@ -8,7 +8,7 @@ LINUX = frozenset({389, 390, 535})
 WINDOWS = frozenset({252, 393})
 
 TARGETS = {
-    252: (NATIVE + "native_memory.rs", None, 'cfg!(target_os = "windows")'),
+    252: (NATIVE + "native_memory.rs", None, 'std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1")'),
     389: (OPTIONS, "if !reuse_port {", "!reuse_port"),
     390: (OPTIONS, "if quic_lb.is_none() {", "quic_lb.is_none()"),
     393: (NATIVE + "server_spawn.rs", "#[cfg(not(unix))]\n    if reuse_port {", "reuse_port"),
@@ -16,8 +16,8 @@ TARGETS = {
 }
 
 RUST = {
-    252: ("native_memory::tests::relief_respects_the_drain_and_disable_controls",
-          ['left: "other"', 'right: "windows"', "allocator relief enabled"]),
+    252: ("native_memory::tests::relief_respects_the_disable_control",
+          ["left: Disabled", "right: Applied", "allocator relief enabled"]),
     389: (STEERING, ["steering without a socket group"]),
     390: (STEERING, ["complete steering configuration", "requires quicLb"]),
     393: ("server_spawn::tests::unsupported_reuse_port_refuses_only_opted_in_binds",

@@ -741,7 +741,7 @@ failure fails the suite.
 | 82, 91 | A successful sink handoff arms the idle-send watch. Reset signals a parked writer even with a full queue. |
 | 161 | Retain the sink pin until producer exit, even after stop. |
 | 231 | An idle worker retires only on timeout with the queue empty. |
-| 252, 393 | On Windows report the correct allocator platform and refuse unsupported port sharing only on opt-in. |
+| 252, 393 | On Windows apply allocator relief unless it is disabled, and refuse unsupported port sharing only on opt-in. |
 | 260–262 | A null finalizer hint releases nothing. External creation transfers ownership on success, copies only on explicit refusal and otherwise rejects. |
 | 275, 722 | Key reuse requires both owners to release. Removing a drained queue preserves its successor in the rotation. |
 | 389, 390 | Linux steering requires both port sharing and QUIC-LB configuration. |

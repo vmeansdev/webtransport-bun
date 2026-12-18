@@ -10,26 +10,29 @@
 //! at 200 sessions, below the 1.0 MB retention gate. Server close releases its
 //! transport resources independently of this optional allocator operation.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResidencyRelief {
-    pub platform: &'static str,
-    pub applied: bool,
-    /// Allocator-reported figure; NOT verified against RSS. Diagnostic only.
-    pub reported_bytes_released: Option<u64>,
-    pub refused_reason: Option<&'static str>,
+/// Whether a relief request ran the allocator collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relief {
+    Applied,
+    /// `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF=1` refused the request.
+    Disabled,
 }
 
-/// Collect free pages on this thread. A caller that requires a fully drained
-/// workload can pass its drain result here. The explicit N-API operation also
-/// supports live traffic and requests collection unconditionally.
-pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
-    release_with(drained, || {})
+impl Relief {
+    pub fn applied(self) -> bool {
+        self == Relief::Applied
+    }
+}
+
+/// Collect free pages on the calling thread.
+pub fn release_on_this_thread() -> Relief {
+    release_with(|| {})
 }
 
 // Only the explicit caller visits the registries. Runtime workers collect
 // their own allocator caches without repeating this pass.
-pub(crate) fn release_requested_memory() -> ResidencyRelief {
-    release_with(true, || {
+pub(crate) fn release_requested_memory() -> Relief {
+    release_with(|| {
         crate::session_registry::release_empty_shards();
         crate::spawn_tracked::release_empty_shards();
     })
@@ -52,33 +55,21 @@ pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
     }
 }
 
-fn release_with(drained: bool, before_collect: impl FnOnce()) -> ResidencyRelief {
+fn release_with(before_collect: impl FnOnce()) -> Relief {
     // Exception (A5, 4.9 sibling): runtime workers read this when they
     // collect their own caches, so it can race a JavaScript setenv. Collection
     // runs only on an explicit releaseNativeMemory() request, and memoizing it
     // would change when the knob takes effect. Expiry: when the addon snapshots
     // its environment knobs on the JavaScript thread at module load.
     if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
-        return ResidencyRelief {
-            platform: platform_name(),
-            applied: false,
-            reported_bytes_released: None,
-            refused_reason: Some("disabled"),
-        };
-    }
-    if !drained {
-        return ResidencyRelief {
-            platform: platform_name(),
-            applied: false,
-            reported_bytes_released: None,
-            refused_reason: Some("not-drained"),
-        };
+        return Relief::Disabled;
     }
     before_collect();
-    apply_relief()
+    apply_relief();
+    Relief::Applied
 }
 
-fn apply_relief() -> ResidencyRelief {
+fn apply_relief() {
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "aarch64", target_arch = "x86_64"),
@@ -102,24 +93,6 @@ fn apply_relief() -> ResidencyRelief {
         }
         // SAFETY: mi_collect may run on any thread and touches only its heap.
         unsafe { mi_collect(true) };
-    }
-    ResidencyRelief {
-        platform: platform_name(),
-        applied: true,
-        reported_bytes_released: None,
-        refused_reason: None,
-    }
-}
-
-fn platform_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "macos"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else if cfg!(target_os = "windows") {
-        "windows"
-    } else {
-        "other"
     }
 }
 
@@ -168,7 +141,7 @@ pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
                 // A set of ids: usable whatever a panicking holder left.
                 let first = || visited.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
                 if Instant::now() < deadline && first() {
-                    let applied = release_drained_residency(true).applied;
+                    let applied = release_on_this_thread().applied();
                     let _ = tx.try_send(applied);
                 }
             });
@@ -238,28 +211,24 @@ mod tests {
     }
 
     #[test]
-    fn relief_respects_the_drain_and_disable_controls() {
+    fn relief_respects_the_disable_control() {
         const CHILD: &str = "WT_TEST_MEMORY_RELIEF_CHILD";
         const DISABLE: &str = "WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF";
         if let Ok(mode) = std::env::var(CHILD) {
-            for drained in [false, true, true] {
+            let expected = match mode.as_str() {
+                "enabled" => Relief::Applied,
+                "disabled" => Relief::Disabled,
+                _ => panic!("unexpected child mode {mode}"),
+            };
+            for _ in 0..2 {
                 let mut ran = false;
-                let report = release_with(drained, || ran = true);
-                let refusal = match (mode.as_str(), drained) {
-                    ("disabled", _) => Some("disabled"),
-                    ("enabled", false) => Some("not-drained"),
-                    ("enabled", true) => None,
-                    _ => panic!("unexpected child mode {mode}"),
-                };
-                assert_eq!(report.refused_reason, refusal);
-                assert_eq!(ran, refusal.is_none());
-                assert_eq!(report.applied, refusal.is_none());
-                assert_eq!(report.reported_bytes_released, None);
-                let platform = match std::env::consts::OS {
-                    os @ ("macos" | "linux" | "windows") => os,
-                    _ => "other",
-                };
-                assert_eq!(report.platform, platform);
+                let relief = release_with(|| ran = true);
+                assert_eq!(relief, expected, "allocator relief in {mode} mode");
+                assert_eq!(
+                    ran,
+                    relief.applied(),
+                    "collection hook must run only when applied"
+                );
             }
             return;
         }

@@ -9586,9 +9586,9 @@
   "3601": [
     "crates/native/src/native_memory.rs",
     "crate::lib_tests::run_exact_child_with_report(",
-    "command.args([\"--skip\", \"native_memory::tests::relief_respects_the_drain_and_disable_controls\"]); crate::lib_tests::run_exact_child_with_report(",
+    "command.args([\"--skip\", \"native_memory::tests::relief_respects_the_disable_control\"]); crate::lib_tests::run_exact_child_with_report(",
     "native",
-    "native_memory::tests::relief_respects_the_drain_and_disable_controls",
+    "native_memory::tests::relief_respects_the_disable_control",
     "missing unique successful child result"
   ],
   "3602": [
