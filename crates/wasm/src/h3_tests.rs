@@ -1617,6 +1617,26 @@ fn table_snapshot(dec: &QpackDecoder) -> (u64, usize, Vec<(String, String)>) {
     (t.insert_count(), t.capacity(), entries)
 }
 
+/// A name reference that resolves to nothing is refused on the first call,
+/// even while its value is still incomplete: the index check does not wait
+/// for the value bytes.
+#[test]
+fn an_invalid_name_reference_errors_before_its_value_completes() {
+    for (static_table, index) in [(true, 200), (false, 0), (false, 7)] {
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
+        let mut wire = insert_name_ref_wire(static_table, index, string_literal(false, b"value"));
+        // Keep the length prefix and one value byte of five.
+        wire.truncate(wire.len() - 4);
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &wire),
+            Err(QpackError::Invalid),
+            "an invalid {} index {index} must fail before the value completes",
+            if static_table { "static" } else { "dynamic" }
+        );
+    }
+}
+
 /// Every instruction type, fed one byte at a time, stays unconsumed until
 /// its last byte arrives and then ends in the state a whole feed produces.
 #[test]
