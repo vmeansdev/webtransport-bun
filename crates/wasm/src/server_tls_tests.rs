@@ -489,3 +489,35 @@ fn wildcard_suffix_requires_two_labels_and_matches_only_one_more() {
         "wildcard matched two labels"
     );
 }
+
+#[test]
+fn a_poisoned_resolver_still_resolves_counts_and_edits() {
+    let default = generated_certified_key("default.test");
+    let sni_key = generated_certified_key("sni.test");
+    let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
+    resolver.upsert_sni(SniName::parse("sni.test").unwrap(), Arc::clone(&sni_key));
+    let inner = Arc::clone(&resolver.inner);
+    let poisoner = std::thread::spawn(move || {
+        let _guard = inner.lock().unwrap();
+        panic!("poison the resolver lock");
+    });
+    assert!(poisoner.join().is_err());
+    assert!(resolver.inner.is_poisoned());
+
+    assert_eq!(
+        served_leaf(&tls, &resolver, "sni.test"),
+        Some(sni_key.cert[0].as_ref().to_vec()),
+        "a poisoned resolver must still serve a configured name"
+    );
+    let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
+    assert_eq!(snapshot["sniCertSelections"], 1);
+
+    resolver.set_unknown_policy(UnknownSniPolicy::Default);
+    assert!(resolver.remove_sni(&SniName::parse("sni.test").unwrap()));
+    assert!(resolver.sni_names().is_empty());
+    resolver.replace_default(Arc::clone(&sni_key));
+    assert_eq!(
+        resolver.default_cert_hash_base64(),
+        Some(independent_leaf_digest(sni_key.cert[0].as_ref()))
+    );
+}
