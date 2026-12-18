@@ -377,7 +377,8 @@ export type ServerOptions = {
   // Native 0-RTT. Off by default; see SECURITY.md "Native 0-RTT / early data".
   enable0Rtt?: boolean;
   // Deliver 0-RTT sessions to onSession before the handshake is confirmed
-  // (replayable). Off by default; true without enable0Rtt: true is E_INVALID_ARGUMENT.
+  // (replayable). Off by default; true without enable0Rtt: true is E_INVALID_ARGUMENT,
+  // refused with the same text by the facade and by the native addon itself.
   allowEarlySession?: boolean;
   // SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0..65536 bytes; default 0 (static table only).
   qpackMaxTableCapacity?: number;

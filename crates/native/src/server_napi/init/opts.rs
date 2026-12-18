@@ -36,7 +36,8 @@ pub(super) fn parse_server_opts(
         .get("allowEarlySession")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let early_data = crate::server_spawn::EarlyData::from_options(enable_0rtt, allow_early_session);
+    let early_data = crate::server_spawn::EarlyData::from_options(enable_0rtt, allow_early_session)
+        .map_err(|msg| napi::Error::from_reason(format!("E_INVALID_ARGUMENT: {msg}")))?;
     // QPACK dynamic-table capacity to advertise (0 = static-only default).
     let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)
         .map_err(napi::Error::from_reason)?;
@@ -150,6 +151,21 @@ fn parse_pacer_config(
         }
         None => Ok(None),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_addon_refuses_an_early_session_without_0rtt_as_the_facade_does() {
+    let Err(refused) = parse_server_opts(r#"{"allowEarlySession":true}"#, "{}", "{}", false, 4433)
+    else {
+        panic!("allowEarlySession without enable0Rtt was accepted")
+    };
+    assert_eq!(
+        refused.reason,
+        "E_INVALID_ARGUMENT: allowEarlySession requires enable0Rtt: true"
+    );
+    // Refused before parse_server_opts sets the process panic verbosity, so
+    // this test leaves no global state behind.
 }
 
 #[cfg(test)]

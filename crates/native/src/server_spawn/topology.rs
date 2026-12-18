@@ -38,14 +38,23 @@ pub(crate) enum EarlyData {
     ZeroRttEarlySession,
 }
 
+/// Why `allowEarlySession` without `enable0Rtt` is refused: only a 0-RTT
+/// session arrives before its handshake is confirmed, so the option would
+/// change nothing. The same text as the JavaScript facade's refusal.
+pub(crate) const EARLY_SESSION_WITHOUT_0RTT: &str = "allowEarlySession requires enable0Rtt: true";
+
 impl EarlyData {
-    /// Maps the two JavaScript options. `allowEarlySession` without
-    /// `enable0Rtt` has no 0-RTT session to surface early, so it is `Off`.
-    pub(crate) const fn from_options(enable_0rtt: bool, allow_early_session: bool) -> Self {
+    /// Maps the two JavaScript options, refusing the pair that would be a
+    /// silent no-op.
+    pub(crate) const fn from_options(
+        enable_0rtt: bool,
+        allow_early_session: bool,
+    ) -> Result<Self, &'static str> {
         match (enable_0rtt, allow_early_session) {
-            (false, _) => Self::Off,
-            (true, false) => Self::ZeroRtt,
-            (true, true) => Self::ZeroRttEarlySession,
+            (false, false) => Ok(Self::Off),
+            (false, true) => Err(EARLY_SESSION_WITHOUT_0RTT),
+            (true, false) => Ok(Self::ZeroRtt),
+            (true, true) => Ok(Self::ZeroRttEarlySession),
         }
     }
 
@@ -63,15 +72,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_early_session_without_0rtt_is_refused() {
+        assert_eq!(
+            EarlyData::from_options(false, true),
+            Err("allowEarlySession requires enable0Rtt: true")
+        );
+    }
+
+    #[test]
     fn early_data_maps_both_options_to_one_mode() {
         let cases = [
             ((false, false), EarlyData::Off, false, false),
-            ((false, true), EarlyData::Off, false, false),
             ((true, false), EarlyData::ZeroRtt, true, false),
             ((true, true), EarlyData::ZeroRttEarlySession, true, true),
         ];
         for ((enable, allow), mode, accepts, early) in cases {
-            let got = EarlyData::from_options(enable, allow);
+            let got = EarlyData::from_options(enable, allow).expect("a valid pair");
             assert_eq!(got, mode, "enable0Rtt={enable} allowEarlySession={allow}");
             assert_eq!(got.accepts_0rtt(), accepts, "{mode:?} accepts 0-RTT");
             assert_eq!(
