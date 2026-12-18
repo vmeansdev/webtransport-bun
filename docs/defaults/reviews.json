@@ -471,8 +471,8 @@
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
-    "digest": "638ce9498c382340354ab28bf60df5866c219e32fff2cc2db02b6e4b8c0779ea",
-    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "0a1274e607ad78bcecdba2c27c584ba8c1524b608a37f428964598715fcc011d",
+    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/discard.rs": {
     "decision": "no-default",
@@ -1201,8 +1201,8 @@
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "5471acc882df2e676901272e97628f1027422634ff6528c6534a7c538e5fb366",
-    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "051f12f97985c579309bc23558de60eb8d0e8796160153cc34b5ba772f8b92a5",
+    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
@@ -1231,13 +1231,13 @@
   },
   "file/crates/native/src/client_stream/bridge_panic_tests.rs": {
     "decision": "no-default",
-    "digest": "b2c2eda33bfa3b4096e145680483a0eefd65501f0904fdb3e9311b5587a016a3",
-    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "5ca57087f12aeeaa405aab080b16e3ed5c10be73f24718166bb4b3ea63d0e817",
+    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write.rs": {
     "decision": "no-default",
-    "digest": "c2b79ef3e41575004084bb16692759c034b6079efe0855c58293f34fb581160d",
-    "reason": "crates/native/src/client_stream/bridges_write.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
+    "digest": "32cff8e1883d684d5f59694cef37d687a3e82e594f212fbb1ee41bcfdca38ea1",
+    "reason": "crates/native/src/client_stream/bridges_write.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write/spawn.rs": {
     "decision": "no-default",
@@ -1441,8 +1441,8 @@
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "b2cb7bdd27a559246e789035bee7f7ea508e6ea02b8facf7d5ccb53aeaddc31c",
-    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "76b185f002d429cae2db5b22e2bf7f41463133f0e0504cc2fb136bfac078c939",
+    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
@@ -1456,8 +1456,8 @@
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "248d6e3e8603b4e64f86cb9b124e2b0d879d33106f5ef947217be60719ffe817",
-    "reason": "crates/native/src/server_napi_tests.rs: Test-only change; no shipped default. Commits: Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running"
+    "digest": "426568b472b069165db3b7ca53bed5db265c16cebde547f5ecd563ab1263a47a",
+    "reason": "crates/native/src/server_napi_tests.rs: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
@@ -1891,8 +1891,8 @@
   },
   "file/crates/wasm/src/governor/rate_limiter.rs": {
     "decision": "no-default",
-    "digest": "557148df017cc613de8dd4559881cc90766b7c8488c5d24959b436eeb822796b",
-    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
+    "digest": "9d3b8b2caf32a718836e72295e33b0e6da1eaa66f54012582735a6da5a2ff0af",
+    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder.; review fixes — 20f0c847 Give the rate limiter's limit re-validation exception its own expiry. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor/rate_limiter_ops.rs": {
     "decision": "no-default",
@@ -2066,13 +2066,13 @@
   },
   "file/crates/native/src/server_bridges.rs": {
     "decision": "no-default",
-    "digest": "190b111d4c04dec6a5ffc3a6e8d4cab623e2124dce6547b83fbac1fc09f7bbda",
-    "reason": "crates/native/src/server_bridges.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "c03688dfe97e5a1d960dd8b21ad5947ea5a4eaf8d169e8f7e71250cb9ef7b94f",
+    "reason": "crates/native/src/server_bridges.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase.; review fixes — 8854db72 Register a server stream bridge before spawning it. No shipped default is added or changed."
   },
   "file/crates/native/src/server_bridges_tests.rs": {
     "decision": "no-default",
-    "digest": "f7e8e344e26b5b1eda265b2b1311db5f127741f96d0d59b4b5f9889fbb866a87",
-    "reason": "crates/native/src/server_bridges_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "499c6e2c7650c3da086477ad5df4f148383b46293442bef531c9bc2b05c9473f",
+    "reason": "crates/native/src/server_bridges_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase.; review fixes — 8854db72 Register a server stream bridge before spawning it. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn/topology.rs": {
     "decision": "no-default",
@@ -2223,5 +2223,10 @@
     "decision": "registered",
     "digest": "26991ace13149ccbac36ce9136395719a1c10e0c0405f2ab0d181452d3c06e63",
     "reason": "native.SUMMARY_INTERVAL_NS: new register entry for the one-per-second dropped-log summary line (4.34)."
+  },
+  "file/crates/native/src/client_stream/bridge_end.rs": {
+    "decision": "no-default",
+    "digest": "978d9aa793e71d9f7255f7d05283cd881509704c85ed046a00a9e30c3fe5058e",
+    "reason": "crates/native/src/client_stream/bridge_end.rs: wave 2 review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
   }
 }

@@ -422,7 +422,7 @@
     ]
   },
   "crates/native/src/client_stream.rs": {
-    "sha256": "dc36064dbad8b1a1df379cc7072558381285326fe0d5727e23f0f08979cea46a"
+    "sha256": "9eab2bd26bbd06dad117d6683b5e47628af14b46485210d0d31ebdde121123e2"
   },
   "crates/native/src/client_stream/bidi_handle.rs": {
     "sha256": "10e270004085ce171919ef438b4d7af06904a1cc6961967095cdfb69c0d474fd"
@@ -450,6 +450,14 @@
   "crates/native/src/client_stream/bidi_write.rs": {
     "sha256": "0461b73bbe372cb7b34f42e9433a691bb4c580fd10839d7822adff44cd84e6d7"
   },
+  "crates/native/src/client_stream/bridge_end.rs": {
+    "sha256": "3a324dc34f3eb6c74760750a9fe7426cff11ad24491d61e463849e708b59a7ae",
+    "candidates": [
+      ".unwrap_or_else(std::sync::PoisonError::into_inner)",
+      ".unwrap_or_else(std::sync::PoisonError::into_inner)",
+      ".unwrap_or_else(std::sync::PoisonError::into_inner)[mark..]"
+    ]
+  },
   "crates/native/src/client_stream/bridge_fault_tests.rs": {
     "sha256": "e8f6f2a2dc7b91aaa07a606bfe76bc6949c551e0579cb1571613759ae6f3de24",
     "candidates": [
@@ -465,7 +473,7 @@
     ]
   },
   "crates/native/src/client_stream/bridge_panic_tests.rs": {
-    "sha256": "78404c0c88e82728572b8bbb72d1bfe5199c72af3a09766eeb3a5e7da4ff5faa",
+    "sha256": "977937bf556bf36a71f611307ffc5ac707836e7600cdb119c5cdf98228bf7390",
     "candidates": [
       "const BOUND: Duration = Duration::from_secs(3);",
       "const FAULT: StreamFault = StreamFault::Code(\"E_INTERNAL\");",
@@ -473,7 +481,8 @@
       "let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());",
       "let session = Arc::new(crate::session_registry::SessionMetrics::default());",
       "let (tx, rx) = mpsc::channel(4);",
-      "let (done_tx, done_rx) = oneshot::channel();"
+      "let (done_tx, done_rx) = oneshot::channel();",
+      "const CLOSED: StreamFault = StreamFault::Code(\"E_SESSION_CLOSED\");"
     ]
   },
   "crates/native/src/client_stream/bridge_release_tests.rs": {
@@ -492,13 +501,13 @@
     ]
   },
   "crates/native/src/client_stream/bridges_read.rs": {
-    "sha256": "c7ec93b3a0ad6c26f6e3e6f67f1cc844f6269718106578468a68b6612b6431e9",
+    "sha256": "5fed292f4400f56d9d2413a03dfcc92d3cbd09401462540abed39e46fd75e97f",
     "candidates": [
       "ended: false,"
     ]
   },
   "crates/native/src/client_stream/bridges_write.rs": {
-    "sha256": "60bb79cb2850eaee4d6d08f5be41186fd3c02c9ae9040d8200128f0f733c6633",
+    "sha256": "ee9e046539211833c59cf6604d2bfbe40730144af72787a99db7280db8ec115d",
     "candidates": [
       "ended: false,",
       "let (tx, mut rx) = mpsc::channel(1);"
@@ -1534,10 +1543,10 @@
     "sha256": "61e792f512ef768f02ef46a8e4165f15db80226241e95797a41c40f7005a8d3a"
   },
   "crates/native/src/server_bridges.rs": {
-    "sha256": "a811e8425be3f6d1d77017c9bd87e2330bd12254b0988e9641fca5dcadeb9406"
+    "sha256": "cc333febe25feee868e59cb6fd550126b5976a58f43da4f31629f565e53fdd22"
   },
   "crates/native/src/server_bridges_tests.rs": {
-    "sha256": "5a4e03f6b7bffc5ff9a108ad55a2439f079424d33693dc5cb8f990725495d791",
+    "sha256": "eb6910a6a8ba7430342fcd8a7d3ce6ab91b81c50969ef21e132b0ca34f864601",
     "candidates": [
       ".unwrap_or_else(|_| panic!(\"{what}\"));",
       "let metrics = Arc::new(ServerMetrics::default());"
@@ -1600,7 +1609,7 @@
     ]
   },
   "crates/native/src/server_napi.rs": {
-    "sha256": "43b38138e5dd133ae5ed2954070837ea737f18e9df3cc0125f43d1277a3f009a",
+    "sha256": "f71814f903c15d8c6661741e71bd255bda96b2f2c2f736494efa83fc7534540b",
     "candidates": [
       "panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)",
       "panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))",
@@ -1640,7 +1649,7 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "d3db557f323fc21fdf167359254564e77cad891b43def99cdc2ecde3b5edf843",
+    "sha256": "91646d08bcda3e7b4ead1c4452c1193437dab685a50eee437151bc615a670903",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -4616,7 +4625,7 @@
     ]
   },
   "crates/wasm/src/governor/rate_limiter.rs": {
-    "sha256": "ec4d0717f34c6fad1266bd1c8376ef6ac2113d9a76ccef7d121251ce08f90647",
+    "sha256": "9b008afe7daed498d90654cfd84a13ddeb3f103f2ad7feba9c4a32c52dbde36a",
     "candidates": [
       "rate_limited_handshake_count: 0,",
       "rate_limited_stream_open_count: 0,",
