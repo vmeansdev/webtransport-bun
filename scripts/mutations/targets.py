@@ -25,6 +25,12 @@ TARGETS = {
     678: ('crates/wasm/src/endpoint/stream_dispatch_wt.rs', None, '!finished'),
     792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),
     794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
+    5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
+}
+
+# Values, not conditions: the probe swaps in this expression for the target.
+ALTERNATE = {
+    5800: '0',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -74,6 +80,9 @@ ADDON = {
     367: RESUMPTION,
     368: RESUMPTION,
     369: (*DELIVERY, ["webtransport-native: session accepted event dropped for id="]),
+    5800: ("native/session/backpressure.test.ts",
+           "server sendDatagramBatch is refused at the call when its bytes would pass the session cap behind a parked send",
+           ["error: a batch past the session cap must be refused at the call", 'Received: "pending"']),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.

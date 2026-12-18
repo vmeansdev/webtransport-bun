@@ -111,14 +111,15 @@ from split_shards import SPLITS
 # Rust guide compliance probes. A hosted native harness probe takes about 50
 # seconds, so six per job keep each under the ten-minute job limit.
 # The second wave (5710 on) continues the native numbering after shard 12 and
-# splits its WASM probes over two jobs.
+# splits its WASM probes over two jobs. Its review fixes (5799-5802) add three
+# native probes to the last native job; 5800 is an addon probe and runs in core.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
 
 GUIDE_NATIVE = guide_suite(5617, 5709, "native")
-GUIDE_NATIVE_B = guide_suite(5710, 5798, "native")
-GUIDE_WASM_B = guide_suite(5710, 5798, "wasm")
+GUIDE_NATIVE_B = guide_suite(5710, 5802, "native")
+GUIDE_WASM_B = guide_suite(5710, 5802, "wasm")
 
 
 def guide_shard(number):
@@ -145,7 +146,7 @@ def kind(number):
         return "rust-lifecycle"
     if 5597 <= number <= 5607 or 5612 <= number <= 5616:
         return "rust-load-open"
-    if 5617 <= number <= 5798:
+    if 5617 <= number <= 5802 and number in harness.CASES:
         return guide_shard(number)
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"

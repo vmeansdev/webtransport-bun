@@ -18625,7 +18625,7 @@
   ],
   "5635": [
     "crates/native/src/client_stream/bridges_read.rs",
-    "        self.record(StreamFault::Code(\"E_INTERNAL\"));\n",
+    "        self.record(how.fault());\n",
     "",
     "native",
     "client_stream::bridge_panic_tests::a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer",
@@ -18633,8 +18633,8 @@
   ],
   "5636": [
     "crates/native/src/client_stream/bridges_read.rs",
-    "        self.stop(0);\n        crate::",
-    "        crate::",
+    "        self.stop(0);\n        how.report(",
+    "        how.report(",
     "native",
     "client_stream::bridge_panic_tests::a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer",
     "stopped with application code 0"
@@ -19641,8 +19641,8 @@
   ],
   "5763": [
     "crates/native/src/server_bridges.rs",
-    "                entry.remove();",
-    "                drop(entry);",
+    "        BRIDGES.remove(&self.0);",
+    "        let _ = &self.0;",
     "native",
     "server_bridges::tests::a_finished_bridge_leaves_the_registry",
     "a finished bridge stayed registered"
@@ -19918,5 +19918,29 @@
     "wasm",
     "bridge::tests::sharing_the_ticket_store_without_0rtt_is_refused_by_every_constructor",
     "must refuse sharing without 0-RTT"
+  ],
+  "5799": [
+    "crates/native/src/client_stream/bridge_end.rs",
+    "        if std::thread::panicking() {",
+    "        if true {",
+    "native",
+    "client_stream::bridge_panic_tests::bridges_aborted_at_server_close_report_the_session_closing_not_a_panic",
+    "an aborted read bridge leaves its reader the session-closed code"
+  ],
+  "5801": [
+    "crates/native/src/server_bridges.rs",
+    "            let requested = matches!(*slot, Slot::Starting { abort: true });",
+    "            let requested = false;",
+    "native",
+    "server_bridges::tests::an_abort_between_registration_and_spawn_still_aborts_the_bridge",
+    "an abort before the handle was stored was lost"
+  ],
+  "5802": [
+    "crates/native/src/server_napi.rs",
+    "        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))",
+    "        .map_err(|message| wt_from_reason(format!(\"E_INTERNAL: {message}\")))",
+    "native",
+    "server_napi::tests::a_diagnostics_control_refusal_carries_one_internal_code",
+    "the refusal must carry exactly one code"
   ]
 }
