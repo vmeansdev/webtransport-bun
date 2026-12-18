@@ -4,7 +4,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use super::{
-    Governor, PeerKey, PeerRateLimiter, RateLimitDimension, StreamKind, WasmLimits, WasmRateLimits,
+    Governor, PeerKey, PeerRateLimiter, RateLimitDimension, RateLimitError, StreamKind, WasmLimits,
+    WasmRateLimits,
 };
 
 #[test]
@@ -1860,5 +1861,72 @@ fn each_rate_limit_refusal_keeps_its_text() {
             limited,
             "is_rate_limited: {text}"
         );
+    }
+}
+
+/// Every refusal text, recorded from `Display` before `message()` existed.
+const RATE_LIMIT_TEXTS: [(RateLimitError, &str); 13] = {
+    use RateLimitDimension::{DatagramIngress, Handshake, StreamOpen};
+    [
+        (
+            RateLimitError::MissingOwner(Handshake),
+            "E_INTERNAL: missing peer ownership for handshakes rate limiting",
+        ),
+        (
+            RateLimitError::MissingOwner(StreamOpen),
+            "E_INTERNAL: missing peer ownership for streamOpens rate limiting",
+        ),
+        (
+            RateLimitError::MissingOwner(DatagramIngress),
+            "E_INTERNAL: missing peer ownership for datagramsIngress rate limiting",
+        ),
+        (
+            RateLimitError::MissingSessionOwner,
+            "E_INTERNAL: missing peer ownership for session limiting",
+        ),
+        (
+            RateLimitError::Limited(Handshake),
+            "E_RATE_LIMITED: handshakes rate limit reached",
+        ),
+        (
+            RateLimitError::Limited(StreamOpen),
+            "E_RATE_LIMITED: streamOpens rate limit reached",
+        ),
+        (
+            RateLimitError::Limited(DatagramIngress),
+            "E_RATE_LIMITED: datagramsIngress rate limit reached",
+        ),
+        (
+            RateLimitError::PrefixLimited(Handshake),
+            "E_RATE_LIMITED: handshakes rate limit reached for the peer's network prefix",
+        ),
+        (
+            RateLimitError::PrefixLimited(StreamOpen),
+            "E_RATE_LIMITED: streamOpens rate limit reached for the peer's network prefix",
+        ),
+        (
+            RateLimitError::PrefixLimited(DatagramIngress),
+            "E_RATE_LIMITED: datagramsIngress rate limit reached for the peer's network prefix",
+        ),
+        (
+            RateLimitError::BucketCapacity,
+            "E_RATE_LIMITED: peer rate limit bucket capacity reached",
+        ),
+        (
+            RateLimitError::PrefixBucketCapacity,
+            "E_RATE_LIMITED: peer prefix rate limit bucket capacity reached",
+        ),
+        (
+            RateLimitError::OpenSessions,
+            "E_RATE_LIMITED: open sessions per IP limit reached",
+        ),
+    ]
+};
+
+#[test]
+fn every_rate_limit_refusal_keeps_its_text() {
+    for (error, text) in RATE_LIMIT_TEXTS {
+        assert_eq!(error.message(), text, "{error:?} text changed");
+        assert_eq!(error.to_string(), text, "{error:?} Display differs");
     }
 }

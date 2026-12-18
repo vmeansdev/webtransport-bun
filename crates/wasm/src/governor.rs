@@ -48,37 +48,46 @@ impl RateLimitError {
     pub fn is_rate_limited(self) -> bool {
         !matches!(self, Self::MissingOwner(_) | Self::MissingSessionOwner)
     }
+
+    /// The text callers report. Static, so a refusal on the flood path
+    /// allocates nothing.
+    pub fn message(self) -> &'static str {
+        use RateLimitDimension::{DatagramIngress, Handshake, StreamOpen};
+        match self {
+            Self::MissingOwner(Handshake) => {
+                "E_INTERNAL: missing peer ownership for handshakes rate limiting"
+            }
+            Self::MissingOwner(StreamOpen) => {
+                "E_INTERNAL: missing peer ownership for streamOpens rate limiting"
+            }
+            Self::MissingOwner(DatagramIngress) => {
+                "E_INTERNAL: missing peer ownership for datagramsIngress rate limiting"
+            }
+            Self::MissingSessionOwner => "E_INTERNAL: missing peer ownership for session limiting",
+            Self::Limited(Handshake) => "E_RATE_LIMITED: handshakes rate limit reached",
+            Self::Limited(StreamOpen) => "E_RATE_LIMITED: streamOpens rate limit reached",
+            Self::Limited(DatagramIngress) => "E_RATE_LIMITED: datagramsIngress rate limit reached",
+            Self::PrefixLimited(Handshake) => {
+                "E_RATE_LIMITED: handshakes rate limit reached for the peer's network prefix"
+            }
+            Self::PrefixLimited(StreamOpen) => {
+                "E_RATE_LIMITED: streamOpens rate limit reached for the peer's network prefix"
+            }
+            Self::PrefixLimited(DatagramIngress) => {
+                "E_RATE_LIMITED: datagramsIngress rate limit reached for the peer's network prefix"
+            }
+            Self::BucketCapacity => "E_RATE_LIMITED: peer rate limit bucket capacity reached",
+            Self::PrefixBucketCapacity => {
+                "E_RATE_LIMITED: peer prefix rate limit bucket capacity reached"
+            }
+            Self::OpenSessions => "E_RATE_LIMITED: open sessions per IP limit reached",
+        }
+    }
 }
 
 impl std::fmt::Display for RateLimitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::MissingOwner(dimension) => write!(
-                f,
-                "E_INTERNAL: missing peer ownership for {} rate limiting",
-                dimension.error_label()
-            ),
-            Self::MissingSessionOwner => {
-                f.write_str("E_INTERNAL: missing peer ownership for session limiting")
-            }
-            Self::Limited(dimension) => write!(
-                f,
-                "E_RATE_LIMITED: {} rate limit reached",
-                dimension.error_label()
-            ),
-            Self::PrefixLimited(dimension) => write!(
-                f,
-                "E_RATE_LIMITED: {} rate limit reached for the peer's network prefix",
-                dimension.error_label()
-            ),
-            Self::BucketCapacity => {
-                f.write_str("E_RATE_LIMITED: peer rate limit bucket capacity reached")
-            }
-            Self::PrefixBucketCapacity => {
-                f.write_str("E_RATE_LIMITED: peer prefix rate limit bucket capacity reached")
-            }
-            Self::OpenSessions => f.write_str("E_RATE_LIMITED: open sessions per IP limit reached"),
-        }
+        f.write_str(self.message())
     }
 }
 
@@ -90,14 +99,6 @@ pub enum RateLimitDimension {
 }
 
 impl RateLimitDimension {
-    fn error_label(self) -> &'static str {
-        match self {
-            Self::Handshake => "handshakes",
-            Self::StreamOpen => "streamOpens",
-            Self::DatagramIngress => "datagramsIngress",
-        }
-    }
-
     fn bucket_config(self, limits: &WasmRateLimits) -> TokenBucketConfig {
         match self {
             Self::Handshake => TokenBucketConfig {

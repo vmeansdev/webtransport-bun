@@ -64,7 +64,7 @@ impl WtEndpoint {
                     self.rate_limiter
                         .check_connection(now, id, RateLimitDimension::DatagramIngress)
                 {
-                    self.set_last_error(err.to_string());
+                    self.set_last_error(err.message());
                     if err.is_rate_limited() {
                         self.count_session_datagram_dropped(h, session_id);
                         continue;

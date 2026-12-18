@@ -113,7 +113,7 @@ impl WtEndpoint {
                     release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
-                        error: err.to_string().into(),
+                        error: err.message().into(),
                         bidi: st.is_bidi,
                         code: remap_wt_app_error(0),
                     };

@@ -116,7 +116,7 @@ impl WtEndpoint {
             match admitted {
                 Ok(()) => {}
                 Err(err) if err.is_rate_limited() => {
-                    self.set_last_error(err.to_string());
+                    self.set_last_error(err.message());
                     self.write_status_headers(h, stream_id, "429");
                     self.finish_protocol(h, stream_id);
                     continue;

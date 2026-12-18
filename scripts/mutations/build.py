@@ -132,7 +132,7 @@ def instrument(work, ids):
             continue
         # A change in surrounding control flow invalidates the 678 proof.
         if number == 678 and hashlib.sha256(text.encode()).hexdigest() != (
-            "793a4913939c63cd24e13879d63593f568e393bcdbac3f3024f4c176ae9b65ad"
+            "66b7ae70b7318206af04ebfa38d5805688463a6b002bf833234c71013ce81ccc"
         ):
             raise ValueError("review the incomplete session ID equivalence proof")
         anchor = context or expression
