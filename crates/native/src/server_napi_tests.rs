@@ -167,3 +167,13 @@ fn server_opts_congestion_control_rejects_unknown_value() {
         "wrong internal validation error: {err}"
     );
 }
+
+#[test]
+fn a_diagnostics_control_refusal_carries_one_internal_code() {
+    let err = super::send_path_diagnostics_control(Some("no such phase"))
+        .expect_err("an unknown phase is refused");
+    assert_eq!(
+        err.reason, "E_INTERNAL: codeless: unknown native diagnostic phase",
+        "the refusal must carry exactly one code"
+    );
+}

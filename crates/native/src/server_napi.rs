@@ -252,16 +252,19 @@ impl ServerHandle {
     // Keep Result visible to the napi macro: an opaque type alias serializes
     // Err as a returned JS Error value instead of throwing at this boundary.
     pub fn send_path_diagnostics(&self, phase: Option<String>) -> napi::Result<String> {
-        panic_guard::catch_panic(|| {
-            crate::send_path_diagnostics::control(phase.as_deref())
-                .map_err(|message| wt_from_reason(format!("E_INTERNAL: {message}")))
-        })
+        panic_guard::catch_panic(|| send_path_diagnostics_control(phase.as_deref()))
     }
 
     #[napi]
     pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
         self.metrics_snapshot_impl()
     }
+}
+
+/// The control's errors are codeless text, so they take the code here, once.
+fn send_path_diagnostics_control(phase: Option<&str>) -> napi::Result<String> {
+    crate::send_path_diagnostics::control(phase)
+        .map_err(|message| crate::error::from_code(crate::error::WtCode::EInternal, message))
 }
 
 mod init;
