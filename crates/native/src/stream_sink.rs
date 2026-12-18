@@ -113,6 +113,13 @@ pub enum PushOutcome {
     /// Drop-newest mode only: the record was counted into the gap instead of
     /// written.
     Dropped,
+    /// The payload is larger than any record this ring can hold. Nothing was
+    /// written or counted; open-time caps keep the sink task from producing
+    /// one, so reaching it is an internal fault.
+    Oversized {
+        len: usize,
+        cap: usize,
+    },
 }
 
 fn align8(len: usize) -> usize {

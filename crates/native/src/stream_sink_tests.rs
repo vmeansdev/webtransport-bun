@@ -195,8 +195,7 @@ fn round_trip_preserves_records_exactly() {
     for (i, plen) in payloads.iter().enumerate() {
         let payload = patterned(i as u64, *plen);
         assert_eq!(
-            ring.push(RecordType::Data, 1000 + i as u64, 10 * i as u64, &payload)
-                .unwrap(),
+            ring.push(RecordType::Data, 1000 + i as u64, 10 * i as u64, &payload),
             PushOutcome::Written
         );
     }
@@ -231,10 +230,7 @@ fn fuzz_wraparound_fifo_integrity() {
         if rng.next().is_multiple_of(2) {
             let plen = rng.below(max_payload_bytes(cap) + 1);
             let payload = patterned(next_seq, plen);
-            match ring
-                .push(RecordType::Data, next_seq, offset, &payload)
-                .unwrap()
-            {
+            match ring.push(RecordType::Data, next_seq, offset, &payload) {
                 PushOutcome::Written => {
                     expected.push_back(RefRecord {
                         kind: RecordType::Data as u8,
@@ -253,6 +249,7 @@ fn fuzz_wraparound_fifo_integrity() {
                     expect_seq += 1;
                 }
                 PushOutcome::Dropped => unreachable!("block mode never drops"),
+                PushOutcome::Oversized { .. } => unreachable!("payloads stay within the cap"),
             }
         } else if let Some(record) = consumer.next() {
             assert_eq!(record.timestamp_ns, expect_seq, "FIFO order violated");
@@ -286,7 +283,7 @@ fn cursor_wraparound_across_u32_boundary() {
     for seq in 0..2_000u64 {
         let payload = patterned(seq, 100);
         loop {
-            match ring.push(RecordType::Data, seq, 0, &payload).unwrap() {
+            match ring.push(RecordType::Data, seq, 0, &payload) {
                 PushOutcome::Written => break,
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().unwrap();
@@ -294,7 +291,7 @@ fn cursor_wraparound_across_u32_boundary() {
                     assert_eq!(record.payload, patterned(expect, 100));
                     expect += 1;
                 }
-                PushOutcome::Dropped => unreachable!(),
+                PushOutcome::Dropped | PushOutcome::Oversized { .. } => unreachable!(),
             }
         }
     }
@@ -358,7 +355,7 @@ fn ring_base_allows_writes_through_the_view() {
     let base = ring_base(view);
     // SAFETY: `words` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, OverflowMode::Block).unwrap() };
-    let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]).unwrap();
+    let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]);
     assert_eq!(outcome, PushOutcome::Written);
     assert_eq!(
         words[(DATA_OFFSET + RECORD_HEADER_BYTES) / 8],
@@ -382,7 +379,7 @@ fn impossible_head_word_reads_as_a_full_ring() {
             // SAFETY: `buffer` outlives the ring and has no other producer.
             let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, mode).unwrap() };
             ring.config_u32(OFF_HEAD).store(head, Ordering::Release);
-            let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]).unwrap();
+            let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]);
             assert_eq!(outcome, refusal, "head {head:#x}");
             assert_eq!(ring.high_water_bytes(), 0, "head {head:#x}");
         }
@@ -404,10 +401,7 @@ fn drop_newest_counts_and_discloses_gap() {
     let mut offset = 0u64;
     // Fill until drops start.
     loop {
-        match ring
-            .push(RecordType::Data, written, offset, &payload)
-            .unwrap()
-        {
+        match ring.push(RecordType::Data, written, offset, &payload) {
             PushOutcome::Written => {
                 // Three aligned 232-byte records fit before the 128-byte terminal reserve.
                 assert!(written < 3, "data consumed terminal reserve");
@@ -416,6 +410,7 @@ fn drop_newest_counts_and_discloses_gap() {
             }
             PushOutcome::Dropped => break,
             PushOutcome::WouldBlock => unreachable!("drop mode never blocks"),
+            PushOutcome::Oversized { .. } => unreachable!("payloads stay within the cap"),
         }
     }
     assert_eq!(written, 3, "premature drop before reserve");
@@ -424,7 +419,7 @@ fn drop_newest_counts_and_discloses_gap() {
                                     // Two more drops accumulate into the same pending gap.
     for _ in 0..2 {
         assert_eq!(
-            ring.push(RecordType::Data, 99, offset, &payload).unwrap(),
+            ring.push(RecordType::Data, 99, offset, &payload),
             PushOutcome::Dropped
         );
         offset += payload.len() as u64;
@@ -435,8 +430,7 @@ fn drop_newest_counts_and_discloses_gap() {
     consumer.next().unwrap();
     consumer.next().unwrap();
     assert_eq!(
-        ring.push(RecordType::Data, written, offset, &payload)
-            .unwrap(),
+        ring.push(RecordType::Data, written, offset, &payload),
         PushOutcome::Written
     );
     let mut kinds = Vec::new();
@@ -479,12 +473,11 @@ fn terminal_always_commits_and_is_exactly_once() {
         // Position the tail: write one record whose padded length lands
         // the tail at an arbitrary spot, then drain it so fill is zero.
         let plen = (park * 8) as usize;
-        ring.push(RecordType::Data, 0, 0, &patterned(0, plen))
-            .unwrap();
+        ring.push(RecordType::Data, 0, 0, &patterned(0, plen));
         consumer.next().unwrap();
         // Fill with mid-size records until WouldBlock.
         let filler = patterned(1, 96);
-        while ring.push(RecordType::Data, 1, 0, &filler).unwrap() == PushOutcome::Written {}
+        while ring.push(RecordType::Data, 1, 0, &filler) == PushOutcome::Written {}
         // Terminal with the largest allowed payload must still commit.
         let code = b"E_SINK_STALLED_MAX_LEN_PAD_PAD__";
         assert_eq!(code.len(), MAX_TERMINAL_PAYLOAD_BYTES);
@@ -985,6 +978,49 @@ async fn task_framed_mode_emits_messages_and_faults() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_oversized_record_ends_with_an_internal_terminal() {
+    let cap: u32 = 1024;
+    let harness = spawn_task_harness(
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    let cap_bytes = max_payload_bytes(cap);
+    for len in [50, cap_bytes + 1] {
+        harness
+            .tx
+            .send_timeout(
+                Ok(bytes::Bytes::from(patterned(len as u64, len))),
+                std::time::Duration::from_secs(2),
+            )
+            .await
+            .unwrap();
+    }
+    drop(harness.tx);
+    let mut buffer = finish_writer(harness.task, 3000).await;
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let first = consumer.next().unwrap();
+    assert_eq!(first.kind, RecordType::Data as u8);
+    assert_eq!(first.payload, patterned(50, 50));
+    let terminal = consumer.next().unwrap();
+    assert_eq!(
+        (terminal.kind, terminal.payload.as_slice()),
+        (RecordType::Error as u8, &b"E_SINK_INTERNAL"[..]),
+        "an oversized record must end the task with E_SINK_INTERNAL"
+    );
+    assert_eq!(terminal.stream_offset, (50 + cap_bytes + 1) as u64);
+    assert!(consumer.next().is_none());
+    assert_eq!(harness.counters.records.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_ERROR
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_block_mode_stalls_without_consumer_heartbeat() {
     let cap: u32 = MIN_DATA_CAPACITY;
     let harness = spawn_task_harness(
@@ -1336,15 +1372,13 @@ fn golden_vector_layout_v1() {
         )
         .unwrap()
     };
-    ring.push(RecordType::Data, 0x0102_0304_0506_0708, 0, &patterned(7, 5))
-        .unwrap();
+    ring.push(RecordType::Data, 0x0102_0304_0506_0708, 0, &patterned(7, 5));
     ring.push(
         RecordType::Message,
         0x1112_1314_1516_1718,
         5,
         &patterned(8, 40),
-    )
-    .unwrap();
+    );
     ring.push_terminal(RecordType::Reset, 0x2122_2324_2526_2728, 45, &[], 77);
 
     let dump: Vec<u8> = (0..DATA_OFFSET + 160)
@@ -1400,20 +1434,22 @@ fn exact_tail_cost_distinguishes_normal_padding_and_wrap() {
         let mut ring =
             unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
         let mut consumer = RefConsumer::new(base, 1024);
-        let err = ring.push(RecordType::Data, 0, 0, &[7; 225]).unwrap_err();
-        assert!(err.starts_with("E_SINK_OVERSIZED:"));
+        assert_eq!(
+            ring.push(RecordType::Data, 0, 0, &[7; 225]),
+            PushOutcome::Oversized { len: 225, cap: 224 }
+        );
         assert_eq!(ring.fill(), 0);
         for size in [224, 224, 224, 128] {
             let payload = vec![3; size];
             assert_eq!(
-                ring.push(RecordType::Data, 1, 0, &payload).unwrap(),
+                ring.push(RecordType::Data, 1, 0, &payload),
                 PushOutcome::Written
             );
             assert_eq!(consumer.next().unwrap().payload, payload);
         }
         let data = vec![6; length];
         assert_eq!(
-            ring.push(RecordType::Data, 2, 0, &data).unwrap(),
+            ring.push(RecordType::Data, 2, 0, &data),
             PushOutcome::Written
         );
         assert_eq!(ring.fill(), cost);
@@ -1450,21 +1486,21 @@ fn terminal_reserves_space_before_disclosing_pending_gap() {
         let mut consumer = RefConsumer::new(base, 1024);
         if shift {
             assert_eq!(
-                ring.push(RecordType::Data, 0, 0, &[4; 24]).unwrap(),
+                ring.push(RecordType::Data, 0, 0, &[4; 24]),
                 PushOutcome::Written
             );
             consumer.next().unwrap();
         }
         for size in [224, 224, 224, 96] {
             assert_eq!(
-                ring.push(RecordType::Data, 0, 0, &vec![5; size]).unwrap(),
+                ring.push(RecordType::Data, 0, 0, &vec![5; size]),
                 PushOutcome::Written
             );
         }
         assert_eq!(ring.fill(), 896);
         for offset in [768, 776] {
             assert_eq!(
-                ring.push(RecordType::Data, 0, offset, &[6; 8]).unwrap(),
+                ring.push(RecordType::Data, 0, offset, &[6; 8]),
                 PushOutcome::Dropped
             );
         }
@@ -1509,28 +1545,26 @@ fn pending_gap_and_next_data_are_admitted_together() {
     let mut offset = 0;
     for size in [32, 224, 224, 224, 32] {
         assert_eq!(
-            ring.push(RecordType::Data, 0, offset, &vec![7; size])
-                .unwrap(),
+            ring.push(RecordType::Data, 0, offset, &vec![7; size]),
             PushOutcome::Written
         );
         offset += size as u64;
     }
     assert_eq!(
-        ring.push(RecordType::Data, 1, offset, &[8; 8]).unwrap(),
+        ring.push(RecordType::Data, 1, offset, &[8; 8]),
         PushOutcome::Dropped
     );
     consumer.next().unwrap();
     // Exactly 64 bytes of ordinary space. A 40-byte record fits alone but
     // the mandatory 32-byte gap makes it too large.
     assert_eq!(
-        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]).unwrap(),
+        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]),
         PushOutcome::Dropped
     );
     assert_eq!(ring.fill(), 832);
     consumer.next().unwrap();
     assert_eq!(
-        ring.push(RecordType::Data, 3, offset + 16, &[10; 8])
-            .unwrap(),
+        ring.push(RecordType::Data, 3, offset + 16, &[10; 8]),
         PushOutcome::Written
     );
     for _ in 0..3 {
@@ -1611,7 +1645,7 @@ fn maximum_record_publishes_payload_and_peak_occupancy() {
     let consumer = RefConsumer::new(base, 1024);
     let outcome = ring.push(RecordType::Data, 0, 0, &[0xab; 224]);
     assert_eq!(
-        outcome.expect("224 bytes must fit the payload cap"),
+        outcome,
         PushOutcome::Written,
         "an empty ring must admit a maximum-sized record"
     );
@@ -1643,8 +1677,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
     let mut offset = 0;
     for size in [224, 224, 224, 96] {
         assert_eq!(
-            ring.push(RecordType::Data, 0, offset, &vec![7; size])
-                .unwrap(),
+            ring.push(RecordType::Data, 0, offset, &vec![7; size]),
             PushOutcome::Written,
             "without losses all 896 ordinary bytes must be usable"
         );
@@ -1652,7 +1685,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
     }
     for start in [768, 776] {
         assert_eq!(
-            ring.push(RecordType::Data, 1, start, &[8; 8]).unwrap(),
+            ring.push(RecordType::Data, 1, start, &[8; 8]),
             PushOutcome::Dropped
         );
     }

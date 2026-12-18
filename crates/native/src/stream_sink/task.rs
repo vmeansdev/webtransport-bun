@@ -8,6 +8,8 @@ enum PushLoopEnd {
     DroppedRecord,
     Stalled,
     Stopped,
+    /// The ring refused the record as larger than any it can hold.
+    Oversized,
 }
 
 /// Push one record, absorbing block-mode fullness with an adaptive
@@ -21,20 +23,21 @@ async fn push_absorbing_fullness(
     timestamp_ns: u64,
     stream_offset: u64,
     payload: &[u8],
-) -> std::result::Result<PushLoopEnd, String> {
+) -> PushLoopEnd {
     let mut delay = std::time::Duration::from_micros(200);
     let mut stall_started: Option<std::time::Instant> = None;
     let mut heartbeat_seen = ring.consumer_heartbeat();
     loop {
         if stop.fired() {
-            return Ok(PushLoopEnd::Stopped);
+            return PushLoopEnd::Stopped;
         }
-        match ring.push(kind, timestamp_ns, stream_offset, payload)? {
-            PushOutcome::Written => return Ok(PushLoopEnd::Wrote),
+        match ring.push(kind, timestamp_ns, stream_offset, payload) {
+            PushOutcome::Written => return PushLoopEnd::Wrote,
             PushOutcome::Dropped => {
                 SINK_DROPPED_RECORDS_TOTAL.fetch_add(1, Ordering::Relaxed);
-                return Ok(PushLoopEnd::DroppedRecord);
+                return PushLoopEnd::DroppedRecord;
             }
+            PushOutcome::Oversized { .. } => return PushLoopEnd::Oversized,
             PushOutcome::WouldBlock => {
                 let heartbeat = ring.consumer_heartbeat();
                 let now = std::time::Instant::now();
@@ -44,7 +47,7 @@ async fn push_absorbing_fullness(
                 }
                 let started = *stall_started.get_or_insert(now);
                 if now.duration_since(started) >= backpressure_timeout {
-                    return Ok(PushLoopEnd::Stalled);
+                    return PushLoopEnd::Stalled;
                 }
                 tokio::select! {
                     _ = tokio::time::sleep(delay) => {}
@@ -86,14 +89,14 @@ async fn push_record(
     .await;
     *offset += record.payload.len() as u64;
     match end {
-        Ok(PushLoopEnd::Wrote) => {
+        PushLoopEnd::Wrote => {
             counters.records.fetch_add(1, Ordering::Relaxed);
             None
         }
-        Ok(PushLoopEnd::DroppedRecord) => None,
-        Ok(PushLoopEnd::Stalled) => Some((RecordType::Error, "E_SINK_STALLED", 0, TASK_STALLED)),
-        Ok(PushLoopEnd::Stopped) => Some((RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED)),
-        Err(_) => Some((RecordType::Error, "E_SINK_INTERNAL", 0, TASK_ERROR)),
+        PushLoopEnd::DroppedRecord => None,
+        PushLoopEnd::Stalled => Some((RecordType::Error, "E_SINK_STALLED", 0, TASK_STALLED)),
+        PushLoopEnd::Stopped => Some((RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED)),
+        PushLoopEnd::Oversized => Some((RecordType::Error, "E_SINK_INTERNAL", 0, TASK_ERROR)),
     }
 }
 

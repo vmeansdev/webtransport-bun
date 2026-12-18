@@ -115,14 +115,14 @@ impl SinkRing {
         timestamp_ns: u64,
         stream_offset: u64,
         payload: &[u8],
-    ) -> Result<PushOutcome, String> {
+    ) -> PushOutcome {
         debug_assert!(matches!(kind, RecordType::Data | RecordType::Message));
-        if payload.len() > max_payload_bytes(self.data_capacity) {
-            return Err(format!(
-                "E_SINK_OVERSIZED: {} byte payload exceeds the {} byte cap for this ring",
-                payload.len(),
-                max_payload_bytes(self.data_capacity)
-            ));
+        let cap = max_payload_bytes(self.data_capacity);
+        if payload.len() > cap {
+            return PushOutcome::Oversized {
+                len: payload.len(),
+                cap,
+            };
         }
         let rec_len = align8(RECORD_HEADER_BYTES + payload.len()) as u32;
         let usable = self.data_capacity - RESERVED_TAIL_BYTES;
@@ -140,12 +140,12 @@ impl SinkRing {
         let record_cost = self.cost_at(tail.wrapping_add(gap_cost), rec_len);
         if self.fill() + gap_cost + record_cost > usable {
             return match self.mode {
-                OverflowMode::Block => Ok(PushOutcome::WouldBlock),
+                OverflowMode::Block => PushOutcome::WouldBlock,
                 OverflowMode::DropNewest => {
                     self.note_drop(stream_offset);
                     self.config_u64(OFF_DROPPED_BYTES)
                         .fetch_add(payload.len() as u64, Ordering::Relaxed);
-                    Ok(PushOutcome::Dropped)
+                    PushOutcome::Dropped
                 }
             };
         }
@@ -157,7 +157,7 @@ impl SinkRing {
             aux: 0,
         };
         self.commit(rec_len, record_cost, fields, payload);
-        Ok(PushOutcome::Written)
+        PushOutcome::Written
     }
 
     /// Commit the terminal record (EOF / ERROR / RESET). Draws on the
