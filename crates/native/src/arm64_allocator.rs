@@ -53,16 +53,20 @@ unsafe fn resize<A: GlobalAlloc>(allocator: &A, p: *mut u8, old: Layout, size: u
     let Ok(new) = Layout::from_size_align(size, old.align()) else {
         return ptr::null_mut();
     };
-    // SAFETY: GlobalAlloc::realloc guarantees the old allocation is live.
-    // Keep ownership with the caller on failure. Both ranges are disjoint.
-    unsafe {
-        let q = allocator.alloc(new);
-        if !q.is_null() {
-            ptr::copy_nonoverlapping(p, q, old.size().min(size));
-            allocator.dealloc(p, old);
-        }
-        q
+    // SAFETY: `new` has the caller's non-zero `size` and a valid alignment.
+    let q = unsafe { allocator.alloc(new) };
+    if q.is_null() {
+        // Keep ownership with the caller on failure.
+        return q;
     }
+    // SAFETY: GlobalAlloc::realloc guarantees the old allocation is live for
+    // `old.size()` bytes and `q` was just allocated for `size`, so both ranges
+    // hold the copied prefix and are disjoint.
+    unsafe { ptr::copy_nonoverlapping(p, q, old.size().min(size)) };
+    // SAFETY: `p` is live in `allocator` with layout `old`, and nothing reads
+    // it after the copy.
+    unsafe { allocator.dealloc(p, old) };
+    q
 }
 
 // SAFETY: the original layout uniquely selects the deallocator. Never fall

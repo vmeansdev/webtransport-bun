@@ -73,15 +73,20 @@ impl SinkRing {
     }
 
     pub(super) fn config_u32(&self, offset: usize) -> &AtomicU32 {
-        // SAFETY: init validated alignment and bounds; the offsets are
-        // module constants inside the header lines.
-        unsafe { &*(self.base.add(offset) as *const AtomicU32) }
+        // SAFETY: init validated the bounds; the offsets are module constants
+        // inside the header lines.
+        let word = unsafe { self.base.add(offset) }.cast::<AtomicU32>();
+        // SAFETY: in bounds as above, 4-aligned from the 8-aligned base, and
+        // every access to the word goes through this atomic.
+        unsafe { &*word }
     }
 
     pub(super) fn config_u64(&self, offset: usize) -> &AtomicU64 {
+        // SAFETY: as for `config_u32`.
+        let word = unsafe { self.base.add(offset) }.cast::<AtomicU64>();
         // SAFETY: as for `config_u32`; the 64-bit counters sit at multiples of
         // 8 from an 8-aligned base.
-        unsafe { &*(self.base.add(offset) as *const AtomicU64) }
+        unsafe { &*word }
     }
 
     pub(super) fn mask(&self) -> u32 {

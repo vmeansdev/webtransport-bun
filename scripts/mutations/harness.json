@@ -10161,8 +10161,8 @@
   ],
   "3724": [
     "crates/native/src/udp_send_batch/linux.rs",
-    "segment as u16);",
-    "segment as u16 + 1);",
+    "segment as u16) };",
+    "segment as u16 + 1) };",
     "native",
     "udp_send_batch::linux::tests::linux_encoder_preserves_gso_size_ecn_and_source_values",
     "complete ECN GSO and source controls"

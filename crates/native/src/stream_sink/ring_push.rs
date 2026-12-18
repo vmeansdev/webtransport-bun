@@ -42,20 +42,21 @@ impl SinkRing {
             stream_offset,
             aux,
         } = fields;
+        // Bytes 5..8 are reserved and stay zero.
+        let mut header = [0u8; RECORD_HEADER_BYTES];
+        header[0..4].copy_from_slice(&rec_len.to_le_bytes());
+        header[4] = kind as u8;
+        header[8..16].copy_from_slice(&timestamp_ns.to_le_bytes());
+        header[16..24].copy_from_slice(&stream_offset.to_le_bytes());
+        header[24..28].copy_from_slice(&payload_len.to_le_bytes());
+        header[28..32].copy_from_slice(&aux.to_le_bytes());
         // SAFETY: pos + 32 <= data_capacity by the geometry invariant, which
         // holds because `tail` is private to the producer and only advances by
-        // admitted costs; the cursor pair keeps the consumer out of these bytes.
-        unsafe {
-            let p = self.base.add(DATA_OFFSET + pos as usize);
-            (p as *mut u32).write_unaligned(rec_len.to_le());
-            p.add(4).write(kind as u8);
-            p.add(5).write(0);
-            (p.add(6) as *mut u16).write_unaligned(0);
-            (p.add(8) as *mut u64).write_unaligned(timestamp_ns.to_le());
-            (p.add(16) as *mut u64).write_unaligned(stream_offset.to_le());
-            (p.add(24) as *mut u32).write_unaligned((payload_len).to_le());
-            (p.add(28) as *mut u32).write_unaligned(aux.to_le());
-        }
+        // admitted costs.
+        let p = unsafe { self.base.add(DATA_OFFSET + pos as usize) };
+        // SAFETY: the 32 bytes at `p` are inside the data region as above, the
+        // cursor pair keeps the consumer out of them, and `header` is a local.
+        unsafe { std::ptr::copy_nonoverlapping(header.as_ptr(), p, RECORD_HEADER_BYTES) };
     }
 
     /// The stored record length at the current position. None requests a
@@ -87,14 +88,13 @@ impl SinkRing {
         self.write_header(pos, stored_len, fields, payload.len() as u32);
         if !payload.is_empty() {
             // SAFETY: header + payload fit below data_capacity by geometry.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    payload.as_ptr(),
-                    self.base
-                        .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES),
-                    payload.len(),
-                );
-            }
+            let dst = unsafe {
+                self.base
+                    .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES)
+            };
+            // SAFETY: `payload.len()` bytes from `dst` are inside the data
+            // region as above, and a borrowed slice cannot overlap the ring.
+            unsafe { std::ptr::copy_nonoverlapping(payload.as_ptr(), dst, payload.len()) };
         }
         self.tail = tail.wrapping_add(cost);
         let fill = self.fill();

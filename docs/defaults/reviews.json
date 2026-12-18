@@ -761,8 +761,8 @@
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
-    "digest": "145653a041cb616f2c0da6e9438bfbb2df497c1d5afd6a36c669119cf48fa1b2",
-    "reason": "crates/native/src/arm64_allocator.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "0cd06a44e523ab4bb4f866cfb1510d8c441f998e518207cc876171aa8164bdb9",
+    "reason": "crates/native/src/arm64_allocator.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
@@ -1536,13 +1536,13 @@
   },
   "file/crates/native/src/stream_sink/ring.rs": {
     "decision": "no-default",
-    "digest": "8020483ac7b9ddb1c8bf7fdacf8e76d4127e8615d3ef103485d202c54a437b40",
-    "reason": "crates/native/src/stream_sink/ring.rs: No shipped default value changes. Commits: Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer"
+    "digest": "c5eeb74b8d08c2bb64475cbb8d3c9233e4e13daae89b2dccf482b5a17d91494e",
+    "reason": "crates/native/src/stream_sink/ring.rs: No shipped default value changes. Commits: Keep the sink ring's write cursor private so JavaScript cannot move a native write outside the buffer; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/stream_sink/ring_push.rs": {
     "decision": "no-default",
-    "digest": "78034789ab4ac92e018436746e3c5842576c9804d7678f722b7f5fc17705a9a8",
-    "reason": "crates/native/src/stream_sink/ring_push.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; aea40464 Check the terminal reserve against the private cost only. No shipped default is added or changed."
+    "digest": "ebc5f7909dbd32c8c001362d20abe3d50978659f99ba0bb3978e8d979649b4a9",
+    "reason": "crates/native/src/stream_sink/ring_push.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; aea40464 Check the terminal reserve against the private cost only. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/stream_sink/source.rs": {
     "decision": "no-default",
@@ -1566,8 +1566,8 @@
   },
   "file/crates/native/src/udp_send_batch/linux.rs": {
     "decision": "no-default",
-    "digest": "11f80478beb4ebe3fa5000c3810c714d4badbafa366e31f17773e291482a0207",
-    "reason": "crates/native/src/udp_send_batch/linux.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "582151803906c54c670ed7e84c299be5bd77ed7d0a3eb679bae997119e2ceddf",
+    "reason": "crates/native/src/udp_send_batch/linux.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/udp_send_batch/priority.rs": {
     "decision": "no-default",
@@ -2001,8 +2001,8 @@
   },
   "file/crates/native/src/egress_pacer/priority.rs": {
     "decision": "no-default",
-    "digest": "38daa3bdff1136c1a3046122257cffa717a4f4bd43a269313c0b2b7825b51062",
-    "reason": "crates/native/src/egress_pacer/priority.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed."
+    "digest": "eb012755e5c7d4249eda416ff7ce9c526af43cc344da1b177008110d980afc55",
+    "reason": "crates/native/src/egress_pacer/priority.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/error/code.rs": {
     "decision": "no-default",

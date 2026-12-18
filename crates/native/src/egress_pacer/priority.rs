@@ -118,65 +118,86 @@ pub(super) fn priority_json() -> serde_json::Value {
 /// Ask for the requested priority on the calling thread, then read back what it
 /// got. Called at every pacer-thread spawn, because a respawned thread starts at
 /// the runtime's default again.
+/// The calling thread's errno, read the way `io::Error::last_os_error` does.
+#[cfg(target_os = "linux")]
+pub(super) fn errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// Zero the calling thread's errno, so a call that may legally return `-1`
+/// can be told apart from one that failed.
+#[cfg(target_os = "linux")]
+pub(super) fn clear_errno() {
+    // SAFETY: `__errno_location` only returns the address of this thread's
+    // errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    // SAFETY: that slot is valid, aligned and owned by the calling thread.
+    unsafe { *slot = 0 };
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
+    // SAFETY: `param` is valid writable storage for the kernel's answer.
+    unsafe { libc::sched_getparam(pid, param) }
+}
+
+/// Ask for the requested priority on the calling thread, then read back what it
+/// got. Called at every pacer-thread spawn, because a respawned thread starts at
+/// the runtime's default again.
+///
+/// Every call below targets the calling thread (`0`) and reads or writes only
+/// its scheduling attributes; `sched_param` is a plain POD the kernel fills in.
 #[cfg(target_os = "linux")]
 pub(super) fn apply_priority(request: &PriorityRequest) -> PriorityAchieved {
-    fn errno() -> i32 {
-        // SAFETY: reading the thread-local errno slot through the libc accessor.
-        unsafe { *libc::__errno_location() }
-    }
-
     let mut achieved = PriorityAchieved {
         policy: "unknown",
         at_thread_start: THREAD_STARTS.load(Ordering::Relaxed),
         ..Default::default()
     };
-    // SAFETY: every call below targets the calling thread (`0`) and reads or
-    // writes only scheduling attributes; `sched_param` is a plain POD the kernel
-    // fills in.
-    unsafe {
-        if let Some(prio) = request.rr_priority {
-            let param = libc::sched_param {
-                sched_priority: prio,
-            };
-            if libc::sched_setscheduler(0, libc::SCHED_RR, &param) != 0 {
-                achieved.sched_errno = Some(errno());
-            }
-        }
-        if let Some(nice) = request.nice {
-            // `PRIO_PROCESS` with `who == 0` is the *calling thread* on Linux:
-            // nice is a per-thread attribute there, which is the whole reason
-            // this knob is Linux-only.
-            *libc::__errno_location() = 0;
-            if libc::setpriority(libc::PRIO_PROCESS as _, 0, nice) != 0 && errno() != 0 {
-                achieved.nice_errno = Some(errno());
-            }
-        }
-        achieved.policy = match libc::sched_getscheduler(0) {
-            libc::SCHED_OTHER => "other",
-            libc::SCHED_RR => "rr",
-            libc::SCHED_FIFO => "fifo",
-            libc::SCHED_BATCH => "batch",
-            libc::SCHED_IDLE => "idle",
-            _ => "unknown",
+    if let Some(prio) = request.rr_priority {
+        let param = libc::sched_param {
+            sched_priority: prio,
         };
-        let mut param = libc::sched_param { sched_priority: 0 };
-        #[cfg(test)]
-        use super::tests::sched_getparam;
-        #[cfg(not(test))]
-        use libc::sched_getparam;
-        if sched_getparam(0, &mut param) == 0 {
-            achieved.rt_priority = param.sched_priority;
+        // SAFETY: `param` lives across the call, which only reads it.
+        if unsafe { libc::sched_setscheduler(0, libc::SCHED_RR, &param) } != 0 {
+            achieved.sched_errno = Some(errno());
         }
-        // `-1` is a legal nice level, so errno is the only way to tell a real
-        // answer from a failure.
-        *libc::__errno_location() = 0;
-        let nice = libc::getpriority(libc::PRIO_PROCESS as _, 0);
-        achieved.nice = if nice == -1 && errno() != 0 {
-            None
-        } else {
-            Some(nice)
-        };
     }
+    if let Some(nice) = request.nice {
+        // `PRIO_PROCESS` with `who == 0` is the *calling thread* on Linux:
+        // nice is a per-thread attribute there, which is the whole reason
+        // this knob is Linux-only.
+        clear_errno();
+        // SAFETY: plain integer arguments; the call touches no caller memory.
+        if unsafe { libc::setpriority(libc::PRIO_PROCESS as _, 0, nice) } != 0 && errno() != 0 {
+            achieved.nice_errno = Some(errno());
+        }
+    }
+    // SAFETY: plain integer argument; the call touches no caller memory.
+    achieved.policy = match unsafe { libc::sched_getscheduler(0) } {
+        libc::SCHED_OTHER => "other",
+        libc::SCHED_RR => "rr",
+        libc::SCHED_FIFO => "fifo",
+        libc::SCHED_BATCH => "batch",
+        libc::SCHED_IDLE => "idle",
+        _ => "unknown",
+    };
+    let mut param = libc::sched_param { sched_priority: 0 };
+    #[cfg(test)]
+    use super::tests::sched_getparam;
+    if sched_getparam(0, &mut param) == 0 {
+        achieved.rt_priority = param.sched_priority;
+    }
+    // `-1` is a legal nice level, so errno is the only way to tell a real
+    // answer from a failure.
+    clear_errno();
+    // SAFETY: plain integer arguments; the call touches no caller memory.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
+    achieved.nice = if nice == -1 && errno() != 0 {
+        None
+    } else {
+        Some(nice)
+    };
     achieved
 }
 
