@@ -18478,5 +18478,741 @@
     "load-client",
     "schedule_diagnostics::tests::join_wiring_suffixes_blocked_write_phase_across_reap",
     "wired capture must count the tracked unmarked handle as unknown"
+  ],
+  "5617": [
+    "crates/native/src/stream_sink/ring.rs",
+    "    pub(super) fn tail(&self) -> u32 {\n        self.tail\n",
+    "    pub(super) fn tail(&self) -> u32 {\n        self.config_u32(OFF_TAIL).load(Ordering::Acquire)\n",
+    "native",
+    "stream_sink::tests::overwritten_tail_word_cannot_move_a_write_outside_the_ring",
+    "moved a write past the ring end"
+  ],
+  "5618": [
+    "crates/native/src/stream_sink/ring.rs",
+    "            .wrapping_sub(self.head())\n            .min(self.data_capacity)",
+    "            .wrapping_sub(self.head())",
+    "native",
+    "stream_sink::tests::impossible_head_word_reads_as_a_full_ring",
+    "attempt to add with overflow"
+  ],
+  "5619": [
+    "crates/native/src/client_stream/chunk.rs",
+    "        assert_eq!(at, dst.len(), \"payload shorter than its engine buffer\");\n",
+    "",
+    "native",
+    "client_stream::client_stream_tests::coalesced_chunks_refuse_to_leave_engine_memory_unwritten",
+    "test did not panic as expected"
+  ],
+  "5620": [
+    "crates/native/src/reuseport_steering/imp.rs",
+    "if !shape.is_steerable() {",
+    "if false {",
+    "native",
+    "reuseport_steering::imp::tests::a_pin_of_the_wrong_shape_fails_before_any_insert",
+    "called `Result::unwrap_err()` on an `Ok` value"
+  ],
+  "5621": [
+    "crates/native/src/reuseport_steering/imp.rs",
+    "matches!(self.value_size, 4 | 8)",
+    "self.value_size >= 4",
+    "native",
+    "reuseport_steering::imp::tests::only_a_reuseport_sockarray_the_key_and_value_fit_is_steerable",
+    "value_size: 16"
+  ],
+  "5622": [
+    "crates/native/src/server_accept/handshake.rs",
+    "panic_guard::PanicScope::LogOnly",
+    "panic_guard::PanicScope::Server(ctx.owner_server_id)",
+    "native",
+    "spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage",
+    "the other session must survive"
+  ],
+  "5623": [
+    "crates/native/src/server_accept/session_driver.rs",
+    "            .close(wtransport::VarInt::from_u32(0), b\"panic teardown\");",
+    "            .quic_connection();",
+    "native",
+    "spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage",
+    "the peer must see the close"
+  ],
+  "5624": [
+    "crates/native/src/server_accept/session_driver.rs",
+    ".filter(|_| self.announced)",
+    ".filter(|_| false)",
+    "native",
+    "spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage",
+    "JavaScript must hear the session ended"
+  ],
+  "5625": [
+    "crates/native/src/runtime_events.rs",
+    "        let _ = writeln!(std::io::stderr().lock(), $($arg)*);",
+    "        eprintln!($($arg)*);",
+    "native",
+    "lib_tests::panic_containment_and_teardown_survive_a_broken_stderr",
+    "fails once stderr is broken"
+  ],
+  "5626": [
+    "crates/native/src/client/datagrams.rs",
+    "Err(SendDatagramError::TooLarge) => {}",
+    "Err(SendDatagramError::TooLarge) => break,",
+    "native",
+    "client::client_tests::a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_out",
+    "later sends must still go out"
+  ],
+  "5627": [
+    "crates/native/src/client/datagrams.rs",
+    ".is_some_and(|path| len > path)",
+    ".is_some_and(|_| false)",
+    "native",
+    "client::client_tests::a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_out",
+    "right: Some(\"E_QUEUE_FULL\")"
+  ],
+  "5628": [
+    "crates/native/src/session/datagrams_park.rs",
+    "    if !fits_path(&state.conn, bytes.len()) {",
+    "    if false {",
+    "native",
+    "session::tests::a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sending",
+    "refused at the call"
+  ],
+  "5629": [
+    "crates/native/src/session_registry/datagram_capacity.rs",
+    "if first && !fits_path() {",
+    "if false && !fits_path() {",
+    "native",
+    "session::tests::a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sending",
+    "batch refused without waiting"
+  ],
+  "5630": [
+    "crates/native/src/session/datagrams_send.rs",
+    "SendDatagramError::TooLarge => Self::QueueFull",
+    "SendDatagramError::TooLarge => Self::SessionClosed",
+    "native",
+    "session::tests::a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sending",
+    "non-parking send"
+  ],
+  "5631": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "        self.write_rx.close();\n        let _ = self.send_stream.reset(0);\n",
+    "        self.write_rx.close();\n",
+    "native",
+    "client_stream::bridge_panic_tests::a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets",
+    "a truncated stream must not end cleanly"
+  ],
+  "5632": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "            let _ = done_tx.send(Err(fault));\n",
+    "            drop(done_tx);\n",
+    "native",
+    "client_stream::bridge_panic_tests::a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter",
+    "the finish waiter hears the fault"
+  ],
+  "5633": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "        self.state.record_fault(fault);\n        self.write_rx.close();",
+    "        self.write_rx.close();",
+    "native",
+    "client_stream::bridge_panic_tests::a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets",
+    "E_INTERNAL"
+  ],
+  "5634": [
+    "crates/native/src/client_stream/bridges_write/spawn.rs",
+    "        let _share = SendSlotShare(slot);\n        run_write_bridge(send_stream, write_rx, state).await;\n",
+    "        run_write_bridge(send_stream, write_rx, state).await;\n        release_send_slot(&slot);\n",
+    "native",
+    "client_stream::bridge_panic_tests::a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter",
+    "the stream slot comes back"
+  ],
+  "5635": [
+    "crates/native/src/client_stream/bridges_read.rs",
+    "        self.record(StreamFault::Code(\"E_INTERNAL\"));\n",
+    "",
+    "native",
+    "client_stream::bridge_panic_tests::a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer",
+    "must not take a panic for the end"
+  ],
+  "5636": [
+    "crates/native/src/client_stream/bridges_read.rs",
+    "        self.stop(0);\n        crate::",
+    "        crate::",
+    "native",
+    "client_stream::bridge_panic_tests::a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer",
+    "stopped with application code 0"
+  ],
+  "5637": [
+    "crates/native/src/client_stream/read_direct.rs",
+    "reserved = b.reserve_or_wait(n as u64) => reserved,\n                // A wait dropped here has reserved nothing.\n                _ = &mut notified =>",
+    "reserved = b.reserve_or_wait(n as u64) => reserved,\n                // A wait dropped here has reserved nothing.\n                _ = std::future::pending::<()>() =>",
+    "native",
+    "client_stream::client_stream_tests::a_stop_ends_a_direct_read_that_waits_for_budget",
+    "a stop ends the waiting read"
+  ],
+  "5638": [
+    "crates/native/src/client_stream/read_single.rs",
+    "reserved = b.reserve_or_wait(n as u64) => reserved,\n                // A wait dropped here has reserved nothing.\n                _ = &mut notified =>",
+    "reserved = b.reserve_or_wait(n as u64) => reserved,\n                // A wait dropped here has reserved nothing.\n                _ = std::future::pending::<()>() =>",
+    "native",
+    "client_stream::client_stream_tests::a_stop_ends_a_direct_read_that_waits_for_budget",
+    "a stop ends the waiting read"
+  ],
+  "5639": [
+    "crates/native/src/client/session_task.rs",
+    "                terminal.settle_after_panic().await;\n",
+    "",
+    "native",
+    "client::terminal_tests::a_client_session_that_panics_still_ends_once_and_completely",
+    "JavaScript must hear the close"
+  ],
+  "5640": [
+    "crates/native/src/server_metrics/counters.rs",
+    "            self.datagram_capacity_notify.notify_waiters();\n            return ReserveQueuedBytes::Session;",
+    "            return ReserveQueuedBytes::Session;",
+    "native",
+    "session_registry::tests::a_rolled_back_global_charge_wakes_the_send_it_refused",
+    "left: Err(\"still parked\")"
+  ],
+  "5641": [
+    "crates/native/src/client_stream/budget.rs",
+    "        self.capacity_notify.notify_waiters();\n        self.wake_datagram_waiters();\n",
+    "        self.capacity_notify.notify_waiters();\n",
+    "native",
+    "session_registry::tests::a_stream_release_wakes_a_datagram_send_parked_on_the_global_budget",
+    "after the stream released"
+  ],
+  "5642": [
+    "crates/native/src/client/registry.rs",
+    "            handle.initiate_close(0, reason.clone());\n",
+    "            std::mem::forget(handle);\n",
+    "native",
+    "client::terminal_tests::a_connect_that_panics_after_registering_takes_its_session_back",
+    "timed out: the session is closed"
+  ],
+  "5643": [
+    "crates/native/src/client_pool/manager.rs",
+    "            armed: true,\n",
+    "            armed: false,\n",
+    "native",
+    "client_pool::tests::a_pooled_connect_that_is_dropped_releases_its_reference",
+    "the dropped connect released its reference"
+  ],
+  "5644": [
+    "crates/native/src/client_stream/budget.rs",
+    "            global.fetch_sub(n, Ordering::Relaxed);\n            self.wake_datagram_waiters();\n            return false;\n        }\n        if !",
+    "            global.fetch_sub(n, Ordering::Relaxed);\n            return false;\n        }\n        if !",
+    "native",
+    "session_registry::tests::a_rolled_back_global_charge_wakes_the_send_it_refused",
+    "stream session tier"
+  ],
+  "5645": [
+    "crates/native/src/client_stream/budget.rs",
+    "            session.fetch_sub(n, Ordering::Relaxed);\n            global.fetch_sub(n, Ordering::Relaxed);\n            self.wake_datagram_waiters();\n",
+    "            session.fetch_sub(n, Ordering::Relaxed);\n            global.fetch_sub(n, Ordering::Relaxed);\n",
+    "native",
+    "session_registry::tests::a_rolled_back_global_charge_wakes_the_send_it_refused",
+    "stream tier"
+  ],
+  "5646": [
+    "crates/native/src/client_stream/budget.rs",
+    "if !fits(session, session_max) || !fits(&self.stream_queued, self.max_stream) {",
+    "if false {",
+    "native",
+    "session_registry::tests::a_full_tier_is_refused_without_waking_other_sessions",
+    "nobody was woken"
+  ],
+  "5647": [
+    "crates/native/src/server_metrics/counters.rs",
+    "return if fits(&self.queued_bytes_global, global_max) {",
+    "return if true {",
+    "native",
+    "session_registry::tests::a_full_tier_is_refused_without_waking_other_sessions",
+    "ReserveQueuedBytes::Global"
+  ],
+  "5648": [
+    "crates/native/src/server_accept/datagram_loop.rs",
+    "                            parked = true;\n",
+    "",
+    "native",
+    "session::tests::one_parked_receive_loop_counts_one_skip_however_often_it_wakes",
+    "wakes without room are the same park"
+  ],
+  "5649": [
+    "crates/native/src/server_accept/datagram_loop.rs",
+    "                parked = false;\n",
+    "",
+    "native",
+    "session::tests::one_parked_receive_loop_counts_one_skip_however_often_it_wakes",
+    "wakes without room are the same park"
+  ],
+  "5650": [
+    "crates/native/src/server_napi/ops.rs",
+    "let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());",
+    "let mut state = self.state.lock().expect(\"state\");",
+    "native",
+    "server_napi::tests::close_still_stops_a_server_whose_locks_are_poisoned",
+    "close: Error"
+  ],
+  "5651": [
+    "crates/native/src/server_tls.rs",
+    "self.inner.read().unwrap_or_else(|e| e.into_inner())",
+    "self.inner.read().expect(\"resolver read\")",
+    "native",
+    "server_tls::tests::a_poisoned_resolver_still_serves_and_rotates",
+    "resolver read"
+  ],
+  "5652": [
+    "crates/native/src/client_pool/manager.rs",
+    "self.entries.lock().unwrap_or_else(|e| e.into_inner())",
+    "self.entries.lock().expect(\"pool entries\")",
+    "native",
+    "client_pool::tests::a_poisoned_pool_still_connects",
+    "pool entries"
+  ],
+  "5653": [
+    "crates/native/src/zero_rtt/vault.rs",
+    "    if !holds_vault(&VAULTS, token) {\n        return Ok(false);\n    }\n",
+    "    let Some(contents) = take_vault(&VAULTS, token) else {\n        return Ok(false);\n    };\n    stash_vault(&VAULTS, contents);\n",
+    "native",
+    "zero_rtt::tests::a_failed_import_keeps_the_vault",
+    "left: Ok(false)"
+  ],
+  "5654": [
+    "crates/native/src/zero_rtt/vault.rs",
+    "if !holds_vault(&VAULTS, token) {",
+    "if false {",
+    "native",
+    "zero_rtt::tests::a_failed_import_keeps_the_vault",
+    "right: Ok(false)"
+  ],
+  "5655": [
+    "crates/native/src/zero_rtt/connect_tickets.rs",
+    "        let ticket = self.store.take_tls13_ticket(server_name)?;\n        if ticket.max_early_data_size() > 0 {\n            self.took_early_data.store(true, Ordering::Relaxed);\n        }\n        Some(ticket)\n",
+    "        self.took_early_data.store(true, Ordering::Relaxed);\n        self.store.take_tls13_ticket(server_name)\n",
+    "native",
+    "client::connect_0rtt_tests::one_ticket_marks_only_the_connect_that_took_it",
+    "no ticket existed yet"
+  ],
+  "5656": [
+    "crates/native/src/zero_rtt/connect_tickets.rs",
+    "self.took_early_data.store(true, Ordering::Relaxed);",
+    "",
+    "native",
+    "zero_rtt::tests::shared_config_resumes_with_early_data",
+    "shared config must offer a 0-RTT ticket"
+  ],
+  "5657": [
+    "crates/native/src/client/tls.rs",
+    "    tokio::task::spawn_blocking(move || {\n        cell.get_or_init(load);\n    })\n    .await\n",
+    "    std::future::ready(Ok::<_, std::io::Error>(cell.get_or_init(load)).map(|_| ()))\n    .await\n",
+    "native",
+    "client::client_tests::the_first_trust_store_read_leaves_the_client_worker_running",
+    "the worker stalled"
+  ],
+  "5658": [
+    "crates/native/src/udp_send_batch/socket.rs",
+    "        drop(self.tx.take());\n",
+    "",
+    "native",
+    "udp_send_batch::tests::dropping_an_idle_socket_does_not_wait_out_the_flusher_poll",
+    "drop took"
+  ],
+  "5659": [
+    "crates/native/src/udp_send_batch/driver.rs",
+    "                OVERSIZED.fetch_add(1, Ordering::Relaxed);\n                offset += 1;",
+    "                OVERSIZED.fetch_add(1, Ordering::Relaxed);\n                return SendBatchOutcome::Error {\n                    sent: offset,\n                    remaining: total - offset,\n                    error: StoredError::capture(&error),\n                };",
+    "native",
+    "udp_send_batch::tests::an_oversized_message_in_a_batch_is_skipped_and_the_rest_sent",
+    "Complete"
+  ],
+  "5660": [
+    "crates/native/src/udp_send_batch/flusher.rs",
+    "                OVERSIZED.fetch_add(1, Ordering::Relaxed);\n                offset = end;",
+    "                return Err(error);",
+    "native",
+    "udp_send_batch::tests::an_oversized_segment_in_the_fallback_is_skipped_and_the_rest_sent",
+    "Message too long"
+  ],
+  "5661": [
+    "crates/native/src/udp_send_batch/priority.rs",
+    "            PrioritySend::Oversized => return Ok(()),\n",
+    "            PrioritySend::Oversized => restore(),\n",
+    "native",
+    "udp_send_batch::tests::an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure",
+    "not sent again"
+  ],
+  "5662": [
+    "crates/native/src/udp_send_batch.rs",
+    "    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR)",
+    "    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR) || error.kind() == io::ErrorKind::PermissionDenied",
+    "native",
+    "udp_send_batch::tests::an_oversized_message_in_a_batch_is_skipped_and_the_rest_sent",
+    "PermissionDenied"
+  ],
+  "5663": [
+    "crates/native/src/error.rs",
+    "WtCode::ESessionClosed | WtCode::ESessionIdleTimeout => Self::Ended,",
+    "WtCode::ESessionIdleTimeout => Self::Ended,",
+    "native",
+    "error::tests::locally_closed_connection_is_session_closed",
+    "Ended"
+  ],
+  "5665": [
+    "crates/native/src/stream_fault.rs",
+    "matches!(self, Self::Stream(fault) if fault.code() == E_SESSION_CLOSED)",
+    "matches!(self, Self::Stream(fault) if fault.code() != E_STREAM_RESET)",
+    "native",
+    "session::tests::discard_error_classification_separates_terminal_and_expected",
+    "ends_session"
+  ],
+  "5666": [
+    "crates/native/src/stream_fault.rs",
+    "|| matches!(self, Self::Stream(fault) if fault.code() == E_STREAM_RESET)",
+    "|| matches!(self, Self::Stream(StreamFault::Code(E_STREAM_RESET)))",
+    "native",
+    "session::tests::discard_error_classification_separates_terminal_and_expected",
+    "is_expected"
+  ],
+  "5667": [
+    "crates/native/src/stream_fault.rs",
+    "Self::DeferredLockPoisoned => \"E_INTERNAL: deferred stream lock poisoned\",",
+    "Self::DeferredLockPoisoned => \"E_INTERNAL\",",
+    "native",
+    "session::tests::discard_error_classification_separates_terminal_and_expected",
+    "deferred stream lock poisoned"
+  ],
+  "5668": [
+    "crates/native/src/session/stream_discard.rs",
+    "            if fault.ends_session() {",
+    "            if fault.is_expected() {",
+    "native",
+    "session::tests::close_race_does_not_mark_the_drain_failed",
+    "drain continues past a reset"
+  ],
+  "5669": [
+    "crates/wasm/src/governor.rs",
+    "!matches!(self, Self::MissingOwner(_) | Self::MissingSessionOwner)",
+    "!matches!(self, Self::MissingOwner(_))",
+    "wasm",
+    "governor::tests::each_rate_limit_refusal_keeps_its_text",
+    "is_rate_limited"
+  ],
+  "5670": [
+    "crates/wasm/src/endpoint/datagrams.rs",
+    "                    if err.is_rate_limited() {",
+    "                    if !err.is_rate_limited() {",
+    "wasm",
+    "endpoint::tests::datagrams::server_datagram_ingress_rate_limit_drops_and_keeps_the_connection",
+    "must not close the connection"
+  ],
+  "5671": [
+    "crates/wasm/src/endpoint/connect_server.rs",
+    "                Err(err) if err.is_rate_limited() => {",
+    "                Err(err) if !err.is_rate_limited() => {",
+    "wasm",
+    "endpoint::tests::budgets_limits::server_handshake_rate_limit_answers_the_connect_with_429",
+    "429"
+  ],
+  "5672": [
+    "crates/native/src/session_napi.rs",
+    "wait_session_stream_capacity(id, timeout_ms, StreamKind::Bidi).await",
+    "wait_session_stream_capacity(id, timeout_ms, StreamKind::Uni).await",
+    "native",
+    "session_napi::tests::session_promise_routes_follow_counted_helpers",
+    "wait_bidi_capacity"
+  ],
+  "5673": [
+    "crates/native/src/session_registry.rs",
+    "            Self::EARLY,\n            Self::CONFIRMED,",
+    "            Self::EARLY,\n            Self::EARLY,",
+    "native",
+    "session::tests::loopback_covers_datagram_stream_and_stats_paths",
+    "Confirmed"
+  ],
+  "5674": [
+    "crates/native/src/session_napi.rs",
+    ".is_none_or(|state| state.get() != session_registry::ZeroRtt::Early)",
+    ".is_none_or(|state| state.get() == session_registry::ZeroRtt::Confirmed)",
+    "native",
+    "session::tests::loopback_covers_datagram_stream_and_stats_paths",
+    "handshake_confirmed"
+  ],
+  "5675": [
+    "crates/native/src/server_napi/ops.rs",
+    "if let Some(tx) = state.shutdown_tx.take() {",
+    "if let Some(tx) = state.shutdown_tx.as_ref() {",
+    "native",
+    "server_napi::tests::server_handle_for_test_covers_tls_close_and_snapshots",
+    "closed server refuses rotation"
+  ],
+  "5676": [
+    "crates/native/src/client_stream/discard.rs",
+    "            *slot = BudgetSlot::Installed(config.materialize());",
+    "            return Ok(Some(config.materialize()));",
+    "native",
+    "client_stream::client_stream_tests::write_path_materializes_deferred_budget",
+    "must materialize the deferred budget"
+  ],
+  "5677": [
+    "crates/wasm/src/server_tls/sni_config.rs",
+    "        normalize_sni_name(server_name).map(Self)\n",
+    "        Ok(Self(server_name.to_string()))\n",
+    "wasm",
+    "server_tls::tests::upsert_and_remove_edit_the_sni_map_in_place",
+    "one.test"
+  ],
+  "5678": [
+    "crates/wasm/src/endpoint/primary.rs",
+    "            Self::Live(connect) => Self::Closed {\n                connect: Some(connect),\n                established: true,\n            },",
+    "            Self::Live(connect) => Self::Closed {\n                connect: Some(connect),\n                established: false,\n            },",
+    "wasm",
+    "endpoint::tests::session_lifecycle::closing::a_connection_closes_after_the_grace_period_once_its_last_session_ends",
+    "right: (0, 0)"
+  ],
+  "5679": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "            aux: count,\n",
+    "            aux: 0,\n",
+    "native",
+    "stream_sink::tests::drop_newest_counts_and_discloses_gap",
+    "right: 3"
+  ],
+  "5680": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "            stream_offset,\n            aux,\n        };\n        self.commit(rec_len, cost, fields, payload);",
+    "            stream_offset,\n            aux: 0,\n        };\n        self.commit(rec_len, cost, fields, payload);",
+    "native",
+    "stream_sink::tests::task_wire_reset_carries_app_code",
+    "right: 42"
+  ],
+  "5681": [
+    "crates/native/src/server_accept.rs",
+    "        .enable_0rtt(enable_0rtt)",
+    "        .enable_0rtt(false)",
+    "native",
+    "client::connect_0rtt_tests::one_ticket_marks_only_the_connect_that_took_it",
+    "panicked"
+  ],
+  "5682": [
+    "crates/native/src/client/connect.rs",
+    "            insecure_skip_verify: self.insecure_skip_verify,",
+    "            insecure_skip_verify: false,",
+    "native",
+    "client::client_tests::connect_dispatch_retains_only_the_requested_endpoint_owner",
+    "panicked"
+  ],
+  "5683": [
+    "crates/native/src/client/tls.rs",
+    "        return Ok(std::sync::Arc::clone(platform_root_store()));",
+    "        return Ok(std::sync::Arc::new(rustls::RootCertStore::clone(platform_root_store())));",
+    "native",
+    "client::client_tests::platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca",
+    "ptr_eq"
+  ],
+  "5684": [
+    "crates/native/src/egress_pacer/worker.rs",
+    ".filter_map(|(target, admit)| admit.then_some(target))",
+    ".filter_map(|(target, _admit)| Some(target))",
+    "native",
+    "egress_pacer::tests::the_jobs_target_ids_match_the_admitted_indices",
+    "panicked"
+  ],
+  "5685": [
+    "crates/native/src/server_accept/handshake.rs",
+    "            write!(f, \" <- {s}\")?;",
+    "            write!(f, \" {s}\")?;",
+    "native",
+    "server_accept::handshake::tests::an_error_chain_lists_every_source_outermost_first",
+    "handshake <- tls <- bad cert"
+  ],
+  "5686": [
+    "crates/native/src/read_group/queue.rs",
+    "            *count.get_mut() -= 1;",
+    "            *count.get_mut() -= 0;",
+    "native",
+    "read_group::tests::the_queue_counts_entries_per_key_and_purges_only_a_key_that_has_some",
+    "assertion"
+  ],
+  "5687": [
+    "crates/native/src/read_group/queue.rs",
+    "        let Some(count) = self.per_key.remove(&key) else {",
+    "        let Some(count) = self.per_key.remove(&key).filter(|_| false) else {",
+    "native",
+    "read_group::tests::the_queue_counts_entries_per_key_and_purges_only_a_key_that_has_some",
+    "assertion"
+  ],
+  "5688": [
+    "crates/native/src/client/config.rs",
+    "    opts.get(\"limits\").map_or_else(",
+    "    opts.get(\"no-limits\").map_or_else(",
+    "native",
+    "client::client_tests::client_limits_come_from_the_parsed_options_with_the_limits_errors",
+    "assertion"
+  ],
+  "5689": [
+    "crates/wasm/src/endpoint/stream_read.rs",
+    "    let mut rs = conn.recv_stream(id);",
+    "    out.reserve(max_bytes.min(buf_cap));\n    let mut rs = conn.recv_stream(id);",
+    "wasm",
+    "endpoint::tests::session_close::read_stream_allocates_nothing_for_a_stream_with_nothing_to_read",
+    "no buffer before any byte is readable"
+  ],
+  "5690": [
+    "crates/wasm/src/endpoint/stream_dispatch.rs",
+    "                    && st.kind.is_none_or(|k| k == h3::frame::HEADERS)",
+    "                    && st.kind.is_some_and(|k| k == h3::frame::HEADERS)",
+    "wasm",
+    "endpoint::tests::connect_server::unlatched_connect_storm_resets_without_unbounded_buffers",
+    "panicked"
+  ],
+  "5691": [
+    "crates/wasm/src/endpoint/stream_dispatch_wt.rs",
+    "            if s.in_streams.get(&id).is_some_and(|st| !st.sid_read) {",
+    "            if s.in_streams.get(&id).is_some_and(|st| st.sid_read) {",
+    "wasm",
+    "endpoint::tests::stream_io::incomplete_wt_session_id_never_routes_or_allocates_even_at_fin",
+    "panicked"
+  ],
+  "5692": [
+    "crates/wasm/src/endpoint/frame_buf.rs",
+    "        } else if self.start >= self.data.len() - self.start {",
+    "        } else if self.start > self.data.len() {",
+    "wasm",
+    "endpoint::frame_buf::tests::the_consumed_prefix_is_compacted_before_it_outgrows_the_rest",
+    "assertion"
+  ],
+  "5693": [
+    "crates/wasm/src/endpoint/frame_buf.rs",
+    "        data.drain(..std::mem::take(&mut self.start));",
+    "        self.start = 0;",
+    "wasm",
+    "endpoint::frame_buf::tests::taking_the_unread_bytes_leaves_out_the_consumed_ones",
+    "assertion"
+  ],
+  "5694": [
+    "crates/reference/src/admission.rs",
+    "        state.lock().unwrap_or_else(PoisonError::into_inner)",
+    "        state.lock().unwrap_or_else(|e| panic!(\"{e}\"))",
+    "reference-server",
+    "admission::tests::a_poisoned_admission_lock_keeps_counting_instead_of_panicking",
+    "panicked"
+  ],
+  "5695": [
+    "crates/reference/src/load_client/deadline.rs",
+    "    state.lock().unwrap_or_else(PoisonError::into_inner)",
+    "    state.lock().unwrap_or_else(|e| panic!(\"{e}\"))",
+    "load-client",
+    "deadline::tests::a_poisoned_lane_still_stops_and_charges_its_tail",
+    "panicked"
+  ],
+  "5696": [
+    "crates/reference/src/g6_server/emitter.rs",
+    "        if phase == \"stop\" || stop.load(Ordering::Relaxed) {",
+    "        if phase == \"stop\" || (stop.load(Ordering::Relaxed) && false) {",
+    "g6-server",
+    "tests::the_emitter_stops_on_the_flag_when_there_is_no_phase_file",
+    "within a tick"
+  ],
+  "5697": [
+    "crates/reference/src/mmo_client/run_phases.rs",
+    "            panicked += usize::from(e.is_panic());",
+    "            panicked += usize::from(e.is_panic() && false);",
+    "mmo-client",
+    "tests::joining_sessions_reports_a_panicked_one_and_accepts_aborted_ones",
+    "unwrap_err"
+  ],
+  "5698": [
+    "crates/reference/src/mmo_client/validation.rs",
+    "    if o.shard_count.is_some() && o.storm_cohort > 0 && !o.storm_anchored {",
+    "    if o.shard_count.is_some() && o.storm_cohort > 0 && !o.storm_anchored && false {",
+    "mmo-client",
+    "tests::arms_options_are_validated_as_a_set",
+    "is_err"
+  ],
+  "5699": [
+    "crates/reference/src/mmo_client/args.rs",
+    "    phase_barrier_config(&o)?;\n",
+    "",
+    "mmo-client",
+    "tests::a_bad_phase_barrier_set_is_refused_when_parsing_not_at_the_barrier",
+    "parsed"
+  ],
+  "5700": [
+    "crates/native/src/client/datagram_line.rs",
+    "current.checked_add(bytes).filter(|next| *next <= budget)",
+    "current.checked_add(bytes).filter(|_| true)",
+    "native",
+    "client::client_tests::waiting_client_sends_are_charged_up_to_the_budget_and_give_it_back_on_drop",
+    "refused before any copy"
+  ],
+  "5701": [
+    "crates/native/src/client/datagram_line.rs",
+    "                if admit_when_idle && current == 0 {",
+    "                if admit_when_idle {",
+    "native",
+    "client::client_tests::a_batch_over_the_budget_goes_in_on_an_idle_line_and_then_holds_the_line",
+    "panicked"
+  ],
+  "5702": [
+    "crates/native/src/client/datagrams.rs",
+    "            place.uncharge(sz);",
+    "            let _ = (place, sz);",
+    "native",
+    "client::client_tests::each_sent_element_moves_its_charge_to_the_queue_and_a_failure_returns_the_rest",
+    "left: 30"
+  ],
+  "5703": [
+    "crates/native/src/client/datagram_line.rs",
+    "        self.uncharge(u64::MAX);\n",
+    "",
+    "native",
+    "client::client_tests::a_client_send_that_times_out_in_line_returns_its_charge",
+    "left: 5"
+  ],
+  "5704": [
+    "crates/native/src/datagram_batch.rs",
+    "    lens.take(DATAGRAM_BATCH_MAX as usize)\n",
+    "    lens\n",
+    "native",
+    "client::client_tests::a_batch_charges_only_the_prefix_one_call_carries",
+    "panicked"
+  ],
+  "5705": [
+    "crates/native/src/udp_send_batch/transmit.rs",
+    "        self.socket.record_socket(&inner);\n",
+    "",
+    "native",
+    "udp_send_batch::tests::the_runtime_wrapper_records_its_socket_and_sees_it_closed",
+    "released"
+  ],
+  "5706": [
+    "crates/native/src/server/drain.rs",
+    "                wait_for_socket_release(metrics, timing, phase_deadline, log).await;\n",
+    "",
+    "native",
+    "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
+    "panicked at crates/native/src/server_tests.rs:710"
+  ],
+  "5707": [
+    "crates/native/src/server/drain.rs",
+    "            if !abort_attempted {\n                wait_for_socket_release",
+    "            if true {\n                wait_for_socket_release",
+    "native",
+    "server::tests::after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait",
+    "panicked at crates/native/src/server_tests.rs:799"
+  ],
+  "5708": [
+    "crates/native/src/server/drain.rs",
+    "    let limit = phase_deadline.min(tokio::time::Instant::now() + timing.socket_release);",
+    "    let limit = tokio::time::Instant::now() + timing.socket_release;",
+    "native",
+    "server::tests::the_socket_wait_never_outlasts_the_current_phase_deadline",
+    "panicked at crates/native/src/server_tests.rs:764"
+  ],
+  "5709": [
+    "crates/native/src/server/drain.rs",
+    "                \"debug\",\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
+    "                \"trace\",\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
+    "native",
+    "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
+    "left:"
   ]
 }
