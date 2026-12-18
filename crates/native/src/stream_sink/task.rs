@@ -197,9 +197,8 @@ async fn sink_task_body<R: Send + 'static>(
                     .fetch_add(bytes.len() as u64, Ordering::Relaxed);
                 if let Some(ref mut deframer) = deframer {
                     frames.clear();
-                    if deframer.push_bytes(&bytes, &mut frames).is_err() {
-                        break 'run (RecordType::Error, "E_SINK_FRAME_FAULT", 0, TASK_ERROR);
-                    }
+                    // Frames cut before a fault go out first, whatever the chunking.
+                    let fault = deframer.push_bytes(&bytes, &mut frames).is_err();
                     for frame in frames.drain(..) {
                         let record = Record {
                             kind: RecordType::Message,
@@ -218,6 +217,9 @@ async fn sink_task_body<R: Send + 'static>(
                         {
                             break 'run done;
                         }
+                    }
+                    if fault {
+                        break 'run (RecordType::Error, "E_SINK_FRAME_FAULT", 0, TASK_ERROR);
                     }
                     counters
                         .pending_partial_bytes

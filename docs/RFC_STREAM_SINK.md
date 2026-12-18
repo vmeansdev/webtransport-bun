@@ -325,7 +325,7 @@ production. **Shape parity, not latency parity.**
 
 | Case | Behavior |
 |---|---|
-| Chunk/frame exceeds sizing rule | Raw: impossible (producer caps `read_chunk`). Framed: open-time `E_SINK_BAD_OPTIONS`; wire frame > `maxFrameBytes` → ERROR terminal + `stop()` (wire fault, like harness parse) |
+| Chunk/frame exceeds sizing rule | Raw: impossible (producer caps `read_chunk`). Framed: open-time `E_SINK_BAD_OPTIONS`; wire frame > `maxFrameBytes` → ERROR terminal + `stop()` (wire fault, like harness parse). Native first delivers every frame completed before the faulting header, whatever the chunk boundaries; the wasm cutter drops frames completed in the same chunk as the fault |
 | Consumer dead, block mode | fill → sender throttled (lossless) → heartbeat-based stall deadline → `stop(0)` + `E_SINK_STALLED` terminal + task exit |
 | Consumer dead, drop-newest | drops counted, DROPGAP records with `streamByteOffset` resync anchor; optional `idleTimeoutMs`; resources freed at stream/session close |
 | Consumer alive but slow | never killed (heartbeat ≠ progress); block mode throttles sender instead |

@@ -998,6 +998,78 @@ async fn task_framed_mode_emits_messages_and_faults() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_delivers_every_complete_frame_before_a_fault_at_any_split() {
+    let framing = FramingConfig {
+        header_bytes: 4,
+        length_offset: 0,
+        length_width: 2,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 256,
+    };
+    let frame = |len: u16, seq: u64| {
+        let mut frame = len.to_le_bytes().to_vec();
+        frame.extend([0xAA, 0xBB]);
+        frame.extend(patterned(seq, len as usize));
+        frame
+    };
+    let (good_a, good_b) = (frame(10, 1), frame(5, 2));
+    let mut wire = good_a.clone();
+    wire.extend_from_slice(&good_b);
+    // A header claiming more than max_frame_bytes.
+    wire.extend_from_slice(&[0xE8, 0x03, 0, 0]);
+    let cap: u32 = 4096;
+    for split in 0..=wire.len() {
+        let harness = spawn_task_harness(
+            cap,
+            FLAG_FRAMING,
+            OverflowMode::Block,
+            Some(framing.clone()),
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        for part in [&wire[..split], &wire[split..]] {
+            harness
+                .tx
+                .send_timeout(
+                    Ok(bytes::Bytes::copy_from_slice(part)),
+                    std::time::Duration::from_secs(2),
+                )
+                .await
+                .unwrap();
+        }
+        let mut buffer = finish_writer(harness.task, 3000).await;
+        let mut consumer = RefConsumer::new(buffer.base(), cap);
+        let mut messages = Vec::new();
+        let terminal = loop {
+            let record = consumer.next().expect("the task must end with a terminal");
+            if record.kind != RecordType::Message as u8 {
+                break record;
+            }
+            messages.push((record.stream_offset, record.payload));
+        };
+        assert_eq!(
+            messages,
+            vec![(0, good_a.clone()), (good_a.len() as u64, good_b.clone())],
+            "good frames before a fault must be delivered (split {split})"
+        );
+        assert_eq!(terminal.kind, RecordType::Error as u8, "split {split}");
+        assert_eq!(terminal.payload, b"E_SINK_FRAME_FAULT", "split {split}");
+        assert_eq!(
+            terminal.stream_offset,
+            (good_a.len() + good_b.len()) as u64,
+            "split {split}"
+        );
+        assert!(consumer.next().is_none(), "split {split}");
+        assert_eq!(harness.counters.records.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            harness.counters.task_state.load(Ordering::Acquire),
+            TASK_ERROR
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_oversized_record_ends_with_an_internal_terminal() {
     let cap: u32 = 1024;
     let harness = spawn_task_harness(
