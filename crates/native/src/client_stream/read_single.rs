@@ -281,7 +281,7 @@ async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuf
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            if let Some(slot) = bridge.read_error_slot.or(deferred_slot.as_ref()) {
+            if let Some(slot) = deferred_slot {
                 if let Ok(guard) = slot.lock() {
                     if let Some(fault) = *guard {
                         return Err(fault.into_napi());

@@ -22,7 +22,6 @@ impl ReadHandle for ClientUniRecvHandle {
     fn bridge_ctx(&self) -> BridgeReadCtx<'_> {
         BridgeReadCtx {
             read_rx: &self.read_rx,
-            read_error_slot: self.read_error_slot.as_ref(),
             deferred_read_error_slot: &self.deferred_read_error_slot,
             read_abort: &self.read_abort,
             read_aborted: &self.read_aborted,

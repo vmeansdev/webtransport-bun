@@ -11,7 +11,6 @@ use tokio::sync::{mpsc, Mutex as TokioMutex, Notify};
 
 pub(super) struct BridgeReadCtx<'a> {
     pub(super) read_rx: &'a Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
-    pub(super) read_error_slot: Option<&'a ReadErrorSlot>,
     pub(super) deferred_read_error_slot: &'a Mutex<Option<ReadErrorSlot>>,
     pub(super) read_abort: &'a Notify,
     pub(super) read_aborted: &'a AtomicBool,
@@ -53,7 +52,7 @@ pub(super) async fn read_bridge_batch(
             .lock()
             .ok()
             .and_then(|guard| guard.clone());
-        if let Some(slot) = ctx.read_error_slot.or(deferred_slot.as_ref()) {
+        if let Some(slot) = deferred_slot {
             if let Ok(guard) = slot.lock() {
                 if let Some(fault) = *guard {
                     return Err(fault.into_napi());

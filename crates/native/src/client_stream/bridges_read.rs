@@ -149,5 +149,5 @@ pub(super) fn spawn_recv_bridge_on_with_permit(
         }
         bridge.ended = true;
     });
-    (read_rx, stop_tx, Some(read_error_slot))
+    (read_rx, stop_tx, read_error_slot)
 }

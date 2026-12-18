@@ -23,7 +23,6 @@ pub struct ClientUniRecvHandle {
     pub(super) sink: Mutex<Option<Arc<ActiveSink>>>,
     pub(super) read_rx: Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
     pub(super) stop_tx: std::sync::Mutex<Option<oneshot::Sender<u32>>>,
-    pub(super) read_error_slot: Option<ReadErrorSlot>,
     pub(super) deferred_recv: Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
     /// Terminal event a batch consumed while still holding bytes; see
     /// [`TerminalLatch`].

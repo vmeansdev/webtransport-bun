@@ -22,7 +22,6 @@ impl ClientUniRecvHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
-            read_error_slot: None,
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
@@ -53,7 +52,6 @@ impl ClientUniRecvHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             stop_tx: std::sync::Mutex::new(None),
-            read_error_slot: None,
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
@@ -85,7 +83,6 @@ impl ClientUniRecvHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             stop_tx: std::sync::Mutex::new(None),
-            read_error_slot: None,
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             read_hold: ReadHold::default(),
@@ -184,7 +181,7 @@ impl ClientUniRecvHandle {
         self.deferred_read_error_slot
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
-            .replace(read_error_slot.expect("receive bridge always has an error slot"));
+            .replace(read_error_slot);
         if stop_bridge_started_after_abort(&self.stop_tx, &self.read_aborted, &self.read_stop_code)
         {
             return Err(crate::error::from_reason("E_STREAM_RESET"));

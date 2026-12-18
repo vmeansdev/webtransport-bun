@@ -145,7 +145,6 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
         let (guard, active) = slot(false);
         let (mut rx, _stop, fault) =
             spawn_recv_bridge_on_with_permit(runtime, recv, Some(guard), None, None);
-        let fault = fault.expect("error slot");
         let first = bounded("the first chunk", rx.recv()).await;
         assert!(first.is_some());
         arm(panic_owner(&*fault), "read");

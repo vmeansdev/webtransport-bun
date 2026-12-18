@@ -236,5 +236,5 @@ pub(super) type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 pub(super) type ReadBridgeParts = (
     mpsc::Receiver<StreamChunk>,
     oneshot::Sender<u32>,
-    Option<ReadErrorSlot>,
+    ReadErrorSlot,
 );

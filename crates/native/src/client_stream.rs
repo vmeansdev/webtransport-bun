@@ -31,6 +31,8 @@ mod write_admit;
 mod write_gate;
 
 #[cfg(test)]
+mod bridge_fault_tests;
+#[cfg(test)]
 mod bridge_panic_tests;
 #[cfg(test)]
 mod bridge_release_tests;

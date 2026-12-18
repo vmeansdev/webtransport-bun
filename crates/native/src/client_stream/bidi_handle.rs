@@ -46,7 +46,6 @@ pub struct ClientBidiStreamHandle {
     /// Send-direction budget, derived from `budget` on the first write.
     pub(super) send_budget: Mutex<Option<StreamBudget>>,
     pub(super) write_error_slot: Mutex<Option<WriteErrorSlot>>,
-    pub(super) read_error_slot: Option<ReadErrorSlot>,
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,
     /// Wakes a pending napi `read()` when JS resets/stops the readable half.
     /// The channel receiver alone is insufficient here: the bridge can still

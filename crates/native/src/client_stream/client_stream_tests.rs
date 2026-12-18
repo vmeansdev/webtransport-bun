@@ -874,13 +874,13 @@ async fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
     }
 }
 
-type ServerSlot = (
+pub(super) type ServerSlot = (
     Arc<crate::server_metrics::ServerMetrics>,
     Arc<crate::session_registry::SessionMetrics>,
     std::sync::Mutex<Option<tokio::sync::futures::OwnedNotified>>,
 );
 
-fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
+pub(super) fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
     let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
     let session = Arc::new(crate::session_registry::SessionMetrics::default());
     let counter = if bidi {
