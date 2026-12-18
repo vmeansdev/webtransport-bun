@@ -164,7 +164,9 @@ impl Channel {
         self.send(&ready)?;
         let mut expected = b"ARMED\n".to_vec();
         expected.extend_from_slice(&ready);
-        let mut buffer = [0u8; MAX_ACK];
+        // On the heap: a 16 KiB array held across the await below would make
+        // this future, and every future that awaits it, 16 KiB larger.
+        let mut buffer = vec![0u8; MAX_ACK];
         loop {
             if tokio::time::Instant::now() >= deadline {
                 self.failed = true;

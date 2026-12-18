@@ -1696,8 +1696,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux.rs": {
     "decision": "no-default",
-    "digest": "e1019d7d7b775b271d82873f62f7b1de8e7633dc436a5bc4d1baf5eb4a44d147",
-    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "53e4a506c06f347c3f5b883dafc5b1a5ff1f0d414aaf30a6ede7574acdf0ab80",
+    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed"
   },
   "file/crates/wasm/src/bridge.rs": {
     "decision": "no-default",
@@ -2281,8 +2281,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux_tests.rs": {
     "decision": "no-default",
-    "digest": "a2af095f456e0052f51f364a49378b48b65923cc5f1c52c6fb99d3b5659bf862",
-    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed"
+    "digest": "9008999478708b4e49727d9e3ac8b1ab0ffc95dd3b178d7976136ca36ce41912",
+    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed"
   },
   "file/crates/reference/src/receiver_diagnostic_tests.rs": {
     "decision": "no-default",

@@ -63,7 +63,7 @@ fn assert_peer_closed(parent: &UnixDatagram) {
 
 async fn ready(parent: &UnixDatagram) -> Vec<u8> {
     tokio::time::timeout(Duration::from_millis(500), async {
-        let mut buffer = [0; MAX_ACK];
+        let mut buffer = vec![0; MAX_ACK];
         loop {
             match parent.recv(&mut buffer) {
                 Ok(n) => return buffer[..n].to_vec(),

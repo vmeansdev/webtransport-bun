@@ -3460,7 +3460,7 @@
     ]
   },
   "crates/reference/src/receiver_diagnostic/linux.rs": {
-    "sha256": "4e0d32e77c9fe67599dd95e400d5c05902d9ae11ff959ac812ba8b11f685ce9c",
+    "sha256": "149249c5413a01befc3d048b00ce10904402d8fa7cc2c4f5da60c70a857bda49",
     "candidates": [
       "pid: 0,",
       "uid: 0,",
@@ -3470,7 +3470,7 @@
     ]
   },
   "crates/reference/src/receiver_diagnostic/linux_tests.rs": {
-    "sha256": "81af8b46144aacfaefb26eb523c68fd9489851ad75031c56d33d896e7ae19b76"
+    "sha256": "3e77a5a74a24f489bde05fe683549e2bf7a3798497f4be1258393b79d49507ac"
   },
   "crates/reference/src/receiver_diagnostic_tests.rs": {
     "sha256": "17ab5429054f5db4dd721afae26fd630cf977082f58b00bbb8725ef503252fdb",
