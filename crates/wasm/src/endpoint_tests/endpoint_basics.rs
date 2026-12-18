@@ -223,6 +223,53 @@ fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     assert!(!server2.enable_0rtt());
 }
 
+/// The endpoint builder leaves validation to the governor and the rate
+/// limiter, and still refuses each invalid input with its own text, limits
+/// first.
+#[test]
+fn invalid_limits_and_rate_limits_refuse_endpoint_construction() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let bad_limits = WasmLimits {
+        max_sessions: 0,
+        ..WasmLimits::default()
+    };
+    let bad_rates = WasmRateLimits {
+        handshakes_per_sec: 0,
+        ..WasmRateLimits::default()
+    };
+    let build = |limits: &WasmLimits, rate_limits: &WasmRateLimits| {
+        WtEndpoint::with_options(
+            Side::Server,
+            saddr,
+            caddr,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rate_limits.clone(),
+                ..EndpointOptions::default()
+            },
+        )
+        .err()
+    };
+    let limits_error = "E_INTERNAL: maxSessions must be a positive integer";
+    let rates_error = "E_INTERNAL: rateLimits.handshakesPerSec must be a positive integer";
+    assert_eq!(
+        build(&bad_limits, &WasmRateLimits::default()).as_deref(),
+        Some(limits_error),
+        "invalid limits must refuse construction"
+    );
+    assert_eq!(
+        build(&WasmLimits::default(), &bad_rates).as_deref(),
+        Some(rates_error),
+        "invalid rate limits must refuse construction"
+    );
+    assert_eq!(
+        build(&bad_limits, &bad_rates).as_deref(),
+        Some(limits_error),
+        "limits are checked before rate limits"
+    );
+}
+
 #[test]
 fn sooner_deadline_and_active_wt_count_edges() {
     use quinn_proto::{Dir, Side};

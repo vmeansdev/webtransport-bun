@@ -41,8 +41,8 @@ impl WtEndpoint {
             congestion_control,
         } = options;
         let is_server = matches!(role, Role::Server(_));
-        limits.validate()?;
-        rate_limits.validate()?;
+        // Each constructor validates its own input: Governor::new the limits,
+        // PeerRateLimiter::new the limits and then the rate limits.
         let governor = Governor::new(limits.clone())?;
         let rate_limiter = PeerRateLimiter::new(rate_limits, &limits)?;
         let handshake_timeout_ms = limits.handshake_timeout_ms;
