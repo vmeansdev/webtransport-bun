@@ -22,12 +22,16 @@ fn close_is_exclusive_with_admission_and_preserves_owned_releases() {
     let cut = component.try_exclusive().unwrap();
     assert!(component.quiescent());
     cut.seal();
-    assert!(component
-        .start_at(IntervalKind::ReflectQueueWait, 2_000)
-        .is_none());
-    assert!(component
-        .reserve(GaugeKind::ReflectReservedSlots, 1)
-        .is_none());
+    assert!(
+        component
+            .start_at(IntervalKind::ReflectQueueWait, 2_000)
+            .is_none()
+    );
+    assert!(
+        component
+            .reserve(GaugeKind::ReflectReservedSlots, 1)
+            .is_none()
+    );
     assert!(component.quiescent());
     assert_eq!(component.snapshot().errors, 2);
 }
@@ -45,9 +49,11 @@ fn late_component_reports_creation_phase_without_fabricated_earlier_cuts() {
     let snap = component.snapshot();
     assert_eq!(snap.cuts.len(), 1);
     assert_eq!(snap.cuts[0].phase, "drain");
-    assert!(component
-        .start_at(IntervalKind::ReflectSendCall, 1)
-        .is_some());
+    assert!(
+        component
+            .start_at(IntervalKind::ReflectSendCall, 1)
+            .is_some()
+    );
 }
 
 #[test]
@@ -249,9 +255,11 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     let snapshot = gauge.snapshot();
     assert_eq!(snapshot.current, 0);
     assert!(snapshot.phase_high_water.iter().all(|&value| value <= 4));
-    assert!(snapshot.phase_high_water[1..]
-        .iter()
-        .all(|&value| value > 0));
+    assert!(
+        snapshot.phase_high_water[1..]
+            .iter()
+            .all(|&value| value > 0)
+    );
 }
 
 #[test]

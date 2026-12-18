@@ -2,9 +2,9 @@
 //! piece to its last, what its exit does to the half, and when a FIN may be
 //! queued.
 
-use super::state::{session_closed_error, SendAbort};
+use super::state::{SendAbort, session_closed_error};
 use super::write_admit::WriteTarget;
-use crate::stream_fault::{StreamFault, E_SESSION_CLOSED};
+use crate::stream_fault::{E_SESSION_CLOSED, StreamFault};
 use napi::Result;
 use std::future::Future;
 use std::sync::atomic::Ordering;

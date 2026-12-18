@@ -97,9 +97,10 @@ impl Drop for ClientUniSendHandle {
         if self.delivered.load(Ordering::Acquire)
             && !self.finished.load(Ordering::Acquire)
             && !self.released.load(Ordering::Acquire)
-            && let Some(watch) = self.slot_watch.get() {
-                watch.store(true, Ordering::Release);
-            }
+            && let Some(watch) = self.slot_watch.get()
+        {
+            watch.store(true, Ordering::Release);
+        }
         self.release_live_counter();
     }
 }
@@ -166,9 +167,10 @@ impl ClientUniSendHandle {
         // it leaves part of itself queued.
         let state = &self.write_error_slot;
         if state.gate.finish(&state.abort)
-            && let Some(tx) = tx {
-                state.send_finish(&tx);
-            }
+            && let Some(tx) = tx
+        {
+            state.send_finish(&tx);
+        }
         Ok(())
     }
 

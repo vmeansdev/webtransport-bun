@@ -3,8 +3,8 @@
 
 use crate::client_stream::StreamKind;
 use napi::Result;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::Notify;
 use tokio::time::{Duration, Instant};
 
@@ -206,17 +206,17 @@ pub(crate) use datagrams_recv::{
 #[cfg(test)]
 pub(crate) use datagrams_send::send_datagram_mirror_paced_with;
 pub(crate) use datagrams_send::{
-    send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
-    try_send_datagram_for_session, try_send_datagram_on_state, SendRefusal,
-};
-pub(crate) use stream_discard::{
-    discard_bidi_streams_for_session, discard_uni_streams_for_session,
+    SendRefusal, send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
+    try_send_datagram_for_session, try_send_datagram_on_state,
 };
 #[cfg(test)]
 use stream_discard::{
+    DiscardableStream, STREAM_DISCARD_QUEUE_IDLE, StreamDiscardOutcome, StreamDiscardSink,
     discard_streams_for_session, drain_queued_discard_streams, finish_stream_discard,
-    lock_with_deadline, wait_for_stream_discard, DiscardableStream, StreamDiscardOutcome,
-    StreamDiscardSink, STREAM_DISCARD_QUEUE_IDLE,
+    lock_with_deadline, wait_for_stream_discard,
+};
+pub(crate) use stream_discard::{
+    discard_bidi_streams_for_session, discard_uni_streams_for_session,
 };
 pub(crate) use streams::*;
 

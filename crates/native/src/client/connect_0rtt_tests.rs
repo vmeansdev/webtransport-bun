@@ -1,6 +1,6 @@
 use super::resolver::StaticSocketResolver;
-use super::{run_connect_0rtt, RunConnectResult};
-use crate::zero_rtt::{shared_tls_for_identity, TlsIdentityKey};
+use super::{RunConnectResult, run_connect_0rtt};
+use crate::zero_rtt::{TlsIdentityKey, shared_tls_for_identity};
 use std::sync::Arc;
 use std::time::Duration;
 

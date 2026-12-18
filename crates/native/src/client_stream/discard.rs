@@ -7,7 +7,7 @@ use napi::Result;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex as TokioMutex, Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -109,9 +109,10 @@ pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<Stre
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
     if matches!(*slot, BudgetSlot::Deferred(_))
-        && let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None) {
-            *slot = BudgetSlot::Installed(config.materialize());
-        }
+        && let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None)
+    {
+        *slot = BudgetSlot::Installed(config.materialize());
+    }
     Ok(slot.installed().cloned())
 }
 
@@ -223,9 +224,10 @@ pub(super) fn install_read_bridge(
         return Ok(());
     }
     if let Ok(mut guard) = slots.stop_tx.lock()
-        && let Some(tx) = guard.take() {
-            let _ = tx.send(slots.stop_code.load(Ordering::Acquire));
-        }
+        && let Some(tx) = guard.take()
+    {
+        let _ = tx.send(slots.stop_code.load(Ordering::Acquire));
+    }
     // Release must happen even past a poisoned lock: `take` is one step.
     slots
         .read_rx
@@ -266,10 +268,11 @@ pub(super) fn mark_abandoned_receive(
         return;
     }
     if let Ok(mut deferred) = deferred_recv.lock()
-        && let Some((_, guard)) = deferred.as_mut() {
-            guard.mark_abandoned();
-            return;
-        }
+        && let Some((_, guard)) = deferred.as_mut()
+    {
+        guard.mark_abandoned();
+        return;
+    }
     if let Some(watch) = slot_watch.get() {
         watch.store(true, Ordering::Release);
     }

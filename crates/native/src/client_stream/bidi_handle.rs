@@ -9,7 +9,7 @@ use napi::{Env, JsTypedArray};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
 #[napi]
 pub struct ClientBidiStreamHandle {
@@ -79,11 +79,13 @@ impl Drop for ClientBidiStreamHandle {
             &self.slot_watch,
             dealt_with || self.read_aborted.load(Ordering::Acquire),
         );
-        if !dealt_with && !self.finished.load(Ordering::Acquire)
+        if !dealt_with
+            && !self.finished.load(Ordering::Acquire)
             && let Ok(mut slot) = self.send_slot.lock()
-                && let Some(slot) = slot.as_mut() {
-                    slot.mark_abandoned();
-                }
+            && let Some(slot) = slot.as_mut()
+        {
+            slot.mark_abandoned();
+        }
         end_unfinished_lazy_send(
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),

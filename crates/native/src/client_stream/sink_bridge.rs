@@ -3,9 +3,9 @@
 use super::*;
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_sink::{
-    clock_now_ns, resolve_sink_options, ring_base, run_sink_task, try_acquire_sink_slot, Deframer,
-    NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing, SinkSource,
-    SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    Deframer, NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing,
+    SinkSource, SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    clock_now_ns, resolve_sink_options, ring_base, run_sink_task, try_acquire_sink_slot,
 };
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsTypedArray, Result, TypedArrayType};

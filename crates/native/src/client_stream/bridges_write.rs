@@ -1,10 +1,10 @@
 //! Background write-bridge tasks for bidi and uni send streams.
 
 use super::bridge_end::Abandoned;
-use super::send_budget::{SendChunk, SEND_STEP_BYTES};
+use super::send_budget::{SEND_STEP_BYTES, SendChunk};
 use super::*;
 use crate::panic_guard::{panic_owner, panic_point};
-use crate::stream_fault::{wire_code, StreamFault};
+use crate::stream_fault::{StreamFault, wire_code};
 use tokio::sync::mpsc;
 
 mod spawn;
@@ -45,9 +45,10 @@ async fn wait_for_command(
     // Reset can fire after select polls the latch but before recv observes
     // disposal of the last sender. Never turn that reset into an implicit FIN.
     if matches!(idle, Idle::Command(None))
-        && let Some(code) = abort.code() {
-            return Err(code);
-        }
+        && let Some(code) = abort.code()
+    {
+        return Err(code);
+    }
     Ok(idle)
 }
 

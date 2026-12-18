@@ -510,9 +510,10 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     assert_eq!(outcome.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
     assert_eq!(outcome.codes.len(), cap + 3);
     let tail: Vec<u8> = outcome.codes[outcome.codes.len() - 3..].to_vec();
-    assert!(tail
-        .iter()
-        .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8));
+    assert!(
+        tail.iter()
+            .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8)
+    );
     assert_eq!(queue_totals(), (0, 0, 0));
 }
 
@@ -640,9 +641,11 @@ fn the_option_reconciles_against_the_one_process_configuration() {
     let b = pacer_config(60_000, Some(32), None);
     let conflict = reconcile(Some(&a), &b).unwrap_err();
     assert!(conflict.contains("conflicts"), "{conflict}");
-    assert!(reconcile(None, &a)
-        .unwrap_err()
-        .contains("resolved the egress pacer as off"));
+    assert!(
+        reconcile(None, &a)
+            .unwrap_err()
+            .contains("resolved the egress pacer as off")
+    );
 }
 
 const CHILD: &str = "WT_TEST_PACER_CONFIG_CHILD";

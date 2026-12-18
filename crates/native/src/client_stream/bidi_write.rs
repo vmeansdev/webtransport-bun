@@ -4,8 +4,8 @@ use super::*;
 use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
 use napi::Result;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::{mpsc, oneshot};
 
 impl ClientBidiStreamHandle {
@@ -101,9 +101,10 @@ impl ClientBidiStreamHandle {
             return Err(ended_half_error(self.write_state().as_deref()));
         }
         if let Ok(slot) = self.write_error_slot.lock()
-            && let Some(fault) = slot.as_ref().and_then(|state| state.fault()) {
-                return Err(fault.into_napi());
-            }
+            && let Some(fault) = slot.as_ref().and_then(|state| state.fault())
+        {
+            return Err(fault.into_napi());
+        }
         if bytes.is_empty() {
             return Ok(());
         }
@@ -142,18 +143,20 @@ impl ClientBidiStreamHandle {
         // No write can be waiting on a lazy half (a write starts its bridge),
         // so nothing here needs waking.
         if let Ok(mut lazy) = self.lazy_send_stream.lock()
-            && let Some(mut send_stream) = lazy.take() {
-                drop(lazy);
-                self.end_idle_send_watch();
-                let _ = send_stream.reset(code);
-                release_send_slot(&self.send_slot);
-                return Ok(());
-            }
+            && let Some(mut send_stream) = lazy.take()
+        {
+            drop(lazy);
+            self.end_idle_send_watch();
+            let _ = send_stream.reset(code);
+            release_send_slot(&self.send_slot);
+            return Ok(());
+        }
         // Out of band: the bridge may be parked in write_all with a full queue.
         if self.ensure_write_tx().is_ok()
-            && let Some(state) = self.write_state() {
-                state.abort(code);
-            }
+            && let Some(state) = self.write_state()
+        {
+            state.abort(code);
+        }
         Ok(())
     }
 
@@ -164,9 +167,10 @@ impl ClientBidiStreamHandle {
             // A write in flight queues the FIN as it ends, or resets the half
             // if it leaves part of itself queued.
             if let Ok(state) = self.write_state_or_init()
-                && state.gate.finish(&state.abort) {
-                    state.send_finish(&tx);
-                }
+                && state.gate.finish(&state.abort)
+            {
+                state.send_finish(&tx);
+            }
         }
         Ok(())
     }

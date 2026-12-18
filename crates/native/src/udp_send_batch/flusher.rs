@@ -106,9 +106,10 @@ pub(super) fn send_one_fallback(
             };
             let result = send();
             if result.is_ok()
-                && let Some(wait) = interval.borrow_mut().take() {
-                    wait.finish();
-                }
+                && let Some(wait) = interval.borrow_mut().take()
+            {
+                wait.finish();
+            }
             result
         },
         || {

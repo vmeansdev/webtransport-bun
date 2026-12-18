@@ -1,6 +1,6 @@
 //! How a stream bridge that never reached its own end was let go.
 
-use crate::stream_fault::{StreamFault, E_SESSION_CLOSED};
+use crate::stream_fault::{E_SESSION_CLOSED, StreamFault};
 
 /// A panic unwinds through the bridge's drop. An abort at the server close
 /// abort phase, or a runtime shutting down, drops it without one.

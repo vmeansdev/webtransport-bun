@@ -39,10 +39,11 @@ pub(super) fn register_once<T, E>(
     install: impl FnOnce(usize) -> Result<T, E>,
 ) -> Result<usize, E> {
     if lock(hooked).insert(key)
-        && let Err(err) = install(key) {
-            lock(hooked).remove(&key);
-            return Err(err);
-        }
+        && let Err(err) = install(key)
+    {
+        lock(hooked).remove(&key);
+        return Err(err);
+    }
     Ok(key)
 }
 

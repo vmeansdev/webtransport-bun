@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -235,12 +235,12 @@ mod refusal;
 #[cfg(test)]
 pub(crate) use parse_config::build_live_resolver_from_pem;
 pub(crate) use parse_config::{
-    build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
-    normalize_server_name, parse_certified_key, sni_cap_refusal, SniName,
+    SniName, build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
+    normalize_server_name, parse_certified_key, sni_cap_refusal,
 };
 #[cfg(test)]
 use parse_config::{parse_private_key, parse_resolver_config, wildcard_lookup_key};
-pub(crate) use refusal::{TlsRefusal, MAX_SNI_ENTRIES};
+pub(crate) use refusal::{MAX_SNI_ENTRIES, TlsRefusal};
 
 #[cfg(test)]
 #[path = "server_tls_tests.rs"]

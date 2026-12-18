@@ -3,8 +3,8 @@
 use super::send_budget::SendChunk;
 use super::*;
 use crate::stream_fault::StreamFault;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
 
 fn budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {
@@ -200,10 +200,12 @@ async fn bridge_batch_coalesces_queued_chunks_and_leaves_eof_behind() {
             "coalesced bytes in source order"
         );
         drop(sender);
-        assert!(poll_once(handle.read_batch_inner(4096))
-            .expect("EOF ready")
-            .expect("eof")
-            .is_none());
+        assert!(
+            poll_once(handle.read_batch_inner(4096))
+                .expect("EOF ready")
+                .expect("eof")
+                .is_none()
+        );
     }
 }
 
@@ -256,10 +258,12 @@ async fn bridge_batch_stops_at_the_byte_budget() {
         );
     }
     drop(tx);
-    assert!(poll_once(handle.read_batch_inner(150))
-        .expect("EOF ready")
-        .expect("eof")
-        .is_none());
+    assert!(
+        poll_once(handle.read_batch_inner(150))
+            .expect("EOF ready")
+            .expect("eof")
+            .is_none()
+    );
     assert_eq!(handle.read_hold.held_bytes(), 0);
     assert_eq!(charged(), (0, 0, 0), "EOF releases final batch");
 }
@@ -629,10 +633,12 @@ async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_
     .await
     .expect("the write must fail at its deadline, not pend until the session ends");
     assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
-    assert!(outcome
-        .expect_err("queue is full")
-        .reason
-        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    assert!(
+        outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),
+    );
     assert_eq!(queued_send_bytes(&b), (0, 0), "the reservation is released");
 }
 
@@ -659,10 +665,12 @@ async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
     .await
     .expect("the write must fail at its deadline, not pend");
     assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
-    assert!(outcome
-        .expect_err("queue is full")
-        .reason
-        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    assert!(
+        outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),
+    );
     let send = handle.send_budget.lock().unwrap().clone().expect("budget");
     assert_eq!(queued_send_bytes(&send), (0, 0));
     assert_eq!(send.stream_queued.load(Ordering::Relaxed), 0);
@@ -682,10 +690,12 @@ async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
     .await
     .expect("finishWait must be bounded");
     assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
-    assert!(outcome
-        .expect_err("queue is full")
-        .reason
-        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    assert!(
+        outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),
+    );
     // The stream stays resettable: reset is out of band and never queues.
     handle.reset(5).expect("reset after a timed-out finish");
 }
@@ -996,12 +1006,11 @@ async fn repeated_send_budget_timeouts_share_a_single_log_event() {
     .for_send();
     assert!(budget.try_reserve(4));
     for _ in 0..3 {
-        assert!(!tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            budget.reserve_or_wait(4)
-        )
-        .await
-        .expect("bounded budget wait"));
+        assert!(
+            !tokio::time::timeout(std::time::Duration::from_secs(1), budget.reserve_or_wait(4))
+                .await
+                .expect("bounded budget wait")
+        );
     }
     let event = rx.try_recv().expect("one event");
     assert_eq!(
@@ -2469,10 +2478,12 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
         let count = Arc::new(AtomicU64::new(0));
         *handle.budget.lock().unwrap() = BudgetSlot::Installed(budget(&count));
         assert!(handle.read_ownership.begin_direct_read());
-        assert!(read_deferred_direct_batch(handle.direct_ctx(), 8)
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            read_deferred_direct_batch(handle.direct_ctx(), 8)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             handle.read_ownership.state(),
             ReadOwnershipState::DirectReadActive

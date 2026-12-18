@@ -18945,8 +18945,8 @@
   ],
   "5676": [
     "crates/native/src/client_stream/discard.rs",
-    "            *slot = BudgetSlot::Installed(config.materialize());",
-    "            return Ok(Some(config.materialize()));",
+    "        *slot = BudgetSlot::Installed(config.materialize());",
+    "        return Ok(Some(config.materialize()));",
     "native",
     "client_stream::client_stream_tests::write_path_materializes_deferred_budget",
     "must materialize the deferred budget"

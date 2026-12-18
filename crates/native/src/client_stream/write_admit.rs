@@ -4,7 +4,7 @@ use super::send_admission::Turn;
 use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::state::session_closed_error;
-use super::write_gate::{note_write_timeout, optional, WriteTurn};
+use super::write_gate::{WriteTurn, note_write_timeout, optional};
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};

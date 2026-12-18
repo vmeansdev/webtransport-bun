@@ -270,7 +270,7 @@ async fn sink_task_body<R: Send + 'static>(
                     } else {
                         TASK_ERROR
                     },
-                )
+                );
             }
         }
     };

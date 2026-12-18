@@ -1,6 +1,8 @@
 //! Unit tests for the native WebTransport client.
 
 use super::{
+    CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, ClientDatagramReadState, ClientMetrics,
+    ClientSessionHandle, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
     config::ClientTransportOptions, congestion_controller_label, connect_destination_ip,
@@ -8,9 +10,7 @@ use super::{
     parse_client_limits, parse_client_options, parse_congestion_control,
     parse_qpack_max_table_capacity, platform_root_certs, remove_registry_entry,
     run_client_datagram_forwarder, settle_client_receive_accounting_after_close,
-    try_reserve_client_queued_bytes, ClientDatagramReadState, ClientMetrics, ClientSessionHandle,
-    CongestionControlMode, ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY,
-    CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
+    try_reserve_client_queued_bytes,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -146,8 +146,8 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     assert!(elapsed < std::time::Duration::from_secs(2));
 }
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
-use tokio::time::{timeout, Duration};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
+use tokio::time::{Duration, timeout};
 
 /// Every wait in these tests is bounded; a hang is a failure, not a stall.
 const BOUND: Duration = Duration::from_secs(1);
@@ -940,11 +940,13 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
     handle_connect_callback_status(Some(&handle_id), status);
 
     assert!(closed_flag.load(Ordering::Relaxed));
-    assert!(CLIENT_HANDLE_REGISTRY
-        .lock()
-        .expect("registry lock")
-        .get(&handle_id)
-        .is_none());
+    assert!(
+        CLIENT_HANDLE_REGISTRY
+            .lock()
+            .expect("registry lock")
+            .get(&handle_id)
+            .is_none()
+    );
     timeout(BOUND, close_rx.changed())
         .await
         .expect("close signal deadline")
@@ -1076,10 +1078,12 @@ where
         })
         .await
     });
-    assert!(timeout(BOUND, pending)
-        .await
-        .expect("first poll")
-        .expect("read task"));
+    assert!(
+        timeout(BOUND, pending)
+            .await
+            .expect("first poll")
+            .expect("read task")
+    );
     task
 }
 
@@ -1124,10 +1128,12 @@ async fn a_partial_batch_precedes_eof_when_every_sender_is_gone() {
     assert_eq!(h.queued_bytes(), 0);
 
     // Only the next call reports EOF.
-    assert!(timeout(BOUND, h.read_state().read_batch(64))
-        .await
-        .expect("bounded")
-        .is_none());
+    assert!(
+        timeout(BOUND, h.read_state().read_batch(64))
+            .await
+            .expect("bounded")
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1171,11 +1177,13 @@ async fn each_drained_item_decrements_queued_bytes_exactly_once() {
     tokio::task::yield_now().await;
     assert_eq!(h.queued_bytes(), 0);
     mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
-    assert!(timeout(BOUND, parked)
-        .await
-        .expect("bounded")
-        .expect("join")
-        .is_none());
+    assert!(
+        timeout(BOUND, parked)
+            .await
+            .expect("bounded")
+            .expect("join")
+            .is_none()
+    );
     assert_eq!(h.queued_bytes(), 0);
 }
 
@@ -1287,10 +1295,12 @@ async fn a_read_entered_after_a_close_reports_eof_and_settles_the_remainder() {
     }
     h.handle.initiate_close(0, "test".to_string());
 
-    assert!(timeout(BOUND, h.read_state().read_batch(8))
-        .await
-        .expect("bounded")
-        .is_none());
+    assert!(
+        timeout(BOUND, h.read_state().read_batch(8))
+            .await
+            .expect("bounded")
+            .is_none()
+    );
     h.assert_queued_bytes_settles_to(0).await;
 }
 
@@ -1500,9 +1510,10 @@ async fn join_close_test_tasks(
         let cleanup = timeout(TEARDOWN_BOUND, async {
             while let Some(result) = tasks.join_next().await {
                 if let Err(error) = result
-                    && !error.is_cancelled() {
-                        failures.push(error.to_string());
-                    }
+                    && !error.is_cancelled()
+                {
+                    failures.push(error.to_string());
+                }
             }
         })
         .await;
@@ -2020,9 +2031,11 @@ async fn a_session_transport_reads_gone_only_once_marked() {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let _server = accepted.await.expect("accept task");
     let transport = super::SessionTransport::new(conn, Some(Arc::new(endpoint)));
-    assert!(timeout(Duration::from_millis(50), transport.gone.wait())
-        .await
-        .is_err());
+    assert!(
+        timeout(Duration::from_millis(50), transport.gone.wait())
+            .await
+            .is_err()
+    );
     transport.release();
     assert!(transport.conn().is_none());
     transport.gone.mark();
@@ -2398,7 +2411,12 @@ fn callback_cleanup_reports_only_recovered_registry_poison() {
         .lines()
         .filter(|line| line.contains("client handle registry mutex was poisoned"))
         .collect();
-    assert_eq!(diagnostics, ["webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"]);
+    assert_eq!(
+        diagnostics,
+        [
+            "webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"
+        ]
+    );
 }
 
 #[test]

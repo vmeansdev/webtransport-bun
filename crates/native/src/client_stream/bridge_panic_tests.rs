@@ -4,10 +4,10 @@
 //! reader and writer get the session-closed code and nothing is reported.
 
 use super::bridge_end::{report_mark, reported_since};
-use super::bridge_release_tests::{payload, settled, Rig, CAP};
+use super::bridge_release_tests::{CAP, Rig, payload, settled};
 use super::client_stream_tests::loopback_pair_with;
 use super::*;
-use crate::panic_guard::{panic_owner, PANIC_POINTS};
+use crate::panic_guard::{PANIC_POINTS, panic_owner};
 use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

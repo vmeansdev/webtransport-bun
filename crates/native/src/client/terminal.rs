@@ -3,13 +3,13 @@
 
 use super::session_transport::CONNECTION_GONE_WAIT;
 use super::{
-    settle_client_receive_accounting_after_close, ClientMetrics, ClientSessionClosed,
-    SessionTransport,
+    ClientMetrics, ClientSessionClosed, SessionTransport,
+    settle_client_receive_accounting_after_close,
 };
 use crate::panic_guard::{panic_owner, panic_point};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot, watch, Mutex as TokioMutex, Notify};
+use std::sync::atomic::AtomicBool;
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot, watch};
 
 /// Everything the end of a session has to settle. The session task borrows it,
 /// so it outlives a panic in there.

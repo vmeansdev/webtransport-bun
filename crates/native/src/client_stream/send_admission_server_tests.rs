@@ -7,8 +7,8 @@ use super::send_budget::Tier;
 use super::*;
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::SessionMetrics;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const STEP: u64 = 16 * 1024;
 const CAP: u64 = 256 * 1024;
@@ -726,9 +726,11 @@ async fn a_front_session_whose_half_fills_with_a_stalled_bridge_delays_nobody() 
     assert!(hf.rx.is_empty());
     assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), STEP);
     drop(stalled);
-    assert!(poll_once(&mut wf)
-        .expect("F wakes on local release")
-        .is_ok());
+    assert!(
+        poll_once(&mut wf)
+            .expect("F wakes on local release")
+            .is_ok()
+    );
     assert_eq!(hf.chunk().as_bytes().len() as u64, STEP);
     assert_eq!(f.places(), 0);
     assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), 0);

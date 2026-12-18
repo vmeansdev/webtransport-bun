@@ -1,16 +1,16 @@
 //! Inherent ClientSessionHandle operations (datagrams, streams, metrics, close).
 
 use super::{
-    mark_client_closed_and_notify, note_closing_connection, ClientDatagramReadState,
-    ClientDatagramSendState, ClientSendLine, ClientSessionHandle,
+    ClientDatagramReadState, ClientDatagramSendState, ClientSendLine, ClientSessionHandle,
+    mark_client_closed_and_notify, note_closing_connection,
 };
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
-use crate::error::{from_upstream_error as wt_from_upstream_error, AcceptRefusal, WtResult};
 use crate::CLIENT_RUNTIME;
+use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstream_error};
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
 
 impl ClientSessionHandle {
@@ -79,7 +79,7 @@ impl ClientSessionHandle {
                     return Ok(crate::datagram_batch::DatagramBatchResult::new(
                         0,
                         Some(code.to_string()),
-                    ))
+                    ));
                 }
             };
             let deadline = tokio::time::Instant::now()
@@ -269,9 +269,10 @@ impl ClientSessionHandle {
     pub(super) fn initiate_close(&self, code: u32, reason: String) {
         mark_client_closed_and_notify(&self.closed, &self.datagram_lifecycle_notify);
         if let Some(ref tx) = self.close_tx
-            && tx.send((code, reason.clone())).is_err() {
-                crate::report_channel_closed("client close signal");
-            }
+            && tx.send((code, reason.clone())).is_err()
+        {
+            crate::report_channel_closed("client close signal");
+        }
         if let Some((conn, endpoint)) = self.transport.get() {
             note_closing_connection(&conn, endpoint.as_ref());
             conn.close_session(code, &reason);

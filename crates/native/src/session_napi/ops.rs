@@ -78,7 +78,7 @@ impl SessionHandle {
                     return Ok(crate::datagram_batch::DatagramBatchResult::new(
                         0,
                         Some(refusal.code().to_string()),
-                    ))
+                    ));
                 }
             };
             Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)

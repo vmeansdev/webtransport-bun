@@ -3,10 +3,10 @@
 
 use super::client_tests::loopback_client_connection;
 use super::{
-    connect_outcome, insert_registry_entry, remove_registry_entry, ClientSessionClosed,
-    ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
+    CLIENT_HANDLE_REGISTRY, ClientSessionClosed, ClientSessionHandle, ConnectResult,
+    connect_outcome, insert_registry_entry, remove_registry_entry,
 };
-use crate::panic_guard::{panic_owner, PANIC_POINTS};
+use crate::panic_guard::{PANIC_POINTS, panic_owner};
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;

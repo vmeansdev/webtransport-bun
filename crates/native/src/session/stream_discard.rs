@@ -193,12 +193,16 @@ pub(super) fn finish_stream_discard(
     outcome: StreamDiscardOutcome,
 ) -> Option<u64> {
     if let Some(fault) = outcome.first_failure
-        && !fault.is_expected() {
-            crate::runtime_events::report_stderr!(
-                "webtransport-native: {} discard completed {} stream(s) with {} error(s); first: {}",
-                kind.label(), outcome.completed, outcome.errored, fault.diagnostic()
-            );
-        }
+        && !fault.is_expected()
+    {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: {} discard completed {} stream(s) with {} error(s); first: {}",
+            kind.label(),
+            outcome.completed,
+            outcome.errored,
+            fault.diagnostic()
+        );
+    }
     if outcome.completed == 0
         && outcome.errored == 0
         && !outcome.timed_out

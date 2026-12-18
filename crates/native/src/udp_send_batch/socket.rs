@@ -155,9 +155,10 @@ impl AsyncUdpSocket for BatchedUdpSocket {
             },
         );
         if let Err(error) = &result
-            && error.kind() != io::ErrorKind::WouldBlock {
-                self.backpressure.fail(StoredError::capture(error).to_io());
-            }
+            && error.kind() != io::ErrorKind::WouldBlock
+        {
+            self.backpressure.fail(StoredError::capture(error).to_io());
+        }
         // A flusher failure racing an enqueue is sticky: even if the ring took
         // the allocation, this call must not hide the terminal disposition.
         self.backpressure.check()?;

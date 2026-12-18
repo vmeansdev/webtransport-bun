@@ -49,8 +49,8 @@
 //! it off); the group is created lazily on the first accepted stream, and
 //! nothing creates one when the knob is off.
 
-use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
 use napi::Result;
+use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
 use napi_derive::napi;
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
@@ -150,7 +150,7 @@ mod shared;
 use queue::GroupQueue;
 
 pub use napi_handle::{GroupBatch, StreamReadGroup};
-pub(crate) use shared::{lookup_group, run_feeder, CrossingTally, GROUP_CROSSING_MAX_BYTES};
+pub(crate) use shared::{CrossingTally, GROUP_CROSSING_MAX_BYTES, lookup_group, run_feeder};
 use shared::{GROUPS, NEXT_GROUP_ID};
 
 #[cfg(test)]

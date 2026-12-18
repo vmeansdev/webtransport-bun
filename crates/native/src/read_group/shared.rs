@@ -96,9 +96,9 @@ impl GroupShared {
                 .live
                 .get(&key)
                 .is_some_and(|c| Arc::ptr_eq(c, credit))
-            {
-                credits.live.remove(&key);
-            }
+        {
+            credits.live.remove(&key);
+        }
     }
 
     pub(super) fn credit(&self, key: u32) -> Option<Arc<Credit>> {
@@ -251,7 +251,7 @@ where
         // Cancelled before the feeder started: end unread.
         Registration::NotPrepared => return None,
         Registration::Duplicate => {
-            return Some("E_INVALID_ARGUMENT: read group key already fed".to_string())
+            return Some("E_INVALID_ARGUMENT: read group key already fed".to_string());
         }
     };
     loop {

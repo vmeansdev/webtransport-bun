@@ -1,19 +1,19 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
-use super::session_streams::{spawn_client_stream_tasks, StreamRequests};
+use super::session_streams::{StreamRequests, spawn_client_stream_tasks};
 use super::terminal::ClientTerminal;
 use super::{
-    client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender, AcceptBiReq,
-    AcceptUniReq, ClientMetrics, ClientSessionClosed, ClientSessionHandle, ForwarderDoneGuard,
-    OpenBiReq, OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
+    AcceptBiReq, AcceptUniReq, CLIENT_DATAGRAM_RECV_CAPACITY, ClientMetrics, ClientSessionClosed,
+    ClientSessionHandle, ForwarderDoneGuard, OpenBiReq, OpenUniReq, SessionTransport,
+    client_recv_payload, run_client_datagram_forwarder, run_client_datagram_sender,
 };
+use crate::CLIENT_RUNTIME;
 use crate::client_stream::StreamBudget;
 use crate::panic_guard::catch_task_panic;
 use crate::server_metrics::ServerMetrics;
-use crate::CLIENT_RUNTIME;
-use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex};
+use std::sync::atomic::AtomicU64;
+use tokio::sync::{Mutex as TokioMutex, mpsc, watch};
 
 impl ClientSessionHandle {
     pub(crate) fn spawn_session_task(

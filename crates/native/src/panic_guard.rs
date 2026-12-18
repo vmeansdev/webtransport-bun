@@ -131,30 +131,31 @@ where
     let handle = tokio::task::spawn(fut);
     tokio::task::spawn(async move {
         if let Err(e) = handle.await
-            && e.is_panic() {
-                match scope {
-                    PanicScope::Session(id) => {
-                        crate::session_registry::abort_session(&id, 0, b"panic teardown");
-                    }
-                    PanicScope::Server(owner) => {
-                        crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
-                    }
-                    PanicScope::Conn(conn) => {
-                        conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
-                    }
-                    PanicScope::LogOnly => {}
+            && e.is_panic()
+        {
+            match scope {
+                PanicScope::Session(id) => {
+                    crate::session_registry::abort_session(&id, 0, b"panic teardown");
                 }
-                if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
-                    crate::runtime_events::report_stderr!(
-                        "webtransport-native: QUIC task panicked (contained): {:?}",
-                        e
-                    );
-                } else {
-                    crate::runtime_events::report_stderr!(
-                        "webtransport-native: QUIC task panicked (contained)"
-                    );
+                PanicScope::Server(owner) => {
+                    crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
                 }
+                PanicScope::Conn(conn) => {
+                    conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
+                }
+                PanicScope::LogOnly => {}
             }
+            if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
+                crate::runtime_events::report_stderr!(
+                    "webtransport-native: QUIC task panicked (contained): {:?}",
+                    e
+                );
+            } else {
+                crate::runtime_events::report_stderr!(
+                    "webtransport-native: QUIC task panicked (contained)"
+                );
+            }
+        }
     });
 }
 

@@ -404,9 +404,11 @@ fn queue_diagnostic_includes_injected_residence_and_releases_rejections() {
     assert_eq!(queue_hist["count"], 1);
     assert_eq!(queue_hist["crossedPhase"], 1);
     assert_eq!(queue_hist["rejected"], 1);
-    assert!(queue_hist["buckets"].as_array().unwrap()[..13]
-        .iter()
-        .all(|n| n == 0));
+    assert!(
+        queue_hist["buckets"].as_array().unwrap()[..13]
+            .iter()
+            .all(|n| n == 0)
+    );
     assert_eq!(snap["phases"][1]["intervals"][1]["histogram"]["count"], 1);
     assert_eq!(snap["gauges"][0]["gauge"]["current"], 0);
     // Two outstanding reservations existed during the failed enqueue attempt.

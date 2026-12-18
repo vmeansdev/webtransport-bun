@@ -5,8 +5,8 @@
 use napi::Result;
 use serde::Deserialize;
 use std::future::IntoFuture;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -209,11 +209,11 @@ pub(super) fn build_sni_certs(
 mod drain;
 mod tls_rotation;
 
-#[cfg(test)]
-pub(crate) use drain::{server_runtime_is_idle, SOCKET_HELD_LOG};
 pub(crate) use drain::{
-    wait_for_server_drain, CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut,
+    CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut, wait_for_server_drain,
 };
+#[cfg(test)]
+pub(crate) use drain::{SOCKET_HELD_LOG, server_runtime_is_idle};
 pub(crate) use tls_rotation::{
     remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert, rotate_tls_config,
     set_unknown_sni_policy_state, tls_snapshot_from_state, upsert_sni_cert_state,

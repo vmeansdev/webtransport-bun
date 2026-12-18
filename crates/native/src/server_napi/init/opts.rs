@@ -188,9 +188,11 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
         let Err(unsupported) = parse_bind_topology(&options) else {
             panic!("steering accepted outside Linux")
         };
-        assert!(unsupported
-            .reason
-            .starts_with("E_UNSUPPORTED_ARGUMENT: reusePortSteering requires Linux"));
+        assert!(
+            unsupported
+                .reason
+                .starts_with("E_UNSUPPORTED_ARGUMENT: reusePortSteering requires Linux")
+        );
         return;
     }
     let Err(missing_reuse) = parse_bind_topology(&options) else {
@@ -219,7 +221,9 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
     let Err(missing_lb) = parse_bind_topology(&options) else {
         panic!("steering without a connection ID")
     };
-    assert!(missing_lb
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: reusePortSteering requires quicLb"));
+    assert!(
+        missing_lb
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: reusePortSteering requires quicLb")
+    );
 }

@@ -11,11 +11,7 @@ pub(crate) fn effective_mode() -> &'static str {
 }
 
 fn mode_name(pump: bool) -> &'static str {
-    if pump {
-        "pump"
-    } else {
-        "legacy"
-    }
+    if pump { "pump" } else { "legacy" }
 }
 
 #[cfg(test)]

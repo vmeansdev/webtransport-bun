@@ -1,13 +1,12 @@
 //! Client datagram receive state, forwarder loop, and post-close accounting settle.
 
 use super::{
-    clamp_client_batch_max, drain_and_refund_queued_datagrams, lock_drain_and_refund,
-    mark_client_closed_and_notify, try_reserve_client_queued_bytes, ClientMetrics,
-    FORWARDER_EXIT_WAIT,
+    ClientMetrics, FORWARDER_EXIT_WAIT, clamp_client_batch_max, drain_and_refund_queued_datagrams,
+    lock_drain_and_refund, mark_client_closed_and_notify, try_reserve_client_queued_bytes,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
 pub(super) enum FirstDatagram {
     Item(bytes::Bytes),

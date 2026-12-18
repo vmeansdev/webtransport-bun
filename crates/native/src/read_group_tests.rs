@@ -193,9 +193,11 @@ async fn late_cancels_of_finished_feeders_leave_nothing_behind() {
     let shared = Arc::new(GroupShared::new());
     for key in 0..5000 {
         shared.prepare(key, 1).unwrap();
-        assert!(run_feeder(shared.clone(), key, || async { Ok(None) })
-            .await
-            .is_none());
+        assert!(
+            run_feeder(shared.clone(), key, || async { Ok(None) })
+                .await
+                .is_none()
+        );
         assert_eq!(shared.live_keys(), 0);
         shared.cancel(key);
     }
@@ -433,7 +435,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
 #[test]
 fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
     use std::cell::Cell;
-    use std::future::{ready, Future};
+    use std::future::{Future, ready};
     use std::task::{Context, Poll, Waker};
 
     let group = StreamReadGroup::new();

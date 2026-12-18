@@ -1,8 +1,8 @@
 //! Free N-API diagnostic, smoke-test, and memory-release exports.
 
 use crate::{
-    client_pool, client_stream, limits, metrics, native_memory, panic_guard, payload_buffer,
-    transport_memory, CLIENT_RUNTIME, RUNTIME,
+    CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics, native_memory,
+    panic_guard, payload_buffer, transport_memory,
 };
 use napi_derive::napi;
 

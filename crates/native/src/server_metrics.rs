@@ -1,7 +1,7 @@
 //! Atomic server metrics for Phase 4.3.1. Updated by wtransport accept/session logic.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 use super::histogram::{self, LatencyHistogram};

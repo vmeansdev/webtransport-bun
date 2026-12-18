@@ -2,11 +2,11 @@
 //! the step and the ask, and the tokio `Notify` behaviour it relies on), then
 //! wired into the write path, where a test stands in for the write bridge.
 
-use super::send_admission::{ask, floor, LinePlace, StreamRoom, StreamSendLine, Turn};
+use super::send_admission::{LinePlace, StreamRoom, StreamSendLine, Turn, ask, floor};
 use super::send_budget::Tier;
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 const STEP: u64 = 16 * 1024;
@@ -555,9 +555,11 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
             wakes.0.load(Ordering::SeqCst) > 0,
             "departure must transfer the available credit immediately by waking the successor"
         );
-        assert!(poll_once(&mut next_write)
-            .expect("departure must transfer the available credit immediately")
-            .is_ok());
+        assert!(
+            poll_once(&mut next_write)
+                .expect("departure must transfer the available credit immediately")
+                .is_ok()
+        );
         assert_eq!(s.queued(), HALF);
         assert_eq!(s.line().len(), 0);
         drop(held);

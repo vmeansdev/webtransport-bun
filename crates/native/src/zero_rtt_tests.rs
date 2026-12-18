@@ -111,9 +111,11 @@ fn vault_server_name_validation() {
         Some(name("localhost"))
     );
     assert!(parse_vault_server_name(None).expect("absent").is_none());
-    assert!(parse_vault_server_name(Some(String::new()))
-        .expect("empty treated as absent")
-        .is_none());
+    assert!(
+        parse_vault_server_name(Some(String::new()))
+            .expect("empty treated as absent")
+            .is_none()
+    );
 }
 
 #[test]

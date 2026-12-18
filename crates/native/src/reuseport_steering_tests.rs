@@ -27,9 +27,11 @@ fn full_option_parses() {
 
 #[test]
 fn shape_errors_are_specific() {
-    assert!(parse(r#"{"reusePortSteering": 7}"#)
-        .unwrap_err()
-        .contains("must be an object"));
+    assert!(
+        parse(r#"{"reusePortSteering": 7}"#)
+            .unwrap_err()
+            .contains("must be an object")
+    );
     assert!(
         parse(r#"{"reusePortSteering": {"key": 0}}"#)
             .unwrap_err()

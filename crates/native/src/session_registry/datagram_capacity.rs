@@ -1,8 +1,8 @@
 //! Datagram send admission: reserving queued-byte credit for one send, parking
 //! in send-line order while the session and server budgets are full.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 

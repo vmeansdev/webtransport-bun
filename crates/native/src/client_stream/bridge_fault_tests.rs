@@ -2,11 +2,11 @@
 //! stop or a dispose that lands while a bridge is starting leaves behind.
 
 use super::bidi_lifecycle::AFTER_DISPOSE_TOOK_WRITE_TX;
-use super::client_stream_tests::{loopback_pair_with, server_slot, Loopback};
+use super::client_stream_tests::{Loopback, loopback_pair_with, server_slot};
 use super::*;
 use crate::stream_fault::StreamFault;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const BOUND: Duration = Duration::from_secs(5);

@@ -2,10 +2,10 @@
 //! ends it on the peer's STOP_SENDING without a write bridge.
 
 use super::*;
-use crate::stream_fault::{peer_app_code, wire_code, StreamFault};
+use crate::stream_fault::{StreamFault, peer_app_code, wire_code};
 use napi::Result;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
 
 impl ClientBidiStreamHandle {

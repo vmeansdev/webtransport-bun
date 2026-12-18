@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 #[cfg(test)]
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
+use tokio::sync::{Mutex as TokioMutex, mpsc, oneshot};
 
 impl ClientBidiStreamHandle {
     #[cfg(test)]
@@ -146,9 +146,10 @@ impl ClientBidiStreamHandle {
         // The drain has nothing to answer: end the reply with a FIN here
         // rather than leave it to how the disposal below ends the half.
         if let Ok(mut lazy) = self.lazy_send_stream.lock()
-            && let Some(mut send) = lazy.take() {
-                let _ = send.quic_stream_mut().finish();
-            }
+            && let Some(mut send) = lazy.take()
+        {
+            let _ = send.quic_stream_mut().finish();
+        }
         self.dispose_resources();
         self.release_live_counter();
         result

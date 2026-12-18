@@ -2,8 +2,8 @@
 
 use super::send_admission::StreamRoom;
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The step in which the write bridge gives back send bytes the transport has
 /// accepted.

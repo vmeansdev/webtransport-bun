@@ -79,7 +79,8 @@ pub(super) fn insert_registry_entry(
 pub(super) fn report_client_registry_recovery(context: &str, handle_id: &str) {
     crate::runtime_events::report_stderr!(
         "webtransport-native: {} client handle registry mutex was poisoned; recovered entry mutation for {}",
-        context, handle_id
+        context,
+        handle_id
     );
 }
 

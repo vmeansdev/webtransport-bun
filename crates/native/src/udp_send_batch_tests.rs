@@ -16,14 +16,18 @@ fn repoll_replaces_the_waker_and_ready_removes_registration() {
     let replacement = Arc::new(WakeCounter(0.into()));
     let old_waker = Waker::from(Arc::clone(&old));
     let new_waker = Waker::from(Arc::clone(&replacement));
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&old_waker))
-        .is_pending());
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&new_waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&old_waker))
+            .is_pending()
+    );
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&new_waker))
+            .is_pending()
+    );
     backpressure.drained();
     assert_eq!(old.0.load(Ordering::SeqCst), 0);
     assert_eq!(replacement.0.load(Ordering::SeqCst), 1);
@@ -185,10 +189,12 @@ fn drain_wakes_outside_the_registry_lock() {
     ));
     let waker = Waker::from(Arc::clone(&probe));
     let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
     backpressure.drained();
     assert_eq!(probe.1.load(Ordering::SeqCst), 1);
 }
@@ -575,10 +581,12 @@ fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
     socket.try_send(&segmented_output().as_transmit()).unwrap();
     control.block(control.generation());
     let mut poller = Arc::clone(&socket).create_io_poller();
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
     drop(waker);
     drop(socket);
     release_tx.send(()).unwrap();
@@ -895,9 +903,11 @@ fn queued_output_diagnostics_keep_residence_separate_from_socket_wait_and_storag
     assert_eq!(queue_hist["count"], 1);
     assert_eq!(queue_hist["crossedPhase"], 1);
     assert_eq!(queue_hist["rejected"], 1);
-    assert!(queue_hist["buckets"].as_array().unwrap()[..13]
-        .iter()
-        .all(|n| n == 0));
+    assert!(
+        queue_hist["buckets"].as_array().unwrap()[..13]
+            .iter()
+            .all(|n| n == 0)
+    );
     assert_eq!(snap["phases"][1]["intervals"][3]["histogram"]["count"], 1);
     assert_eq!(snap["gauges"][1]["gauge"]["current"], 1);
     assert_eq!(snap["gauges"][2]["gauge"]["phaseHighWater"][1], 6);
@@ -1062,18 +1072,20 @@ fn direct_would_block_restores_for_ring_full_but_clears_after_ring_accepts() {
 #[test]
 fn direct_success_and_error_never_enter_the_ring() {
     let queued = std::cell::Cell::new(0);
-    assert!(dispatch_priority_or_ring(
-        true,
-        || PrioritySend::Sent,
-        || {
-            queued.set(queued.get() + 1);
-            RingEnqueue::Accepted
-        },
-        || {},
-        || {},
-        || {},
-    )
-    .is_ok());
+    assert!(
+        dispatch_priority_or_ring(
+            true,
+            || PrioritySend::Sent,
+            || {
+                queued.set(queued.get() + 1);
+                RingEnqueue::Accepted
+            },
+            || {},
+            || {},
+            || {},
+        )
+        .is_ok()
+    );
     assert_eq!(queued.get(), 0);
     let error = dispatch_priority_or_ring(
         true,

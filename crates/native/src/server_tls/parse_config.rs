@@ -14,10 +14,11 @@ impl ResolvesServerCert for LiveServerCertResolver {
                     return Some(Arc::clone(cert));
                 }
                 if let Some(wildcard_key) = wildcard_lookup_key(key.as_str())
-                    && let Some(cert) = inner.certs_by_name.get(&wildcard_key) {
-                        self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
-                        return Some(Arc::clone(cert));
-                    }
+                    && let Some(cert) = inner.certs_by_name.get(&wildcard_key)
+                {
+                    self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
+                    return Some(Arc::clone(cert));
+                }
             }
             if !inner.certs_by_name.is_empty()
                 && inner.unknown_sni_policy == UnknownSniPolicy::Reject
@@ -239,8 +240,8 @@ pub(crate) fn build_live_resolver_from_config(
     )))
 }
 
-pub(crate) fn build_default_dev_resolver(
-) -> std::result::Result<Arc<LiveServerCertResolver>, String> {
+pub(crate) fn build_default_dev_resolver()
+-> std::result::Result<Arc<LiveServerCertResolver>, String> {
     let identity = wtransport::Identity::self_signed(["localhost", "127.0.0.1", "::1"])
         .map_err(|e| format!("failed to create identity: {:?}", e))?;
     let cert_pem = identity

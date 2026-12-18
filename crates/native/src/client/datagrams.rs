@@ -1,12 +1,12 @@
 //! Client datagram send state, budget reservation, and queue drain helpers.
 
-use super::{until_ended, ClientLinePlace, ClientMetrics, ClientSendLine, SessionTransport};
+use super::{ClientLinePlace, ClientMetrics, ClientSendLine, SessionTransport, until_ended};
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 use crate::session::SendRefusal;
 use napi::Result;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
 
 pub(super) fn try_reserve_client_queued_bytes(
     metrics: &ClientMetrics,
@@ -107,9 +107,10 @@ impl ClientDatagramSendState {
         place: Option<&ClientLinePlace>,
     ) -> Result<()> {
         if let Some(place) = place
-            && !place.wait_turn(deadline).await {
-                return Err(self.backpressure_timeout());
-            }
+            && !place.wait_turn(deadline).await
+        {
+            return Err(self.backpressure_timeout());
+        }
         if self.closed.load(Ordering::Relaxed) {
             return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
         }

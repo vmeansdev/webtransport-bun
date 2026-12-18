@@ -125,9 +125,10 @@ pub(super) async fn read_deferred_direct_batch(
         // mid-batch is exactly the wait this lever exists to remove. The excess
         // over what the read actually yields is given straight back.
         if let Some(ref b) = budget
-            && !b.try_reserve(want as u64) {
-                break;
-            }
+            && !b.try_reserve(want as u64)
+        {
+            break;
+        }
         let polled = poll_once(recv_stream.quic_stream_mut().read_chunk(want, true));
         // Pending means nothing more is queued, and EOF genuinely is sticky in
         // quinn — both end the batch with nothing to carry. A reset is not

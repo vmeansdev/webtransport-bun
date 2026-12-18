@@ -152,33 +152,33 @@ mod core;
 #[cfg(test)]
 use config::reconcile;
 pub(crate) use config::{
-    check_config, install_config, option_config, pacer_config, parse_knob, Knob, PacerConfig,
+    Knob, PacerConfig, check_config, install_config, option_config, pacer_config, parse_knob,
 };
 mod metrics;
 mod priority;
 mod reports;
 mod worker;
 
-use core::{pacer, wait_until, Job, PacerCore, Worker};
+use core::{Job, PacerCore, Worker, pacer, wait_until};
 #[cfg(test)]
 use metrics::Counters;
-#[cfg(test)]
-use metrics::{read_mark, take_mark, MARKS_MAX};
-pub(crate) use metrics::{snapshot, stats_json};
 use metrics::{
     ADMITTED, CLUMPS, DEFERRED_FAILURES, LATE_CLUMPS, LATE_NANOS_MAX, LATE_NANOS_MAX_WINDOW,
-    REFUSED, RESETS, SUBMITS, THREAD_STARTS, THREAD_START_FAILURES,
+    REFUSED, RESETS, SUBMITS, THREAD_START_FAILURES, THREAD_STARTS,
 };
+#[cfg(test)]
+use metrics::{MARKS_MAX, read_mark, take_mark};
+pub(crate) use metrics::{snapshot, stats_json};
+#[cfg(test)]
+use priority::{PriorityRequest, parse_priority};
 use priority::{apply_priority, priority_achieved, priority_json, priority_request};
 #[cfg(test)]
-use priority::{parse_priority, PriorityRequest};
-#[cfg(test)]
 use reports::MIRROR_REPORTS_CAP;
+use reports::{REPORTS_DROPPED, record_report, reports as reports_ring};
 pub(crate) use reports::{admit_by_bytes, admit_count, drain_reports, reports_dropped};
-use reports::{record_report, reports as reports_ring, REPORTS_DROPPED};
 pub(crate) use worker::submit;
 #[cfg(test)]
-use worker::{drain_paced, FAIL_SPAWN_FOR_TESTS};
+use worker::{FAIL_SPAWN_FOR_TESTS, drain_paced};
 
 #[cfg(test)]
 #[path = "egress_pacer_tests.rs"]

@@ -2,11 +2,11 @@
 
 use super::resolver::StaticSocketResolver;
 use super::{
-    build_quic_transport_config, client_bind_config, connect_destination_ip, map_connecting_error,
-    RunConnectResult,
+    RunConnectResult, build_quic_transport_config, client_bind_config, connect_destination_ip,
+    map_connecting_error,
 };
-use crate::error::{WtCode, WtError};
 use crate::CLIENT_RUNTIME;
+use crate::error::{WtCode, WtError};
 use std::sync::Arc;
 
 /// 0-RTT connect path. Differs from the plain path in exactly two ways bound

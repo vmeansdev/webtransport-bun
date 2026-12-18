@@ -84,11 +84,12 @@ impl Drop for SessionEnd {
         };
         // A full channel is a slow listener, which still gets the event.
         if let Err(tokio::sync::mpsc::error::TrySendError::Full(event)) = tx.try_send(event)
-            && let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                runtime.spawn(async move {
-                    let _ = tx.send(event).await;
-                });
-            }
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                let _ = tx.send(event).await;
+            });
+        }
     }
 }
 

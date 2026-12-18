@@ -139,7 +139,7 @@ fn discard_ready(
                 count += 1;
             }
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                return (count > 0).then_some(count)
+                return (count > 0).then_some(count);
             }
             Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
         }
@@ -256,7 +256,7 @@ pub(crate) async fn discard_datagrams_for_session(
                     None
                 } else {
                     Some(discarded)
-                })
+                });
             }
         }
     }

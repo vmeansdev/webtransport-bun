@@ -3,7 +3,7 @@
 use super::*;
 
 mod opts;
-use opts::{parse_server_opts, ServerOpts};
+use opts::{ServerOpts, parse_server_opts};
 
 impl ServerHandle {
     /// Test-only constructor that skips NAPI Env / JS callbacks.

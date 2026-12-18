@@ -6,9 +6,9 @@
 //! `streamErrorCode: null`. A [`StreamFault`] keeps it until the failure is
 //! rendered into the wire message, which the TS layer parses back out.
 
+use wtransport::VarInt;
 use wtransport::error::{StreamReadError, StreamWriteError};
 use wtransport::proto::application_error;
-use wtransport::VarInt;
 
 const E_STREAM_RESET: &str = "E_STREAM_RESET";
 const E_STOP_SENDING: &str = "E_STOP_SENDING";

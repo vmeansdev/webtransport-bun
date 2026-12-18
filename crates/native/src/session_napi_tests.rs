@@ -122,7 +122,9 @@ fn changed(source: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn rejects_new_alias_methods_and_changed_sync_signatures() {
-    let added = format!("{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}");
+    let added = format!(
+        "{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}"
+    );
     assert_eq!(
         routes::inspect(&added, SERVER, true, false),
         Err("unclassified method hidden".into())

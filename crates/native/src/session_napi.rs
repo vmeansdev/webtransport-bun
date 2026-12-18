@@ -4,9 +4,10 @@ use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
 
+use crate::RUNTIME;
 use crate::async_ops::{AsyncOpGuard, AsyncOpKind};
 use crate::error::{
-    from_reason as wt_from_reason, from_upstream_error as wt_from_upstream_error, WtResult,
+    WtResult, from_reason as wt_from_reason, from_upstream_error as wt_from_upstream_error,
 };
 use crate::panic_guard;
 use crate::session::{
@@ -17,7 +18,6 @@ use crate::session::{
     send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
 };
 use crate::session_registry::{self, OpenAttempt};
-use crate::RUNTIME;
 
 #[napi]
 pub struct SessionHandle {

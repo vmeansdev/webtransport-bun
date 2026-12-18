@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -276,7 +276,7 @@ mod transmit;
 use backpressure::{Backpressure, RingPoller};
 use driver::StoredError;
 #[cfg(any(target_os = "linux", test))]
-use driver::{drive_send_batch, SendBatchOutcome};
+use driver::{SendBatchOutcome, drive_send_batch};
 #[cfg(all(test, not(target_os = "linux")))]
 use flusher::flush;
 use flusher::flusher_loop;
@@ -289,10 +289,10 @@ use linux::{flush, try_send_priority, wait_writable};
 #[cfg(not(target_os = "linux"))]
 use priority::try_send_priority;
 #[cfg(any(target_os = "linux", test))]
-use priority::{classify_priority_send, PrioritySend};
-use priority::{dispatch_priority_or_ring, RingEnqueue};
+use priority::{PrioritySend, classify_priority_send};
+use priority::{RingEnqueue, dispatch_priority_or_ring};
 pub(crate) use socket::BatchedUdpSocket;
-pub(crate) use transmit::{wrap, BatchedRuntime, OwnedTransmit};
+pub(crate) use transmit::{BatchedRuntime, OwnedTransmit, wrap};
 use transmit::{OutputBudget, QueuedTransmit};
 
 #[cfg(test)]

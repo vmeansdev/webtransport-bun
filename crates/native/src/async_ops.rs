@@ -15,8 +15,8 @@
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Coarse grouping of async operations. Coarse on purpose: the point is to
 /// name the stuck lane on the next occurrence, not to build a profiler.

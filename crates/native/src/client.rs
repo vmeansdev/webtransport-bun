@@ -37,12 +37,12 @@ mod open_reply_tests;
 #[cfg(test)]
 mod terminal_tests;
 
-pub use close_flush::flush_client_closes;
 pub(crate) use close_flush::ClientEndpoint;
+pub use close_flush::flush_client_closes;
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
-    apply_congestion_controller, build_client_tls_parts, effective_keep_alive_ms,
-    parse_congestion_control, CongestionControlMode,
+    CongestionControlMode, apply_congestion_controller, build_client_tls_parts,
+    effective_keep_alive_ms, parse_congestion_control,
 };
 pub use connect::{ConnectedSession, RunConnectResult};
 pub use connect_napi::{connect, take_client_session};
@@ -66,30 +66,30 @@ use connect::run_connect;
 use connect_0rtt::run_connect_0rtt;
 use datagram_line::{ClientLinePlace, ClientSendLine};
 use datagram_read::{
-    run_client_datagram_forwarder, settle_client_receive_accounting_after_close, ForwarderDoneGuard,
+    ForwarderDoneGuard, run_client_datagram_forwarder, settle_client_receive_accounting_after_close,
 };
 use datagrams::{
-    clamp_client_batch_max, client_recv_payload, drain_and_refund_queued_datagrams,
-    lock_drain_and_refund, mark_client_closed_and_notify, run_client_datagram_sender,
-    try_reserve_client_queued_bytes, ClientDatagramSendState, FORWARDER_EXIT_WAIT,
+    ClientDatagramSendState, FORWARDER_EXIT_WAIT, clamp_client_batch_max, client_recv_payload,
+    drain_and_refund_queued_datagrams, lock_drain_and_refund, mark_client_closed_and_notify,
+    run_client_datagram_sender, try_reserve_client_queued_bytes,
 };
 use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
-use options::{parse_client_limits, parse_client_options, ClientLimits};
+use options::{ClientLimits, parse_client_limits, parse_client_options};
 use registry::{
+    CLIENT_HANDLE_REGISTRY, CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
-    remove_client_registry_entry, report_client_registry_recovery, CLIENT_HANDLE_REGISTRY,
-    CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
+    remove_client_registry_entry, report_client_registry_recovery,
 };
 use resolver::{
-    accept_admitted, client_bind_config, connect_destination_ip, connect_url_and_resolver,
-    DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    DEFAULT_HANDSHAKE_TIMEOUT_MS, accept_admitted, client_bind_config, connect_destination_ip,
+    connect_url_and_resolver,
 };
-use session_transport::{until_ended, SessionTransport};
+use session_transport::{SessionTransport, until_ended};
 
 #[cfg(test)]
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 #[cfg(test)]
-use close_flush::{prune_closing_connections, wait_until_drained, CLOSE_IN_FLIGHT_LIMIT};
+use close_flush::{CLOSE_IN_FLIGHT_LIMIT, prune_closing_connections, wait_until_drained};
 #[cfg(test)]
 use registry::remove_registry_entry;
 #[cfg(test)]

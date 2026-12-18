@@ -49,9 +49,11 @@ pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
         // Check and replace under the same guard. Skip busy shards even if
         // the calling thread itself owns a read guard.
         if let Some(mut table) = shard.try_write()
-            && table.is_empty() && table.capacity() != 0 {
-                *table = Default::default();
-            }
+            && table.is_empty()
+            && table.capacity() != 0
+        {
+            *table = Default::default();
+        }
     }
 }
 
@@ -114,7 +116,7 @@ pub(crate) fn collection_target(rt: &tokio::runtime::Runtime) -> usize {
 /// The caller counts only distinct workers which finished collecting.
 pub(crate) fn collect_workers(rt: &tokio::runtime::Runtime) -> usize {
     use std::collections::HashSet;
-    use std::sync::{mpsc, Arc, Mutex};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     let target = collection_target(rt);

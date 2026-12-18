@@ -1,13 +1,13 @@
 //! Client background tasks for opening and accepting bidi/uni streams.
 
 use super::{
-    accept_admitted, until_ended, AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq,
+    AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq, accept_admitted, until_ended,
 };
 use crate::client_stream::{
-    spawn_uni_send_bridge_on, BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle,
-    ClientUniSendHandle, StreamBudget, StreamKind,
+    BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamBudget,
+    StreamKind, spawn_uni_send_bridge_on,
 };
-use crate::error::{stream_opening_error, AcceptRefusal, WtCode, WtError};
+use crate::error::{AcceptRefusal, WtCode, WtError, stream_opening_error};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 

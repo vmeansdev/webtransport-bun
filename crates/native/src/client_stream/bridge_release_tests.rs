@@ -2,10 +2,10 @@
 //! send bytes come back as the transport accepts them, and every failure path
 //! leaves the send counters at zero.
 
-use super::client_stream_tests::{loopback_pair_with, Loopback};
+use super::client_stream_tests::{Loopback, loopback_pair_with};
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// `maxQueuedBytesPerStream`: one write of this size fills the stream.

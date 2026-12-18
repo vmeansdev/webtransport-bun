@@ -6,12 +6,12 @@ use napi_derive::napi;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::error::{from_reason as wt_from_reason, WtResult};
+use crate::error::{WtResult, from_reason as wt_from_reason};
 use crate::panic_guard;
 use crate::server::{
-    parse_tls_resolver_config, remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert,
-    rotate_tls_config, set_unknown_sni_policy_state, tls_snapshot_from_state,
-    upsert_sni_cert_state, wait_for_server_drain, CloseDrainTiming, ServerRuntimeState,
+    CloseDrainTiming, ServerRuntimeState, parse_tls_resolver_config, remove_sni_cert_state,
+    replace_sni_certs_state, rotate_default_cert, rotate_tls_config, set_unknown_sni_policy_state,
+    tls_snapshot_from_state, upsert_sni_cert_state, wait_for_server_drain,
 };
 use crate::server_metrics::ServerMetrics;
 use crate::server_spawn::spawn_server_instance;

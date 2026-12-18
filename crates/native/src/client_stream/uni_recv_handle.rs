@@ -9,7 +9,7 @@ use napi::{Env, JsTypedArray};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
 #[napi]
 pub struct ClientUniRecvHandle {

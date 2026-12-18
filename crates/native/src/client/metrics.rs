@@ -3,8 +3,8 @@
 use crate::client_stream::{
     ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle, StreamKind,
 };
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::oneshot;
 
 /// Per-client-session atomic metrics.

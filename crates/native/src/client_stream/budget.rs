@@ -1,8 +1,8 @@
 //! Global, per-session, and per-stream byte budgets and backpressure reservation.
 
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::oneshot;
 
 #[derive(Clone)]

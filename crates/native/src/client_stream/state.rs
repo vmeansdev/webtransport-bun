@@ -6,7 +6,7 @@ use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub(super) struct SendAbort {
     pub(super) code: AtomicU64,
@@ -107,9 +107,10 @@ impl WriteState {
     /// The first failure sticks.
     pub(super) fn record_fault(&self, fault: StreamFault) {
         if let Ok(mut guard) = self.fault.lock()
-            && guard.is_none() {
-                *guard = Some(fault);
-            }
+            && guard.is_none()
+        {
+            *guard = Some(fault);
+        }
         self.cancel_enqueues();
     }
 

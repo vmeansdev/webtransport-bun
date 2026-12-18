@@ -1,9 +1,8 @@
 use super::*;
 use std::collections::BTreeSet;
 use syn::{
-    parse_quote,
+    Expr, ExprMethodCall, ImplItemFn, Meta, ReturnType, Stmt, Token, Type, Visibility, parse_quote,
     visit::{self, Visit},
-    Expr, ExprMethodCall, ImplItemFn, Meta, ReturnType, Stmt, Token, Type, Visibility,
 };
 
 fn annotation(method: &ImplItemFn, exported: bool) -> Result<Option<String>, String> {

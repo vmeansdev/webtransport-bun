@@ -43,9 +43,10 @@ impl WtCode {
                 return Some(code);
             }
             if let Some(suffix) = message.strip_prefix(marker)
-                && suffix.starts_with(':') {
-                    return Some(code);
-                }
+                && suffix.starts_with(':')
+            {
+                return Some(code);
+            }
         }
         None
     }

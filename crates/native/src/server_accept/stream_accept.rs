@@ -2,8 +2,8 @@
 
 use crate::runtime_events::report_channel_closed;
 use crate::{client_stream, panic_guard, rate_limit, session_registry, spawn_tracked};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// How many accepted streams may be black-hole drained at once, per session
 /// and direction.

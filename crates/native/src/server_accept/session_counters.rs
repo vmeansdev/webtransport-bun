@@ -2,8 +2,8 @@
 
 use crate::runtime_events::{SESSION_ID_COUNTER, SESSION_ID_SEED};
 use crate::{rate_limit, server_metrics, session_registry};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// Releases per-session lifecycle counters (registry entry, per-IP rate-limit
 /// slot, and the `sessions_active` gauge) exactly once — on the normal teardown

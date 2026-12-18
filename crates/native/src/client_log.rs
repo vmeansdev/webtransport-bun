@@ -9,8 +9,8 @@
 //! JS callback, so a logging client never keeps the process alive past its
 //! session.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tokio::sync::mpsc::{Sender, WeakSender};
 

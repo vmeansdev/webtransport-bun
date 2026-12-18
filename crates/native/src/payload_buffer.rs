@@ -26,9 +26,9 @@ use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
 
-use napi::bindgen_prelude::{ToNapiValue, TypeName};
 use napi::ValueType;
-use napi::{sys, Result};
+use napi::bindgen_prelude::{ToNapiValue, TypeName};
+use napi::{Result, sys};
 
 /// How ordinary (engine-owned) payloads reach JavaScript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,12 +202,12 @@ unsafe fn adjust_external_memory(env: sys::napi_env, delta: i64) {
 
 mod accounting;
 mod napi_transfer;
+#[cfg(test)]
+use accounting::{ExternalAccountingGuard, ExternalMemoryAdjuster};
 pub(crate) use accounting::{
     empty_payload_value, engine_owned_arraybuffer, engine_owned_buffer,
     external_payload_to_napi_value,
 };
-#[cfg(test)]
-use accounting::{ExternalAccountingGuard, ExternalMemoryAdjuster};
 
 #[cfg(test)]
 #[path = "payload_buffer_tests.rs"]

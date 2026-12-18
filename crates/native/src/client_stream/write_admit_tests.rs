@@ -3,10 +3,10 @@
 //! the command queue until the test drops them, which gives their bytes back.
 
 use super::send_budget::SendChunk;
-use super::write_admit::{admit_write, WriteTarget};
+use super::write_admit::{WriteTarget, admit_write};
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;

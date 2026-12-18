@@ -213,13 +213,13 @@ mod task;
 
 pub use framing::{Deframer, FrameFault, FramingConfig, ValidFraming};
 pub use options::{
-    resolve_sink_options, NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions,
-    StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions, StreamSinkOpenInfo,
+    StreamSinkStatsSnapshot, resolve_sink_options,
 };
-pub(crate) use ring::ring_base;
 pub use ring::SinkRing;
+pub(crate) use ring::ring_base;
 pub use source::{SinkSource, SinkStop, SinkTaskConfig, SinkWireError};
-pub use task::{run_sink_task, SinkExitGuard};
+pub use task::{SinkExitGuard, run_sink_task};
 
 #[cfg(test)]
 #[path = "stream_sink_tests.rs"]

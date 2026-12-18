@@ -17,8 +17,8 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use wtransport::quinn::{AsyncTimer, AsyncUdpSocket, Runtime, TokioRuntime};
@@ -165,9 +165,10 @@ fn spawn_reader_thread(name: String, body: impl FnOnce() + Send + 'static) -> io
 impl Drop for SplitRuntime {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.shutdown.lock()
-            && let Some(tx) = guard.take() {
-                let _ = tx.send(());
-            }
+            && let Some(tx) = guard.take()
+        {
+            let _ = tx.send(());
+        }
     }
 }
 

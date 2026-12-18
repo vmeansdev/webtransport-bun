@@ -1,14 +1,16 @@
 use super::*;
 use crate::server_metrics::ReserveQueuedBytes;
-use tokio::time::{timeout, Duration, Instant};
+use tokio::time::{Duration, Instant, timeout};
 
 const GLOBAL_MAX: u64 = 1 << 20;
 const SESSION_MAX: u64 = 1 << 18;
 
 fn reserve(metrics: &Arc<ServerMetrics>, sm: &Arc<SessionMetrics>, n: u64) {
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, n, GLOBAL_MAX, SESSION_MAX,)
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, n, GLOBAL_MAX, SESSION_MAX,)
+            .is_ok()
+    );
 }
 
 // Dropping a queued datagram without dequeuing it (session teardown path)
@@ -573,9 +575,11 @@ async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
         backpressure_timeout_ms: 100,
         ..crate::limits::Limits::default()
     };
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 100, 100, 100)
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 100, 100, 100)
+            .is_ok()
+    );
 
     let started = Instant::now();
     let result = timeout(
@@ -642,9 +646,11 @@ async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
         backpressure_timeout_ms: 100,
         ..crate::limits::Limits::default()
     };
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(&filled.queued_bytes, 50, 50, 100)
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(&filled.queued_bytes, 50, 50, 100)
+            .is_ok()
+    );
 
     let started = Instant::now();
     let result = timeout(
@@ -681,9 +687,11 @@ async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
 fn full_session_budget(cap: u64) -> (Arc<ServerMetrics>, Arc<SessionMetrics>) {
     let metrics = Arc::new(ServerMetrics::default());
     let sm = Arc::new(SessionMetrics::default());
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, cap, GLOBAL_MAX, cap)
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, cap, GLOBAL_MAX, cap)
+            .is_ok()
+    );
     (metrics, sm)
 }
 

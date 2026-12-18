@@ -1,7 +1,7 @@
 //! Stream admission slot guard and abandoned-stream finalizer tracking.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Notify;
 
 /// Which of a session's two stream caps a stream counts against.

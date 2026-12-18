@@ -1,4 +1,4 @@
-use super::{ca_pem_fingerprint, EndpointShape, PoolKey};
+use super::{EndpointShape, PoolKey, ca_pem_fingerprint};
 use crate::limits::Limits;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -226,10 +226,10 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-    use super::{now_ms, pool_metrics_snapshot, ClientPoolManager, PoolEntry};
+    use super::{ClientPoolManager, PoolEntry, now_ms, pool_metrics_snapshot};
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     };
     let pool = Arc::new(ClientPoolManager::new());
     let make_endpoint = || {
@@ -333,7 +333,7 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
 /// back, or the entry counts as busy for ever.
 #[tokio::test]
 async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
-    use std::sync::{atomic::Ordering, Arc};
+    use std::sync::{Arc, atomic::Ordering};
     let pool = Arc::new(super::ClientPoolManager::new());
     let key = key(None, false, true);
     // Bound and silent, so the handshake cannot finish.

@@ -23,11 +23,7 @@ pub fn try_acquire_per_ip_session_with_prefix(
         .entry((server_id, peer_ip))
         .or_insert_with(|| AtomicU64::new(0))
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            if n < burst {
-                Some(n + 1)
-            } else {
-                None
-            }
+            if n < burst { Some(n + 1) } else { None }
         })
         .is_ok();
     if !ip_ok {
@@ -38,11 +34,7 @@ pub fn try_acquire_per_ip_session_with_prefix(
         .entry((server_id, prefix))
         .or_insert_with(|| AtomicU64::new(0))
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            if n < prefix_burst {
-                Some(n + 1)
-            } else {
-                None
-            }
+            if n < prefix_burst { Some(n + 1) } else { None }
         })
         .is_ok();
     if !prefix_ok {

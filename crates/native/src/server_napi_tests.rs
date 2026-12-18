@@ -126,7 +126,7 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
 #[test]
 fn server_opts_congestion_control_maps_to_expected_controllers() {
     use crate::client::{
-        congestion_controller_label, parse_congestion_control, CongestionControlMode,
+        CongestionControlMode, congestion_controller_label, parse_congestion_control,
     };
     use serde_json::json;
 

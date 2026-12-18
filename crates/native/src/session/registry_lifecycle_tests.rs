@@ -154,12 +154,14 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
             accepted: Mutex::new(Some(accepted)),
         });
         let waker = Waker::from(Arc::clone(&observer));
-        assert!(observer
-            .events
-            .lock()
-            .unwrap()
-            .poll_recv(&mut Context::from_waker(&waker))
-            .is_pending());
+        assert!(
+            observer
+                .events
+                .lock()
+                .unwrap()
+                .poll_recv(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
         let (metrics, _shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
         let cfg = crate::client::insecure_loopback_client_config().unwrap();
         let endpoint = wtransport::Endpoint::client(cfg).unwrap();
@@ -261,7 +263,7 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
 #[tokio::test]
 async fn panic_watcher_isolates_live_sessions_by_scope() {
     use crate::panic_guard::PanicScope;
-    use crate::spawn_tracked::{spawn_with_watcher, TaskKind};
+    use crate::spawn_tracked::{TaskKind, spawn_with_watcher};
     async fn panic_at(owner: u64, scope: PanicScope) {
         let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
         spawn_with_watcher(metrics, owner, TaskKind::Stream, scope, async {

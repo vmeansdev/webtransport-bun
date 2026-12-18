@@ -3,8 +3,8 @@
 use crate::error::stream_opening_error;
 use crate::runtime_events::report_channel_failure;
 use crate::{client_stream, panic_guard, session_registry, spawn_tracked};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) fn spawn_create_bidi_loop(
     ctx: super::session_driver::SessionContext,

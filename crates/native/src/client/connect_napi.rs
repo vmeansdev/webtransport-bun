@@ -1,10 +1,10 @@
 //! N-API connect and take_client_session entrypoints.
 
 use super::{
+    CLIENT_HANDLE_REGISTRY, ClientLimits, ClientSessionClosed, ClientSessionHandle, ConnectResult,
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
     parse_client_limits, parse_client_options, remove_client_registry_entry,
-    report_client_registry_recovery, run_connect, ClientLimits, ClientSessionClosed,
-    ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
+    report_client_registry_recovery, run_connect,
 };
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};

@@ -105,18 +105,17 @@ pub(crate) fn control(phase: Option<&str>) -> Result<String, &'static str> {
     if phase.is_some_and(|name| name != "closed" && !PHASE_NAMES[1..].contains(&name)) {
         return Err("unknown native diagnostic phase");
     }
-    if enabled
-        && let Some(name) = phase {
-            if name == "closed" {
-                registry.close()?;
-            } else {
-                let next = PHASE_NAMES
-                    .iter()
-                    .position(|&entry| entry == name)
-                    .filter(|&index| index > 0)
-                    .ok_or("unknown native diagnostic phase")?;
-                registry.advance(next)?;
-            }
+    if enabled && let Some(name) = phase {
+        if name == "closed" {
+            registry.close()?;
+        } else {
+            let next = PHASE_NAMES
+                .iter()
+                .position(|&entry| entry == name)
+                .filter(|&index| index > 0)
+                .ok_or("unknown native diagnostic phase")?;
+            registry.advance(next)?;
         }
+    }
     registry.json(enabled)
 }

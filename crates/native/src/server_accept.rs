@@ -11,15 +11,14 @@ mod stream_create;
 #[cfg(test)]
 pub(crate) use session_counters::SessionCounters;
 #[cfg(test)]
-pub(crate) use stream_accept::{run_bounded_discard, DISCARD_DRAIN_CONCURRENCY};
+pub(crate) use stream_accept::{DISCARD_DRAIN_CONCURRENCY, run_bounded_discard};
 
 use crate::runtime_events::{
-    emit_log, send_startup_result, LogLevel, LogText, RATE_LIMIT_CLEANUP_ONCE,
+    LogLevel, LogText, RATE_LIMIT_CLEANUP_ONCE, emit_log, send_startup_result,
 };
 use crate::{
-    ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
+    RUNTIME, ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
     reuseport_steering, server_metrics, server_spawn, server_tls, transport_memory, udp_send_batch,
-    RUNTIME,
 };
 use std::sync::Arc;
 use tokio::sync::watch;

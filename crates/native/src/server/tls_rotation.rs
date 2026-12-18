@@ -57,7 +57,7 @@ pub(crate) fn rotate_tls_config(
         _ => {
             return Err(map_tls_rotation_error(TlsRefusal::invalid_argument(
                 "tls.certPem and tls.keyPem must both be set or both omitted",
-            )))
+            )));
         }
     };
     let touches_sni = input.sni.is_some()

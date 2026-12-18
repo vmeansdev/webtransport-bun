@@ -1,8 +1,8 @@
 //! ClientBidiStreamHandle lazy read-bridge startup, sink control, stop_sending, and disposal.
 
 use super::*;
-use crate::error::from_reason as wt_from_reason;
 use crate::error::WtResult;
+use crate::error::from_reason as wt_from_reason;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray, Result};
 use std::sync::atomic::Ordering;
@@ -57,9 +57,10 @@ impl ClientBidiStreamHandle {
         }
         self.abort_read();
         if let Ok(mut stop) = self.stop_tx.lock()
-            && let Some(tx) = stop.take() {
-                let _ = tx.send(0);
-            }
+            && let Some(tx) = stop.take()
+        {
+            let _ = tx.send(0);
+        }
         // Held across the lazy send's end: a first write (`ensure_write_tx`
         // takes the same two locks in this order) cannot take the stream
         // between the two steps and leave a bridge on a disposed handle.
@@ -174,13 +175,15 @@ impl ClientBidiStreamHandle {
         self.abort_read();
         if let Ok(mut guard) = self.stop_tx.lock()
             && let Some(tx) = guard.take()
-                && tx.send(code).is_err() {
-                    return Err(wt_from_reason("E_SESSION_CLOSED"));
-                }
+            && tx.send(code).is_err()
+        {
+            return Err(wt_from_reason("E_SESSION_CLOSED"));
+        }
         if let Ok(mut deferred) = self.deferred_recv.lock()
-            && let Some((recv_stream, _guard)) = deferred.take() {
-                recv_stream.stop(code);
-            }
+            && let Some((recv_stream, _guard)) = deferred.take()
+        {
+            recv_stream.stop(code);
+        }
         self.watch_idle_send_half();
         Ok(())
     }

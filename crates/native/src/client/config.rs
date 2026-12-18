@@ -205,8 +205,8 @@ pub(super) fn build_wtransport_client_config(
 
 /// Insecure client config for Rust loopback coverage tests only.
 #[cfg(test)]
-pub(crate) fn insecure_loopback_client_config(
-) -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
+pub(crate) fn insecure_loopback_client_config()
+-> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     build_wtransport_client_config(
         &ClientTransportOptions::insecure_loopback(&crate::limits::Limits::default()),
         Some("127.0.0.1".parse().expect("loopback")),

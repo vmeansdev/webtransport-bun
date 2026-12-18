@@ -2,7 +2,7 @@
 //! had to wait for them.
 
 use super::send_admission_server::GlobalTier;
-use super::send_budget::{Tier, SEND_STEP_BYTES};
+use super::send_budget::{SEND_STEP_BYTES, Tier};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -158,9 +158,10 @@ impl StreamSendLine {
         });
         self.len.fetch_add(1, Ordering::SeqCst);
         if let Some(first) = first_ready(&inner.places)
-            && first.ticket != ticket {
-                first.turn.notify_one();
-            }
+            && first.ticket != ticket
+        {
+            first.turn.notify_one();
+        }
         LinePlace {
             line: self,
             ticket,

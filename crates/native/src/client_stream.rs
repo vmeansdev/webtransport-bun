@@ -58,14 +58,14 @@ pub use budget::{BudgetDirection, BudgetSlot, DeferredStreamBudgetConfig, Stream
 pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
 pub use chunk::{CoalescedChunks, StreamChunk};
 pub(crate) use discard::{
-    await_probe, discard_recv_stream, discard_recv_stream_zero_copy, STREAM_READ_BUFFER_BYTES,
+    STREAM_READ_BUFFER_BYTES, await_probe, discard_recv_stream, discard_recv_stream_zero_copy,
 };
-pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub use guard::{StreamGuard, StreamKind};
+pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub(crate) use send_admission::StreamSendLine;
 pub(crate) use send_admission_server::ServerSendLine;
-pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
+pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use state::StreamCmd;
 pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
@@ -73,29 +73,30 @@ pub use uni_send_handle::ClientUniSendHandle;
 
 use bridges_read::spawn_recv_bridge_on_with_permit;
 use bridges_write::spawn_bidi_write_bridge_on;
-use budget::{reserve_for_recv, RecvReserveOutcome};
-use chunk::{poll_once, resolve_batch_budget, ReadHold};
+use budget::{RecvReserveOutcome, reserve_for_recv};
+use chunk::{ReadHold, poll_once, resolve_batch_budget};
 use discard::{
+    BUDGET_POLL_INTERVAL, ReadBridgeSlots, STREAM_CHANNEL_CAPACITY,
     acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, install_read_bridge,
     installed_budget, mark_abandoned_receive, should_reset_on_oversized_chunk,
-    stop_undelivered_receive, ReadBridgeSlots, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
+    stop_undelivered_receive,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
-    classify_batch_poll, read_bridge_batch, BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch,
+    BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch, classify_batch_poll, read_bridge_batch,
 };
 use read_direct::read_deferred_direct_batch;
 use sink_bridge::{
     open_read_sink_common, sink_release_buffer_common, sink_stats_common, wait_sink_exit,
 };
 use sink_ref::{
-    fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
+    CountedRef, SinkBufferRef, SinkOpenCtx, fire_sink_stop, release_sink_buffer_ref, sink_of,
 };
 use state::{
-    abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
-    ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
+    LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,
+    admission_deadline, ended_half_error, enqueue_before, release_send_slot,
 };
-use write_admit::{admit_write, WriteTarget};
+use write_admit::{WriteTarget, admit_write};
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;

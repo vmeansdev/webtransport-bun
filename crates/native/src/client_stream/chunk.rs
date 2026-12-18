@@ -135,9 +135,10 @@ impl ReadHold {
 impl Drop for StreamChunk {
     fn drop(&mut self) {
         if self.reserved > 0
-            && let Some(ref b) = self.budget {
-                b.release(self.reserved);
-            }
+            && let Some(ref b) = self.budget
+        {
+            b.release(self.reserved);
+        }
     }
 }
 
@@ -272,9 +273,9 @@ impl napi::bindgen_prelude::TypeName for CoalescedChunks {
 impl napi::bindgen_prelude::ToNapiValue for CoalescedChunks {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         use crate::payload_buffer::{
-            empty_payload_value, engine_owned_arraybuffer, engine_owned_buffer,
-            external_payload_to_napi_value, payload_delivery_mode, plan_delivery,
-            PayloadDeliveryPlan,
+            PayloadDeliveryPlan, empty_payload_value, engine_owned_arraybuffer,
+            engine_owned_buffer, external_payload_to_napi_value, payload_delivery_mode,
+            plan_delivery,
         };
         let len = val.len;
         match plan_delivery(len, payload_delivery_mode()) {

@@ -429,7 +429,7 @@ fn drop_newest_counts_and_discloses_gap() {
     assert_eq!(written, 3, "premature drop before reserve");
     let gap_start = offset;
     offset += payload.len() as u64; // first dropped record
-                                    // Two more drops accumulate into the same pending gap.
+    // Two more drops accumulate into the same pending gap.
     for _ in 0..2 {
         assert_eq!(
             ring.push(RecordType::Data, 99, offset, &payload),
@@ -601,26 +601,30 @@ fn deframer_variants_and_faults() {
         Err(FrameFault::TooLarge { total: 65, max: 64 })
     );
     // Invalid configs are rejected up front.
-    assert!(FramingConfig {
-        header_bytes: 0,
-        length_offset: 0,
-        length_width: 1,
-        little_endian: true,
-        length_includes_header: false,
-        max_frame_bytes: 16,
-    }
-    .validate()
-    .is_err());
-    assert!(FramingConfig {
-        header_bytes: 4,
-        length_offset: 3,
-        length_width: 2,
-        little_endian: true,
-        length_includes_header: false,
-        max_frame_bytes: 16,
-    }
-    .validate()
-    .is_err());
+    assert!(
+        FramingConfig {
+            header_bytes: 0,
+            length_offset: 0,
+            length_width: 1,
+            little_endian: true,
+            length_includes_header: false,
+            max_frame_bytes: 16,
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        FramingConfig {
+            header_bytes: 4,
+            length_offset: 3,
+            length_width: 2,
+            little_endian: true,
+            length_includes_header: false,
+            max_frame_bytes: 16,
+        }
+        .validate()
+        .is_err()
+    );
 }
 
 fn wide_config(includes_header: bool, little_endian: bool) -> FramingConfig {
@@ -1804,7 +1808,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
 // to the alignment predicate and require validation before any init work.
 #[test]
 fn layout_validation_is_numeric_and_precedes_all_memory_access() {
-    use syn::{parse_quote, Expr, ImplItem, Item, Stmt};
+    use syn::{Expr, ImplItem, Item, Stmt, parse_quote};
     fn body(source: &str, name: &str) -> syn::Block {
         let file = syn::parse_file(source).unwrap();
         let mut methods = file

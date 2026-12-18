@@ -35,8 +35,7 @@ pub(crate) struct ReusePortSteering {
 }
 
 /// Rejection message for `reusePortSteering` on non-Linux builds.
-pub(crate) const STEERING_UNSUPPORTED: &str =
-    "reusePortSteering requires Linux (BPF reuseport sockarrays); \
+pub(crate) const STEERING_UNSUPPORTED: &str = "reusePortSteering requires Linux (BPF reuseport sockarrays); \
      this platform does not provide them";
 
 pub(crate) const fn steering_supported() -> bool {

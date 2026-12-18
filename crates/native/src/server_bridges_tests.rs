@@ -1,5 +1,5 @@
 use super::{registered_for, spawn};
-use crate::server::{wait_for_server_drain, CloseDrainTiming};
+use crate::server::{CloseDrainTiming, wait_for_server_drain};
 use crate::server_metrics::ServerMetrics;
 use std::sync::Arc;
 use std::time::Duration;

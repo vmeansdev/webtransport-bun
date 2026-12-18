@@ -1,11 +1,11 @@
 use super::{
-    abort_server_tasks, server_task_count, spawn_tracked, DropGuard, TaskKind, STALL_NEXT_EXIT,
+    DropGuard, STALL_NEXT_EXIT, TaskKind, abort_server_tasks, server_task_count, spawn_tracked,
 };
 use crate::panic_guard::PanicScope;
 use crate::server_metrics::ServerMetrics;
 use std::future::pending;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 async fn wait_for(predicate: impl Fn() -> bool) {
@@ -310,10 +310,10 @@ fn drop_guard_only_calls_the_installed_callback() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn panic_conn_scope_closes_connection() {
-    use crate::client::insecure_loopback_client_config;
-    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
-    use crate::server_tls::build_default_dev_resolver;
     use crate::SessionEvent;
+    use crate::client::insecure_loopback_client_config;
+    use crate::server_spawn::{ShutdownOnDrop, spawn_server_instance};
+    use crate::server_tls::build_default_dev_resolver;
 
     let server_id = u64::MAX - 41;
     let metrics = Arc::new(ServerMetrics::default());
@@ -364,9 +364,9 @@ async fn panic_conn_scope_closes_connection() {
 /// the server's other sessions and its gauges alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_panicking_connection_ends_alone_at_every_stage() {
-    use crate::client::insecure_loopback_client_config;
-    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
     use crate::SessionEvent;
+    use crate::client::insecure_loopback_client_config;
+    use crate::server_spawn::{ShutdownOnDrop, spawn_server_instance};
 
     let bound = Duration::from_secs(5);
     for (stage, server_id) in [

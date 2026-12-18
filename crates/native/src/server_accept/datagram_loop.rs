@@ -6,8 +6,8 @@ use crate::{
     datagram_reflector, panic_guard, rate_limit, server_metrics, session, session_registry,
     spawn_tracked,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 fn try_reflect_datagram(
     owner_server_id: u64,

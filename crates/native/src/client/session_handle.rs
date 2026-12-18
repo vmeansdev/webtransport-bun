@@ -1,17 +1,17 @@
 //! N-API ClientSessionHandle struct and thin binding surface.
 
 use super::{
-    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine,
-    OpenBiReq, OpenUniReq, SessionTransport,
+    AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
+    SessionTransport, effective_max_datagram_size,
 };
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::WtResult;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
 
 #[napi]
 #[derive(Clone)]

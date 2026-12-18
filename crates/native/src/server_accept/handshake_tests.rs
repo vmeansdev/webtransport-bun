@@ -1,6 +1,6 @@
 use super::{AcceptCtx, ErrorChain};
 use crate::close_info::LogEvent;
-use crate::runtime_events::{renders_text, LogLevel, LogText};
+use crate::runtime_events::{LogLevel, LogText, renders_text};
 use crate::{limits, rate_limit, server_metrics};
 use std::sync::Arc;
 use tokio::sync::watch;

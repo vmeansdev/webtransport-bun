@@ -1,5 +1,5 @@
 use super::{
-    TransportMemoryPolicy, H1B_DATAGRAM_RECEIVE_BUFFER_BYTES, H1B_DATAGRAM_SEND_BUFFER_BYTES,
+    H1B_DATAGRAM_RECEIVE_BUFFER_BYTES, H1B_DATAGRAM_SEND_BUFFER_BYTES, TransportMemoryPolicy,
 };
 use crate::limits::Limits;
 

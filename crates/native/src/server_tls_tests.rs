@@ -1,11 +1,11 @@
 use super::{
+    LiveServerCertResolver, ResolverConfig, SniCertConfig, SniName, UnknownSniPolicy,
     build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
     normalize_server_name, parse_certified_key, parse_private_key, parse_resolver_config,
-    wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig, SniName,
-    UnknownSniPolicy,
+    wildcard_lookup_key,
 };
-use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use std::collections::HashMap;
 use std::sync::Arc;
 

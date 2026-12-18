@@ -2,8 +2,8 @@
 
 use super::send_budget::{SendReservation, Tier};
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const STREAM_CAP: u64 = 1000;
 const SESSION_CAP: u64 = 4000;

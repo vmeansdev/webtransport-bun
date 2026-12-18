@@ -1,16 +1,17 @@
 //! Unit tests for crate-root runtimes, knobs, TSFN/channel reporting, discard drains, and session counters.
 
 use super::{
+    CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME, DEFAULT_SERVER_WORKER_THREADS,
+    DISCARD_DRAIN_CONCURRENCY, RUNTIME, SessionCounters, TSFN_DELIVERY_FAILURE_COUNT,
     parse_server_udp_send_buffer_bytes, parse_server_worker_threads, parse_stderr_warnings,
     report_channel_failure, report_tsfn_status, run_bounded_discard, runtime_worker_count,
-    send_startup_result, SessionCounters, CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME,
-    DEFAULT_SERVER_WORKER_THREADS, DISCARD_DRAIN_CONCURRENCY, RUNTIME, TSFN_DELIVERY_FAILURE_COUNT,
+    send_startup_result,
 };
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::StreamDiscardState;
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
@@ -348,9 +349,10 @@ impl Drop for CaptureCleanup {
     fn drop(&mut self) {
         // ChildCapture drops its file first, including on Windows.
         if let Err(error) = std::fs::remove_file(&self.0)
-            && !std::thread::panicking() {
-                panic!("could not remove child capture: {error}");
-            }
+            && !std::thread::panicking()
+        {
+            panic!("could not remove child capture: {error}");
+        }
     }
 }
 
@@ -455,7 +457,7 @@ pub(crate) fn run_exact_child_with_report(
             Ok(Some(status)) if std::time::Instant::now() >= deadline => {
                 return Err(format!(
                     "{name}: timed out after {limit:?}, reaped {status}"
-                ))
+                ));
             }
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => {

@@ -1,16 +1,16 @@
 use super::{
+    CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut, ServerRuntimeState,
     ensure_explicit_default_cert, map_certificate_rotation_error, map_internal_error,
     map_tls_material_rotation_error, map_tls_rotation_error, parse_sni_entries_json,
     parse_tls_resolver_config, parse_unknown_sni_policy, remove_sni_cert_state,
     replace_sni_certs_state, rotate_default_cert, rotate_tls_config, server_runtime_is_idle,
     set_unknown_sni_policy_state, tls_snapshot_from_state, upsert_sni_cert_state,
-    wait_for_server_drain, CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut,
-    ServerRuntimeState,
+    wait_for_server_drain,
 };
 use crate::server_metrics::ServerMetrics;
-use crate::server_tls::{build_default_dev_resolver, TlsRefusal, UnknownSniPolicy};
-use std::sync::atomic::Ordering;
+use crate::server_tls::{TlsRefusal, UnknownSniPolicy, build_default_dev_resolver};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -50,9 +50,11 @@ fn server_runtime_is_idle_requires_all_gauges_clear() {
 
 #[test]
 fn tls_error_mappers_preserve_stable_prefixes() {
-    assert!(map_internal_error("lock poisoned")
-        .reason
-        .starts_with("E_INTERNAL:"));
+    assert!(
+        map_internal_error("lock poisoned")
+            .reason
+            .starts_with("E_INTERNAL:")
+    );
     assert_eq!(
         map_tls_rotation_error(TlsRefusal::invalid_argument("bad json")).reason,
         "E_INVALID_ARGUMENT: tls rotation failed: bad json"
@@ -126,9 +128,11 @@ fn parse_tls_resolver_config_accepts_default_only_and_rejects_bad_shapes() {
     )
     .unwrap_err();
     assert_eq!(sni_without_default.code, "E_INVALID_ARGUMENT");
-    assert!(sni_without_default
-        .detail
-        .contains("require non-empty default certPem/keyPem"));
+    assert!(
+        sni_without_default
+            .detail
+            .contains("require non-empty default certPem/keyPem")
+    );
 
     let bad_json = parse_tls_resolver_config("{not-json").unwrap_err();
     assert_eq!(bad_json.code, "E_INVALID_ARGUMENT");
@@ -139,18 +143,22 @@ fn parse_tls_resolver_config_accepts_default_only_and_rejects_bad_shapes() {
     )
     .unwrap_err();
     assert_eq!(empty_with_policy.code, "E_INVALID_ARGUMENT");
-    assert!(empty_with_policy
-        .detail
-        .contains("require non-empty default certPem/keyPem"));
+    assert!(
+        empty_with_policy
+            .detail
+            .contains("require non-empty default certPem/keyPem")
+    );
 
     let empty_key_with_sni = parse_tls_resolver_config(
         r#"{"certPem":"CERT","keyPem":"","sni":[{"serverName":"a.example","certPem":"C2","keyPem":"K2"}]}"#,
     )
     .unwrap_err();
     assert_eq!(empty_key_with_sni.code, "E_INVALID_ARGUMENT");
-    assert!(empty_key_with_sni
-        .detail
-        .contains("require non-empty default certPem/keyPem"));
+    assert!(
+        empty_key_with_sni
+            .detail
+            .contains("require non-empty default certPem/keyPem")
+    );
 }
 
 #[test]
@@ -183,9 +191,10 @@ fn ensure_explicit_default_cert_requires_non_empty_default() {
         explicit_default_cert: false,
     };
     let err = ensure_explicit_default_cert(&missing).unwrap_err();
-    assert!(err
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"));
+    assert!(
+        err.reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires")
+    );
 
     let present = ServerRuntimeState {
         shutdown_tx: Some(tokio::sync::watch::channel(()).0),
@@ -229,9 +238,10 @@ fn tls_rotation_helpers_manage_sni_and_reject_closed_server() {
     remove_sni_cert_state(&state, "a.example").expect("remove");
     assert_eq!(sni_names(&state), ["b.example", "c.example"]);
     let err = remove_sni_cert_state(&state, "missing.example").unwrap_err();
-    assert!(err
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
+    assert!(
+        err.reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName")
+    );
 
     state.shutdown_tx = None;
     let closed = rotate_default_cert(&mut state, &cert_pem, &key_pem).unwrap_err();
@@ -248,9 +258,10 @@ fn replace_sni_without_explicit_default_is_rejected() {
         serde_json::to_string(&key_pem).unwrap()
     );
     let err = replace_sni_certs_state(&state, &sni_json).unwrap_err();
-    assert!(err
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"));
+    assert!(
+        err.reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires")
+    );
 }
 
 #[test]
@@ -259,19 +270,25 @@ fn tls_helper_error_paths_surface_stable_codes() {
     let mut state = open_state(true);
 
     let bad_cert = rotate_default_cert(&mut state, "not-a-cert", "not-a-key").unwrap_err();
-    assert!(bad_cert
-        .reason
-        .starts_with("E_TLS: certificate rotation failed:"));
+    assert!(
+        bad_cert
+            .reason
+            .starts_with("E_TLS: certificate rotation failed:")
+    );
 
     let bad_tls = rotate_tls_config(&mut state, "{not-json").unwrap_err();
-    assert!(bad_tls
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
+    assert!(
+        bad_tls
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:")
+    );
 
     let bad_sni_json = replace_sni_certs_state(&state, "null").unwrap_err();
-    assert!(bad_sni_json
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
+    assert!(
+        bad_sni_json
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:")
+    );
 
     let bad_wildcard = format!(
         r#"[{{"serverName":"*","certPem":{},"keyPem":{}}}]"#,
@@ -279,9 +296,11 @@ fn tls_helper_error_paths_surface_stable_codes() {
         serde_json::to_string(&key_pem).unwrap()
     );
     let wildcard_err = replace_sni_certs_state(&state, &bad_wildcard).unwrap_err();
-    assert!(wildcard_err
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
+    assert!(
+        wildcard_err
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:")
+    );
 
     let dup = format!(
         r#"[{{"serverName":"A.example","certPem":{},"keyPem":{}}},{{"serverName":"a.example","certPem":{},"keyPem":{}}}]"#,
@@ -291,18 +310,22 @@ fn tls_helper_error_paths_surface_stable_codes() {
         serde_json::to_string(&key_pem).unwrap()
     );
     let dup_err = replace_sni_certs_state(&state, &dup).unwrap_err();
-    assert!(dup_err
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName"));
+    assert!(
+        dup_err
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName")
+    );
 
     let bad_upsert =
         upsert_sni_cert_state(&state, "z.example", "not-a-cert", "not-a-key").unwrap_err();
     assert!(bad_upsert.reason.starts_with("E_TLS: tls rotation failed:"));
 
     let bad_policy = set_unknown_sni_policy_state(&state, "allow").unwrap_err();
-    assert!(bad_policy
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
+    assert!(
+        bad_policy
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:")
+    );
 }
 
 #[test]
@@ -440,9 +463,11 @@ fn rotation_reports_malformed_requests_as_invalid_argument() {
     let (cert_pem, key_pem) = self_signed_pem();
     let state = open_state(true);
     let unknown = remove_sni_cert_state(&state, "missing.example").unwrap_err();
-    assert!(unknown
-        .reason
-        .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
+    assert!(
+        unknown
+            .reason
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName")
+    );
     let rules: serde_json::Value =
         serde_json::from_str(include_str!("../../conformance/sni-server-names.json"))
             .expect("sni rules fixture");
@@ -467,9 +492,10 @@ fn rotation_reports_malformed_requests_as_invalid_argument() {
         remove_sni_cert_state(&no_default, "a.example").unwrap_err(),
         set_unknown_sni_policy_state(&no_default, "reject").unwrap_err(),
     ] {
-        assert!(err
-            .reason
-            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
+        assert!(
+            err.reason
+                .starts_with("E_INVALID_ARGUMENT: tls rotation failed:")
+        );
     }
     let mut closed = open_state(true);
     closed.shutdown_tx = None;
@@ -478,15 +504,16 @@ fn rotation_reports_malformed_requests_as_invalid_argument() {
     let mut conf = open_state(true);
     let err =
         rotate_tls_config(&mut conf, r#"{"certPem":"x","keyPem":"y","caPem":"CA"}"#).unwrap_err();
-    assert!(err
-        .reason
-        .starts_with("E_UNSUPPORTED_ARGUMENT: tls rotation failed:"));
+    assert!(
+        err.reason
+            .starts_with("E_UNSUPPORTED_ARGUMENT: tls rotation failed:")
+    );
 }
 
 #[test]
 fn create_server_config_refusals_use_the_same_codes_as_rotation() {
     use crate::server_tls::{
-        build_live_resolver_from_config, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+        ResolverConfig, SniCertConfig, UnknownSniPolicy, build_live_resolver_from_config,
     };
     let (cert_pem, key_pem) = self_signed_pem();
     let config = |cert: &str, key: &str, name: &str| ResolverConfig {
@@ -505,19 +532,19 @@ fn create_server_config_refusals_use_the_same_codes_as_rotation() {
     let bad_name = build_live_resolver_from_config(&config(&cert_pem, &key_pem, "*"))
         .expect_err("name refusal");
     assert_eq!(bad_name.code, "E_INVALID_ARGUMENT");
-    assert!(parse_tls_resolver_config(
-        r#"{"certPem":"","keyPem":"","unknownSniPolicy":"default"}"#
-    )
-    .unwrap_err()
-    .to_string()
-    .starts_with("E_INVALID_ARGUMENT:"));
+    assert!(
+        parse_tls_resolver_config(r#"{"certPem":"","keyPem":"","unknownSniPolicy":"default"}"#)
+            .unwrap_err()
+            .to_string()
+            .starts_with("E_INVALID_ARGUMENT:")
+    );
 }
 
 #[test]
 fn sni_map_over_the_entry_cap_is_refused_as_limit_exceeded() {
     use crate::server_tls::{
-        build_live_resolver_from_config, ResolverConfig, SniCertConfig, UnknownSniPolicy,
-        MAX_SNI_ENTRIES,
+        MAX_SNI_ENTRIES, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+        build_live_resolver_from_config,
     };
     let (cert_pem, key_pem) = self_signed_pem();
     let entry = |i: usize| {
@@ -532,22 +559,28 @@ fn sni_map_over_the_entry_cap_is_refused_as_limit_exceeded() {
     let limit = "E_LIMIT_EXCEEDED: tls rotation failed:";
 
     let mut state = open_state(true);
-    assert!(replace_sni_certs_state(&state, &over_json)
-        .unwrap_err()
-        .reason
-        .starts_with(limit));
+    assert!(
+        replace_sni_certs_state(&state, &over_json)
+            .unwrap_err()
+            .reason
+            .starts_with(limit)
+    );
     let tls_json = serde_json::json!({
         "certPem": cert_pem, "keyPem": key_pem, "sni": over,
     })
     .to_string();
-    assert!(rotate_tls_config(&mut state, &tls_json)
-        .unwrap_err()
-        .reason
-        .starts_with(limit));
-    assert!(tls_snapshot_from_state(&state)
-        .unwrap()
-        .sni_server_names
-        .is_empty());
+    assert!(
+        rotate_tls_config(&mut state, &tls_json)
+            .unwrap_err()
+            .reason
+            .starts_with(limit)
+    );
+    assert!(
+        tls_snapshot_from_state(&state)
+            .unwrap()
+            .sni_server_names
+            .is_empty()
+    );
 
     let config = ResolverConfig {
         default_cert_pem: cert_pem.clone(),
@@ -604,10 +637,12 @@ fn a_half_specified_cert_key_pair_is_a_malformed_request() {
             err.detail
         );
         let mut state = open_state(true);
-        assert!(rotate_tls_config(&mut state, &json)
-            .unwrap_err()
-            .reason
-            .starts_with("E_INVALID_ARGUMENT:"));
+        assert!(
+            rotate_tls_config(&mut state, &json)
+                .unwrap_err()
+                .reason
+                .starts_with("E_INVALID_ARGUMENT:")
+        );
     }
     // Both empty still parses: createServer then generates a dev cert.
     assert!(parse_tls_resolver_config(r#"{"certPem":"","keyPem":""}"#).is_ok());
@@ -628,29 +663,35 @@ fn sni_helpers_reject_closed_server() {
     let (cert_pem, key_pem) = self_signed_pem();
     let mut state = open_state(true);
     state.shutdown_tx = None;
-    assert!(replace_sni_certs_state(&state, "[]")
-        .unwrap_err()
-        .reason
-        .starts_with("E_SESSION_CLOSED"));
+    assert!(
+        replace_sni_certs_state(&state, "[]")
+            .unwrap_err()
+            .reason
+            .starts_with("E_SESSION_CLOSED")
+    );
     assert!(
         upsert_sni_cert_state(&state, "a.example", &cert_pem, &key_pem)
             .unwrap_err()
             .reason
             .starts_with("E_SESSION_CLOSED")
     );
-    assert!(remove_sni_cert_state(&state, "a.example")
-        .unwrap_err()
-        .reason
-        .starts_with("E_SESSION_CLOSED"));
-    assert!(set_unknown_sni_policy_state(&state, "reject")
-        .unwrap_err()
-        .reason
-        .starts_with("E_SESSION_CLOSED"));
+    assert!(
+        remove_sni_cert_state(&state, "a.example")
+            .unwrap_err()
+            .reason
+            .starts_with("E_SESSION_CLOSED")
+    );
+    assert!(
+        set_unknown_sni_policy_state(&state, "reject")
+            .unwrap_err()
+            .reason
+            .starts_with("E_SESSION_CLOSED")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wait_for_server_drain_aborts_tracked_tasks() {
-    use crate::spawn_tracked::{spawn_tracked, TaskKind};
+    use crate::spawn_tracked::{TaskKind, spawn_tracked};
     let server_id = u64::MAX - 24;
     let metrics = Arc::new(ServerMetrics::default());
     spawn_tracked(
@@ -679,9 +720,11 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
     .await
     .expect("stale gauge after abort must time out");
     assert!(result.starts_with("E_BACKPRESSURE_TIMEOUT:"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "abortedTasks=1"));
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "abortedTasks=1")
+    );
     assert_eq!(crate::spawn_tracked::server_task_count(server_id), 0);
     tokio::time::timeout(Duration::from_secs(2), async {
         while metrics.session_tasks_active.load(Ordering::Acquire) != 0 {
@@ -690,9 +733,11 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
     })
     .await
     .expect("aborted session task releases its gauge");
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "sessionsActive=1"));
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "sessionsActive=1")
+    );
 }
 
 #[test]
@@ -787,7 +832,7 @@ async fn the_socket_wait_never_outlasts_the_current_phase_deadline() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait() {
-    use crate::spawn_tracked::{spawn_tracked, TaskKind};
+    use crate::spawn_tracked::{TaskKind, spawn_tracked};
     let server_id = u64::MAX - 43;
     let metrics = Arc::new(ServerMetrics::default());
     let _held = hold_socket(&metrics);
@@ -898,30 +943,46 @@ async fn stale_gauges_without_tracked_tasks_time_out_after_abort_phase() {
     .expect("stale gauges must return a stable timeout diagnostic");
 
     assert!(result.starts_with("E_BACKPRESSURE_TIMEOUT:"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "sessionsActive=3"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "sessionTasksActive=1"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "streamTasksActive=2"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "trackedTasksActive=0"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "abortedTasks=0"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "acceptTasksActive=0"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "asyncOpsPending=0"));
-    assert!(result
-        .split_whitespace()
-        .any(|field| field == "asyncOps=[none]"));
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "sessionsActive=3")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "sessionTasksActive=1")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "streamTasksActive=2")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "trackedTasksActive=0")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "abortedTasks=0")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "acceptTasksActive=0")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "asyncOpsPending=0")
+    );
+    assert!(
+        result
+            .split_whitespace()
+            .any(|field| field == "asyncOps=[none]")
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -942,12 +1003,16 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
     .expect("a live accept task alone prevents shutdown");
     assert_eq!(started.elapsed(), Duration::from_secs(10));
     assert!(error.starts_with("E_BACKPRESSURE_TIMEOUT:"));
-    assert!(error
-        .split_whitespace()
-        .any(|field| field == "acceptTasksActive=1"));
-    assert!(error
-        .split_whitespace()
-        .any(|field| field == "trackedTasksActive=0"));
+    assert!(
+        error
+            .split_whitespace()
+            .any(|field| field == "acceptTasksActive=1")
+    );
+    assert!(
+        error
+            .split_whitespace()
+            .any(|field| field == "trackedTasksActive=0")
+    );
 
     metrics.accept_tasks_active.store(0, Ordering::SeqCst);
     assert_eq!(
@@ -962,7 +1027,7 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
 
 #[tokio::test(start_paused = true)]
 async fn drain_reports_pending_operations_by_lane_until_last_guard_drops() {
-    use crate::async_ops::{owner_ops, AsyncOpGuard, AsyncOpKind};
+    use crate::async_ops::{AsyncOpGuard, AsyncOpKind, owner_ops};
     let owner = u64::MAX - 871;
     let metrics = ServerMetrics::default();
     let ops = owner_ops(owner);
@@ -980,18 +1045,22 @@ async fn drain_reports_pending_operations_by_lane_until_last_guard_drops() {
         .expect("bounded drain")
         .expect("pending promises prevent shutdown");
     assert!(error.starts_with("E_BACKPRESSURE_TIMEOUT:"));
-    assert!(error
-        .split_whitespace()
-        .any(|field| field == "asyncOpsPending=6"));
+    assert!(
+        error
+            .split_whitespace()
+            .any(|field| field == "asyncOpsPending=6")
+    );
     assert!(error.contains("asyncOps=[datagram=1 stream=2 lifecycle=3]"));
     drop((streams, lifecycle));
     let remaining = drain()
         .await
         .expect("bounded drain")
         .expect("one pending promise still prevents shutdown");
-    assert!(remaining
-        .split_whitespace()
-        .any(|field| field == "asyncOpsPending=1"));
+    assert!(
+        remaining
+            .split_whitespace()
+            .any(|field| field == "asyncOpsPending=1")
+    );
     assert!(remaining.contains("asyncOps=[datagram=1]"));
     drop(datagram);
     assert_eq!(drain().await, Ok(None));
@@ -1427,10 +1496,12 @@ fn tls_patch_rejects_malformed_fields_and_closed_server() {
     }
     assert_eq!(sni_names(&state), ["a.example", "b.example"]);
     state.shutdown_tx = None;
-    assert!(patch(&mut state, serde_json::json!({}))
-        .unwrap_err()
-        .reason
-        .starts_with("E_SESSION_CLOSED"));
+    assert!(
+        patch(&mut state, serde_json::json!({}))
+            .unwrap_err()
+            .reason
+            .starts_with("E_SESSION_CLOSED")
+    );
 }
 
 #[tokio::test]

@@ -17,7 +17,7 @@ pub(crate) use report_stderr;
 mod log;
 #[cfg(test)]
 pub(crate) use log::parse_stderr_warnings;
-pub(crate) use log::{emit_log, renders_text, LogLevel, LogText};
+pub(crate) use log::{LogLevel, LogText, emit_log, renders_text};
 
 pub(crate) static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
@@ -148,7 +148,8 @@ pub(crate) fn send_startup_result(
     res: std::result::Result<u16, String>,
 ) {
     if let Some(tx) = startup_tx.take()
-        && tx.send(res).is_err() {
-            report_channel_failure("startup result");
-        }
+        && tx.send(res).is_err()
+    {
+        report_channel_failure("startup result");
+    }
 }

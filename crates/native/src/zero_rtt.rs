@@ -170,14 +170,14 @@ mod connect_tickets;
 mod shared_cache;
 mod vault;
 pub use connect_tickets::ConnectTickets;
-use shared_cache::{existing_store_for_identity, LruMap};
-pub use shared_cache::{shared_tls_for_identity, TlsIdentityKey, ZeroRttHandleState};
+use shared_cache::{LruMap, existing_store_for_identity};
 #[cfg(test)]
-use shared_cache::{shared_tls_in, shared_tls_with, SharedTlsCache};
+use shared_cache::{SharedTlsCache, shared_tls_in, shared_tls_with};
+pub use shared_cache::{TlsIdentityKey, ZeroRttHandleState, shared_tls_for_identity};
 #[cfg(test)]
 use vault::{
-    export_vault_inner, identity_from_opts_json, import_vault_inner, parse_vault_server_name,
-    stash_vault, take_vault, VaultCache,
+    VaultCache, export_vault_inner, identity_from_opts_json, import_vault_inner,
+    parse_vault_server_name, stash_vault, take_vault,
 };
 pub use vault::{export_zero_rtt_vault, import_zero_rtt_vault};
 

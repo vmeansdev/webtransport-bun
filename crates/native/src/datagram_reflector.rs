@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -268,15 +268,15 @@ pub(crate) fn ring_bypass_stats() -> RingBypassStats {
 mod queue;
 mod rules;
 
-pub(crate) use queue::send_call_interval;
 #[cfg(test)]
 use queue::ReflectQueue;
+pub(crate) use queue::send_call_interval;
 pub use queue::{
-    any_installed, clear_owner, enqueue, rule_for, set_rule, ReflectJob, ReflectQueueError,
+    ReflectJob, ReflectQueueError, any_installed, clear_owner, enqueue, rule_for, set_rule,
 };
 pub use rules::{
-    compile, monotonic_ns, reason_for, CompiledRule, DatagramReflectorRuleInput,
-    ReflectorMatchInput, ReflectorOpInput, RuleError,
+    CompiledRule, DatagramReflectorRuleInput, ReflectorMatchInput, ReflectorOpInput, RuleError,
+    compile, monotonic_ns, reason_for,
 };
 
 #[cfg(test)]

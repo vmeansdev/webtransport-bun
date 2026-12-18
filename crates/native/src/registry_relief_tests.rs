@@ -2,7 +2,7 @@ use super::release_empty_shards;
 use dashmap::DashMap;
 use once_cell::sync::Lazy;
 use std::{
-    sync::{mpsc, Arc},
+    sync::{Arc, mpsc},
     thread,
     time::Duration,
 };

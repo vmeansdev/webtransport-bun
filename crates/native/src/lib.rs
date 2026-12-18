@@ -149,27 +149,28 @@ pub mod zero_rtt;
 #[cfg(test)]
 mod lib_tests;
 
-pub(crate) use close_info::{resolve_close_info, IDLE_TIMEOUT_CLOSE_CODE};
+pub(crate) use close_info::{IDLE_TIMEOUT_CLOSE_CODE, resolve_close_info};
 pub use close_info::{
-    LogEvent, SessionAccepted, SessionEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON,
+    LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
 };
 pub(crate) use event_batcher::{
     deliver_to_tsfn, live_event_batchers, log_callback_bridge, spawn_event_batcher,
 };
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{
-    emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
-    server_udp_send_buffer_bytes, LogLevel, LogText,
+    LogLevel, LogText, emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
+    server_udp_send_buffer_bytes,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
 
 #[cfg(test)]
 use runtime_events::{
+    CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
     parse_server_udp_send_buffer_bytes, parse_stderr_warnings, send_startup_result,
-    tsfn_status_message, CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
+    tsfn_status_message,
 };
 #[cfg(test)]
-use server_accept::{run_bounded_discard, SessionCounters, DISCARD_DRAIN_CONCURRENCY};
+use server_accept::{DISCARD_DRAIN_CONCURRENCY, SessionCounters, run_bounded_discard};
 
 // ---------------------------------------------------------------------------
 // Global Tokio runtime singleton

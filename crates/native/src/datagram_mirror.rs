@@ -11,7 +11,7 @@
 //! being gone says nothing about subscriber 5, so every target is attempted
 //! independently and the envelope names the ones that failed.
 
-use napi::bindgen_prelude::{Uint32Array, Uint8Array};
+use napi::bindgen_prelude::{Uint8Array, Uint32Array};
 use napi_derive::napi;
 
 /// Largest target list one mirror call may carry.

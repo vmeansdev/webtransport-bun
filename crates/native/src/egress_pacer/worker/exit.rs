@@ -1,4 +1,4 @@
-use super::{pacer, record_report, Job, Worker};
+use super::{Job, Worker, pacer, record_report};
 use crate::session::SendRefusal::WouldBlock;
 
 /// Moves the worker `Running -> Recovering -> Stopped` if the pacer thread

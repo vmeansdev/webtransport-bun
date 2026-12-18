@@ -1,7 +1,7 @@
 //! ClientUniRecvHandle sink lifecycle and stop_sending operations.
 
 use super::*;
-use crate::error::{from_reason as wt_from_reason, WtResult};
+use crate::error::{WtResult, from_reason as wt_from_reason};
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray};
 use std::sync::atomic::Ordering;
@@ -57,13 +57,15 @@ impl ClientUniRecvHandle {
         self.read_hold.release();
         if let Ok(mut guard) = self.stop_tx.lock()
             && let Some(tx) = guard.take()
-                && tx.send(code).is_err() {
-                    return Err(wt_from_reason("E_SESSION_CLOSED"));
-                }
+            && tx.send(code).is_err()
+        {
+            return Err(wt_from_reason("E_SESSION_CLOSED"));
+        }
         if let Ok(mut deferred) = self.deferred_recv.lock()
-            && let Some((recv_stream, _guard)) = deferred.take() {
-                recv_stream.stop(code);
-            }
+            && let Some((recv_stream, _guard)) = deferred.take()
+        {
+            recv_stream.stop(code);
+        }
         Ok(())
     }
 }

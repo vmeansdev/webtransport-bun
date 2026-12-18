@@ -1,8 +1,8 @@
 use super::*;
 use crate::session_napi::SessionHandle;
 use crate::stream_fault::{DiscardFault, StreamFault};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
 /// Test double for the session-owned discard state.
@@ -772,7 +772,7 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
 #[tokio::test(flavor = "current_thread")]
 async fn wait_capacity_wakes_when_notify_fires() {
     let notify = Arc::new(Notify::new());
-    use std::future::{poll_fn, Future};
+    use std::future::{Future, poll_fn};
     use std::task::Poll;
     let full = AtomicBool::new(true);
     let mut load = || {
@@ -840,8 +840,8 @@ async fn start_loopback_session_with(
     server_id: u64,
     limits: &crate::limits::Limits,
 ) -> LoopbackSession {
-    use crate::client::insecure_loopback_client_config;
     use crate::SessionEvent;
+    use crate::client::insecure_loopback_client_config;
 
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(8);
     let (metrics, shutdown, port) = start_loopback_server(server_id, limits, session_tx);
@@ -877,7 +877,7 @@ fn start_loopback_server(
     u16,
 ) {
     use crate::server_metrics::ServerMetrics;
-    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
+    use crate::server_spawn::{ShutdownOnDrop, spawn_server_instance};
     use crate::server_tls::build_default_dev_resolver;
 
     let metrics = Arc::new(ServerMetrics::default());
@@ -1099,18 +1099,22 @@ async fn loopback_stream_discard_drains_real_streams_and_unblocks_parked_accepts
     tokio::time::sleep(Duration::from_millis(30)).await;
     lifecycle_closed.store(true, Ordering::Release);
     lifecycle_notify.notify_waiters();
-    assert!(tokio::time::timeout(Duration::from_secs(5), parked_bidi)
-        .await
-        .expect("parked bidi accept must wake")
-        .expect("join")
-        .expect("accept")
-        .is_none());
-    assert!(tokio::time::timeout(Duration::from_secs(5), parked_uni)
-        .await
-        .expect("parked uni accept must wake")
-        .expect("join")
-        .expect("accept")
-        .is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), parked_bidi)
+            .await
+            .expect("parked bidi accept must wake")
+            .expect("join")
+            .expect("accept")
+            .is_none()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), parked_uni)
+            .await
+            .expect("parked uni accept must wake")
+            .expect("join")
+            .expect("accept")
+            .is_none()
+    );
 
     // Once closed, further accepts return immediately.
     assert!(accept_bidi_stream_for_session(&id).await.unwrap().is_none());
@@ -1147,9 +1151,11 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     );
     let enqueue = |payload: &[u8]| {
         let bytes = payload.len() as u64;
-        assert!(metrics
-            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
-            .is_ok());
+        assert!(
+            metrics
+                .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
+                .is_ok()
+        );
         dgram_tx.try_send(session_registry::DatagramSlot::new(
             payload.to_vec(),
             Arc::clone(&sm),
@@ -1346,14 +1352,16 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         starved,
         false,
     );
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(
-            &starved_sm.queued_bytes,
-            100,
-            Limits::default().max_queued_bytes_global,
-            100,
-        )
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(
+                &starved_sm.queued_bytes,
+                100,
+                Limits::default().max_queued_bytes_global,
+                100,
+            )
+            .is_ok()
+    );
     let started = std::time::Instant::now();
     let result = send_datagram_batch_for_session(
         &starved_id,
@@ -1482,13 +1490,13 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn loopback_covers_datagram_stream_and_stats_paths() {
+    use crate::SessionEvent;
     use crate::client::insecure_loopback_client_config;
     use crate::limits::Limits;
     use crate::server_metrics::ServerMetrics;
-    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
+    use crate::server_spawn::{ShutdownOnDrop, spawn_server_instance};
     use crate::server_tls::build_default_dev_resolver;
     use crate::session_registry;
-    use crate::SessionEvent;
 
     let server_id = u64::MAX - 30;
     let metrics = Arc::new(ServerMetrics::default());
@@ -1583,18 +1591,24 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .expect("create uni");
 
     // Missing-session paths for accept/read helpers.
-    assert!(read_datagram_for_session("missing-loopback")
-        .await
-        .unwrap()
-        .is_none());
-    assert!(accept_bidi_stream_for_session("missing-loopback")
-        .await
-        .unwrap()
-        .is_none());
-    assert!(accept_uni_stream_for_session("missing-loopback")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        read_datagram_for_session("missing-loopback")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accept_bidi_stream_for_session("missing-loopback")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accept_uni_stream_for_session("missing-loopback")
+            .await
+            .unwrap()
+            .is_none()
+    );
     let closed = send_datagram_for_session("missing-loopback", b"x")
         .await
         .unwrap_err();
@@ -1697,9 +1711,11 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     // the fallback pays for a promise — which is exactly what the counter
     // is there to report. The one byte the budget holds is taken, so the
     // one-byte send waits rather than failing as larger than the budget.
-    assert!(metrics
-        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 1, 1)
-        .is_ok());
+    assert!(
+        metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 1, 1)
+            .is_ok()
+    );
     assert_eq!(
         try_send_datagram_for_session(&client_id, b"a"),
         Err(SendRefusal::WouldBlock),
@@ -1750,9 +1766,11 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     );
     let charged = |data: Vec<u8>| {
         let bytes = data.len() as u64;
-        assert!(metrics
-            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
-            .is_ok());
+        assert!(
+            metrics
+                .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
+                .is_ok()
+        );
         session_registry::DatagramSlot::new(
             data,
             Arc::clone(&sm),
@@ -1777,10 +1795,12 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .send(discard_slot)
         .await
         .expect("enqueue discard datagram");
-    assert!(discard_datagram_for_session(&queued_id, None)
-        .await
-        .expect("discard")
-        .expect("discard result"));
+    assert!(
+        discard_datagram_for_session(&queued_id, None)
+            .await
+            .expect("discard")
+            .expect("discard result")
+    );
     assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
 
@@ -1834,19 +1854,25 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     drop(create_uni_rx);
     drop(bidi_accept_tx);
     drop(uni_accept_tx);
-    assert!(accept_bidi_stream_for_session(&client_id)
-        .await
-        .unwrap()
-        .is_none());
-    assert!(accept_uni_stream_for_session(&client_id)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        accept_bidi_stream_for_session(&client_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        accept_uni_stream_for_session(&client_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     drop(dgram_tx);
-    assert!(read_datagram_for_session(&client_id)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        read_datagram_for_session(&client_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     handle.close(Some(0), Some("done".into())).unwrap();
     drop(_shutdown);
@@ -2012,15 +2038,16 @@ impl TestDatagramQueue {
 
     fn queue(&self, data: &[u8]) {
         let charge = data.len() as u64;
-        assert!(self
-            .metrics
-            .try_reserve_queued_bytes_with_session(
-                &self.session_metrics.queued_bytes,
-                charge,
-                128,
-                128
-            )
-            .is_ok());
+        assert!(
+            self.metrics
+                .try_reserve_queued_bytes_with_session(
+                    &self.session_metrics.queued_bytes,
+                    charge,
+                    128,
+                    128
+                )
+                .is_ok()
+        );
         assert!(
             self.tx.try_send(self.slot(data.to_vec(), charge)).is_ok(),
             "test queue must accept the datagram"
@@ -2122,22 +2149,26 @@ async fn batch_read_delivers_a_partial_batch_before_reporting_eof() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn batch_read_is_null_for_a_missing_session() {
-    assert!(tokio::time::timeout(
-        Duration::from_secs(1),
-        read_datagram_batch_for_session("missing-batch", 8)
-    )
-    .await
-    .expect("bounded batch lookup")
-    .unwrap()
-    .is_none());
-    assert!(tokio::time::timeout(
-        Duration::from_secs(1),
-        read_datagram_batch_for_session("missing-batch", 0)
-    )
-    .await
-    .expect("bounded batch lookup")
-    .unwrap()
-    .is_none());
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            read_datagram_batch_for_session("missing-batch", 8)
+        )
+        .await
+        .expect("bounded batch lookup")
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            read_datagram_batch_for_session("missing-batch", 0)
+        )
+        .await
+        .expect("bounded batch lookup")
+        .unwrap()
+        .is_none()
+    );
 }
 
 // A batch handed to JavaScript is memory that the queue no longer accounts
@@ -2153,15 +2184,17 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
     assert_eq!(capacity, 2048, "the in-flight bound is stated against 2048");
     let queue = TestDatagramQueue::new(capacity);
     let reserve = || {
-        assert!(queue
-            .metrics
-            .try_reserve_queued_bytes_with_session(
-                &queue.session_metrics.queued_bytes,
-                PAYLOAD,
-                GLOBAL_MAX,
-                SESSION_MAX,
-            )
-            .is_ok());
+        assert!(
+            queue
+                .metrics
+                .try_reserve_queued_bytes_with_session(
+                    &queue.session_metrics.queued_bytes,
+                    PAYLOAD,
+                    GLOBAL_MAX,
+                    SESSION_MAX,
+                )
+                .is_ok()
+        );
     };
     let full_slot = || queue.slot(vec![0u8; PAYLOAD as usize], PAYLOAD);
     let global = Arc::clone(&queue.metrics);
@@ -2293,19 +2326,23 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         "actual server ingress capacity"
     );
     for i in 0..3u8 {
-        assert!(session
-            .metrics
-            .try_reserve_queued_bytes_with_session(&legacy_sm.queued_bytes, 1, 128, 128)
-            .is_ok());
-        assert!(legacy_tx
-            .try_send(session_registry::DatagramSlot::new(
-                vec![i],
-                Arc::clone(&legacy_sm),
-                Arc::clone(&session.metrics),
-                Arc::clone(&legacy_notify),
-                1,
-            ))
-            .is_ok());
+        assert!(
+            session
+                .metrics
+                .try_reserve_queued_bytes_with_session(&legacy_sm.queued_bytes, 1, 128, 128)
+                .is_ok()
+        );
+        assert!(
+            legacy_tx
+                .try_send(session_registry::DatagramSlot::new(
+                    vec![i],
+                    Arc::clone(&legacy_sm),
+                    Arc::clone(&session.metrics),
+                    Arc::clone(&legacy_notify),
+                    1,
+                ))
+                .is_ok()
+        );
     }
     // The registry entry is still present: this is the window in which a
     // reader finds the state after the close signal is already stored.
@@ -2360,19 +2397,23 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         "actual server ingress capacity"
     );
     for i in 0..3u8 {
-        assert!(session
-            .metrics
-            .try_reserve_queued_bytes_with_session(&batch_sm.queued_bytes, 1, 128, 128)
-            .is_ok());
-        assert!(batch_tx
-            .try_send(session_registry::DatagramSlot::new(
-                vec![i],
-                Arc::clone(&batch_sm),
-                Arc::clone(&session.metrics),
-                Arc::clone(&batch_notify),
-                1,
-            ))
-            .is_ok());
+        assert!(
+            session
+                .metrics
+                .try_reserve_queued_bytes_with_session(&batch_sm.queued_bytes, 1, 128, 128)
+                .is_ok()
+        );
+        assert!(
+            batch_tx
+                .try_send(session_registry::DatagramSlot::new(
+                    vec![i],
+                    Arc::clone(&batch_sm),
+                    Arc::clone(&session.metrics),
+                    Arc::clone(&batch_notify),
+                    1,
+                ))
+                .is_ok()
+        );
     }
     batch_closed.store(true, Ordering::Release);
     let got = tokio::time::timeout(
@@ -2468,9 +2509,11 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
     assert_eq!(mirrored.as_ref(), b"mirror-ping");
 
     // Bidi probe: unknown session returns Ok(false); live session echoes probe payload.
-    assert!(!handle_bidi_probe_for_session("missing-session")
-        .await
-        .unwrap());
+    assert!(
+        !handle_bidi_probe_for_session("missing-session")
+            .await
+            .unwrap()
+    );
     let (mut bi_tx, mut bi_rx) = conn.open_bi().await.expect("open bi").await.expect("bi");
     bi_tx.write_all(b"probe:bidi-echo:ok").await.expect("write");
     bi_tx.finish().await.expect("finish");
@@ -2503,10 +2546,12 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths_inner() {
         "complete bidi echo returned before FIN"
     );
     tx.finish().await.unwrap();
-    assert!(tokio::time::timeout(Duration::from_secs(5), &mut handler)
-        .await
-        .unwrap()
-        .unwrap());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), &mut handler)
+            .await
+            .unwrap()
+            .unwrap()
+    );
     let mut echoed = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), rx.read_to_end(&mut echoed))
         .await
@@ -2966,9 +3011,9 @@ async fn capacity_rechecks_after_registering_for_wake() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_session_releases_the_global_stream_slot() {
-    use crate::client::insecure_loopback_client_config;
     use crate::SessionEvent;
-    use std::future::{poll_fn, Future};
+    use crate::client::insecure_loopback_client_config;
+    use std::future::{Future, poll_fn};
     use std::task::Poll;
     tokio::time::timeout(Duration::from_secs(8), async {
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
@@ -3063,7 +3108,7 @@ fn rolled_back_global_stream_slot_wakes_other_sessions() {
 
 #[tokio::test]
 async fn parked_datagram_reader_shares_the_discard_deadline() {
-    use std::future::{poll_fn, Future};
+    use std::future::{Future, poll_fn};
     use std::task::Poll;
     let session = tokio::time::timeout(
         Duration::from_secs(8),
@@ -3096,11 +3141,13 @@ async fn parked_datagram_reader_shares_the_discard_deadline() {
     // Tokio rounds sleep deadlines up to the next millisecond.
     let elapsed = start.elapsed();
     session_registry::remove(&session.id);
-    assert!(tokio::time::timeout(Duration::from_millis(50), read)
-        .await
-        .unwrap()
-        .unwrap()
-        .is_none());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), read)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
     assert!(
         (Duration::from_millis(30)..=Duration::from_millis(31)).contains(&elapsed),
         "discard remained behind parked reader: {single:?} {bulk:?}"
@@ -3208,7 +3255,7 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stream_accepts_share_session_close_even_when_queues_are_locked() {
-    use std::future::{poll_fn, Future};
+    use std::future::{Future, poll_fn};
     use std::task::{Context, Poll, Wake, Waker};
     #[derive(Default)]
     struct ObservedWake(AtomicBool);
@@ -3323,10 +3370,12 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
             false,
         );
         let enqueue = |tag: u8| {
-            assert!(session
-                .metrics
-                .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
-                .is_ok());
+            assert!(
+                session
+                    .metrics
+                    .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
+                    .is_ok()
+            );
             tx.try_send(session_registry::DatagramSlot::new(
                 vec![tag],
                 Arc::clone(&sm),
@@ -3432,10 +3481,12 @@ async fn zero_discard_polls_ready_items_without_waiting() {
     assert_eq!(bulk().await.unwrap().unwrap(), Some(0));
     let held = rx.try_lock().unwrap();
     for tag in 1..=3 {
-        assert!(session
-            .metrics
-            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
-            .is_ok());
+        assert!(
+            session
+                .metrics
+                .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 128, 128)
+                .is_ok()
+        );
         tx.try_send(session_registry::DatagramSlot::new(
             vec![tag],
             Arc::clone(&sm),
@@ -3591,10 +3642,12 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
         .await
         .unwrap();
         assert!(bidi_request.reply.send(Ok(handle)).is_ok());
-        assert!(uni_request
-            .reply
-            .send(Err("E_LIMIT_EXCEEDED".into()))
-            .is_ok());
+        assert!(
+            uni_request
+                .reply
+                .send(Err("E_LIMIT_EXCEEDED".into()))
+                .is_ok()
+        );
         sm.lifecycle.close();
         let err = opening
             .await

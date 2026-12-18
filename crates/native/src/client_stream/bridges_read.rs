@@ -5,7 +5,7 @@ use super::*;
 use crate::panic_guard::{panic_owner, panic_point};
 use crate::stream_fault::StreamFault;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, oneshot};
 
 /// Keep reset codes in wire space until StreamFault distinguishes a raw
 /// WT_SESSION_GONE from the same number sent as an application reset.

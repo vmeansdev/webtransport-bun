@@ -178,9 +178,9 @@ mod registry;
 pub(crate) use component::Component;
 use histograms::{GaugeSnapshot, HistogramSnapshot, PhaseGauge, PhaseHistogram};
 #[cfg(test)]
-use registry::registry;
-#[cfg(test)]
 use registry::Registry;
+#[cfg(test)]
+use registry::registry;
 pub(crate) use registry::{control, register};
 
 #[cfg(test)]
