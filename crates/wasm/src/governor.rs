@@ -150,8 +150,8 @@ mod rate_bucket;
 mod rate_limiter;
 mod rate_limiter_ops;
 
+use budget::{Armed, GovernorInner, HostToken, ReservationKind};
 pub use budget::{Governor, GovernorSnapshot, Reservation, StreamKind};
-use budget::{GovernorInner, HostToken, ReservationKind};
 pub use limits::{WasmLimits, WasmRateLimits};
 use rate_bucket::{PeerBucket, PeerKey, PrefixKey, TokenBucketConfig};
 pub use rate_limiter::PeerRateLimiter;

@@ -372,10 +372,16 @@ fn exact_limit_and_limit_plus_one_reservations_are_enforced_and_released() {
     drop(handshake);
 
     let snapshot = governor.snapshot(1, Some(1));
-    assert_eq!(snapshot.handshakes_in_flight, 0);
-    assert_eq!(snapshot.sessions_active, 0);
-    assert_eq!(snapshot.streams_active_global, 0);
-    assert_eq!(snapshot.queued_bytes_global, 0);
+    assert_eq!(
+        (
+            snapshot.handshakes_in_flight,
+            snapshot.sessions_active,
+            snapshot.streams_active_global,
+            snapshot.queued_bytes_global
+        ),
+        (0, 0, 0, 0),
+        "dropped reservations must return the budget to zero"
+    );
 }
 
 #[test]
@@ -1574,7 +1580,7 @@ fn rate_limit_reattach_replaces_owner_and_connection_checks_all_dimensions() {
 }
 
 #[test]
-fn transfer_to_host_rejects_non_queued_and_already_consumed_reservations() {
+fn transfer_to_host_rejects_and_releases_a_non_queued_reservation() {
     let governor = Governor::new(WasmLimits {
         max_queued_bytes_global: 8,
         max_queued_bytes_per_session: 8,
@@ -1588,23 +1594,10 @@ fn transfer_to_host_rejects_non_queued_and_already_consumed_reservations() {
         governor.transfer_to_host(handshake).err().as_deref(),
         Some("E_INTERNAL: only queued-byte reservations can transfer to host")
     );
-
-    let mut consumed = governor
-        .reserve_event_bytes(1, 0, Some(1), 1)
-        .expect("queued");
-    consumed.clear_kind_for_test();
     assert_eq!(
-        governor.transfer_to_host(consumed).err().as_deref(),
-        Some("E_INTERNAL: reservation already consumed")
-    );
-
-    let mut missing_inner = governor
-        .reserve_event_bytes(1, 0, Some(2), 1)
-        .expect("queued");
-    missing_inner.clear_inner_for_test();
-    assert_eq!(
-        governor.transfer_to_host(missing_inner).err().as_deref(),
-        Some("E_INTERNAL: reservation missing governor")
+        governor.snapshot(0, None).handshakes_in_flight,
+        0,
+        "a refused transfer must release the reservation"
     );
 }
 

@@ -48,9 +48,16 @@ pub struct Governor {
     pub(super) inner: Rc<RefCell<GovernorInner>>,
 }
 
+/// A charge against the governor, released on drop unless it was handed on.
 pub struct Reservation {
-    pub(super) inner: Option<Rc<RefCell<GovernorInner>>>,
-    pub(super) kind: Option<ReservationKind>,
+    /// `None` only once the charge has been released or transferred.
+    pub(super) armed: Option<Armed>,
+}
+
+/// The governor a live reservation charged and what it holds there.
+pub(super) struct Armed {
+    pub(super) inner: Rc<RefCell<GovernorInner>>,
+    pub(super) kind: ReservationKind,
 }
 
 #[derive(Clone, Debug)]
