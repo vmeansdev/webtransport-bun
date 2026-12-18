@@ -193,7 +193,7 @@ impl<'a> ClientTransportOptions<'a> {
 pub(super) fn build_wtransport_client_config(
     options: &ClientTransportOptions<'_>,
     destination: Option<std::net::IpAddr>,
-) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
+) -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     let ClientTransportOptions {
         insecure_skip_verify,
         ca_pem,
@@ -212,7 +212,7 @@ pub(super) fn build_wtransport_client_config(
     );
 
     let tls_config = build_client_tls_parts(insecure_skip_verify, ca_pem, pinned_hashes)
-        .map_err(std::io::Error::other)?;
+        .map_err(crate::error::WtError::from_wire)?;
     Ok(wtransport::ClientConfig::builder()
         .with_bind_config(client_bind_config(destination))
         .with_custom_tls_and_transport(tls_config, transport_config)
@@ -223,7 +223,7 @@ pub(super) fn build_wtransport_client_config(
 /// Insecure client config for Rust loopback coverage tests only.
 #[cfg(test)]
 pub(crate) fn insecure_loopback_client_config(
-) -> std::result::Result<wtransport::ClientConfig, Box<dyn std::error::Error + Send + Sync>> {
+) -> std::result::Result<wtransport::ClientConfig, crate::error::WtError> {
     build_wtransport_client_config(
         &ClientTransportOptions::insecure_loopback(&crate::limits::Limits::default()),
         Some("127.0.0.1".parse().expect("loopback")),

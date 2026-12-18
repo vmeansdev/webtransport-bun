@@ -6,7 +6,6 @@ use super::{
     report_client_registry_recovery, run_connect, ClientSessionClosed, ClientSessionHandle,
     ConnectResult, CLIENT_HANDLE_REGISTRY,
 };
-use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsFunction, Result};
@@ -105,7 +104,7 @@ fn connect_inner(
             match run_connect(&url, opts, client_limits.clone())
                 .await
                 .map_err(|e| {
-                    let error = wt_from_upstream_error(e.to_string());
+                    let error = napi::Error::from(e);
                     if let Some(chan) = &log_channel {
                         chan.for_connect(&crate::client_log::connect_target(&url))
                             .emit(crate::client_log::ClientLogEvent::ConnectFailed {

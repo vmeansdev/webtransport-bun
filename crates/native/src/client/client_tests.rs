@@ -110,8 +110,11 @@ fn non_tls_connect_failures_keep_their_codes() {
     );
     let original = failure.to_string();
     let proto = super::map_connecting_error(failure);
-    assert!(proto.is::<wtransport::error::ConnectingError>(), "{proto}");
-    assert_eq!(proto.to_string(), original);
+    assert_eq!(proto.code, crate::error::WtCode::EInternal, "{proto}");
+    assert_eq!(
+        proto.to_string(),
+        format!("E_INTERNAL: codeless: {original}")
+    );
 }
 
 #[test]

@@ -5,6 +5,7 @@ use super::{
     build_quic_transport_config, client_bind_config, connect_destination_ip, map_connecting_error,
     RunConnectResult,
 };
+use crate::error::{WtCode, WtError};
 use crate::CLIENT_RUNTIME;
 use std::sync::Arc;
 
@@ -26,7 +27,7 @@ pub(super) async fn run_connect_0rtt(
     custom_resolver: Option<StaticSocketResolver>,
     options: &super::config::ClientTransportOptions<'_>,
     handshake_timeout_ms: u64,
-) -> std::result::Result<RunConnectResult, Box<dyn std::error::Error + Send + Sync>> {
+) -> std::result::Result<RunConnectResult, WtError> {
     let super::config::ClientTransportOptions {
         insecure_skip_verify,
         ca_pem,
@@ -40,7 +41,7 @@ pub(super) async fn run_connect_0rtt(
     let key = crate::zero_rtt::TlsIdentityKey::new(insecure_skip_verify, ca_pem, pinned_hashes);
     let (mut tls_config, store) =
         crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
-            .map_err(std::io::Error::other)?;
+            .map_err(WtError::from_wire)?;
     let tickets = crate::zero_rtt::ConnectTickets::attach(&mut tls_config, store);
 
     let transport_config = build_quic_transport_config(
@@ -60,13 +61,14 @@ pub(super) async fn run_connect_0rtt(
         config.set_dns_resolver(resolver);
     }
 
-    let endpoint = wtransport::Endpoint::client(config)?;
+    let endpoint = wtransport::Endpoint::client(config)
+        .map_err(|error| WtError::foreign(error.to_string()))?;
     let conn = tokio::time::timeout(
         tokio::time::Duration::from_millis(handshake_timeout_ms),
         endpoint.connect_0rtt(connect_url),
     )
     .await
-    .map_err(|_| "E_HANDSHAKE_TIMEOUT")?
+    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?
     .map_err(map_connecting_error)?;
     let has_0rtt = tickets.offered_early_data();
 

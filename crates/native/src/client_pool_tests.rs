@@ -287,10 +287,8 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .err()
         .unwrap();
     assert!(
-        matches!(
-            failure.downcast_ref::<wtransport::error::ConnectingError>(),
-            Some(wtransport::error::ConnectingError::InvalidUrl(_))
-        ),
+        failure.code == crate::error::WtCode::EInternal
+            && failure.detail.starts_with("codeless: invalid URL: "),
         "pooled hit must fail URL parsing: {failure}"
     );
     let hit = pool_metrics_snapshot();
@@ -304,10 +302,8 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .err()
         .expect("invalid URL must fail after creating endpoint");
     assert!(
-        matches!(
-            miss_failure.downcast_ref::<wtransport::error::ConnectingError>(),
-            Some(wtransport::error::ConnectingError::InvalidUrl(_))
-        ),
+        miss_failure.code == crate::error::WtCode::EInternal
+            && miss_failure.detail.starts_with("codeless: invalid URL: "),
         "pooled miss must fail URL parsing: {miss_failure}"
     );
     let miss = pool_metrics_snapshot();
@@ -345,7 +341,8 @@ async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
     let url = format!("https://{}/", silent.local_addr().unwrap());
     let connect = pool.acquire_connect(key.clone(), &url, 60_000, || {
         let config = crate::client::insecure_loopback_client_config()?;
-        Ok(wtransport::Endpoint::client(config)?)
+        wtransport::Endpoint::client(config)
+            .map_err(|e| crate::error::WtError::foreign(e.to_string()))
     });
     let wait = std::time::Duration::from_millis(50);
     assert!(tokio::time::timeout(wait, connect).await.is_err());
@@ -360,9 +357,9 @@ async fn a_poisoned_pool_still_connects() {
     crate::panic_guard::poison(&pool.entries);
     let refused = pool
         .acquire_connect(key(None, false, true), "https://127.0.0.1:1/", 50, || {
-            Err("endpoint probe".into())
+            Err(crate::error::WtError::foreign("endpoint probe".to_string()))
         })
         .await;
     let error = refused.err().expect("the probe endpoint fails").to_string();
-    assert_eq!(error, "endpoint probe");
+    assert_eq!(error, "E_INTERNAL: codeless: endpoint probe");
 }

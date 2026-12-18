@@ -1,6 +1,7 @@
 //! Pooled QUIC client endpoint manager and idle eviction.
 
 use super::*;
+use crate::error::{WtCode, WtError};
 use std::sync::MutexGuard;
 
 /// Client pool manager. Global lazy singleton.
@@ -30,7 +31,7 @@ impl ClientPoolManager {
         handshake_timeout_ms: u64,
         create_endpoint: impl FnOnce() -> std::result::Result<
             wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
-            Box<dyn std::error::Error + Send + Sync>,
+            WtError,
         >,
     ) -> std::result::Result<
         (
@@ -38,7 +39,7 @@ impl ClientPoolManager {
             PoolReleaseGuard,
             bool, /* was_pool_hit */
         ),
-        Box<dyn std::error::Error + Send + Sync>,
+        WtError,
     > {
         let (entry, was_hit) = {
             let mut guard = self.entries();
@@ -49,7 +50,10 @@ impl ClientPoolManager {
                 && guard.len() >= MAX_POOL_ENTRIES
                 && !self.evict_one_under_lock(&mut guard)
             {
-                return Err("E_LIMIT_EXCEEDED: connection pool full".into());
+                return Err(WtError::new(
+                    WtCode::ELimitExceeded,
+                    "connection pool full".to_string(),
+                ));
             }
             match guard.get(&key) {
                 Some(ent) => {
@@ -63,7 +67,10 @@ impl ClientPoolManager {
                         })
                         .is_err()
                     {
-                        return Err("E_LIMIT_EXCEEDED: max sessions per pool key".into());
+                        return Err(WtError::new(
+                            WtCode::ELimitExceeded,
+                            "max sessions per pool key".to_string(),
+                        ));
                     }
                     (Arc::clone(ent), true)
                 }
@@ -111,7 +118,7 @@ impl ClientPoolManager {
             Err(_elapsed) => {
                 release_guard.armed = false;
                 self.release_failed_entry(&key, &entry);
-                return Err("E_HANDSHAKE_TIMEOUT".into());
+                return Err(WtError::bare(WtCode::EHandshakeTimeout));
             }
         };
 

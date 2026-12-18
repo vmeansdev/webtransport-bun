@@ -8,6 +8,7 @@ use super::{
     DEFAULT_HANDSHAKE_TIMEOUT_MS,
 };
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
+use crate::error::{WtCode, WtError};
 use std::sync::atomic::Ordering;
 
 /// An established client connection, ready for its session task.
@@ -24,7 +25,7 @@ pub struct ConnectedSession {
 
 pub type RunConnectResult = ConnectedSession;
 
-type ConnectResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type ConnectResult<T> = std::result::Result<T, WtError>;
 
 struct ConnectOptions {
     opts: serde_json::Value,
@@ -74,7 +75,7 @@ fn parse_connect_options(
     let server_name = tls_opts
         .and_then(|t| t.get("serverName")?.as_str())
         .filter(|s| !s.is_empty());
-    let pinned_hashes = parse_server_certificate_hashes(&opts).map_err(std::io::Error::other)?;
+    let pinned_hashes = parse_server_certificate_hashes(&opts).map_err(WtError::from_wire)?;
 
     let allow_pooling = opts
         .get("allowPooling")
@@ -90,11 +91,11 @@ fn parse_connect_options(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     check_pooling_compatibility(allow_pooling, !pinned_hashes.is_empty(), enable_0rtt)
-        .map_err(std::io::Error::other)?;
+        .map_err(|text| WtError::from_wire(text.to_string()))?;
 
     // QPACK dynamic-table capacity to advertise (0 = static-only, the default).
     let qpack_max_table_capacity =
-        parse_qpack_max_table_capacity(&opts).map_err(napi::Error::from_reason)?;
+        parse_qpack_max_table_capacity(&opts).map_err(WtError::from_wire)?;
 
     let handshake_timeout_ms = opts
         .get("limits")
@@ -110,7 +111,7 @@ fn parse_connect_options(
         .get("limits")
         .and_then(|l| l.get("keepAliveIntervalMs")?.as_u64())
         .unwrap_or(idle_timeout_ms / 3);
-    let congestion_control = parse_congestion_control(&opts).map_err(std::io::Error::other)?;
+    let congestion_control = parse_congestion_control(&opts).map_err(WtError::from_wire)?;
     let ca_pem = ca_pem.map(String::from);
     let server_name = server_name.map(String::from);
     Ok(ConnectOptions {
@@ -159,8 +160,8 @@ async fn connect_pooled(
     let congestion_control = *congestion_control;
     let ca_pem = o.ca_pem.as_deref();
     let server_name = o.server_name.as_deref();
-    let parsed =
-        url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
+    let parsed = url::Url::parse(url)
+        .map_err(|e| WtError::new(WtCode::EInvalidArgument, format!("invalid URL: {e}")))?;
     let pool_key = PoolKey {
         scheme: parsed.scheme().to_string(),
         host: parsed.host_str().unwrap_or("").to_string(),
@@ -200,7 +201,7 @@ async fn connect_pooled(
         if let Some(resolver) = custom_resolver {
             config.set_dns_resolver(resolver);
         }
-        wtransport::Endpoint::client(config).map_err(|e| e.into())
+        wtransport::Endpoint::client(config).map_err(|e| WtError::foreign(e.to_string()))
     };
 
     let (conn, release_guard, _was_hit) = CLIENT_POOL
@@ -229,11 +230,13 @@ pub(super) async fn run_connect(
     client_limits: crate::limits::Limits,
 ) -> ConnectResult<RunConnectResult> {
     let o = parse_connect_options(opts, client_limits)?;
-    super::tls::preload_platform_roots(o.insecure_skip_verify).await?;
+    super::tls::preload_platform_roots(o.insecure_skip_verify)
+        .await
+        .map_err(|e| WtError::foreign(e.to_string()))?;
     let server_name = o.server_name.as_deref();
 
     let (connect_url, custom_resolver) =
-        connect_url_and_resolver(url, server_name).map_err(std::io::Error::other)?;
+        connect_url_and_resolver(url, server_name).map_err(WtError::from_wire)?;
     let destination_ip = connect_destination_ip(&connect_url, custom_resolver.as_ref());
 
     let id = format!(
@@ -262,13 +265,14 @@ pub(super) async fn run_connect(
         config.set_dns_resolver(resolver);
     }
 
-    let endpoint = wtransport::Endpoint::client(config)?;
+    let endpoint =
+        wtransport::Endpoint::client(config).map_err(|e| WtError::foreign(e.to_string()))?;
     let conn = tokio::time::timeout(
         tokio::time::Duration::from_millis(o.handshake_timeout_ms),
         endpoint.connect(&connect_url),
     )
     .await
-    .map_err(|_| "E_HANDSHAKE_TIMEOUT")?
+    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?
     .map_err(map_connecting_error)?;
 
     let addr = conn.remote_address();

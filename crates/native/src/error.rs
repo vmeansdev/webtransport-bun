@@ -58,6 +58,59 @@ impl WtError {
         };
         Self::new(code, detail)
     }
+
+    /// The code alone as the whole message, as in `E_HANDSHAKE_TIMEOUT`.
+    pub fn bare(code: WtCode) -> Self {
+        Self::new(code, code.as_str().to_string())
+    }
+
+    /// Our own `E_CODE: detail` text crossing back into a value: the boundary
+    /// where helpers that still return wire text meet the typed chain. A
+    /// leading code is kept as the code and the rest as the detail, so the
+    /// message prints back unchanged; text without one is [`Self::foreign`].
+    ///
+    /// Two spellings no producer emits do not round-trip: `E_CODE:x` (no
+    /// space) and `E_CODE: E_CODE`.
+    pub fn from_wire(text: String) -> Self {
+        Self::leading(&text).unwrap_or_else(|| Self::foreign(text))
+    }
+
+    /// An error from outside the addon (wtransport, the OS, napi), classified
+    /// by its text: an optional napi status prefix is dropped, a leading code
+    /// is kept, then the substring rules below, then codeless `E_INTERNAL`.
+    pub fn foreign(detail: String) -> Self {
+        let detail = match detail.strip_prefix(NAPI_STATUS_PREFIX) {
+            Some(rest) => rest.to_string(),
+            None => detail,
+        };
+        if let Some(err) = Self::leading(&detail) {
+            return err;
+        }
+        // Exception (E2): foreign errors are classified by substring, so a DNS
+        // failure whose OS text says "connection timed out" reports
+        // E_SESSION_IDLE_TIMEOUT. Classifying wtransport's ConnectingError by
+        // variant would change the shipped code of such errors; the maintainer
+        // kept the text rules (proposal-p4 4.3, 2026-12-18). Expires if an
+        // application depends on the code of a DNS or URL connect failure.
+        if contains_ignore_ascii_case(&detail, "connection timed out") {
+            Self::with_code(WtCode::ESessionIdleTimeout, detail)
+        } else if contains_ignore_ascii_case(&detail, "connection locally closed")
+            || contains_ignore_ascii_case(&detail, "connection closed by peer")
+        {
+            Self::with_code(WtCode::ESessionClosed, detail)
+        } else {
+            Self::from_detail(detail)
+        }
+    }
+
+    fn leading(text: &str) -> Option<Self> {
+        let code = WtCode::parse(text)?;
+        if text == code.as_str() {
+            return Some(Self::bare(code));
+        }
+        let rest = text[code.as_str().len()..].strip_prefix(": ")?;
+        Some(Self::new(code, rest.to_string()))
+    }
 }
 
 impl WtError {
@@ -115,39 +168,13 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// Status prefix `napi::Error`'s `Display` puts in front of the reason.
 const NAPI_STATUS_PREFIX: &str = "GenericFailure, ";
 
-/// The final wire message for an upstream error, without the intermediate
-/// lowercase copy or double `Display` pass.
+/// The final wire message for an upstream error: [`WtError::foreign`] printed.
 ///
 /// Safe to apply to a message that was already mapped: one that starts with a
-/// known `E_*` code (after an optional napi status prefix) is returned as is,
+/// known `E_*` code (after an optional napi status prefix) prints back as is,
 /// so a second pass never nests prefixes or turns it into a codeless error.
 pub fn upstream_error_message(detail: impl std::fmt::Display) -> String {
-    let detail = detail.to_string();
-    let detail = match detail.strip_prefix(NAPI_STATUS_PREFIX) {
-        Some(rest) => rest.to_string(),
-        None => detail,
-    };
-    if let Some(code) = WtCode::parse(&detail) {
-        if detail != code.as_str() {
-            return detail;
-        }
-    }
-    // Exception (E2): foreign errors are classified by substring, so a DNS
-    // failure whose OS text says "connection timed out" reports
-    // E_SESSION_IDLE_TIMEOUT. Classifying wtransport's ConnectingError by
-    // variant would change the shipped code of such errors; the maintainer
-    // kept the text rules (proposal-p4 4.3, 2026-12-18). Expires if an
-    // application depends on the code of a DNS or URL connect failure.
-    let err = if contains_ignore_ascii_case(&detail, "connection timed out") {
-        WtError::with_code(WtCode::ESessionIdleTimeout, detail)
-    } else if contains_ignore_ascii_case(&detail, "connection locally closed")
-        || contains_ignore_ascii_case(&detail, "connection closed by peer")
-    {
-        WtError::with_code(WtCode::ESessionClosed, detail)
-    } else {
-        WtError::from_detail(detail)
-    };
-    err.napi_message()
+    WtError::foreign(detail.to_string()).to_string()
 }
 
 pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {

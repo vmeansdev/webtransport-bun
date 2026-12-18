@@ -28,6 +28,9 @@ mod client_tests;
 #[path = "client/connect_0rtt_tests.rs"]
 mod connect_0rtt_tests;
 #[cfg(test)]
+#[path = "client/connect_error_tests.rs"]
+mod connect_error_tests;
+#[cfg(test)]
 mod terminal_tests;
 
 pub use close_flush::flush_client_closes;
