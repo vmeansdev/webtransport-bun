@@ -1,12 +1,12 @@
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Requested {
+pub(crate) enum Requested {
     UserInteractive,
     UserInitiated,
 }
 
-pub fn parse(raw: Option<&str>) -> Result<Option<Requested>, String> {
+pub(crate) fn parse(raw: Option<&str>) -> Result<Option<Requested>, String> {
     match raw.map(str::trim) {
         None | Some("") => Ok(None),
         Some("user-interactive") => Ok(Some(Requested::UserInteractive)),
@@ -21,7 +21,7 @@ static REQUESTED: OnceLock<Option<Requested>> = OnceLock::new();
 
 /// Records the requested class. `main` calls this before any thread applies
 /// or reports it, so a bad value is refused on every platform before work.
-pub fn init(raw: Option<&str>) -> Result<(), String> {
+pub(crate) fn init(raw: Option<&str>) -> Result<(), String> {
     let requested = parse(raw)?;
     let _ = REQUESTED.set(requested);
     Ok(())
@@ -68,7 +68,7 @@ fn read_self() -> String {
 }
 
 #[cfg(target_os = "macos")]
-pub fn apply_self() {
+pub(crate) fn apply_self() {
     let Some(requested) = requested() else {
         let _ = MAIN_ACHIEVED.set(read_self());
         return;
@@ -90,7 +90,7 @@ pub fn apply_self() {
     let _ = MAIN_ACHIEVED.set("null".to_string());
 }
 
-pub fn report_json() -> String {
+pub(crate) fn report_json() -> String {
     let requested = match requested() {
         None => "null".to_string(),
         Some(Requested::UserInteractive) => "\"user-interactive\"".to_string(),

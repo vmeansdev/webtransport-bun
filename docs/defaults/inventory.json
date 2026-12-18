@@ -2573,7 +2573,7 @@
     "sha256": "89a9c0d1a856f124f5962e888844df6d1fa610c8caf84b186f9ed3fb8173999c"
   },
   "crates/reference/src/admission.rs": {
-    "sha256": "ba49e321dc204554e087850965c20ed6f4312d3fef52fd464a361b847ed2cec4",
+    "sha256": "c299c0fe9ed975e2e3e44c6c3c5ebda7dfc3aa901b98a6de71d3551f3aaa0658",
     "candidates": [
       "..Self::default()",
       "state.lock().unwrap_or_else(PoisonError::into_inner)"
@@ -2763,12 +2763,12 @@
     ]
   },
   "crates/reference/src/g6_sharding.rs": {
-    "sha256": "c44ec659771a20336a74e6b27c60c2d08065ba77892eaa9a9c6d2e8b365a3dd9",
+    "sha256": "45c9959262dc903a134d76462a0524b1726b6dbcf4d3509197a92a034c04a6b0",
     "candidates": [
-      "pub const REGISTERED_DCID_LEN: usize = 20;",
-      "pub const SERVER_CID_LEN: usize = 1 + 2 + 8;",
-      "pub const MIN_HASHED_DCID_LEN: usize = 8;",
-      "pub const MAX_SHARDS: u32 = 64;",
+      "pub(crate) const REGISTERED_DCID_LEN: usize = 20;",
+      "pub(crate) const SERVER_CID_LEN: usize = 1 + 2 + 8;",
+      "pub(crate) const MIN_HASHED_DCID_LEN: usize = 8;",
+      "pub(crate) const MAX_SHARDS: u32 = 64;",
       "const FNV_OFFSET_BASIS: u32 = 0x811c_9dc5;",
       "const FNV_PRIME: u32 = 0x0100_0193;",
       ".unwrap_or(0);"
@@ -3339,7 +3339,7 @@
     "sha256": "4f11193e8b9032071092e30521384e9d718b79dea019d1a7b20a1d51074be14d"
   },
   "crates/reference/src/mmo_client/thread_qos.rs": {
-    "sha256": "1f73f391bb18f691c5270f16d1e62ee67525b3ad673e9d731317afecbe0c4095",
+    "sha256": "7d323cd84b2e08b3888cb4fe1bce95f622e402a42f8481bc2daad46b9dc5ceb3",
     "candidates": [
       ".unwrap_or_else(|| \"null\".to_string());"
     ]

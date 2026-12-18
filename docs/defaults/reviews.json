@@ -56,8 +56,8 @@
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
-    "digest": "c13c8a713fdc472395413e1a22844871aa763ffd99c2f1b81afcd4d3e102778f",
-    "reason": "crates/reference/src/admission.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "6eb0e6c5d109bf4e6723ea49ba284b0d3d98422e8902520ba0be2b8852364338",
+    "reason": "crates/reference/src/admission.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed"
   },
   "file/crates/reference/src/g6_server/sessions.rs": {
     "decision": "no-default",
@@ -1631,8 +1631,8 @@
   },
   "file/crates/reference/src/g6_sharding.rs": {
     "decision": "no-default",
-    "digest": "2cd18f60f25738a7a55d8800492616fa73f8f17eebe65d48cdb8711fab062864",
-    "reason": "crates/reference/src/g6_sharding.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "30bbc2e2e8a17ebdeff09b5079c91f02972469c5b3c56328b15c3bfe5979bfe5",
+    "reason": "crates/reference/src/g6_sharding.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed"
   },
   "file/crates/reference/src/latency_probe/stamp.rs": {
     "decision": "no-default",
@@ -1686,8 +1686,8 @@
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
-    "digest": "c66ee84a0558c41197984595bb3cda94c3da471595ef130122e13c0e0559cd22",
-    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed."
+    "digest": "f1c7c9ce2b2035e8aa9a03ac9dc25c0f5fa2bbc0258234cd9e813cc00d3a8661",
+    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",

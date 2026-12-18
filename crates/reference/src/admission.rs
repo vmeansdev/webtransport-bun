@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use wtransport::Connection;
 
 #[derive(Default)]
-pub struct Admission {
+pub(crate) struct Admission {
     cap: usize,
     active: usize,
     peak: usize,
@@ -11,9 +11,9 @@ pub struct Admission {
     refused: usize,
     released: usize,
 }
-pub struct Permit(Arc<Mutex<Admission>>);
+pub(crate) struct Permit(Arc<Mutex<Admission>>);
 impl Admission {
-    pub fn new(cap: usize) -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         Self {
             cap,
             ..Self::default()
@@ -23,11 +23,11 @@ impl Admission {
     /// leaves consistent, so a holder that panicked poisons nothing worth
     /// refusing: the accept path, the health reply and `Permit::drop` all
     /// keep counting instead of panicking (in a drop, a second panic aborts).
-    pub fn lock(state: &Mutex<Self>) -> MutexGuard<'_, Self> {
+    pub(crate) fn lock(state: &Mutex<Self>) -> MutexGuard<'_, Self> {
         state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn acquire(state: &Arc<Mutex<Self>>) -> Option<Permit> {
+    pub(crate) fn acquire(state: &Arc<Mutex<Self>>) -> Option<Permit> {
         let mut a = Self::lock(state);
         if a.active >= a.cap {
             a.refused += 1;
@@ -38,7 +38,7 @@ impl Admission {
         a.peak = a.peak.max(a.active);
         Some(Permit(Arc::clone(state)))
     }
-    pub fn json(&self) -> String {
+    pub(crate) fn json(&self) -> String {
         format!(
             concat!(
                 "{{\"cap\":{},\"sessionsActive\":{},\"sessionHighWater\":{},",
@@ -63,7 +63,7 @@ impl Drop for Permit {
     }
 }
 
-pub async fn exercise(conn: Connection, _permit: Permit) {
+pub(crate) async fn exercise(conn: Connection, _permit: Permit) {
     // Serve all three operation classes until connection ownership ends.
     let bidi = async {
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
