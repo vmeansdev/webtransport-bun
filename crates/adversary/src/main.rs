@@ -8,7 +8,8 @@
 //! serving legitimate clients.
 //!
 //! Usage: `adversary <ip:port> [server_name]`. Exits 0 once all attacks are
-//! sent (the server, not this process, is the system under test).
+//! sent (the server, not this process, is the system under test), 2 on
+//! invalid arguments, and 3 if any of its own flood tasks panicked.
 
 mod scenarios;
 
@@ -35,11 +36,13 @@ const ALPN_H3: &[u8] = b"h3";
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    let addr: SocketAddr = args
-        .next()
-        .unwrap_or_else(|| "127.0.0.1:4433".to_string())
-        .parse()
-        .expect("adversary: first arg must be <ip:port>");
+    let addr = match parse_target(args.next()) {
+        Ok(addr) => addr,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
     let server_name = args.next().unwrap_or_else(|| "localhost".to_string());
 
     if rustls::crypto::ring::default_provider()
@@ -59,18 +62,21 @@ async fn main() {
 
     // Attack 1: connection flood — many concurrent handshakes to trip the
     // handshake rate limiter without any well-formed H3 traffic.
-    connection_flood(&endpoint, addr, &server_name, 40).await;
+    let panicked = connection_flood(&endpoint, addr, &server_name, 40).await;
+    if panicked > 0 {
+        eprintln!("adversary: {panicked} flood tasks panicked");
+    }
 
     // Attacks 2-6 run over a single "victim" connection that completes the
     // QUIC/TLS handshake but then sends only hostile H3.
-    match timeout(
-        Duration::from_secs(6),
-        endpoint
-            .connect_with(client_config(), addr, &server_name)
-            .expect("adversary: invalid connect params"),
-    )
-    .await
-    {
+    let connecting = match endpoint.connect_with(client_config(), addr, &server_name) {
+        Ok(connecting) => connecting,
+        Err(e) => {
+            eprintln!("adversary: invalid connect params: {e}");
+            std::process::exit(2);
+        }
+    };
+    match timeout(Duration::from_secs(6), connecting).await {
         Ok(Ok(conn)) => {
             malformed_h3_uni_streams(&conn).await;
             malformed_h3_request_streams(&conn).await;
@@ -91,7 +97,14 @@ async fn main() {
 
     endpoint.wait_idle().await;
     println!("adversary: all attacks sent");
-    std::process::exit(0);
+    std::process::exit(if panicked > 0 { 3 } else { 0 });
+}
+
+/// The `<ip:port>` argument, defaulting to the local test server.
+fn parse_target(arg: Option<String>) -> Result<SocketAddr, String> {
+    let arg = arg.unwrap_or_else(|| "127.0.0.1:4433".to_string());
+    arg.parse()
+        .map_err(|e| format!("adversary: first arg must be <ip:port>, got {arg:?}: {e}"))
 }
 
 fn build_endpoint() -> Result<Endpoint, Box<dyn std::error::Error>> {
@@ -153,5 +166,28 @@ impl ServerCertVerifier for SkipServerVerification {
             SignatureScheme::ECDSA_NISTP256_SHA256,
             SignatureScheme::ED25519,
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_target;
+
+    #[test]
+    fn the_target_is_an_ip_and_port_or_a_message() {
+        assert_eq!(
+            parse_target(None),
+            Ok(([127, 0, 0, 1], 4433).into()),
+            "the default target"
+        );
+        assert_eq!(
+            parse_target(Some("10.0.0.2:9".into())),
+            Ok(([10, 0, 0, 2], 9).into())
+        );
+        let message = parse_target(Some("not-an-addr".into())).expect_err("refused");
+        assert!(
+            message.starts_with("adversary: first arg must be <ip:port>, got \"not-an-addr\""),
+            "{message}"
+        );
     }
 }
