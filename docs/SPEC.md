@@ -661,7 +661,8 @@ null`). A string `serverName` the TLS stack does not take as a server name is
 (`{ level, msg, sessionId?, peerIp?, peerPort? }`), the server's shape. Each
 connect has its own bounded channel (64 events, delivered in batches of up to
 32 or every 10 ms; an event that finds it full is dropped with a
-`webtransport-native: log event dropped` line on stderr). Without `log` no
+`webtransport-native: log event dropped` line on stderr, rate-limited to one
+summary line per second; see OPERATIONS.md). Without `log` no
 channel, task or callback reference exists. The channel and its callback are
 released when the connect fails or its session ends, so a logging client never
 keeps the process alive past its session; an event raised after that (a stream

@@ -1091,7 +1091,11 @@ Independently of these switches, every native `error`-level log event also
 writes a bare `webtransport-native: [error]` line to stderr (no message: the
 redaction policy applies, and the full event goes to your `log` hook). A
 `webtransport-native: log event dropped (queue full or closed)` line means the
-bounded log channel to your hook was full. Neither can be turned off; set
+bounded log channel to your hook was full. Only the process's first dropped
+event prints that line; later drops print at most one
+`webtransport-native: N log events dropped (queue full or closed)` summary per
+second, counting every drop since the previous line (drops after the last
+summary print with the next drop). Neither can be turned off; set
 `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` to get the full text on stderr
 instead.
 

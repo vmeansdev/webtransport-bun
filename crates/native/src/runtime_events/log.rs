@@ -2,6 +2,7 @@
 //! where they go (a JavaScript listener, and stderr in diagnostic runs).
 
 use crate::close_info::LogEvent;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogLevel {
@@ -135,6 +136,84 @@ pub(crate) fn emit_log(
         },
     };
     if tx.try_send(event).is_err() {
-        report_stderr!("webtransport-native: log event dropped (queue full or closed)");
+        report_dropped_event();
     }
 }
+
+/// A full log channel under a connect storm drops an event per handshake,
+/// and each stderr write blocks the runtime worker that made it. The first
+/// drop prints as it always did; later ones print at most one summary per
+/// second. Drops in the last second before the storm ends stay counted but
+/// unprinted until the next drop: there is no timer to flush them.
+fn report_dropped_event() {
+    static DROPS: DropReport = DropReport::new();
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let elapsed = EPOCH.get_or_init(std::time::Instant::now).elapsed();
+    let now_ns = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+    match DROPS.record(now_ns) {
+        Some(DropLine::First) => {
+            report_stderr!("webtransport-native: log event dropped (queue full or closed)");
+        }
+        Some(DropLine::Summary(n)) => {
+            report_stderr!("webtransport-native: {n} log events dropped (queue full or closed)");
+        }
+        None => {}
+    }
+}
+
+const SUMMARY_INTERVAL_NS: u64 = 1_000_000_000;
+
+#[derive(Debug, PartialEq, Eq)]
+enum DropLine {
+    First,
+    /// Drops since the last printed line, this one included.
+    Summary(u64),
+}
+
+/// Lock-free drop counter: `last_print_ns` is 0 until the first drop, then
+/// the clock reading (plus one, so it is never 0) of the last printed line.
+struct DropReport {
+    unprinted: AtomicU64,
+    last_print_ns: AtomicU64,
+}
+
+impl DropReport {
+    const fn new() -> Self {
+        Self {
+            unprinted: AtomicU64::new(0),
+            last_print_ns: AtomicU64::new(0),
+        }
+    }
+
+    /// The line a drop at `now_ns` prints, if any. A racing drop that loses
+    /// the claim is counted toward the next summary.
+    fn record(&self, now_ns: u64) -> Option<DropLine> {
+        let stamp = now_ns.saturating_add(1);
+        let last = self.last_print_ns.load(Ordering::Relaxed);
+        let first = last == 0;
+        let due = first || stamp.saturating_sub(last) >= SUMMARY_INTERVAL_NS;
+        if !due
+            || self
+                .last_print_ns
+                .compare_exchange(last, stamp, Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
+        {
+            self.unprinted.fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(if first {
+            DropLine::First
+        } else {
+            DropLine::Summary(self.unprinted.swap(0, Ordering::Relaxed) + 1)
+        })
+    }
+
+    #[cfg(test)]
+    fn unprinted(&self) -> u64 {
+        self.unprinted.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+#[path = "log_tests.rs"]
+mod tests;
