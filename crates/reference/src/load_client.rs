@@ -7,7 +7,6 @@ mod config;
 mod deadline;
 #[path = "load_client/join_diagnostics.rs"]
 mod join_diagnostics;
-mod latency_probe;
 #[path = "load_client/pacing.rs"]
 mod pacing;
 #[path = "load_client/probes.rs"]
@@ -39,9 +38,9 @@ mod stream_timer;
 mod tests;
 
 use config::*;
-use latency_probe::STAMP_BYTES;
 use pacing::*;
 use probes::*;
+use reference::latency_probe::{self, STAMP_BYTES};
 use run::*;
 use session::*;
 #[cfg(test)]

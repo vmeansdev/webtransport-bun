@@ -2580,7 +2580,7 @@
     ]
   },
   "crates/reference/src/g6_protocol.rs": {
-    "sha256": "49f259bfc45e367d9109cc11966722bb6b6713cde3e3eb117181b8c2939af65e",
+    "sha256": "eaca3cd662d33a9e00f312dde993a2572ff394be46a94a03cbbd50960338d2c0",
     "candidates": [
       "pub const MOVE_HZ: u64 = 4;",
       "pub const ACTION_HZ_NUMERATOR: u64 = 1;",
@@ -2598,7 +2598,7 @@
     ]
   },
   "crates/reference/src/g6_server.rs": {
-    "sha256": "0419cec4679232157794bd3e0b9e656044f951e75fbd2f74d0bf528441c7a36b",
+    "sha256": "f68fc315f3db5ef6d8e4c40030cd71e2b0509ebd0e2e07f4d80152d727940e65",
     "candidates": [
       ".worker_threads(2)"
     ]
@@ -2805,7 +2805,7 @@
     ]
   },
   "crates/reference/src/latency_probe/stamp.rs": {
-    "sha256": "47c06ecd269c024285f2e111f28335da89a3b9a2fa7aed4a8753ab5e00bd86b7",
+    "sha256": "1eb8c24505fd9c3d753b4c6f7bbcac5f380a2afb89e0bf0556d966d214eb4be5",
     "candidates": [
       "pub const STAMP_MAGIC: u16 = 0x4c54; // \"LT\"",
       "pub const STAMP_VERSION: u16 = 2;",
@@ -2843,8 +2843,11 @@
       "hold_ns: 0,"
     ]
   },
+  "crates/reference/src/lib.rs": {
+    "sha256": "0c3da2f3f7959412ae36108feeb8acb30f498e5dca641cf102acff551a0308ee"
+  },
   "crates/reference/src/load_client.rs": {
-    "sha256": "c2a07ea4336becc3b2a6d3b5f6a6d5f42bf19cc063b00adb05826519fbf48f61",
+    "sha256": "3328f3ce7d50e04877e9c106929b96c13f678d8d00c60797254b7f995081487e",
     "candidates": [
       "\"--url\" => url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
     ]
@@ -3157,7 +3160,7 @@
     ]
   },
   "crates/reference/src/mmo_client.rs": {
-    "sha256": "c3693bacb7d9e2316b7496a1cb17b42caf0a2ca22b8f3efa350d1836f0a91d8d"
+    "sha256": "bc18e49134178c6d2b28c3646f9f3f22216d8d3283be3d2dd9a877940c7dd69d"
   },
   "crates/reference/src/mmo_client/args.rs": {
     "sha256": "7fd7cb3c2d5c9a4f6e157ab9c825c957daafb06efa0465ea884813c28af5282e",

@@ -211,7 +211,7 @@
     "crates/reference/src/latency_probe.rs",
     "self.negative.load(Ordering::Relaxed),",
     "self.total.load(Ordering::Relaxed),",
-    "load-client",
+    "reference",
     "latency_probe::tests::histogram_counts_negatives_apart",
     "negative readings counted independently"
   ],
@@ -219,7 +219,7 @@
     "crates/reference/src/latency_probe.rs",
     "let sub = (ns / scale) - SUB;",
     "let sub = ((ns - u64::from(ns == 1028)) / scale) - SUB;",
-    "load-client",
+    "reference",
     "latency_probe::tests::bucket_layout_matches_the_typescript_side",
     "lower histogram edge at 1028"
   ],
@@ -395,7 +395,7 @@
     "crates/reference/src/g6_protocol.rs",
     "sequence.is_multiple_of(action_every)",
     "(sequence + 1).is_multiple_of(action_every)",
-    "g6-server",
+    "reference",
     "g6_protocol::tests::action_rate_matches_registered_cadence",
     "registered action tick 7"
   ],

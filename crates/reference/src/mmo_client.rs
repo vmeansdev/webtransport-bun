@@ -26,21 +26,13 @@
 //! reconnects with **no permit pool at all** (`--storm-concurrency 0`), and the
 //! accept series the gate reads is the server's own.
 
-// Shared with the other load binaries so both ends of a stamp are one
-// implementation. This binary writes v3 upstream and reads v3 downstream, so
-// unlike `scale_client` it uses both halves.
-#[allow(
-    dead_code,
-    reason = "each binary compiles this shared module and uses a different subset of it"
-)]
-mod g6_protocol;
 mod g6_sharding;
-#[allow(
-    dead_code,
-    reason = "each binary compiles this shared module and uses a different subset of it"
-)]
-mod latency_probe;
 mod receiver_diagnostic;
+
+// The crate's library, shared with the other load binaries so both ends of a
+// stamp are one implementation. This binary writes v3 upstream and reads v3
+// downstream, so unlike `scale_client` it uses both halves.
+use reference::{g6_protocol, latency_probe};
 
 #[path = "mmo_client/args.rs"]
 mod args;

@@ -191,8 +191,8 @@
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
-    "digest": "c27f6f796fd2b6f5e20f3f0aba7bb20f1df2bf0967d53c999c813bc6f2782d98",
-    "reason": "crates/reference/src/g6_protocol.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "c439cd046c9578a2daa7eb54b7a491b8f7f70f9d90a35b6ef1c414d5bbd144f0",
+    "reason": "crates/reference/src/g6_protocol.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   },
   "file/scripts/check-defaults.test.py": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "5c47c81a36000445b637eb641bd2e259d1c7a471db15b44376bea29f0452d34f",
-    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched — behavior is nil unless the opt-in env equals 1."
+    "digest": "d015f98af9dc5955662936bbd6f67cc4ee27f0869a00eeee38f7dc07e785b353",
+    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched — behavior is nil unless the opt-in env equals 1; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1611,8 +1611,8 @@
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
-    "digest": "0be4099cfdb8435599280cec8e479b4c8b9d649cce5a14170b52290086fbfa4f",
-    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "ae3aad327e225d50af6e9790bbf51ea45b4066eeea491eff214e7411fae32a1c",
+    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
@@ -1636,13 +1636,13 @@
   },
   "file/crates/reference/src/latency_probe/stamp.rs": {
     "decision": "no-default",
-    "digest": "c3780a1d1e5585d3dc6db27b4b2004d95cee8599c1662dacea8047d7e3f38558",
-    "reason": "crates/reference/src/latency_probe/stamp.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "3db1bd8643bfd959c46075e695a2928d57a31836b149e10f46ec99b65c594071",
+    "reason": "crates/reference/src/latency_probe/stamp.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client.rs": {
     "decision": "no-default",
-    "digest": "15194d347aecf1b6f97fec34f82a38ee41b8700fcd37b3ee25afbeb7fb8c993e",
-    "reason": "crates/reference/src/mmo_client.rs: phase 6 P4 review — 11c72c65 parses MMO_CLIENT_QOS through thread_qos::init() at the top of main and exits 2 with the same message on refusal, so a bad value is refused before any output on every platform. The accepted values and the unset/empty opt-out are unchanged. No shipped default is added or changed."
+    "digest": "971fbe28771b03ee5f31d77a6c8d74f7a560eef001067179679b53623ba8b423",
+    "reason": "crates/reference/src/mmo_client.rs: phase 6 P4 review — 11c72c65 parses MMO_CLIENT_QOS through thread_qos::init() at the top of main and exits 2 with the same message on refusal, so a bad value is refused before any output on every platform. The accepted values and the unset/empty opt-out are unchanged. No shipped default is added or changed; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/args.rs": {
     "decision": "no-default",
@@ -2423,5 +2423,10 @@
     "decision": "no-default",
     "digest": "291183e6f47f38a732f29a8f8c07be85c1706e7d88e744cb75c064256ef9fd76",
     "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed. Then phase 6 review fix — Server::start now creates a ready dir unique to the run (pid, clock and a counter) with create_dir, so a stale ports file from an earlier run with the same pid is never read as current, and a ReadyDir guard removes it on drop even when start-up panics. Test-only; no shipped default is added or changed."
+  },
+  "file/crates/reference/src/lib.rs": {
+    "decision": "no-default",
+    "digest": "79600736232b59c6f9619f13d482e4ec62ada44ff9193f60888c718ef8dad75c",
+    "reason": "crates/reference/src/lib.rs: phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
   }
 }

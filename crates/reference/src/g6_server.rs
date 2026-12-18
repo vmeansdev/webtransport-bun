@@ -2,12 +2,6 @@
 mod admission;
 #[path = "g6_server/emitter.rs"]
 mod emitter;
-mod g6_protocol;
-#[allow(
-    dead_code,
-    reason = "each binary compiles this shared module and uses a different subset of it"
-)]
-mod latency_probe;
 #[path = "g6_server/options.rs"]
 mod options;
 #[path = "g6_server/run.rs"]
@@ -25,6 +19,8 @@ mod sys;
 #[cfg(test)]
 #[path = "g6_server_tests.rs"]
 mod tests;
+
+use reference::{g6_protocol, latency_probe};
 
 use admission::*;
 use emitter::*;

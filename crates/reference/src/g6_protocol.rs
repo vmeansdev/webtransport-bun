@@ -1,47 +1,18 @@
 use crate::latency_probe::STAMP_BYTES_V3;
 use std::time::Duration;
 
-#[allow(
-    unused_imports,
-    reason = "re-exported for both g6 binaries; each imports a different subset"
-)]
 pub use crate::latency_probe::{
     CLASS_ACK, CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN, CLASS_SNAPSHOT, read_stamp,
     write_stamp_v3,
 };
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub const MOVE_HZ: u64 = 4;
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub const ACTION_HZ_NUMERATOR: u64 = 1;
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub const ACTION_HZ_DENOMINATOR: u64 = 2;
 pub const SNAPSHOT_HZ: u64 = 5;
 pub const EMITTER_SLICE_HZ: u64 = 50;
 pub const SNAPSHOT_PAYLOAD_BYTES: usize = 1150;
 pub const SNAPSHOT_DATAGRAMS: usize = 3;
-#[allow(
-    dead_code,
-    reason = "each binary compiles this shared module and uses a different subset of it"
-)]
 pub const UPSTREAM_PAYLOAD_BYTES: usize = 64;
 
 const OFFSET_ECHO_ACTUAL: usize = 28;
@@ -77,24 +48,10 @@ impl G6ServerCorePlan {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub fn action_every_nth_tick() -> u64 {
     MOVE_HZ * ACTION_HZ_DENOMINATOR / ACTION_HZ_NUMERATOR
 }
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub fn class_for_tick(sequence: u64, action_every: u64) -> u8 {
     if action_every > 0 && sequence.is_multiple_of(action_every) {
         CLASS_ACTION
@@ -103,24 +60,10 @@ pub fn class_for_tick(sequence: u64, action_every: u64) -> u8 {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub fn first_tick_offset(interval: Duration, phase_offset: f64) -> Duration {
     interval / 2 + interval.mul_f64(phase_offset.clamp(0.0, 1.0))
 }
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the client tick plan; g6-server compiles it only to pin the shared rule in tests"
-    )
-)]
 pub fn ticks_due_after(elapsed: Duration, interval: Duration, phase_offset: f64) -> u64 {
     let interval_ns = interval.as_nanos();
     if interval_ns == 0 {
