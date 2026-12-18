@@ -256,8 +256,8 @@
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
-    "digest": "40222bcb07b33c7b8ee4233170417183b62daef1469650d7d3613e403480c7f8",
-    "reason": "crates/wasm/src/server_tls_tests.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed."
+    "digest": "009c04e2c8abfd3a6b9ee078b965d8d824df68e5747ee7399425b6448ce572c4",
+    "reason": "crates/wasm/src/server_tls_tests.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed.; phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -281,8 +281,8 @@
   },
   "file/crates/wasm/src/endpoint/connect_pending.rs": {
     "decision": "no-default",
-    "digest": "f106a0cf98498bfb1d4851abaf5fcbd14f3dd04fe7914fe2958767103b93717a",
-    "reason": "crates/wasm/src/endpoint/connect_pending.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front"
+    "digest": "acacace423136025486362204f5273fbff0b29c901fc3cf41aaa7e4dd5245c08",
+    "reason": "crates/wasm/src/endpoint/connect_pending.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/connect_client.rs": {
     "decision": "no-default",
@@ -316,33 +316,33 @@
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
-    "digest": "e1491cf1240a28cb44bc6158b908c197f76c5b908090231039271471157001d5",
-    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "c5722b1a6f707585cf3682bd43b45b916535fa7caa868cd4b5bd336188056715",
+    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
-    "digest": "e7350216d4aae223ddbf0770979f4db27da069e93a1a0cc2670ff8fb47985dcd",
-    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
+    "digest": "8a26ed9e543293df9dfbac0410c4adef8b2cf9febbfa699ca137028e332204da",
+    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
-    "digest": "963d90ff22b46ea5a765e91b11fc2a58fc47d4514089250a5d1a4e7815ce3dda",
-    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
+    "digest": "e7c044db6b3a717bba9f772337ee34c9a2848a7e59a47681a638def78a0a37fa",
+    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
     "decision": "no-default",
-    "digest": "0c9c392f048b54276dcb997c2c976d5ae0e4055b91b07b0729101702b4e7fb1c",
-    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
+    "digest": "f5a4925d0ef7461699142e01f2943e7d48d9fcbd7c83c6a0bfe3c3dd4531bf8e",
+    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
     "decision": "no-default",
-    "digest": "f2907b8959873a40d2f886e12967e422e8cf342579d2ef4bad07a8c691b652a5",
-    "reason": "crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "8e946921da33ea5c9a3fff38cc83e8274ebae5bcec37c39d3224e2ccb571efec",
+    "reason": "crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs: Test-only change; no shipped default. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Build WASM endpoints from a role and one options struct; Hold the WASM primary session in one phase enum instead of three flags; phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/frames_qpack.rs": {
     "decision": "no-default",
-    "digest": "986531b98af735497e86da6983108bbf9fb219d555c3e92e57533974c429cb04",
-    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
+    "digest": "00d0a85ba893ad2b43249466ba93e6da6137a4632ce4ccb4e124b94e9d847505",
+    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/qpack_peer_settings.rs": {
     "decision": "no-default",
@@ -351,23 +351,23 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_close.rs": {
     "decision": "no-default",
-    "digest": "45e8f60fe31b029413f6c6eae5838013fbc2e5c16095159d5efec84feda7e6ec",
-    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "a12c74cc57e9e249997a700797778b706bdf7b519535bcd3010f863d46413773",
+    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
     "decision": "no-default",
-    "digest": "52b4b65b52ca2e128ea8339a196764796e0173504b7cbc247685339c23cf9c7a",
-    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
+    "digest": "2b9a4f02fb2c897d0f44d37b1d32177f62a8e62e4ae3a6dd9b2b14202a0caad7",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
-    "digest": "deff5d9b8bf4e593484c86759ebd31e5a36b9cc05a426ac2ad8e78018502b96d",
-    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "4627ac1984a6a0aec93feb7acab7c8d4568b0ab808a31dbc75d54c92cf959731",
+    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
     "decision": "no-default",
-    "digest": "9e7e8674c7673ac8667dc33475d8a71480b0a17458ac66fe5a21c6eede0e8361",
-    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "7eeb855a07101e335ea9ae052aeb0c6c6a25e0e91a9b9f15b3d9e4513d20622a",
+    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
@@ -381,8 +381,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
     "decision": "no-default",
-    "digest": "36de2f44c6b6b45a0403d5b444b56eb2b40af2bac2c6e3d2813ef9cf4ed4623a",
-    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "c4e5038f29a23e254e3d189d1dabb6336b33f1907f362d6653eb41d5e7f01144",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/tools/load/client-transcript.ts": {
     "decision": "no-default",
@@ -396,18 +396,18 @@
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
-    "digest": "e24d488e372f1a823a3dd5a92a7411a8694b78fdb4dcd0ec2feb8f2ea89cab1e",
-    "reason": "crates/wasm/src/ticket_store.rs: No shipped default value changes. Commits: Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "e676bc1aca76c6c0a36512b84d3b04543e206c85614d0ab9d9560cb3e23501a2",
+    "reason": "crates/wasm/src/ticket_store.rs: No shipped default value changes. Commits: Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/ticket_store_tests.rs": {
     "decision": "no-default",
-    "digest": "f1ae7f1d154f537ca838bc4549293a120ad5bb0e10c5411273fa1acd408b43ce",
-    "reason": "crates/wasm/src/ticket_store_tests.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed."
+    "digest": "154190e845818c55d7c99407537424633aec51142da28b797122c8f039507d3d",
+    "reason": "crates/wasm/src/ticket_store_tests.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/tls_zero_rtt.rs": {
     "decision": "no-default",
-    "digest": "f6dd669d6e88f7e975527748f01350d2edfc176ea9713b350d1308768710b60d",
-    "reason": "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
+    "digest": "63ea9d2f08600e56e9e597fc879057450b184ff36964a203d2d22126ae5bf0aa",
+    "reason": "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed.; phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
@@ -456,18 +456,18 @@
   },
   "file/crates/wasm/src/h3_tests.rs": {
     "decision": "no-default",
-    "digest": "f9d67ab5be16c5fea90d7445c9a3926eae789c46d3dde300ba041b6276e7999d",
-    "reason": "crates/wasm/src/h3_tests.rs: wave 2 — 3031dfd1 Resolve a QPACK name reference without copying it until the value is complete. No shipped default is added or changed."
+    "digest": "40565553cf93f6abb2683a446fe20011127100c0fa5d6d30d8365986c62669ae",
+    "reason": "crates/wasm/src/h3_tests.rs: wave 2 — 3031dfd1 Resolve a QPACK name reference without copying it until the value is complete. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_basics.rs": {
     "decision": "no-default",
-    "digest": "a3ada94dd58ff1e4c8128fbf6d11a1ae701d8fa9db51d3b80e227e59dd7aff9e",
-    "reason": "crates/wasm/src/endpoint_tests/endpoint_basics.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
+    "digest": "3b50af3f1e106676c1e319d952d191bdd682c9e7ee7b8bc95bd54e1b0d3bce18",
+    "reason": "crates/wasm/src/endpoint_tests/endpoint_basics.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor_tests.rs": {
     "decision": "no-default",
-    "digest": "40f9bc9ef735d58ffae5cbecc2d84ae346bbac9f9f14c76d2c34755fd5bd85d4",
-    "reason": "crates/wasm/src/governor_tests.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text; f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed."
+    "digest": "2218fcee2681f8b8c8a477df813a6190f611dd2e53a1172151a19cf49e329b65",
+    "reason": "crates/wasm/src/governor_tests.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text; f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
@@ -1706,18 +1706,18 @@
   },
   "file/crates/wasm/src/bridge/constructors_endpoint.rs": {
     "decision": "no-default",
-    "digest": "55a15ee7072ae14c64776c0ac87987c515c7ec2ada46de19991b846da17da8ad",
-    "reason": "crates/wasm/src/bridge/constructors_endpoint.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
+    "digest": "cea8476658a0e4dedbfcefdc2a4ee60342db087e1deca99cc56525954343ed06",
+    "reason": "crates/wasm/src/bridge/constructors_endpoint.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge/constructors_peer.rs": {
     "decision": "no-default",
-    "digest": "4e3adf85aa6f4117b0875d50ee0c263c9d44566b920040c4a7569b2312f6eef4",
-    "reason": "crates/wasm/src/bridge/constructors_peer.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
+    "digest": "3ca8f9aba4078ac33410cc40d34e28f277734383e6bd883240f1f7c477b9ba71",
+    "reason": "crates/wasm/src/bridge/constructors_peer.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge_tests.rs": {
     "decision": "no-default",
-    "digest": "48915a490139c7e05f96bdb70ec182003c74ecb96af63b37b4a049846edd257e",
-    "reason": "crates/wasm/src/bridge_tests.rs: wave 2 — dab285fa Write each outbound WASM destination straight into the transmit buffer; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
+    "digest": "dcb7120d35081823fb4cbe9ec0c889734f684d34d4282c144783007a3bba5637",
+    "reason": "crates/wasm/src/bridge_tests.rs: wave 2 — dab285fa Write each outbound WASM destination straight into the transmit buffer; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/capsule/parser.rs": {
     "decision": "no-default",
@@ -1731,13 +1731,13 @@
   },
   "file/crates/wasm/src/endpoint.rs": {
     "decision": "no-default",
-    "digest": "3cfde984d021bf994a0e6d54f8560669bb00cffef04db3f8413a709a621925b5",
-    "reason": "crates/wasm/src/endpoint.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed."
+    "digest": "7881731b97223a0e3ca375c8d34d1b04fdcaf47bbb75a89286a75cb7695b3a14",
+    "reason": "crates/wasm/src/endpoint.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/build.rs": {
     "decision": "no-default",
-    "digest": "2b3d092bce32fe5c2a79b6014d2622c44ccaf79c4272a9a0a1e20c8f7546afc2",
-    "reason": "crates/wasm/src/endpoint/build.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
+    "digest": "6455b8a641450cfda3f9f0f7d6ec37f6f5260e33498077301183e027f1c7a5ed",
+    "reason": "crates/wasm/src/endpoint/build.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/constructors_client.rs": {
     "decision": "no-default",
@@ -1746,8 +1746,8 @@
   },
   "file/crates/wasm/src/endpoint/constructors_server.rs": {
     "decision": "no-default",
-    "digest": "9dfa0b36ff6d64248adb736de6841779626bae61ee440b870a516fb6dc09b42d",
-    "reason": "crates/wasm/src/endpoint/constructors_server.rs: No shipped default value changes. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "d191da576ab8940dec0a3bb016f383c0a846d3ac172afd9ed37a5ed8e276a9b4",
+    "reason": "crates/wasm/src/endpoint/constructors_server.rs: No shipped default value changes. Commits: Build WASM endpoints from a role and one options struct; phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/datagrams.rs": {
     "decision": "no-default",
@@ -1756,13 +1756,13 @@
   },
   "file/crates/wasm/src/endpoint/drive.rs": {
     "decision": "no-default",
-    "digest": "1e263fb6d2c0b62f565756ec43d2339f6a86c954bc20f185b6d1e34a8ba08bd5",
-    "reason": "crates/wasm/src/endpoint/drive.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "7373a8b0bde83002c7484f129badab359aa8965a2a99a17a0cfff961407f480f",
+    "reason": "crates/wasm/src/endpoint/drive.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags; phase 6 wasm edition 2024 — e38e53d3 Bind the stream index closure patterns by value in the wasm endpoint; 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/events.rs": {
     "decision": "no-default",
-    "digest": "a39aa757f921671a40db3e4e3475c189899e0334ae3e47978bc8a32b9e1acce6",
-    "reason": "crates/wasm/src/endpoint/events.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
+    "digest": "14ac874f314d44741d5b9b823526b7aa4ffd13ea8a58f4d51d9df93fb245cc9f",
+    "reason": "crates/wasm/src/endpoint/events.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/frame_buf.rs": {
     "decision": "no-default",
@@ -1776,13 +1776,13 @@
   },
   "file/crates/wasm/src/endpoint/ingress.rs": {
     "decision": "no-default",
-    "digest": "4430e2d17b51eac2f6f094f027d91f9f634f72d3c696a140d3c7eaabd97b5790",
-    "reason": "crates/wasm/src/endpoint/ingress.rs: No shipped default value changes. Commits: Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant"
+    "digest": "41ff7ee32ad49ac338a804f64af19b9064bd5cee728e274efd2892f5c5f04ab4",
+    "reason": "crates/wasm/src/endpoint/ingress.rs: No shipped default value changes. Commits: Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/predicates.rs": {
     "decision": "no-default",
-    "digest": "2c54c1883c0376adf210b417c1f7b80c0bcc8c4a3a416b89716aa1e2ee6bb04c",
-    "reason": "crates/wasm/src/endpoint/predicates.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "9e1ab7c7dad189b523f7d14b02207388320838f093d905e68c87f4ff6bd872ac",
+    "reason": "crates/wasm/src/endpoint/predicates.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/primary.rs": {
     "decision": "no-default",
@@ -1801,33 +1801,33 @@
   },
   "file/crates/wasm/src/endpoint/qpack.rs": {
     "decision": "no-default",
-    "digest": "da355339253cbceabacf1f44316823ddb2358d33b633d39a05f8a0b76002632b",
-    "reason": "crates/wasm/src/endpoint/qpack.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "fa4894247852c81db3da71b1d99671f922893d60f4c8d3ec20f2a46121abf18b",
+    "reason": "crates/wasm/src/endpoint/qpack.rs: No shipped default value changes. Commits: Hold the WASM primary session in one phase enum instead of three flags; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/session_capsules.rs": {
     "decision": "no-default",
-    "digest": "e5d7b9719534bf7fb754e9f11ab77c945faf6b11097d90ab60bae75eaae7e13d",
-    "reason": "crates/wasm/src/endpoint/session_capsules.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "755f490c62e901e1e4ca2d20a51c0518d8cfc8f01790b65e7ed429c5caed866e",
+    "reason": "crates/wasm/src/endpoint/session_capsules.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/session_ops.rs": {
     "decision": "no-default",
-    "digest": "427cb505b0e678746990a6eb86b332fe7cd3007dc3372a47fc38bc2766cbea49",
-    "reason": "crates/wasm/src/endpoint/session_ops.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "10520f77bd7ef0e690aaa96f18234c678087f3b015ae83b98481797ebe98661e",
+    "reason": "crates/wasm/src/endpoint/session_ops.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Hold the WASM primary session in one phase enum instead of three flags; phase 6 wasm edition 2024 — e38e53d3 Bind the stream index closure patterns by value in the wasm endpoint. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_dispatch_wt.rs": {
     "decision": "no-default",
-    "digest": "1aeab91c8e28eb2694433606a73009431a94e0ed0b9d13b93d5d314f6b6a2f82",
-    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
+    "digest": "3ef336ca036cf723b654f3673f47abf1006250d501c6e11a739a185bf1e46e14",
+    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/ticket_0rtt.rs": {
     "decision": "no-default",
-    "digest": "acfd681f9aea1ee04264ba6753dd94e3481c4aa109c4624cafbf0d14cb0d6427",
-    "reason": "crates/wasm/src/endpoint/ticket_0rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed."
+    "digest": "621bc47c873add5340aac21a7c701b752ff375c95d95e798e680b70899575386",
+    "reason": "crates/wasm/src/endpoint/ticket_0rtt.rs: wave 2 — 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode; 2404c79c Refuse shareProcess0RttTicketStore without enable0Rtt in the WASM engine. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/tls_update.rs": {
     "decision": "no-default",
-    "digest": "d0f795cbdab82287105b02cbc5b89773a0b3096195179d519d4eff9e3dfad4ea",
-    "reason": "crates/wasm/src/endpoint/tls_update.rs: No shipped default value changes. Commits: Carry WASM SNI names as a normalized type instead of plain strings"
+    "digest": "dec75b49371c18d6a78bc7c1527f8dad561f6d720780444dd64af76e5c712a39",
+    "reason": "crates/wasm/src/endpoint/tls_update.rs: No shipped default value changes. Commits: Carry WASM SNI names as a normalized type instead of plain strings; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/close_event_detail.rs": {
     "decision": "no-default",
@@ -1841,23 +1841,23 @@
   },
   "file/crates/wasm/src/endpoint_tests/reclaim.rs": {
     "decision": "no-default",
-    "digest": "827235c55aa7f34061d87b8956dc549f5c9542d76d385731545590e91b868b3a",
-    "reason": "crates/wasm/src/endpoint_tests/reclaim.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "51bf5382c7fb9078f430a1813ca82f2a72220fe0d7b95554d32db965bd61ec77",
+    "reason": "crates/wasm/src/endpoint_tests/reclaim.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_budgets.rs": {
     "decision": "no-default",
-    "digest": "4efce216d0cd87353ccfd9e42c27ad409f71bdaef93fa55bc107b5f32318c741",
-    "reason": "crates/wasm/src/endpoint_tests/session_budgets.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "659aaea2410c7f59ab825435f8f887e9795b5aa73605bc71f9c6f4d0b84b9583",
+    "reason": "crates/wasm/src/endpoint_tests/session_budgets.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_cap_refusal.rs": {
     "decision": "no-default",
-    "digest": "f6f7604552543a3ef9a43de003257afae1c53ea841cd21c75baf68be37047e83",
-    "reason": "crates/wasm/src/endpoint_tests/session_cap_refusal.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct"
+    "digest": "4332df9d4892f8c7c201f18c091651f14844d3009aadeb762f2ca37259e0adbb",
+    "reason": "crates/wasm/src/endpoint_tests/session_cap_refusal.rs: Test-only change; no shipped default. Commits: Build WASM endpoints from a role and one options struct; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_end_streams.rs": {
     "decision": "no-default",
-    "digest": "6b7da6094fc2019bd60b8d75b4f68da901490e571cfd679b93ff342a3ac1f69c",
-    "reason": "crates/wasm/src/endpoint_tests/session_end_streams.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "efe4c0eb499a9ef7b267cd7f32115cffe4bc6047375fd79ba6e15f718c4e2d45",
+    "reason": "crates/wasm/src/endpoint_tests/session_end_streams.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle.rs": {
     "decision": "no-default",
@@ -1866,8 +1866,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs": {
     "decision": "no-default",
-    "digest": "c966ac681e93ba45c284e52084347e862e523f8cfc8be010ea463ef2d8fed17d",
-    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "4e01c2880c902cee9ca5c1beff6356848bdde801df247c6e2f3ef3cf52e7d96b",
+    "reason": "crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_release.rs": {
     "decision": "no-default",
@@ -1901,8 +1901,8 @@
   },
   "file/crates/wasm/src/server_tls.rs": {
     "decision": "no-default",
-    "digest": "e52b34d9c5e027d855daecdaedd70562427549a56a238abad157d1fa43457ce8",
-    "reason": "crates/wasm/src/server_tls.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed."
+    "digest": "e6273a5b66939a5b536677c39d276c8a2185f412b963a1c86103044da7ade7df",
+    "reason": "crates/wasm/src/server_tls.rs: wave 2 — 72c7c007 Recover the WASM resolver lock from poison in one accessor. No shipped default is added or changed.; phase 6 wasm edition 2024 — 82522617 Release the SNI resolver lock before freeing a removed key; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/server_tls/sni_config.rs": {
     "decision": "no-default",
@@ -2131,33 +2131,33 @@
   },
   "file/crates/wasm/src/endpoint/close.rs": {
     "decision": "no-default",
-    "digest": "1679a923ca5d2f00553541ea558f8ed90440b0f908660a368cf35f55fc5d0c19",
-    "reason": "crates/wasm/src/endpoint/close.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
+    "digest": "a80aba112cb3b88bc019505ced5e204dfc5ec10b307b297dbe032e1702c31d9b",
+    "reason": "crates/wasm/src/endpoint/close.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/closing.rs": {
     "decision": "no-default",
-    "digest": "a38680f0c05810dfd9e8806c3de6cac7bf6d98b810d65208552086db0f5f49b3",
-    "reason": "crates/wasm/src/endpoint/closing.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed."
+    "digest": "88a9d830a8d1f30f57fb64fa2cfef470d26d2156db3927009bc6d660bd99e2a7",
+    "reason": "crates/wasm/src/endpoint/closing.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_flow.rs": {
     "decision": "no-default",
-    "digest": "06127d265029a745f7709f675e0f10c4ecc94f1cf08d247fc751a968a9af7166",
-    "reason": "crates/wasm/src/endpoint/stream_flow.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "aebaccba8a1ecb7482a38fec0ec49e22101a14f352b2311093d8c9c898735ca6",
+    "reason": "crates/wasm/src/endpoint/stream_flow.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_io.rs": {
     "decision": "no-default",
-    "digest": "bf479594f90a15c571f4b023564f88d7761ebc48f03465e27c2afbd458f87263",
-    "reason": "crates/wasm/src/endpoint/stream_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "0483e245f926bfe242678f36a5e65cf683916bca9bdbe0413eb8b588170e7cb6",
+    "reason": "crates/wasm/src/endpoint/stream_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_finished.rs": {
     "decision": "no-default",
-    "digest": "b2fab6eeb4b2770541a8115fdfce5dc2cc60068e6aa4ff45af78d4ca2575468d",
-    "reason": "crates/wasm/src/endpoint_tests/stream_finished.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "ae3408ae34c69d04824d151ab2f18eb5e2d48728b82e9f60e91bb6cd87e9383f",
+    "reason": "crates/wasm/src/endpoint_tests/stream_finished.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_missing_half.rs": {
     "decision": "no-default",
-    "digest": "b707691b1362b7b19b98c5bdd6662297abb353d1516cfa2bed0c00952d68b076",
-    "reason": "crates/wasm/src/endpoint_tests/stream_missing_half.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "aadbb5588589c1d9fa885c494c2a2ab115e857861c4ca6e5563c16cad64a5649",
+    "reason": "crates/wasm/src/endpoint_tests/stream_missing_half.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/flow_control.rs": {
     "decision": "no-default",
@@ -2171,8 +2171,8 @@
   },
   "file/crates/wasm/src/governor/budget.rs": {
     "decision": "no-default",
-    "digest": "e4ad2e06959d8032fe600bc9fa0f9e2c477ffa0f1dc4741199d529d72e0399d1",
-    "reason": "crates/wasm/src/governor/budget.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 654f8e35 Pass the WASM stream direction as governor::StreamKind; f4862714 Hold a WASM reservation as armed or spent; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed."
+    "digest": "0e347f83cb63f9d0a027d9e7c14445221374e8b563d1aefc1988c9689bb17c8c",
+    "reason": "crates/wasm/src/governor/budget.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 654f8e35 Pass the WASM stream direction as governor::StreamKind; f4862714 Hold a WASM reservation as armed or spent; 9a9cd485 Stop re-validating limits in the WASM endpoint builder. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
   },
   "file/crates/wasm/src/h3/qpack_streams.rs": {
     "decision": "no-default",
@@ -2288,5 +2288,50 @@
     "decision": "no-default",
     "digest": "0de261d670f171c10d83b1d7e026ceff9f29061b1917edf4809225140e8e179e",
     "reason": "crates/reference/src/receiver_diagnostic_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/wasm/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "26f45eecf1e9387946e7a67261a9021b663a7deefffab35e7422170022fce59a",
+    "reason": "crates/wasm/Cargo.toml: phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/capsule.rs": {
+    "decision": "no-default",
+    "digest": "90ad15f4a5d96c4cfa570d646fc8732028aa06b064a3f7632fd1df5a81fb9c8e",
+    "reason": "crates/wasm/src/capsule.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/cert.rs": {
+    "decision": "no-default",
+    "digest": "17dfbaf34f9c550999e3f82aff20975ff67a9fa5ae99abef30a737dac81f9550",
+    "reason": "crates/wasm/src/cert.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/congestion.rs": {
+    "decision": "no-default",
+    "digest": "dea76e22544dba4a134a256670818fc68eb70b5b5ae0f640c71bdc5e537dee26",
+    "reason": "crates/wasm/src/congestion.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/h3.rs": {
+    "decision": "no-default",
+    "digest": "8a8b2e3fa9be2db9684adfa44625ecf2753e192ba9ae0dd1369825f41033a63d",
+    "reason": "crates/wasm/src/h3.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/h3/dynamic_table.rs": {
+    "decision": "no-default",
+    "digest": "c36c8d1501e11dcb1b3e5efa1108006ad06cd00ac26418b8d685400157ab4223",
+    "reason": "crates/wasm/src/h3/dynamic_table.rs: phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/h3/encoder.rs": {
+    "decision": "no-default",
+    "digest": "d041b3c9d44f1997ca729eab6068cddf2e246eef0572841fea58ecb5deaa1653",
+    "reason": "crates/wasm/src/h3/encoder.rs: phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/spike.rs": {
+    "decision": "no-default",
+    "digest": "8dfe2d76fb39e781f551cf682d262b5f712926a0ec567670e2f2423ddd337b62",
+    "reason": "crates/wasm/src/spike.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/verify_tests.rs": {
+    "decision": "no-default",
+    "digest": "773e6b4c6a14ae228a6cfa70bb55aca75781b1062e15349dcdb7bbc9a72396cc",
+    "reason": "crates/wasm/src/verify_tests.rs: phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated. No shipped default is added or changed."
   }
 }

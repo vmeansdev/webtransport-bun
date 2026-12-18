@@ -3495,7 +3495,7 @@
     "sha256": "93db08794161d23c802ddb6f8427bda58d319500b56b084a34eab8afa15ea18a"
   },
   "crates/wasm/Cargo.toml": {
-    "sha256": "4d6eddf35c7255cb3023f9bd6d4159b2ce4cc0e3245987de0c086b5784f9e436"
+    "sha256": "2414a55016aaaea5d5f98859ef17866d09c94ad3876c69c7b40cdcf3544c129f"
   },
   "crates/wasm/build-wasm.sh": {
     "sha256": "fcf9823d354e546f8787faab2d89543ee40a609647dbac32d377ca233bfdcbf9"
@@ -3514,7 +3514,7 @@
     ]
   },
   "crates/wasm/src/bridge/constructors_endpoint.rs": {
-    "sha256": "104f1228b0046bd7997f9b45b588d7cb2ac577ac9e738ab54250d72e0e4b7f0a",
+    "sha256": "49eab0411386ac790b53f68093fec000d8ba6061f7196d373f5923466d0142fe",
     "candidates": [
       "let ep = match WtEndpoint::new_with_limits(side, addr, peer, WasmLimits::default()) {",
       "register_endpoint(ep).unwrap_or(0)",
@@ -3523,7 +3523,7 @@
     ]
   },
   "crates/wasm/src/bridge/constructors_peer.rs": {
-    "sha256": "589beed5f490ff9ec3c87533608b6608ae0df8240c7aa25352cec7236f0f501e",
+    "sha256": "cf67316f36a6cf2d66ca196339d418e98662228114ab85ed2f6cded438c4a048",
     "candidates": [
       ".unwrap_or(\"localhost\");",
       ".unwrap_or(14);",
@@ -3559,7 +3559,7 @@
     ]
   },
   "crates/wasm/src/bridge_tests.rs": {
-    "sha256": "b127aaef4cb593e865fe894dd854c3b017d487a6160c99044e32a7738b208105",
+    "sha256": "cb19d7abf526937b2069e73cf3a1dd78d42cd3c3df9cad7758643e88cfd5fb02",
     "candidates": [
       "max_table_capacity: 8192,",
       "max_blocked_streams: 16,",
@@ -3575,7 +3575,7 @@
     ]
   },
   "crates/wasm/src/capsule.rs": {
-    "sha256": "b2ae80c3b5c5e7fb8f3bf2ad67e8ede498425991876ae9dd31c02910a80011d4",
+    "sha256": "02897ff3b56b4553c19d3d11c157aee0117e91817422548f8f5a7d15b5f0e1cb",
     "candidates": [
       "pub const CAPSULE_CLOSE_WT_SESSION: u64 = 0x2843;",
       "pub const CAPSULE_DRAIN_WT_SESSION: u64 = 0x78ae;",
@@ -3617,10 +3617,10 @@
     ]
   },
   "crates/wasm/src/cert.rs": {
-    "sha256": "3f7b657fc3893a49252d555ceced7d9dcdb83ded661fc4cff806f655aa949fe4"
+    "sha256": "adffde453ec16aab24cd99b5e6c18fa50e2358a1434a7d8e0a73fa29832636cd"
   },
   "crates/wasm/src/congestion.rs": {
-    "sha256": "4787a7f7b37374d55ca2f09b44c655144880a454f8a1a0abd962f47a34cbfae3",
+    "sha256": "8d3f06d8239cb59c445654d0d79da6d66ff8a9f517d9be30d7adfb321eca2286",
     "candidates": [
       "match value.unwrap_or(\"default\") {",
       "Self::Default => Arc::new(CubicConfig::default()),",
@@ -3629,13 +3629,13 @@
     ]
   },
   "crates/wasm/src/endpoint.rs": {
-    "sha256": "b40e8ed916b92d913d3cf3902a04a94886417ef5babe2f41879a2dd9b5f59b32",
+    "sha256": "eb35fdb7075f5901c60bf56f29657afe239897506923d4a649ef6c02dc57946f",
     "candidates": [
       "pub(crate) const DATAGRAM_BUDGET_FULL: &str = \"E_WOULD_BLOCK: datagram byte budget full\";"
     ]
   },
   "crates/wasm/src/endpoint/build.rs": {
-    "sha256": "8015c06d39b9a82e4c17caa08a4b547de8bf481d88a2b4af1a39e5e8abb3edd0",
+    "sha256": "9014358c79764ce39f6e6861dc45b3e2e209dc5de0917d479deb8d74830ae070",
     "candidates": [
       "..Self::default()",
       "let ep_cfg = Arc::new(EndpointConfig::default());",
@@ -3694,10 +3694,10 @@
     ]
   },
   "crates/wasm/src/endpoint/close.rs": {
-    "sha256": "5cca0f95bbff8bb9f51ae24c31fed6a733259976507cbaa4ddb63118f3a968b5"
+    "sha256": "c196e9f7e11784f5cf4fe19506259362a17fbb9e4ee047c031e61f0cd90f9369"
   },
   "crates/wasm/src/endpoint/closing.rs": {
-    "sha256": "bedf7004bac2773859f7cf336d7f963e145d480a3dbb935998157f629647a1c2"
+    "sha256": "33fc02e0c4ba27f8fdc2da3a106ba8bea5634b999483acaa88713144640615aa"
   },
   "crates/wasm/src/endpoint/connect_client.rs": {
     "sha256": "1f551f330837e98d4b4c779be12476d35ea7173606fea097f591a0ff3b903ecb",
@@ -3706,7 +3706,7 @@
     ]
   },
   "crates/wasm/src/endpoint/connect_pending.rs": {
-    "sha256": "1d4060482749a5274ffada40095a4a81570c7f01544ffd9004b69acbcb83aa1c"
+    "sha256": "3cd4f2730bd5025811a73025090f7a8c5350def78e51343ef5235edf2544b7f8"
   },
   "crates/wasm/src/endpoint/connect_server.rs": {
     "sha256": "0f75cedb9fe38c0fe58e0e4ee884b00439d0bd9b8f6f2bd0e2e9a322b04fa48d"
@@ -3719,7 +3719,7 @@
     ]
   },
   "crates/wasm/src/endpoint/constructors_server.rs": {
-    "sha256": "d7e54ea14b3a51ba66d1722042e36b255825f7876c3dc31216e30a3c1feca378",
+    "sha256": "d7d4802c07a0f1511a8502c9f2b32d184a4e2287708dc69a926d56e7c63b231c",
     "candidates": [
       "EndpointOptions::default(),"
     ]
@@ -3728,10 +3728,10 @@
     "sha256": "250f2429e74eabca8ae3936c99e93428f25c3fa3e7f035d6c2d320a1e1ae37e8"
   },
   "crates/wasm/src/endpoint/drive.rs": {
-    "sha256": "30988242bec717b9bc399d5169acd18094ead55498f27d7cb16048c151ff8b5d"
+    "sha256": "eb5fc02fcd919bf020c24f6487fb6735ebceaf76d5ad9f2464d4a1669b0f384e"
   },
   "crates/wasm/src/endpoint/events.rs": {
-    "sha256": "84aec90f6b8502d58acaab59f361eb151abb8fa0c60757219b4ef32c71d964a5"
+    "sha256": "1954fc96d30e9e4b7885d855d0431035a04c3d31fbe8a7d58b5402ace33a6444"
   },
   "crates/wasm/src/endpoint/frame_buf.rs": {
     "sha256": "bcba9641f30515fb42306afaa94cf7fb74aafb0104e6344ae4086e1371f55abe"
@@ -3740,7 +3740,7 @@
     "sha256": "e7f40c594de6beab88c09e2a30dd938f1f67ff29117eb23a4ad11742370d0909"
   },
   "crates/wasm/src/endpoint/ingress.rs": {
-    "sha256": "c7a30af53700b23d9943637c3f5214175d6aa9aab431b4dd0c14e7f1ea0fe675",
+    "sha256": "d31f402c2a485844fd2cc0ce7b1156482372ce898eda5f6ca7e01806b67edc6b",
     "candidates": [
       ".unwrap_or(0);",
       "..Session::default()"
@@ -3753,7 +3753,7 @@
     ]
   },
   "crates/wasm/src/endpoint/predicates.rs": {
-    "sha256": "a9d387dea707f115c41e33f8021da3d4d52d14f31ec210f873de605a8a06773c",
+    "sha256": "30c4c54127e09d2ffeadabc6525d8ea06616c409da9c372a8900c3757d0349f5",
     "candidates": [
       "u32::try_from(value).unwrap_or(u32::MAX)",
       "VarInt::from_u64(crate::wt_error::remap_application_error(code)).unwrap_or(VarInt::MAX)",
@@ -3787,7 +3787,7 @@
     ]
   },
   "crates/wasm/src/endpoint/qpack.rs": {
-    "sha256": "34cc7bf12d58d92fc355eb8bfa83982ac59b16feb35d51404c06295d1afe59ac",
+    "sha256": "307ad3bd5a427b86bbe64081d6d331e876ca29ebb2024b49605bf030e67280ee",
     "candidates": [
       ".unwrap_or_else(|| h3::EncodedHeaders {",
       "ric: 0,",
@@ -3799,14 +3799,14 @@
     ]
   },
   "crates/wasm/src/endpoint/session_capsules.rs": {
-    "sha256": "dd12289d2adf2de24f4b178c373164e21593cad3858ebde63375d5d124cf16cb",
+    "sha256": "4b93be1a8c27ff3ae0c71d8fff5d2e573a4e1705b0c0d6b1b43b71419e372f8c",
     "candidates": [
       "peer_sent_capsule: false,",
       "code: 0,"
     ]
   },
   "crates/wasm/src/endpoint/session_ops.rs": {
-    "sha256": "ef84e6a6d4bf0d787957329d3c809828162b7a822e8fd4a6189cd42f48179371",
+    "sha256": "477396470600537f0ec46585f56bb40deaeaf225d9b4ea8b93bf41f0a8ec5b67",
     "candidates": [
       "rx: FrameBuf::default(),",
       "i64::try_from(u64::from(bidi)).unwrap_or(-1)"
@@ -3826,17 +3826,17 @@
     ]
   },
   "crates/wasm/src/endpoint/stream_dispatch_wt.rs": {
-    "sha256": "66b7ae70b7318206af04ebfa38d5805688463a6b002bf833234c71013ce81ccc"
+    "sha256": "fa843c4ca5bec10f1829cb9ce7706ff9c4b25d01be28121df7a9a73b88e16166"
   },
   "crates/wasm/src/endpoint/stream_flow.rs": {
-    "sha256": "28532b81926c9fcd3498e9f322741af9ca18682b6796190d0282b0c21c6b5a72",
+    "sha256": "2b5f893d7e67633f6f0e0452fdb94efbcad272240edf90fe0f70817ca62ed119",
     "candidates": [
       "let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);",
       "&& self.half_done.get(&stream).copied().unwrap_or(0) & HALF_SEND == 0;"
     ]
   },
   "crates/wasm/src/endpoint/stream_io.rs": {
-    "sha256": "81b2a90228add77c5e7ea3afcd00191a0b67422e6c1fba1dcb4d242e875e18c5"
+    "sha256": "16b5e1703e971ea09194796af6b9ca11d11a2721901731b70a5aea8429600137"
   },
   "crates/wasm/src/endpoint/stream_read.rs": {
     "sha256": "6b144e4b8b8c1c26c7cbbb9357e9ba67c02f646dc52d7418245c438a31f2598c",
@@ -3856,14 +3856,14 @@
     ]
   },
   "crates/wasm/src/endpoint/ticket_0rtt.rs": {
-    "sha256": "5b61f802b9f7f881505311027961eefecae3234ef1824f30811bc0f31cd024e1",
+    "sha256": "b8be3c7de162b55e4e04e360682f5ad56c47d46f9a428480040b4d9f8c7b4de1",
     "candidates": [
       "pub const SHARE_WITHOUT_0RTT: &str = \"shareProcess0RttTicketStore requires enable0Rtt: true\";",
       "let mut mapped = Vec::with_capacity(entries.len());"
     ]
   },
   "crates/wasm/src/endpoint/tls_update.rs": {
-    "sha256": "ae2198fbd8fd7f86ca9af3e72cfb2e9108f7295ec6b7ba80c858cc4afe3fe112",
+    "sha256": "4c16827bdfa0087b61c612030d351d841760d961512bf2f1fa564b3ac97653b1",
     "candidates": [
       "let mut out = Vec::with_capacity(names.len());"
     ]
@@ -3872,7 +3872,7 @@
     "sha256": "0c72f171d3043350314844e6b996e7f6bc52303056f42298b53e1fdabb87c9bf"
   },
   "crates/wasm/src/endpoint_tests/budgets_limits.rs": {
-    "sha256": "231eecaad72d0832d295f6ef5d52ba9a4ac76a3c9f84964e402ec1528caa5e5d",
+    "sha256": "567e2a40654e3b64054b4758c6f232442b6474463b86ca464506429ac80fb490",
     "candidates": [
       "max_datagram_size: 4,",
       "max_queued_bytes_global: 4,",
@@ -3949,7 +3949,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/connect_client.rs": {
-    "sha256": "9293302092622ce2ed9ab10f0f7796ff3c252e903f8733e3bb2c735e817ac1da",
+    "sha256": "f6114213d3a347dc7c5b42292b67d15420ccde986ca9dedf6a17104fed60d9e8",
     "candidates": [
       "..Session::default()",
       "..Session::default()",
@@ -3975,7 +3975,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/connect_server.rs": {
-    "sha256": "a4249d634ac7a13a2907bc1bc21eae7d5003282c11e6b9570c3508c82ab3e506",
+    "sha256": "2f85ea27c871c444a7a81d062bc9cf5f8d8756791554a14eaa1e7653f1e946fb",
     "candidates": [
       "is_bidi: true,",
       "connect_admitted: false,",
@@ -4014,7 +4014,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/datagrams.rs": {
-    "sha256": "073b824eca2e2f3eb960d98882edf00fb56f9bf676f7f347e56a003c3d44a603",
+    "sha256": "f9ad51ab6cf2d1adad3b4a71f118829aee424a906720ef2d4369a2deefc35674",
     "candidates": [
       "max_datagram_size: 4,",
       "..WasmLimits::default()",
@@ -4062,7 +4062,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/endpoint_basics.rs": {
-    "sha256": "ee31fea54f55f39f72b6b6dbc181d6541016f4efc257b85fe57437c0628c2361",
+    "sha256": "0263722654a9413176cbf7ce39912e88abb219f6fda2cdb7db9bbf35df52b76d",
     "candidates": [
       "handshake_timeout_ms: 17,",
       "idle_timeout_ms: 29,",
@@ -4085,7 +4085,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
-    "sha256": "5c89fd7a56373afecd0b22310ca5fe03d2b6485ca9cdffda8a245f8600974672",
+    "sha256": "dad33e4e8cbd2ddbaa19f52789db0d351755c7b70f243d1db701924b420568e1",
     "candidates": [
       "WasmLimits::default(),",
       "fin: false,",
@@ -4094,7 +4094,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/frames_qpack.rs": {
-    "sha256": "e19f5ac7aba35a9bf60a6e53a2a0b86c0b88554bf9357e919b9ff2a5da148a1c",
+    "sha256": "9de7bcf7865d7522d8573f77f8d3653411117894a0a18561f9a2bab47a64867a",
     "candidates": [
       "total: 5,",
       "header: 2",
@@ -4181,7 +4181,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/reclaim.rs": {
-    "sha256": "21f395d0eb83b3a91e77a41b13eff2ac7fd07dcb4abcd384e6ccdf65cdec0fa5",
+    "sha256": "56ff504bd8471673db2475e21ded87fe907bf13204005a134547c45c3f3b9947",
     "candidates": [
       "handshake_timeout_ms: 500,",
       "..WasmLimits::default()",
@@ -4195,7 +4195,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_budgets.rs": {
-    "sha256": "9d5d55a91fd66aaa8b6501b481a320198157630dce9f196c94b875fc6a0bcabe",
+    "sha256": "903152a7f30505fbbd5abb5657480a00069c79385f14d8e4b0ca6cb408b9141d",
     "candidates": [
       "..WasmLimits::default()",
       ".unwrap_or(0)",
@@ -4213,7 +4213,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_cap_refusal.rs": {
-    "sha256": "26a672954bf8cd635a351e0c41e9a42c6cb51605ea35ae466fbb35abbb7e2c69",
+    "sha256": "77175935c36f86e0265890ecd3ec638cacc8f5c2116b13e119c6ee509ee7467d",
     "candidates": [
       "max_sessions: 1,",
       "handshake_timeout_ms: 500,",
@@ -4223,7 +4223,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_close.rs": {
-    "sha256": "f1ef9d5c9b6915866f4781787f65270af6aa8c923484f97c749b8194eae8f0f1",
+    "sha256": "ceaae8b44671db7507c3273eea377aeaf5556fbb68a87a08ea6a775d51547f42",
     "candidates": [
       "..Session::default()",
       "is_bidi: true,",
@@ -4256,7 +4256,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_end_streams.rs": {
-    "sha256": "4366925edef8c69ccce6ce23cf4bf615d7190fa9026030c9b91516823aff5605",
+    "sha256": "5eb85a2c8455e912c805fab5466eb8929a0925a4b42755b51472ac62f87e44ec",
     "candidates": [
       "max_streams_per_session_bidi: 0,",
       "..WasmLimits::default()"
@@ -4274,13 +4274,13 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
-    "sha256": "96b241285b512fdf2c61d2467311e425c0019acab6eed182fb206b3b45057f33",
+    "sha256": "4c7c8e72b19d90e600b3a779a16bda57156b8c0d33ce07d98e98f9275b964624",
     "candidates": [
       "const GRACE: Duration = Duration::from_millis(10_000);"
     ]
   },
   "crates/wasm/src/endpoint_tests/session_lifecycle/flow_grants.rs": {
-    "sha256": "413ecfeb71f8367b0b6b8480c8ee3b10b606a4496f07d607470484d32abc67d4",
+    "sha256": "3859e06601f9306cc5f6efd7168b52a5df8a1a2c65ad837e940744d14246a960",
     "candidates": [
       "..WasmLimits::default()",
       "let (server, client, _cid) = pair_with(limits_with(4, 7), WasmLimits::default(), 2);",
@@ -4301,7 +4301,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
-    "sha256": "9437e1d6af3a50527ea1a819dfcd0bbae1e2401c44d871996bb31dc5b7331487",
+    "sha256": "dcf97f55b28595037c863a0146332efcd29189082105de20711bbfd850facb14",
     "candidates": [
       "max_table_capacity: 256,",
       "max_blocked_streams: 1,",
@@ -4317,10 +4317,10 @@
     "sha256": "ee8077aaaf7597a47ed08c822c16b6af7b5f7e89e5d52385876f5bf01c5f8f82"
   },
   "crates/wasm/src/endpoint_tests/stream_finished.rs": {
-    "sha256": "830321353cd61641392141167e3bf7c7c72069337d3feebc0019ae5d7e8ac00d"
+    "sha256": "033c32d964e66e99e74e5fd5f8df967f84ed4f67d505278aa97fde76712e552d"
   },
   "crates/wasm/src/endpoint_tests/stream_io.rs": {
-    "sha256": "cde4a20d74d7f94966463cb126cbb500abbff0957391fb78df1f67bcace385ac",
+    "sha256": "3b26aa7191c4ff918f652830ffa3698ace9675fed1e244298d402b3c8202b7e1",
     "candidates": [
       "const ROUNDS: usize = 5;",
       "const ROUNDS: usize = 3;",
@@ -4348,7 +4348,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/stream_limits.rs": {
-    "sha256": "6a42778917366d25bcf739ab1f554dec9aecadf7cffcb1abf33d7d6e256df994",
+    "sha256": "05d9905d2f5de53efed652b8ef52578413303d0fc95d6be7b3e8e7d2d7c7bddc",
     "candidates": [
       "let server_limits = WasmLimits::default();",
       "max_streams_per_session_bidi: 1,",
@@ -4389,13 +4389,13 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/stream_missing_half.rs": {
-    "sha256": "c3d67945505c127f082c8ba46bb1505b1216adb1b09f5126a5a56fc96b634096"
+    "sha256": "ce265f62d346bb8bfa436dac7508da9fe7624431405a79d7134f500600961022"
   },
   "crates/wasm/src/endpoint_tests/stream_release.rs": {
     "sha256": "7b9a96bfdb244cf093ba94f8d517d5f20482d3f06724ce51efbb392fe415b146"
   },
   "crates/wasm/src/endpoint_tests/tls_zero_rtt.rs": {
-    "sha256": "d4b26e8a5daaaf3b2cdb37fbdfb9a329c42da5f85094ed49cee2da3ae679ee03",
+    "sha256": "e7f43897c5527a6fed443b9fb08160f2c2ff2e7eca621f5b7ae64315a5298e0a",
     "candidates": [
       "WasmLimits::default(),",
       "WasmLimits::default(),",
@@ -4561,7 +4561,7 @@
     ]
   },
   "crates/wasm/src/governor/budget.rs": {
-    "sha256": "8b94d9d72eff56b5b562daf807eb9f3e796fea25477af39ea52c0bccd8031a9a",
+    "sha256": "f7024399beac2c79ecf83e3328a956639afc2360ae9fc31270bc0445cb30a382",
     "candidates": [
       "sessions_active: 0,",
       "handshakes_in_flight: 0,",
@@ -4642,7 +4642,7 @@
     ]
   },
   "crates/wasm/src/governor_tests.rs": {
-    "sha256": "c7091cf5582b4ac151ff2c1abada608fd98f169afc6fbc29f571bb8f50006fc4",
+    "sha256": "83c3e65e90052913492a0d5b9289994dad51d94485c0576c07a04099207e1cf6",
     "candidates": [
       "let limits = WasmLimits::default();",
       "let limits = WasmRateLimits::default();",
@@ -4886,7 +4886,7 @@
     ]
   },
   "crates/wasm/src/h3.rs": {
-    "sha256": "e3df187ed996dd59171afe39e6fe9f502a5c4754c64c52a9f0413c5e72538a3a",
+    "sha256": "2b6c62cb9a6152122ca6163a079aba3e8f679a1adcf2da977a6288870598ed9d",
     "candidates": [
       "pub const CONTROL: u64 = 0x00;",
       "pub const QPACK_ENCODER: u64 = 0x02;",
@@ -4925,7 +4925,7 @@
     ]
   },
   "crates/wasm/src/h3/dynamic_table.rs": {
-    "sha256": "094a81c5c56edea44929135593ae070438969e3418709c367b9d2094d1cdea18",
+    "sha256": "ae78fc0c1bdb8f5e58df5bc64bac34714e687f7eb111b3e6025d29ec6173366f",
     "candidates": [
       "capacity: 0,",
       "size: 0,",
@@ -4944,7 +4944,7 @@
     ]
   },
   "crates/wasm/src/h3/encoder.rs": {
-    "sha256": "1d91791d89005336e75ab3bc4f89433c1f2fdb15ed741369053c01e93737910f",
+    "sha256": "999102862dc35ef1da9b7119e53b05aec7f0c53682d8ede8262dd202425a227d",
     "candidates": [
       "pub(super) const MAX_OUTSTANDING_SECTIONS: usize = 128;",
       "known_received_count: 0,",
@@ -4968,7 +4968,7 @@
     ]
   },
   "crates/wasm/src/h3_tests.rs": {
-    "sha256": "bedeac3b80efb159d9f8c542f0746864bcd1eee4a8e77f9117115d71b2aa8969",
+    "sha256": "f7c12a0689ab4b04000a2ead3fd4f373c41a6451f38892bdb9eae362a9ab3981",
     "candidates": [
       "let mut dec = QpackDecoder::default();",
       "let buf_dyn = encode_control_preamble_with(16, &QpackLocalSettings::default());",
@@ -5010,7 +5010,7 @@
     "sha256": "ebb5a5259319815059cb4c29a8a46a59e58a8702b6d71527cc58156132ed6ced"
   },
   "crates/wasm/src/server_tls.rs": {
-    "sha256": "cb065929f34ec84d64e1486d70131c6de65aad7d3084d96caffa18849ab92827",
+    "sha256": "a7c12b812c46567af6594896047667c627b4700cdbbb231471e7a48e4bd2d850",
     "candidates": [
       "pub const MAX_SNI_ENTRIES: usize = 1024;",
       "match value.unwrap_or(\"reject\") {",
@@ -5029,7 +5029,7 @@
     ]
   },
   "crates/wasm/src/server_tls_tests.rs": {
-    "sha256": "63de187e27a81666b0c3dd01f5d3e3a199516f397c79d4146770a97fac569ce3",
+    "sha256": "cc7d95419a97b974592323e6cfac2c9c437734672be80761bd4b03dbe0b85867",
     "candidates": [
       "const SNI_RULES: &str = include_str!(\"../../conformance/sni-server-names.json\");",
       "let mut keys = got.unwrap_or_else(|e| panic!(\"{names:?}: {e}\"));",
@@ -5037,7 +5037,7 @@
     ]
   },
   "crates/wasm/src/spike.rs": {
-    "sha256": "bd9f95ff20ed1fc13e195a065a187ca9c0f9cf4ef3c916bb44b7f70e7f898e5f",
+    "sha256": "867a1730c02fd2dcc3e714b2e79cc23db9ecbe81833f96584ece38960605cb52",
     "candidates": [
       "const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433));",
       "const CLIENT_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5544));",
@@ -5046,7 +5046,7 @@
     ]
   },
   "crates/wasm/src/ticket_store.rs": {
-    "sha256": "4b7ab29052d15f1f15f258f864a971921a3834977f8119064d00ea9a5fa57525",
+    "sha256": "611bfbe2d93a3577406bd54b26155ac69ecffcf33568e09af7c331cbbf588e29",
     "candidates": [
       "const CLIENT_TICKET_BLOB_MAGIC: &[u8; 4] = b\"WT0T\";",
       "const CLIENT_TICKET_TOKEN_LEN: usize = 32;",
@@ -5090,7 +5090,7 @@
     ]
   },
   "crates/wasm/src/ticket_store_tests.rs": {
-    "sha256": "9e27f27fbc7d72f8239659df5e64f8a8f7164c236a018089c2b26309cbaa4f58",
+    "sha256": "cce0fc424b0d81f3749f14bd55d585e2784e6fff90b2a202a436b883eb797d0b",
     "candidates": [
       "const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433));",
       "const CLIENT_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5544));",
@@ -5124,7 +5124,7 @@
     ]
   },
   "crates/wasm/src/verify_tests.rs": {
-    "sha256": "5da6418c2178186076846455427677d5a6b846b0c0667c7548832012d840039b",
+    "sha256": "1b466498508d117addc23fbf80b9e98c1c64e71c9dc3c8c036235c5095c558af",
     "candidates": [
       "const VALID_P256: &str = \"MIIBfzCCASWgAwIBAgIUXwpn6fOSji32DFHnVw7Sky3+hrowCgYIKoZIzj0EAwIwFTETMBEGA1UEAwwKdmFsaWQtcDI1NjAeFw0yNjA3MjIwNTM5NTRaFw0yNjA4MDUwNTM5NTRaMBUxEzARBgNVBAMMCnZhbGlkLXAyNTYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAStLKs6zsvjy6KjYyPzc8IR97TPh1KxwrVRh2lYt8bk4YAFgZfQjcjB5tIi7AU0RuNerC8sQhhSU44E4WL9GvFSo1MwUTAdBgNVHQ4EFgQUxEkHWuKQ+toG6v+o5bZsQiTkaKQwHwYDVR0jBBgwFoAUxEkHWuKQ+toG6v+o5bZsQiTkaKQwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiEA58sCbUYcoBES7NUQq8FlBfXdNB0VLOTk138F4sWX/IICIHxdR+Fu75jRLDe8P80KcuKAgbUA7lA9u0QfYsfffAhq\";",
       "const LONG_P256: &str = \"MIIBfjCCASOgAwIBAgIUYq2K9L2ri/TM279Cs/kFIgDhmr8wCgYIKoZIzj0EAwIwFDESMBAGA1UEAwwJbG9uZy1wMjU2MB4XDTI2MDcyMjA1Mzk1NFoXDTI2MDgwNjA1Mzk1NFowFDESMBAGA1UEAwwJbG9uZy1wMjU2MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBrllLTbdGhpvhNiMgYzcKt5xX+Nqeyu9NGH7WNXdWBv0GqjwTe1ZR5InfFj387Wuc4dQFfcj3eF2e7vLXFfpdqNTMFEwHQYDVR0OBBYEFC6osiqWTugtiZBXm4Lm3+uey2zAMB8GA1UdIwQYMBaAFC6osiqWTugtiZBXm4Lm3+uey2zAMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAJsxD5Quwbvd8ics+jVhFNRlh+yQDBT7gs5zImVCkHZQAiEAq33qzZuKwl6MIdDtOC8XF2Ff+b0SED2sy4zEYD4dgks=\";",
