@@ -541,17 +541,6 @@ fn deframer_cuts_frames_at_every_split_point() {
         frames.push(frame);
     }
     for split in 0..=wire.len() {
-        let mut deframer = Deframer::new(config.clone()).unwrap();
-        let mut seen: Vec<Vec<u8>> = Vec::new();
-        for chunk in [&wire[..split], &wire[split..]] {
-            deframer
-                .push::<String>(chunk, |frame| {
-                    seen.push(frame.to_vec());
-                    Ok(())
-                })
-                .unwrap();
-        }
-        assert_eq!(seen, frames, "split at {split}");
         let mut owned = Deframer::new(config.clone()).unwrap();
         let mut output = Vec::new();
         for part in [&wire[..split], &wire[split..]] {
@@ -561,7 +550,6 @@ fn deframer_cuts_frames_at_every_split_point() {
         }
         assert_eq!(output, frames, "owned split at {split}");
         assert_eq!(owned.pending_bytes(), 0);
-        assert_eq!(deframer.pending_bytes(), 0);
     }
 }
 
@@ -579,25 +567,33 @@ fn deframer_variants_and_faults() {
     let mut deframer = Deframer::new(config.clone()).unwrap();
     let mut frame = 12u32.to_be_bytes().to_vec();
     frame.extend(patterned(9, 8));
-    let mut seen = 0;
+    let mut out = Vec::new();
     deframer
-        .push::<String>(&frame, |f| {
-            assert_eq!(f.len(), 12);
-            seen += 1;
-            Ok(())
-        })
+        .push_bytes(&bytes::Bytes::from(frame), &mut out)
         .unwrap();
-    assert_eq!(seen, 1);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].len(), 12);
     // Claimed length below header size is a wire fault.
     let mut deframer = Deframer::new(config.clone()).unwrap();
-    assert!(deframer
-        .push::<String>(&2u32.to_be_bytes(), |_| Ok(()))
-        .is_err());
+    assert_eq!(
+        deframer.push_bytes(
+            &bytes::Bytes::copy_from_slice(&2u32.to_be_bytes()),
+            &mut out
+        ),
+        Err(FrameFault::ShorterThanHeader {
+            claimed: 2,
+            header: 4
+        })
+    );
     // Oversized frame is a wire fault.
     let mut deframer = Deframer::new(config).unwrap();
-    assert!(deframer
-        .push::<String>(&65u32.to_be_bytes(), |_| Ok(()))
-        .is_err());
+    assert_eq!(
+        deframer.push_bytes(
+            &bytes::Bytes::copy_from_slice(&65u32.to_be_bytes()),
+            &mut out
+        ),
+        Err(FrameFault::TooLarge { total: 65, max: 64 })
+    );
     // Invalid configs are rejected up front.
     assert!(Deframer::new(FramingConfig {
         header_bytes: 0,
@@ -638,27 +634,30 @@ fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
     }
 }
 
-/// Run a header through every deframer entry point and require a frame fault.
-fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) {
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    let err = deframer
-        .push::<String>(&header, |_| Ok(()))
-        .expect_err("push must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+/// Run a header through the whole-chunk and the staged path, require the
+/// same frame fault from both, and return it.
+fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
     let mut deframer = Deframer::new(config.clone()).unwrap();
     let mut out = Vec::new();
-    let err = deframer
+    let fault = deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
         .expect_err("push_bytes must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    assert!(
+        fault.to_string().starts_with("E_SINK_FRAME_FAULT: "),
+        "{fault}"
+    );
     assert!(out.is_empty());
     // Same header arriving split across the staging path.
     let mut deframer = Deframer::new(config.clone()).unwrap();
-    deframer.push::<String>(&header[..3], |_| Ok(())).unwrap();
-    let err = deframer
-        .push::<String>(&header[3..], |_| Ok(()))
-        .expect_err("staged push must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    deframer
+        .push_bytes(&bytes::Bytes::copy_from_slice(&header[..3]), &mut out)
+        .unwrap();
+    let staged = deframer
+        .push_bytes(&bytes::Bytes::copy_from_slice(&header[3..]), &mut out)
+        .expect_err("staged push_bytes must fault");
+    assert_eq!(staged, fault);
+    assert!(out.is_empty());
+    fault
 }
 
 #[test]
@@ -666,14 +665,22 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
     for little_endian in [false, true] {
         let config = wide_config(false, little_endian);
         let header = config.header_bytes as u64;
+        for value in [u64::MAX, u64::MAX - header + 1] {
+            assert_eq!(
+                assert_frame_fault(&config, encode_len(value, little_endian)),
+                FrameFault::Overflow { claimed: value }
+            );
+        }
         for value in [
-            u64::MAX,
-            u64::MAX - header + 1,
             u64::MAX - header,
             u64::MAX - header - 1,
             config.max_frame_bytes as u64 - header + 1,
         ] {
-            assert_frame_fault(&config, encode_len(value, little_endian));
+            let fault = assert_frame_fault(&config, encode_len(value, little_endian));
+            assert!(
+                matches!(fault, FrameFault::TooLarge { total, max: 1024 } if total == value + header),
+                "{fault:?}"
+            );
         }
         // Exactly at the cap is accepted.
         let ok = config.max_frame_bytes as u64 - header;
@@ -690,8 +697,27 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
 fn frame_len_rejects_wrapping_lengths_that_include_the_header() {
     for little_endian in [false, true] {
         let config = wide_config(true, little_endian);
-        for value in [0u64, 7, u64::MAX, u64::MAX - 7, 1025] {
-            assert_frame_fault(&config, encode_len(value, little_endian));
+        for value in [0u64, 7] {
+            let fault = assert_frame_fault(&config, encode_len(value, little_endian));
+            assert!(
+                matches!(fault, FrameFault::ShorterThanHeader { claimed, header: 8 } if claimed == value),
+                "shorter-than-header fault misreported: {fault:?}"
+            );
+            assert_eq!(
+                fault.to_string(),
+                format!(
+                    "E_SINK_FRAME_FAULT: claimed length {value} is shorter than the 8 byte header"
+                )
+            );
+        }
+        for value in [u64::MAX, u64::MAX - 7, 1025] {
+            assert_eq!(
+                assert_frame_fault(&config, encode_len(value, little_endian)),
+                FrameFault::TooLarge {
+                    total: value,
+                    max: 1024
+                }
+            );
         }
         assert_eq!(config.frame_len(&encode_len(8, little_endian)), Ok(8));
         assert_eq!(config.frame_len(&encode_len(1024, little_endian)), Ok(1024));
@@ -705,22 +731,13 @@ fn zero_payload_frames_advance_without_looping() {
     for _ in 0..5 {
         wire.extend_from_slice(&0u64.to_be_bytes());
     }
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    let mut seen = 0;
-    deframer
-        .push::<String>(&wire, |f| {
-            assert_eq!(f.len(), 8);
-            seen += 1;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(seen, 5);
     let mut deframer = Deframer::new(config).unwrap();
     let mut out = Vec::new();
     deframer
         .push_bytes(&bytes::Bytes::from(wire), &mut out)
         .unwrap();
     assert_eq!(out.len(), 5);
+    assert!(out.iter().all(|frame| frame.len() == 8));
     assert_eq!(deframer.pending_bytes(), 0);
 }
 
