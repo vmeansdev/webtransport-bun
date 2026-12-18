@@ -143,11 +143,16 @@ impl Component {
             gauge.advance(phase)?;
         }
         self.phase.store(phase as u64, Ordering::Release);
-        self.cuts.lock().expect("diagnostic cuts").push(PhaseCut {
-            phase: PHASE_NAMES[phase],
-            begin_ns: begin_ns.to_string(),
-            end_ns: now_ns().max(begin_ns).to_string(),
-        });
+        // The only update under this lock is one push, so a poisoned list is
+        // still whole; recovering it keeps a diagnostic from panicking.
+        self.cuts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PhaseCut {
+                phase: PHASE_NAMES[phase],
+                begin_ns: begin_ns.to_string(),
+                end_ns: now_ns().max(begin_ns).to_string(),
+            });
         Ok(())
     }
 
@@ -214,7 +219,12 @@ impl Component {
             created_ns: self.created_ns.to_string(),
             created_phase: PHASE_NAMES[self.created_phase],
             errors: self.errors.load(Ordering::Acquire),
-            cuts: self.cuts.lock().expect("diagnostic cuts").clone(),
+            // Recovered on poison for the same reason as the push above.
+            cuts: self
+                .cuts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
             phases: (1..PHASE_COUNT)
                 .map(|phase| PhaseSnapshot {
                     phase: PHASE_NAMES[phase],

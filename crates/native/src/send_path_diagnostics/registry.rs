@@ -68,7 +68,13 @@ impl Registry {
         })).map_err(|_| "native diagnostic snapshot serialization failed")
     }
 }
-fn registry() -> &'static Mutex<Registry> {
+/// The registry is recovered on poison rather than panicking, because
+/// `register` runs on server socket setup. `close` sets its terminal state last,
+/// after every fallible check, so it is closed or not. `advance` can panic
+/// between components and leave them at mixed phases, which is no worse than
+/// the state its existing `Err` path leaves; the next out-of-order cut is
+/// refused either way.
+pub(super) fn registry() -> &'static Mutex<Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
 }
@@ -77,7 +83,7 @@ pub(crate) fn register(kind: &'static str) -> Option<Arc<Component>> {
     if !enabled() {
         return None;
     }
-    let mut registry = registry().lock().expect("diagnostic registry");
+    let mut registry = registry().lock().unwrap_or_else(PoisonError::into_inner);
     if registry.closed || registry.components.len() >= MAX_COMPONENTS {
         registry.errors += 1;
         return None;
@@ -92,7 +98,7 @@ pub(crate) fn register(kind: &'static str) -> Option<Arc<Component>> {
 /// that are provisional: old-origin intervals can still finish in later phases.
 pub(crate) fn control(phase: Option<&str>) -> Result<String, &'static str> {
     let enabled = enabled();
-    let mut registry = registry().lock().expect("diagnostic registry");
+    let mut registry = registry().lock().unwrap_or_else(PoisonError::into_inner);
     if phase.is_some_and(|name| name != "closed" && !PHASE_NAMES[1..].contains(&name)) {
         return Err("unknown native diagnostic phase");
     }

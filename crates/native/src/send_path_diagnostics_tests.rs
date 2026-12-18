@@ -304,3 +304,34 @@ fn finalized_registry_refuses_registration_even_below_capacity() {
     }
     assert!(register("reflector").is_none());
 }
+
+#[test]
+fn poisoned_diagnostic_locks_are_recovered_instead_of_panicking() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(true);
+        return;
+    }
+    let component = register("reflector").expect("first registration");
+    let held = Arc::clone(&component);
+    let cuts = std::thread::spawn(move || {
+        let _cuts = held.cuts.lock().unwrap();
+        panic!("poison the diagnostic cuts");
+    });
+    assert!(cuts.join().is_err());
+    let registry_lock = std::thread::spawn(|| {
+        let _registry = registry().lock().unwrap();
+        panic!("poison the diagnostic registry");
+    });
+    assert!(registry_lock.join().is_err());
+    assert!(component.cuts.is_poisoned() && registry().is_poisoned());
+
+    assert!(register("reflector").is_some(), "register after poison");
+    let cut: serde_json::Value =
+        serde_json::from_str(&control(Some("connect")).expect("a phase cut after poison")).unwrap();
+    assert_eq!(cut["phase"], "connect");
+    assert_eq!(cut["components"].as_array().unwrap().len(), 2);
+    assert_eq!(cut["components"][0]["cuts"][0]["phase"], "connect");
+    let read: serde_json::Value =
+        serde_json::from_str(&control(None).expect("a snapshot after poison")).unwrap();
+    assert_eq!(read["phase"], "connect");
+}
