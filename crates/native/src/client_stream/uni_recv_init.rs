@@ -4,10 +4,10 @@ use super::*;
 use crate::read_ownership::ReadOwnership;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::{mpsc, oneshot};
-use tokio::sync::{Mutex as TokioMutex, Notify};
 
 impl ClientUniRecvHandle {
     // Read-only handle: the recv bridge owns the budget and each buffered
@@ -20,7 +20,7 @@ impl ClientUniRecvHandle {
             bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
-            read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
+            read_rx: Mutex::new(Some(std::sync::Arc::new(tokio::sync::Mutex::new(read_rx)))),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
@@ -163,29 +163,14 @@ impl ClientUniRecvHandle {
         let _ = self.slot_watch.set(guard.abandoned_watch());
         // `installed_budget`, not a bare take: see the bidi twin above.
         let budget = installed_budget(&self.budget)?;
-        let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
+        let parts = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime,
             recv_stream,
             Some(guard),
             budget,
             Some(permit),
         );
-        self.read_rx
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
-            .replace(Arc::new(TokioMutex::new(read_rx)));
-        self.stop_tx
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream stop lock poisoned"))?
-            .replace(stop_tx);
-        self.deferred_read_error_slot
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
-            .replace(read_error_slot);
-        if stop_bridge_started_after_abort(&self.stop_tx, &self.read_aborted, &self.read_stop_code)
-        {
-            return Err(crate::error::from_reason("E_STREAM_RESET"));
-        }
+        install_read_bridge(self.read_bridge_slots(), parts)?;
         self.read_ownership.mark_bridged();
         Ok(())
     }

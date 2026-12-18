@@ -37,6 +37,16 @@ impl ReadHandle for ClientBidiStreamHandle {
 }
 
 impl ClientBidiStreamHandle {
+    pub(super) fn read_bridge_slots(&self) -> ReadBridgeSlots<'_> {
+        ReadBridgeSlots {
+            read_rx: &self.read_rx,
+            stop_tx: &self.stop_tx,
+            error_slot: &self.deferred_read_error_slot,
+            read_aborted: &self.read_aborted,
+            stop_code: &self.read_stop_code,
+        }
+    }
+
     pub(super) async fn read_deferred_direct(
         &self,
     ) -> Result<Option<Option<crate::payload_buffer::PayloadBuffer>>> {

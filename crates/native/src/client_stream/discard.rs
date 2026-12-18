@@ -7,7 +7,7 @@ use napi::Result;
 use once_cell::sync::Lazy;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify, OwnedSemaphorePermit, Semaphore};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -183,25 +183,58 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
     }
 }
 
-/// Stop a receive bridge that started while `stop_sending` or dispose ran.
-/// The stopper sets the abort flag and then takes `stop_tx`; a bridge whose
-/// `stop_tx` went in after that take would run unstopped with the stream in
-/// hand, so the starter re-reads the flag once its `stop_tx` is in. Returns
-/// whether the bridge was stopped here.
-pub(super) fn stop_bridge_started_after_abort(
-    stop_tx: &Mutex<Option<oneshot::Sender<u32>>>,
-    read_aborted: &AtomicBool,
-    stop_code: &AtomicU32,
-) -> bool {
-    if !read_aborted.load(Ordering::Acquire) {
-        return false;
+/// The handle slots a started receive bridge is installed into.
+pub(super) struct ReadBridgeSlots<'a> {
+    pub(super) read_rx: &'a Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
+    pub(super) stop_tx: &'a Mutex<Option<oneshot::Sender<u32>>>,
+    pub(super) error_slot: &'a Mutex<Option<ReadErrorSlot>>,
+    pub(super) read_aborted: &'a AtomicBool,
+    pub(super) stop_code: &'a AtomicU32,
+}
+
+/// Install a started receive bridge on its handle.
+///
+/// The stopper (`stop_sending` or dispose) sets the abort flag and then takes
+/// `stop_tx`; a bridge whose `stop_tx` went in after that take would run
+/// unstopped with the stream in hand, so the flag is re-read once `stop_tx`
+/// is in. A bridge started after an abort is stopped here and its queue is
+/// taken back off the handle, so the chunks it already queued give their
+/// reservations back now instead of at dispose; the read that started it,
+/// and every later one, rejects with `E_STREAM_RESET`.
+pub(super) fn install_read_bridge(
+    slots: ReadBridgeSlots<'_>,
+    (read_rx, stop_tx, error_slot): ReadBridgeParts,
+) -> Result<()> {
+    slots
+        .read_rx
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
+        .replace(Arc::new(TokioMutex::new(read_rx)));
+    slots
+        .stop_tx
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream stop lock poisoned"))?
+        .replace(stop_tx);
+    slots
+        .error_slot
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
+        .replace(error_slot);
+    if !slots.read_aborted.load(Ordering::Acquire) {
+        return Ok(());
     }
-    if let Ok(mut guard) = stop_tx.lock() {
+    if let Ok(mut guard) = slots.stop_tx.lock() {
         if let Some(tx) = guard.take() {
-            let _ = tx.send(stop_code.load(Ordering::Acquire));
+            let _ = tx.send(slots.stop_code.load(Ordering::Acquire));
         }
     }
-    true
+    // Release must happen even past a poisoned lock: `take` is one step.
+    slots
+        .read_rx
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    Err(wt_from_reason("E_STREAM_RESET"))
 }
 
 /// Stop the receive half of a stream the application never received (it sat
