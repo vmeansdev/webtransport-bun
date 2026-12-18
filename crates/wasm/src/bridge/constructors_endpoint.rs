@@ -76,8 +76,7 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
         })
         .to_string();
     }
-    let enable_0rtt = parse_enable_0rtt(&parsed);
-    let share_tickets = parse_share_process_0rtt_ticket_store(&parsed);
+    let zero_rtt = parse_zero_rtt(&parsed);
     let congestion = match parse_congestion_control(&parsed) {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
@@ -90,8 +89,7 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
     let options = EndpointOptions {
         limits,
         rate_limits,
-        enable_0rtt,
-        share_process_0rtt_ticket_store: share_tickets,
+        zero_rtt,
         congestion_control: congestion,
     };
     let mut ep = match WtEndpoint::with_options(side, addr, peer, options) {

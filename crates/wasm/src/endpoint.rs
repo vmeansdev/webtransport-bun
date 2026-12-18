@@ -72,6 +72,7 @@ use predicates::*;
 use primary::*;
 use state::*;
 use stream_read::read_stream;
+pub use ticket_0rtt::ZeroRttMode;
 use ticket_0rtt::{parse_sni_entries, shared_0rtt_accept_any_client_crypto, ticket_store_for_0rtt};
 
 /// `send_datagram` refused a payload because the queued-byte budget cannot fit

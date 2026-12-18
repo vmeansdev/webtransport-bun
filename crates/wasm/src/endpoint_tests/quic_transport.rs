@@ -153,8 +153,7 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
             EndpointOptions {
                 limits: limits.clone(),
                 rate_limits: rates.clone(),
-                enable_0rtt,
-                share_process_0rtt_ticket_store: share,
+                zero_rtt: ZeroRttMode::from_flags(enable_0rtt, share),
                 ..EndpointOptions::default()
             },
         )
@@ -166,8 +165,7 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
             EndpointOptions {
                 limits: limits.clone(),
                 rate_limits: rates.clone(),
-                enable_0rtt,
-                share_process_0rtt_ticket_store: share,
+                zero_rtt: ZeroRttMode::from_flags(enable_0rtt, share),
                 ..EndpointOptions::default()
             },
         )

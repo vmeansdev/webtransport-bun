@@ -408,8 +408,7 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
         EndpointOptions {
             limits: limits.clone(),
             rate_limits: rates.clone(),
-            enable_0rtt: true,
-            share_process_0rtt_ticket_store: true,
+            zero_rtt: ZeroRttMode::SharedProcess,
             ..EndpointOptions::default()
         },
     )
@@ -421,8 +420,7 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
         EndpointOptions {
             limits,
             rate_limits: rates,
-            enable_0rtt: true,
-            share_process_0rtt_ticket_store: true,
+            zero_rtt: ZeroRttMode::SharedProcess,
             ..EndpointOptions::default()
         },
     )
@@ -488,8 +486,7 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
                 max_streams_per_session_bidi: 3,
                 ..WasmLimits::default()
             },
-            enable_0rtt: true,
-            share_process_0rtt_ticket_store: true,
+            zero_rtt: ZeroRttMode::SharedProcess,
             ..EndpointOptions::default()
         },
     )
@@ -567,7 +564,7 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
         14,
         time::OffsetDateTime::now_utc().unix_timestamp() - 60,
         EndpointOptions {
-            enable_0rtt: true,
+            zero_rtt: ZeroRttMode::Private,
             ..EndpointOptions::default()
         },
     )
@@ -588,7 +585,7 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
         saddr,
         hashes,
         EndpointOptions {
-            enable_0rtt: true,
+            zero_rtt: ZeroRttMode::Private,
             ..EndpointOptions::default()
         },
     )
@@ -731,8 +728,7 @@ fn shared_ticket_store_does_not_replace_pinned_client_crypto() {
         saddr,
         wrong_pin,
         EndpointOptions {
-            enable_0rtt: true,
-            share_process_0rtt_ticket_store: true,
+            zero_rtt: ZeroRttMode::SharedProcess,
             ..EndpointOptions::default()
         },
     )
@@ -844,8 +840,7 @@ fn ticket_storage_and_post_handshake_flush_require_opt_in() {
             if server { saddr } else { caddr },
             if server { caddr } else { saddr },
             EndpointOptions {
-                enable_0rtt: enabled,
-                share_process_0rtt_ticket_store: shared,
+                zero_rtt: ZeroRttMode::from_flags(enabled, shared),
                 ..EndpointOptions::default()
             },
         )
@@ -854,7 +849,9 @@ fn ticket_storage_and_post_handshake_flush_require_opt_in() {
     let shared = endpoint(false, true, true).ticket_store.unwrap();
     for server in [false, true] {
         assert!(endpoint(server, false, false).ticket_store.is_none());
-        let private = endpoint(server, true, false).ticket_store.unwrap();
+        let private = endpoint(server, true, false)
+            .ticket_store
+            .expect("private 0-RTT must build its own ticket store");
         let other = endpoint(server, true, false).ticket_store.unwrap();
         assert!(!std::sync::Arc::ptr_eq(&private, &other));
         assert!(!std::sync::Arc::ptr_eq(&private, &shared));

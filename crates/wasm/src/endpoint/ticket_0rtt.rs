@@ -51,11 +51,35 @@ pub(crate) fn shared_0rtt_client_ticket_count(server_name: &str) -> usize {
     shared_0rtt_ticket_store().client_ticket_count(&host)
 }
 
-pub(super) fn ticket_store_for_0rtt(share_process: bool) -> Arc<InMemoryTicketStore> {
-    if share_process {
-        shared_0rtt_ticket_store()
-    } else {
-        Arc::new(InMemoryTicketStore::new(256))
+/// Whether an endpoint offers or accepts 0-RTT, and whose ticket store backs it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ZeroRttMode {
+    #[default]
+    Off,
+    /// 0-RTT with a ticket store of the endpoint's own.
+    Private,
+    /// 0-RTT with the process-shared ticket store (loopback only).
+    SharedProcess,
+}
+
+impl ZeroRttMode {
+    /// The mode the JavaScript `enable0Rtt` and `shareProcess0RttTicketStore`
+    /// flags name. Sharing without 0-RTT has nothing to share, so it is `Off`.
+    pub fn from_flags(enable_0rtt: bool, share_process_ticket_store: bool) -> Self {
+        match (enable_0rtt, share_process_ticket_store) {
+            (false, _) => Self::Off,
+            (true, false) => Self::Private,
+            (true, true) => Self::SharedProcess,
+        }
+    }
+}
+
+/// The ticket store `mode` uses, or `None` when 0-RTT is off.
+pub(super) fn ticket_store_for_0rtt(mode: ZeroRttMode) -> Option<Arc<InMemoryTicketStore>> {
+    match mode {
+        ZeroRttMode::Off => None,
+        ZeroRttMode::Private => Some(Arc::new(InMemoryTicketStore::new(256))),
+        ZeroRttMode::SharedProcess => Some(shared_0rtt_ticket_store()),
     }
 }
 
@@ -73,7 +97,7 @@ pub(super) fn shared_0rtt_accept_any_client_crypto(
         Ok(crypto) => crypto,
         Err(error) => return Err(format!("E_INTERNAL: client crypto config: {error}")),
     };
-    configure_client_early_data(&mut crypto, true, shared_0rtt_ticket_store());
+    configure_client_early_data(&mut crypto, Some(shared_0rtt_ticket_store()));
     let qcc = match quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto) {
         Ok(qcc) => qcc,
         Err(error) => return Err(format!("E_INTERNAL: invalid QUIC client config: {error}")),

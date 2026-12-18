@@ -163,7 +163,7 @@ fn endpoint_surface_helpers_and_constructor_variants() {
         saddr,
         hashes,
         EndpointOptions {
-            enable_0rtt: true,
+            zero_rtt: ZeroRttMode::Private,
             ..EndpointOptions::default()
         },
     )
@@ -201,7 +201,7 @@ fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
         7,
         now_unix,
         EndpointOptions {
-            enable_0rtt: true,
+            zero_rtt: ZeroRttMode::Private,
             ..EndpointOptions::default()
         },
     )
