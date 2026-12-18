@@ -124,3 +124,21 @@ fn mapped_messages_are_never_reclassified_as_codeless() {
     assert_eq!(again, mapped);
     assert!(!again.contains("codeless"));
 }
+
+#[test]
+fn all_lists_every_code_once_at_its_ordinal() {
+    assert_eq!(WtCode::ALL.len(), code::VARIANTS, "ALL misses a variant");
+    for (index, code) in WtCode::ALL.into_iter().enumerate() {
+        assert_eq!(code::ordinal(code), index, "ALL[{index}] is {code:?}");
+    }
+}
+
+#[test]
+fn only_the_internal_code_is_codeless() {
+    for code in WtCode::ALL {
+        let codeless = WtError::with_code(code, "x".to_string())
+            .detail
+            .starts_with(INTERNAL_MESSAGE_PREFIX);
+        assert_eq!(codeless, code == WtCode::EInternal, "{code:?}");
+    }
+}

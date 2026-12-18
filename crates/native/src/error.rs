@@ -2,77 +2,9 @@
 
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WtCode {
-    EInvalidArgument,
-    EUnsupportedArgument,
-    ETls,
-    EHandshakeTimeout,
-    ESessionClosed,
-    ESessionIdleTimeout,
-    EStreamReset,
-    EStopSending,
-    EQueueFull,
-    EBackpressureTimeout,
-    ELimitExceeded,
-    ERateLimited,
-    EInternal,
-}
+mod code;
 
-impl WtCode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::EInvalidArgument => "E_INVALID_ARGUMENT",
-            Self::EUnsupportedArgument => "E_UNSUPPORTED_ARGUMENT",
-            Self::ETls => "E_TLS",
-            Self::EHandshakeTimeout => "E_HANDSHAKE_TIMEOUT",
-            Self::ESessionClosed => "E_SESSION_CLOSED",
-            Self::ESessionIdleTimeout => "E_SESSION_IDLE_TIMEOUT",
-            Self::EStreamReset => "E_STREAM_RESET",
-            Self::EStopSending => "E_STOP_SENDING",
-            Self::EQueueFull => "E_QUEUE_FULL",
-            Self::EBackpressureTimeout => "E_BACKPRESSURE_TIMEOUT",
-            Self::ELimitExceeded => "E_LIMIT_EXCEEDED",
-            Self::ERateLimited => "E_RATE_LIMITED",
-            Self::EInternal => "E_INTERNAL",
-        }
-    }
-
-    fn parse(message: &str) -> Option<Self> {
-        for code in Self::ALL {
-            let marker = code.as_str();
-            if message == marker {
-                return Some(code);
-            }
-            if let Some(suffix) = message.strip_prefix(marker) {
-                if suffix.starts_with(':') {
-                    return Some(code);
-                }
-            }
-        }
-        None
-    }
-
-    const ALL: [WtCode; 13] = [
-        WtCode::EInvalidArgument,
-        WtCode::EUnsupportedArgument,
-        WtCode::ETls,
-        WtCode::EHandshakeTimeout,
-        WtCode::ESessionClosed,
-        WtCode::ESessionIdleTimeout,
-        WtCode::EStreamReset,
-        WtCode::EStopSending,
-        WtCode::EQueueFull,
-        WtCode::EBackpressureTimeout,
-        WtCode::ELimitExceeded,
-        WtCode::ERateLimited,
-        WtCode::EInternal,
-    ];
-
-    fn is_wrapper(self) -> bool {
-        matches!(self, Self::ESessionClosed | Self::EInternal)
-    }
-}
+pub use code::WtCode;
 
 /// The code the TypeScript layer assigns a mapped message
 /// (`extractMessageErrorCode`): the leading code, unless that is a wrapper
@@ -110,7 +42,7 @@ impl WtError {
 
     pub fn from_detail(detail: String) -> Self {
         let code = WtCode::parse(&detail).unwrap_or(WtCode::EInternal);
-        let detail = if code == WtCode::EInternal {
+        let detail = if code.is_codeless() {
             format!("{INTERNAL_MESSAGE_PREFIX}{detail}")
         } else {
             detail
@@ -119,7 +51,7 @@ impl WtError {
     }
 
     pub fn with_code(code: WtCode, detail: String) -> Self {
-        let detail = if code == WtCode::EInternal && !detail.starts_with(INTERNAL_MESSAGE_PREFIX) {
+        let detail = if code.is_codeless() && !detail.starts_with(INTERNAL_MESSAGE_PREFIX) {
             format!("{INTERNAL_MESSAGE_PREFIX}{detail}")
         } else {
             detail
@@ -235,7 +167,9 @@ fn connection_error_code(err: &wtransport::error::ConnectionError) -> WtCode {
     match err {
         C::TimedOut => WtCode::ESessionIdleTimeout,
         C::LocallyClosed | C::ApplicationClosed(_) => WtCode::ESessionClosed,
-        _ => WtCode::EInternal,
+        C::ConnectionClosed(_) | C::LocalH3Error(_) | C::QuicProto(_) | C::CidsExhausted => {
+            WtCode::EInternal
+        }
     }
 }
 
