@@ -23,16 +23,13 @@ async fn start_run(
     diagnostic: &mut receiver_diagnostic::Diagnostic,
 ) -> Result<RunSetup, Box<dyn std::error::Error>> {
     spawn_rss_guard();
-    let active_workload_sessions =
-        validate_active_workload_sessions(options.sessions, options.active_workload_sessions)?;
+    let active_workload_sessions = options.driving_sessions;
     let EndpointPool {
         endpoints,
         distinct_source_ips,
         source_addresses,
     } = build_endpoints(
-        options.endpoints,
-        options.bind_default,
-        options.fixed_source_port_base,
+        &options.endpoint_config,
         options.dcid_plan().map(|plan| {
             g6_sharding::provider(plan, Arc::new(DcidRng::from_entropy()), monotonic_ns)
         }),

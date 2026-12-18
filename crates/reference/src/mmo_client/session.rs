@@ -59,7 +59,7 @@ pub(super) async fn hold_session(
     shared: &Shared,
     opening_slot: Option<u32>,
 ) {
-    let active_workload_sessions = options.active_workload_sessions.unwrap_or(options.sessions);
+    let active_workload_sessions = options.driving_sessions;
     let passive_realm =
         options.role == Role::Realm && !session_drives_workload(index, active_workload_sessions);
     let receive_only = options.role == Role::RaidSubscriber || passive_realm;

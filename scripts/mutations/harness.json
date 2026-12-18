@@ -19129,7 +19129,7 @@
   ],
   "5699": [
     "crates/reference/src/mmo_client/args.rs",
-    "    phase_barrier_config(&o)?;\n",
+    "    o.phase_barrier = phase_barrier_config(&o)?;\n",
     "",
     "mmo-client",
     "tests::a_bad_phase_barrier_set_is_refused_when_parsing_not_at_the_barrier",

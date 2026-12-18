@@ -20,12 +20,31 @@ const LOOPBACK_DISTINCT_IP_ENDPOINT_CAP: usize = 250;
 
 const ENDPOINT_FD_RESERVE: u64 = 64;
 
+/// An endpoint layout `validate_endpoint_configuration` accepted: the only
+/// input `build_endpoints` takes, so the pool is never built from unchecked
+/// options. Nothing in this binary changes `RLIMIT_NOFILE` after the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct EndpointConfig {
+    count: usize,
+    bind_default: bool,
+    fixed_source_port_base: Option<u16>,
+}
+
+impl EndpointConfig {
+    /// The default layout: one endpoint on loopback-distinct-IP binding.
+    pub(super) const DEFAULT: Self = Self {
+        count: 1,
+        bind_default: false,
+        fixed_source_port_base: None,
+    };
+}
+
 pub(super) fn validate_endpoint_configuration(
     count: usize,
     bind_default: bool,
     fixed_source_port_base: Option<u16>,
     nofile_soft_limit: Option<u64>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<EndpointConfig, Box<dyn std::error::Error>> {
     if count == 0 {
         return Err("mmo-client: --endpoints must be a positive integer".into());
     }
@@ -58,7 +77,11 @@ pub(super) fn validate_endpoint_configuration(
             .into());
         }
     }
-    Ok(())
+    Ok(EndpointConfig {
+        count,
+        bind_default,
+        fixed_source_port_base,
+    })
 }
 
 pub(super) fn fixed_source_address(
@@ -150,17 +173,14 @@ fn with_dcid_provider(
 }
 
 pub(super) fn build_endpoints(
-    count: usize,
-    bind_default: bool,
-    fixed_source_port_base: Option<u16>,
+    config: &EndpointConfig,
     dcid_provider: Option<g6_sharding::DcidProvider>,
 ) -> Result<EndpointPool, Box<dyn std::error::Error>> {
-    validate_endpoint_configuration(
+    let EndpointConfig {
         count,
         bind_default,
         fixed_source_port_base,
-        current_nofile_soft_limit(),
-    )?;
+    } = *config;
     let mut endpoints = Vec::with_capacity(count);
     let mut source_addresses = Vec::with_capacity(count);
     let mut distinct_source_ips = 0usize;

@@ -212,10 +212,10 @@ pub(super) fn parse_args_from(
     }
     validate_connect_concurrency(o.connect_concurrency)?;
     validate_arms_options(&o)?;
-    phase_barrier_config(&o)?;
+    o.phase_barrier = phase_barrier_config(&o)?;
     o.receiver_diagnostic.validate(o.endpoints)?;
-    validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;
-    validate_endpoint_configuration(
+    o.driving_sessions = validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;
+    o.endpoint_config = validate_endpoint_configuration(
         o.endpoints,
         o.bind_default,
         o.fixed_source_port_base,

@@ -37,7 +37,10 @@ pub(super) async fn steady_phase(
     let quic_before_steady = sample_quic(&shared.registry);
     let cpu_before_steady = self_cpu_ms();
     let rss_before_steady = self_rss_mb();
-    let mut phase_barrier = wait_for_phase_barrier(options, None).await?;
+    let mut phase_barrier = match &options.phase_barrier {
+        Some(barrier) => Some(wait_for_phase_barrier(barrier, None).await?),
+        None => None,
+    };
     if let Some(proof) = phase_barrier.as_mut() {
         proof.steady_enter_unix_ms = unix_now_ms()?;
         proof.steady_enter_monotonic_ns = monotonic_ns();
@@ -85,7 +88,10 @@ pub(super) async fn storm_phase(
     if storm_ran && options.storm_anchored {
         // Every realm process severs together: a second rendezvous of the
         // same barrier parties, then the sever flip on this process's clock.
-        anchored.sever_barrier = wait_for_phase_barrier(options, Some("sever")).await?;
+        anchored.sever_barrier = match &options.phase_barrier {
+            Some(barrier) => Some(wait_for_phase_barrier(barrier, Some("sever")).await?),
+            None => None,
+        };
         let sever_at = tokio::time::Instant::now();
         let sever_ns = monotonic_ns();
         anchored.sever_unix_ms = Some(unix_now_ms()?);

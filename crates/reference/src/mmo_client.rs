@@ -127,8 +127,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let diagnostic_config = std::mem::take(&mut options.receiver_diagnostic);
     let diagnostic =
         receiver_diagnostic::Diagnostic::open(&diagnostic_config, options.storm_cohort > 0)?;
-    let active_workload_sessions =
-        validate_active_workload_sessions(options.sessions, options.active_workload_sessions)?;
+    let active_workload_sessions = options.driving_sessions;
     let pre_registration_sha256 =
         validate_pre_registration_sha256(options.pre_registration_sha256.as_deref())?;
     let started_at_iso = validate_started_at(options.started_at.as_deref())?;

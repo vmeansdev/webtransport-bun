@@ -451,6 +451,54 @@ fn reconnect_failure_books_schedule_before_returning() {
 }
 
 #[test]
+fn parsing_keeps_the_validated_active_sessions_endpoints_and_barrier() {
+    let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    let parsed = parse_args_from(
+        args(&[
+            "--sessions",
+            "10",
+            "--active-sessions",
+            "4",
+            "--endpoints",
+            "3",
+        ])
+        .into_iter(),
+    )
+    .expect("valid options");
+    assert_eq!(
+        parsed.driving_sessions, 4,
+        "the validated active session count"
+    );
+    assert_eq!(
+        parsed.endpoint_config,
+        validate_endpoint_configuration(3, false, None, None).unwrap()
+    );
+    assert!(parsed.phase_barrier.is_none());
+    let every = parse_args_from(args(&["--sessions", "10"]).into_iter()).expect("valid");
+    assert_eq!(
+        every.driving_sessions, 10,
+        "every session drives by default"
+    );
+    let barrier = parse_args_from(
+        args(&[
+            "--phase-barrier-id",
+            "scan-1",
+            "--phase-barrier-dir",
+            "/nonexistent",
+            "--phase-barrier-parties",
+            "2",
+        ])
+        .into_iter(),
+    )
+    .expect("a valid barrier set");
+    let barrier = barrier
+        .phase_barrier
+        .expect("the validated barrier is kept");
+    let shown = format!("{barrier:?}");
+    assert!(shown.contains("party: \"realm\""), "{shown}");
+}
+
+#[test]
 fn active_workload_sessions_must_fit_inside_requested_realm() {
     assert_eq!(
         validate_active_workload_sessions(20_000, Some(10_000)).unwrap(),
@@ -958,6 +1006,12 @@ fn phase_barrier_options(
     options
 }
 
+fn barrier_of(options: &Options) -> PhaseBarrier {
+    phase_barrier_config(options)
+        .expect("a valid barrier set")
+        .expect("a barrier is configured")
+}
+
 fn unique_phase_barrier_dir(label: &str) -> String {
     let dir = std::env::temp_dir().join(format!(
         "g6-phase-barrier-{label}-{}-{}",
@@ -980,8 +1034,7 @@ fn phase_barrier_synchronizes_three_roles_with_shared_release() {
                 .enable_all()
                 .build()
                 .unwrap();
-            rt.block_on(wait_for_phase_barrier(&options, None))
-                .unwrap()
+            rt.block_on(wait_for_phase_barrier(&barrier_of(&options), None))
                 .unwrap()
         }));
     }
@@ -1027,7 +1080,7 @@ fn phase_barrier_times_out_when_parties_never_arrive() {
         .build()
         .unwrap();
     let err = rt
-        .block_on(wait_for_phase_barrier(&options, None))
+        .block_on(wait_for_phase_barrier(&barrier_of(&options), None))
         .unwrap_err()
         .to_string();
     assert!(err.contains("timed out"), "{err}");
@@ -1043,14 +1096,7 @@ fn phase_barrier_rejects_missing_dir_configuration() {
         3,
         50,
     );
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let err = rt
-        .block_on(wait_for_phase_barrier(&options, None))
-        .unwrap_err()
-        .to_string();
+    let err = phase_barrier_config(&options).unwrap_err().to_string();
     assert!(err.contains("phase-barrier-dir is required"), "{err}");
 }
 
@@ -1205,7 +1251,8 @@ fn fixed_source_port_collision_is_refused_without_fallback() {
         .build()
         .unwrap();
     let _guard = runtime.enter();
-    let error = match build_endpoints(1, false, Some(port), None) {
+    let config = validate_endpoint_configuration(1, false, Some(port), None).unwrap();
+    let error = match build_endpoints(&config, None) {
         Ok(_) => panic!("fixed source port collision unexpectedly succeeded"),
         Err(error) => error.to_string(),
     };
@@ -1456,13 +1503,10 @@ fn staged_phase_barrier_uses_its_own_id() {
         .enable_all()
         .build()
         .unwrap();
-    let steady = rt
-        .block_on(wait_for_phase_barrier(&options, None))
-        .unwrap()
-        .unwrap();
+    let barrier = barrier_of(&options);
+    let steady = rt.block_on(wait_for_phase_barrier(&barrier, None)).unwrap();
     let sever = rt
-        .block_on(wait_for_phase_barrier(&options, Some("sever")))
-        .unwrap()
+        .block_on(wait_for_phase_barrier(&barrier, Some("sever")))
         .unwrap();
     assert_eq!(steady.id, id);
     assert_eq!(sever.id, format!("{id}-sever"));
