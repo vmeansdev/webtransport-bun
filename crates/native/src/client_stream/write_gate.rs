@@ -29,20 +29,59 @@ pub(super) struct WriteGate {
     fin: std::sync::Mutex<FinState>,
 }
 
-#[derive(Default)]
-struct FinState {
-    writer_active: bool,
-    fin_wanted: bool,
-    fin_queued: bool,
+/// Where a half's FIN stands, and whether a write holds the half. Once the
+/// FIN is wanted no write starts, so a write and a queued FIN never coexist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FinState {
+    #[default]
+    Idle,
+    Writing,
+    /// `finish()` ran during a write; the write's exit claims the FIN.
+    WritingFinWanted,
+    /// Wanted with no write active, but not claimed: a reset fired.
+    FinWanted,
+    FinQueued,
 }
 
 impl FinState {
+    /// A sync `finish()`: true when the caller queues the FIN now.
+    fn finish(&mut self, abort: &SendAbort) -> bool {
+        *self = match *self {
+            Self::Idle | Self::FinWanted => Self::FinWanted,
+            Self::Writing | Self::WritingFinWanted => Self::WritingFinWanted,
+            Self::FinQueued => Self::FinQueued,
+        };
+        self.claim_if_idle(abort)
+    }
+
+    /// A write takes the half; refused once the FIN is wanted.
+    fn begin_write(&mut self) -> bool {
+        match *self {
+            Self::Idle | Self::Writing => {
+                *self = Self::Writing;
+                true
+            }
+            Self::WritingFinWanted | Self::FinWanted | Self::FinQueued => false,
+        }
+    }
+
+    /// A write let go of the half: true when it queues the FIN it deferred.
+    fn end_write(&mut self, abort: &SendAbort) -> bool {
+        *self = match *self {
+            Self::Idle | Self::Writing => Self::Idle,
+            Self::WritingFinWanted | Self::FinWanted => Self::FinWanted,
+            Self::FinQueued => Self::FinQueued,
+        };
+        self.claim_if_idle(abort)
+    }
+
     /// A writer woken by finish() can reset and exit before finish() claims
     /// the FIN. Both claimants must check the reset while holding this lock.
     fn claim_if_idle(&mut self, abort: &SendAbort) -> bool {
-        let queue =
-            self.fin_wanted && !self.writer_active && !self.fin_queued && abort.code().is_none();
-        self.fin_queued |= queue;
+        let queue = *self == Self::FinWanted && abort.code().is_none();
+        if queue {
+            *self = Self::FinQueued;
+        }
         queue
     }
 }
@@ -75,9 +114,7 @@ impl WriteGate {
     /// resets the half if it leaves a prefix), a reset fired, or a FIN is
     /// already queued.
     pub(super) fn finish(&self, abort: &SendAbort) -> bool {
-        let mut fin = self.fin();
-        fin.fin_wanted = true;
-        fin.claim_if_idle(abort)
+        self.fin().finish(abort)
     }
 
     /// `finishWait`: wait for the write in flight, if any, to end, then claim
@@ -93,9 +130,7 @@ impl WriteGate {
             Ok(held) => held,
             Err(_) => wait_for(target, &self.lock, deadline, false).await?,
         };
-        let mut fin = self.fin();
-        fin.fin_wanted = true;
-        fin.fin_queued = true;
+        *self.fin() = FinState::FinQueued;
         Ok(held)
     }
 }
@@ -116,12 +151,8 @@ impl<'a> WriteTurn<'a> {
                 (wait_for(target, gate, deadline, true).await?, true)
             }
         };
-        {
-            let mut fin = target.state.gate.fin();
-            if fin.fin_wanted {
-                return Err(target.ended_error());
-            }
-            fin.writer_active = true;
+        if !target.state.gate.fin().begin_write() {
+            return Err(target.ended_error());
         }
         Ok(Self {
             target,
@@ -173,11 +204,7 @@ impl Drop for WriteTurn<'_> {
             }
             state.abort(TRUNCATED_RESET_CODE);
         }
-        let queue_fin = {
-            let mut fin = state.gate.fin();
-            fin.writer_active = false;
-            fin.claim_if_idle(&state.abort)
-        };
+        let queue_fin = state.gate.fin().end_write(&state.abort);
         if queue_fin {
             state.send_finish(self.target.tx);
         }
@@ -259,3 +286,7 @@ pub(super) async fn optional<F: Future>(fut: Option<F>) -> F::Output {
         None => std::future::pending().await,
     }
 }
+
+#[cfg(test)]
+#[path = "write_gate_tests.rs"]
+mod tests;

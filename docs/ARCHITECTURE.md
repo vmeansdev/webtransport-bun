@@ -247,8 +247,9 @@ Memory: one entry per session with a waiting write.
 The write gate (`client_stream/write_gate.rs`, in the half's shared
 `WriteState`) is a fair async mutex held from a write's first piece to its
 last; writers waiting for it hold only their own source buffer. The FIN is
-decided under a small mutex over `{ writer_active, fin_wanted, fin_queued }`:
-a FIN is queued only while no write is active, and a write that leaves a
+decided under a small mutex over one `FinState` (`Idle`, `Writing`,
+`WritingFinWanted`, `FinWanted`, `FinQueued`): a FIN is queued only while no
+write is active, no write starts once it is wanted, and a write that leaves a
 prefix resets the half before it gives the gate up. Lock order: the write
 gate (async, may be held across awaits) before the line's mutex or the FIN
 mutex; the line's mutex and the FIN mutex are each held for a few stores
