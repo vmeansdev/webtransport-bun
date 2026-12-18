@@ -13,7 +13,9 @@ pub(crate) use session_counters::SessionCounters;
 #[cfg(test)]
 pub(crate) use stream_accept::{run_bounded_discard, DISCARD_DRAIN_CONCURRENCY};
 
-use crate::runtime_events::{emit_log, send_startup_result, RATE_LIMIT_CLEANUP_ONCE};
+use crate::runtime_events::{
+    emit_log, send_startup_result, LogLevel, LogText, RATE_LIMIT_CLEANUP_ONCE,
+};
 use crate::{
     ack_cadence, client, limits, panic_guard, quic_lb, quic_runtime, rate_limit,
     reuseport_steering, server_metrics, server_spawn, server_tls, transport_memory, udp_send_batch,
@@ -83,8 +85,8 @@ pub(crate) fn spawn_wtransport_server(
                     Ok((endpoint, bound_port)) => {
                         emit_log(
                             &log_tx,
-                            !debug_logs,
-                            "info",
+                            LogText::for_debug(debug_logs),
+                            LogLevel::Info,
                             format_args!("endpoint created for port {}", bound_port),
                             None,
                             None,
@@ -96,8 +98,8 @@ pub(crate) fn spawn_wtransport_server(
                     Err(msg) => {
                         emit_log(
                             &log_tx,
-                            !debug_logs,
-                            "error",
+                            LogText::for_debug(debug_logs),
+                            LogLevel::Error,
                             format_args!("{}", msg),
                             None,
                             None,
@@ -118,7 +120,7 @@ pub(crate) fn spawn_wtransport_server(
                         rate_limits,
                         session_tx,
                         log_tx,
-                        debug_logs,
+                        log_text: LogText::for_debug(debug_logs),
                         allow_early_session,
                     },
                 );

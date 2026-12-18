@@ -158,7 +158,7 @@ pub(crate) use event_batcher::{
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{
     emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
-    server_udp_send_buffer_bytes,
+    server_udp_send_buffer_bytes, LogLevel, LogText,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
 

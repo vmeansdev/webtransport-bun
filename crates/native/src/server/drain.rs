@@ -183,8 +183,8 @@ async fn wait_for_socket_release(
             // The text names no peer, so it is never redacted.
             crate::emit_log(
                 log,
-                false,
-                "debug",
+                crate::LogText::Verbatim,
+                crate::LogLevel::Debug,
                 format_args!("{SOCKET_HELD_LOG}"),
                 None,
                 None,

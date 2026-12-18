@@ -175,8 +175,8 @@ impl ServerMetrics {
                 .abandoned_stream_log
                 .get()
                 .and_then(tokio::sync::mpsc::WeakSender::upgrade),
-            false,
-            "warn",
+            crate::LogText::Verbatim,
+            crate::LogLevel::Warn,
             format_args!("{ABANDONED_STREAM_WARNING}"),
             None,
             None,

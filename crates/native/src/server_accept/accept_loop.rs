@@ -4,7 +4,7 @@
 use super::handshake::{handle_incoming_session, AcceptCtx};
 use super::HandshakeAdmission;
 use crate::close_info::{SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON};
-use crate::runtime_events::report_stderr;
+use crate::runtime_events::{report_stderr, LogLevel};
 use crate::{panic_guard, server, spawn_tracked};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -64,7 +64,7 @@ async fn accept_loop(
                 if !ctx.metrics.try_acquire_handshake(ctx.limits.max_handshakes_in_flight) {
                     incoming_session.refuse();
                     ctx.metrics.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                    ctx.log("warn", format_args!("limit exceeded: maxHandshakesInFlight"), None);
+                    ctx.log(LogLevel::Warn, format_args!("limit exceeded: maxHandshakesInFlight"), None);
                     continue;
                 }
                 let admission = HandshakeAdmission::new(Arc::clone(&ctx.metrics));

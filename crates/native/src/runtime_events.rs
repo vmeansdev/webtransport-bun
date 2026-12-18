@@ -1,6 +1,5 @@
 //! Runtime logging, TSFN event batching, startup reporting, and UDP buffer knob.
 
-use crate::close_info::LogEvent;
 use crate::warn_invalid_knob;
 use once_cell::sync::Lazy;
 use std::sync::atomic::AtomicU64;
@@ -14,6 +13,11 @@ macro_rules! report_stderr {
     }};
 }
 pub(crate) use report_stderr;
+
+mod log;
+#[cfg(test)]
+pub(crate) use log::parse_stderr_warnings;
+pub(crate) use log::{emit_log, renders_text, LogLevel, LogText};
 
 pub(crate) static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SESSION_ID_SEED: Lazy<u64> = Lazy::new(|| {
@@ -74,94 +78,6 @@ pub(crate) fn server_udp_send_buffer_bytes() -> Option<usize> {
             None
         })
     })
-}
-
-/// `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`, resolved once per process.
-fn stderr_warnings_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        parse_stderr_warnings(
-            std::env::var("WEBTRANSPORT_NATIVE_STDERR_WARNINGS")
-                .ok()
-                .as_deref(),
-        )
-    })
-}
-
-/// Whether a log event with this sender can reach anyone: a JS listener, or
-/// stderr in a diagnostic run. Text that only a log would show is built after
-/// asking this.
-pub(crate) fn log_observed(tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>) -> bool {
-    tx.is_some() || stderr_warnings_enabled()
-}
-
-pub(crate) fn parse_stderr_warnings(raw: Option<&str>) -> bool {
-    matches!(raw.map(str::trim), Some("1"))
-}
-
-pub(crate) fn emit_log(
-    tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    redact: bool,
-    level: &str,
-    msg: std::fmt::Arguments<'_>,
-    session_id: Option<&str>,
-    peer_ip: Option<&str>,
-    peer_port: Option<u32>,
-) {
-    // Keep stderr quiet by default to avoid log floods during load/soak runs.
-    // Full structured details still go through the optional JS log callback.
-    // WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1 (diagnostic runs) writes warn and
-    // error events verbatim to stderr from this thread, bypassing the bounded
-    // channel, the N-API batcher and the JS loop, so the one warning a run
-    // exists to capture can neither be dropped under a connect storm nor
-    // perturb the server the way a JS log hook would.
-    if matches!(level, "warn" | "error") && stderr_warnings_enabled() {
-        report_stderr!(
-            "webtransport-native: [{level}] {msg}{}{}",
-            session_id
-                .map(|id| format!(" session={id}"))
-                .unwrap_or_default(),
-            peer_ip
-                .map(|ip| format!(" peer={ip}:{}", peer_port.unwrap_or(0)))
-                .unwrap_or_default()
-        );
-    } else if matches!(level, "error") {
-        report_stderr!("webtransport-native: [{}]", level);
-    }
-    // Without a JS listener nothing below is observable; build nothing.
-    let Some(tx) = tx else { return };
-    let out_msg = if redact {
-        match level {
-            "error" => "native error (redacted)",
-            "warn" => "native warning (redacted)",
-            "info" => "native info",
-            "debug" => "native debug",
-            _ => "native event",
-        }
-        .to_string()
-    } else {
-        msg.to_string()
-    };
-    if tx
-        .try_send(LogEvent {
-            level: level.to_string(),
-            msg: out_msg,
-            session_id: if redact {
-                None
-            } else {
-                session_id.map(String::from)
-            },
-            peer_ip: if redact {
-                None
-            } else {
-                peer_ip.map(String::from)
-            },
-            peer_port: if redact { None } else { peer_port },
-        })
-        .is_err()
-    {
-        report_stderr!("webtransport-native: log event dropped (queue full or closed)");
-    }
 }
 
 pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {

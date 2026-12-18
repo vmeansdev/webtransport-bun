@@ -2,7 +2,7 @@
 
 use super::{session_counters, session_driver, HandshakeAdmission};
 use crate::close_info::{LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE};
-use crate::runtime_events::{emit_log, log_observed};
+use crate::runtime_events::{emit_log, renders_text, LogLevel, LogText};
 use crate::{limits, panic_guard, rate_limit, server, server_metrics};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -18,7 +18,7 @@ pub(super) struct AcceptCtx {
     pub(super) rate_limits: rate_limit::RateLimits,
     pub(super) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     pub(super) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    pub(super) debug_logs: bool,
+    pub(super) log_text: LogText,
     pub(super) allow_early_session: bool,
     /// Changes once `server.close()` began; see `drive_accepted_session`.
     pub(super) shutdown: watch::Receiver<()>,
@@ -27,18 +27,25 @@ pub(super) struct AcceptCtx {
 impl AcceptCtx {
     pub(super) fn log(
         &self,
-        level: &str,
+        level: LogLevel,
         msg: std::fmt::Arguments<'_>,
         peer: Option<(IpAddr, u32)>,
     ) {
         let peer = peer
-            .filter(|_| log_observed(&self.log_tx))
+            .filter(|_| renders_text(&self.log_tx, self.log_text, level))
             .map(|(ip, port)| (ip.to_string(), port));
         let (ip, port) = match &peer {
             Some((ip, port)) => (Some(ip.as_str()), Some(*port)),
             None => (None, None),
         };
-        emit_log(&self.log_tx, !self.debug_logs, level, msg, None, ip, port);
+        emit_log(&self.log_tx, self.log_text, level, msg, None, ip, port);
+    }
+
+    /// Whether a line embedding the peer's `:authority` (debug, info and
+    /// error lines) can be read by anyone; otherwise it is never copied.
+    fn shows_authority(&self) -> bool {
+        renders_text(&self.log_tx, self.log_text, LogLevel::Info)
+            || renders_text(&self.log_tx, self.log_text, LogLevel::Error)
     }
 }
 
@@ -70,7 +77,7 @@ pub(super) async fn handle_incoming_session(
     let session_request = match handshake.bound(incoming_session).await {
         Ok(Ok(r)) => {
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!("CONNECT received authority={:?}", r.authority()),
                 None,
             );
@@ -81,7 +88,7 @@ pub(super) async fn handle_incoming_session(
                 .limit_exceeded_count
                 .fetch_add(1, Ordering::Relaxed);
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!(
                     "handshake timed out before CONNECT (handshakeTimeoutMs={})",
                     ctx.limits.handshake_timeout_ms
@@ -92,7 +99,7 @@ pub(super) async fn handle_incoming_session(
         }
         Ok(Err(e)) => {
             ctx.log(
-                "warn",
+                LogLevel::Warn,
                 format_args!("handshake failed (incoming_session): {}", ErrorChain(&e)),
                 Some((in_ip, in_port)),
             );
@@ -102,7 +109,7 @@ pub(super) async fn handle_incoming_session(
 
     let is_0rtt = session_request.is_0rtt();
     // Peer-chosen text that only log lines read; not copied when none is seen.
-    let authority = if log_observed(&ctx.log_tx) {
+    let authority = if ctx.shows_authority() {
         session_request.authority().to_owned()
     } else {
         String::new()
@@ -122,7 +129,7 @@ pub(super) async fn handle_incoming_session(
             .rate_limited_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("rate limited: handshake token bucket"),
             Some((peer_ip_addr, peer_port)),
         );
@@ -139,7 +146,7 @@ pub(super) async fn handle_incoming_session(
             .rate_limited_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("rate limited: per-IP handshake burst"),
             Some((peer_ip_addr, peer_port)),
         );
@@ -160,7 +167,7 @@ pub(super) async fn handle_incoming_session(
             .limit_exceeded_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("limit exceeded: maxSessions"),
             Some((peer_ip_addr, peer_port)),
         );
@@ -187,7 +194,7 @@ pub(super) async fn handle_incoming_session(
                 .limit_exceeded_count
                 .fetch_add(1, Ordering::Relaxed);
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!("handshake timed out answering CONNECT authority={authority:?} (handshakeTimeoutMs={})", ctx.limits.handshake_timeout_ms),
                 Some((in_ip, in_port)),
             );
@@ -198,7 +205,7 @@ pub(super) async fn handle_incoming_session(
         Ok(connection) => {
             ctx.metrics.handshake_histogram.observe(handshake.elapsed());
             ctx.log(
-                "info",
+                LogLevel::Info,
                 format_args!("session accepted peer={peer_ip}:{peer_port} authority={authority:?}"),
                 Some((peer_ip_addr, peer_port)),
             );
@@ -211,7 +218,7 @@ pub(super) async fn handle_incoming_session(
         Err(e) => {
             counters.release();
             ctx.log(
-                "error",
+                LogLevel::Error,
                 format_args!(
                     "session accept failed authority={authority:?} error={}",
                     ErrorChain(&e)

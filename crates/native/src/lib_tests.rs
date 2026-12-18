@@ -610,10 +610,10 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let sink = Some(tx);
-        for level in ["warn", "error"] {
+        for level in [crate::LogLevel::Warn, crate::LogLevel::Error] {
             crate::runtime_events::emit_log(
                 &sink,
-                true,
+                crate::LogText::Redacted,
                 level,
                 format_args!("sample"),
                 Some("s"),

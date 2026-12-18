@@ -142,14 +142,14 @@ fn only_idle_timeouts_and_server_refusals_end_a_session_with_an_event() {
     assert_eq!(
         ended(Some("E_SESSION_IDLE_TIMEOUT")),
         Some((
-            "info",
+            LogLevel::Info,
             "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)".to_string()
         ))
     );
     assert_eq!(
         ended(Some("E_LIMIT_EXCEEDED")),
         Some((
-            "warn",
+            LogLevel::Warn,
             "session refused by the server: E_LIMIT_EXCEEDED".to_string()
         ))
     );
@@ -159,7 +159,7 @@ fn only_idle_timeouts_and_server_refusals_end_a_session_with_an_event() {
     );
     assert_eq!(
         ended(Some("E_SERVER_CLOSING")).map(|(l, _)| l),
-        Some("info")
+        Some(LogLevel::Info)
     );
     // An application's own reason is peer-chosen text: never echoed.
     assert_eq!(ended(Some("bye, see https://x.test/?token=1")), None);

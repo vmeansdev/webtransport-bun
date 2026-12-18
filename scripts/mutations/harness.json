@@ -19209,8 +19209,8 @@
   ],
   "5709": [
     "crates/native/src/server/drain.rs",
-    "                \"debug\",\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
-    "                \"trace\",\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
+    "                crate::LogLevel::Debug,\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
+    "                crate::LogLevel::Info,\n                format_args!(\"{SOCKET_HELD_LOG}\"),",
     "native",
     "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
     "left:"
