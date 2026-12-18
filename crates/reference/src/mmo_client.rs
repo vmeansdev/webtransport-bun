@@ -118,6 +118,10 @@ use stats::*;
 use validation::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(error) = thread_qos::init(std::env::var("MMO_CLIENT_QOS").ok().as_deref()) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     // Before anything spawns: the main thread's class is inherited by
     // threads created without an explicit attribute.
     thread_qos::apply_self();

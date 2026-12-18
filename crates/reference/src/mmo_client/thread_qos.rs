@@ -17,14 +17,18 @@ pub fn parse(raw: Option<&str>) -> Result<Option<Requested>, String> {
     }
 }
 
+static REQUESTED: OnceLock<Option<Requested>> = OnceLock::new();
+
+/// Records the requested class. `main` calls this before any thread applies
+/// or reports it, so a bad value is refused on every platform before work.
+pub fn init(raw: Option<&str>) -> Result<(), String> {
+    let requested = parse(raw)?;
+    let _ = REQUESTED.set(requested);
+    Ok(())
+}
+
 fn requested() -> Option<Requested> {
-    static REQUESTED: OnceLock<Option<Requested>> = OnceLock::new();
-    *REQUESTED.get_or_init(|| {
-        parse(std::env::var("MMO_CLIENT_QOS").ok().as_deref()).unwrap_or_else(|error| {
-            eprintln!("{error}");
-            std::process::exit(2);
-        })
-    })
+    REQUESTED.get().copied().flatten()
 }
 
 /// The class the main thread reports after `apply_self`, captured once
@@ -104,7 +108,7 @@ pub fn report_json() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Requested, parse};
+    use super::{Requested, init, parse, requested};
 
     #[test]
     fn parses_only_the_two_classes() {
@@ -120,5 +124,11 @@ mod tests {
         );
         assert!(parse(Some("background")).is_err());
         assert!(parse(Some("UserInteractive")).is_err());
+    }
+
+    #[test]
+    fn a_refused_class_is_never_recorded() {
+        assert!(init(Some("background")).is_err());
+        assert_eq!(requested(), None);
     }
 }
