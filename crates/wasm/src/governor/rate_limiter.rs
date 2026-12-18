@@ -29,7 +29,8 @@ pub struct PeerRateLimiter {
 
 impl PeerRateLimiter {
     // Exception (T2, proposal-p4 4.73): re-validates limits Governor::new
-    // already checked; see the note on Governor::new.
+    // already checked; see the note on Governor::new. Expires with a third
+    // constructor taking the same limits or a validated-options type.
     pub fn new(rate_limits: WasmRateLimits, limits: &WasmLimits) -> Result<Self, String> {
         limits.validate()?;
         rate_limits.validate()?;
