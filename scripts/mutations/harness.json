@@ -18565,7 +18565,7 @@
     ".is_some_and(|_| false)",
     "native",
     "client::client_tests::a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_out",
-    "right: Some(\"E_QUEUE_FULL\")"
+    "right: Err(QueueFull)"
   ],
   "5628": [
     "crates/native/src/session/datagrams_park.rs",
@@ -18850,7 +18850,7 @@
   "5663": [
     "crates/native/src/error.rs",
     "WtCode::ESessionClosed | WtCode::ESessionIdleTimeout => Self::Ended,",
-    "WtCode::ESessionIdleTimeout => Self::Ended,",
+    "WtCode::ESessionIdleTimeout => Self::Ended,\n            WtCode::ESessionClosed => Self::Failed(connection_error_message(err)),",
     "native",
     "error::tests::locally_closed_connection_is_session_closed",
     "Ended"
