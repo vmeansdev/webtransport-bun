@@ -7,9 +7,9 @@ use crate::limits::Limits;
 fn derives_default_flow_control_and_slot_snapshot() {
     let policy = TransportMemoryPolicy::from_limits(&Limits::default());
 
-    assert_eq!(policy.stream_receive_window, 256 * 1024);
-    assert_eq!(policy.receive_window, 2 * 1024 * 1024);
-    assert_eq!(policy.send_window, 2 * 1024 * 1024);
+    assert_eq!(policy.stream_receive_window.get(), 256 * 1024);
+    assert_eq!(policy.receive_window.get(), 2 * 1024 * 1024);
+    assert_eq!(policy.send_window.get(), 2 * 1024 * 1024);
     assert_eq!(policy.datagram_receive_buffer_size, None);
     assert_eq!(policy.datagram_send_buffer_size, None);
     assert_eq!(policy.datagram_channel_capacity, 1748);
@@ -26,9 +26,9 @@ fn malformed_relational_limits_stay_nonzero() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 1);
-    assert_eq!(policy.receive_window, 1);
-    assert_eq!(policy.send_window, 1);
+    assert_eq!(policy.stream_receive_window.get(), 1);
+    assert_eq!(policy.receive_window.get(), 1);
+    assert_eq!(policy.send_window.get(), 1);
     assert_eq!(policy.datagram_channel_capacity, 1);
 }
 
@@ -43,9 +43,9 @@ fn payload_floor_wins_when_datagram_exceeds_stream_budgets() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 4096);
-    assert_eq!(policy.receive_window, 4096);
-    assert_eq!(policy.send_window, 4096);
+    assert_eq!(policy.stream_receive_window.get(), 4096);
+    assert_eq!(policy.receive_window.get(), 4096);
+    assert_eq!(policy.send_window.get(), 4096);
     assert_eq!(policy.datagram_channel_capacity, 1);
 }
 
@@ -59,9 +59,9 @@ fn saturates_windows_at_quic_varint_limit() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, (1_u64 << 62) - 1);
-    assert_eq!(policy.receive_window, (1_u64 << 62) - 1);
-    assert_eq!(policy.send_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.stream_receive_window.get(), (1_u64 << 62) - 1);
+    assert_eq!(policy.receive_window.get(), (1_u64 << 62) - 1);
+    assert_eq!(policy.send_window.get(), (1_u64 << 62) - 1);
     assert_eq!(policy.datagram_channel_capacity, 2048);
 }
 
@@ -78,9 +78,9 @@ fn applies_snapshot_to_real_quic_transport_config() {
     policy.apply_flow_control(&mut config);
     let actual = format!("{config:?}");
     for (key, value) in [
-        ("stream_receive_window", policy.stream_receive_window),
-        ("receive_window", policy.receive_window),
-        ("send_window", policy.send_window),
+        ("stream_receive_window", policy.stream_receive_window.get()),
+        ("receive_window", policy.receive_window.get()),
+        ("send_window", policy.send_window.get()),
     ] {
         assert!(actual.contains(&format!(" {key}: {value},")), "{actual}");
     }
@@ -137,9 +137,9 @@ fn explicit_windows_replace_the_derived_ones_and_leave_the_governors_alone() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 8 * 1024 * 1024);
-    assert_eq!(policy.receive_window, 32 * 1024 * 1024);
-    assert_eq!(policy.send_window, 4 * 1024 * 1024);
+    assert_eq!(policy.stream_receive_window.get(), 8 * 1024 * 1024);
+    assert_eq!(policy.receive_window.get(), 32 * 1024 * 1024);
+    assert_eq!(policy.send_window.get(), 4 * 1024 * 1024);
     // The datagram channel is sized off the per-session governor, which the
     // window fields do not touch: same 1748 slots as the shipped default.
     assert_eq!(policy.datagram_channel_capacity, 1748);
@@ -154,9 +154,9 @@ fn explicit_stream_window_still_lifts_the_derived_connection_windows() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 8 * 1024 * 1024);
-    assert_eq!(policy.receive_window, 8 * 1024 * 1024);
-    assert_eq!(policy.send_window, 8 * 1024 * 1024);
+    assert_eq!(policy.stream_receive_window.get(), 8 * 1024 * 1024);
+    assert_eq!(policy.receive_window.get(), 8 * 1024 * 1024);
+    assert_eq!(policy.send_window.get(), 8 * 1024 * 1024);
 }
 
 #[test]
@@ -170,9 +170,9 @@ fn explicit_connection_windows_may_sit_below_the_stream_window() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 8 * 1024 * 1024);
-    assert_eq!(policy.receive_window, 1024 * 1024);
-    assert_eq!(policy.send_window, 1024 * 1024);
+    assert_eq!(policy.stream_receive_window.get(), 8 * 1024 * 1024);
+    assert_eq!(policy.receive_window.get(), 1024 * 1024);
+    assert_eq!(policy.send_window.get(), 1024 * 1024);
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn explicit_windows_keep_the_payload_floor_and_the_varint_ceiling() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, 1200);
-    assert_eq!(policy.receive_window, (1_u64 << 62) - 1);
-    assert_eq!(policy.send_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.stream_receive_window.get(), 1200);
+    assert_eq!(policy.receive_window.get(), (1_u64 << 62) - 1);
+    assert_eq!(policy.send_window.get(), (1_u64 << 62) - 1);
 }

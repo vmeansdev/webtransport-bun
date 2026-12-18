@@ -82,9 +82,9 @@ pub fn native_transport_windows(
     let limits = limits::Limits::from_json(&limits_json).map_err(napi::Error::from_reason)?;
     let policy = transport_memory::TransportMemoryPolicy::from_limits(&limits);
     Ok(metrics::TransportWindowsSnapshot {
-        stream_receive_window: policy.stream_receive_window as f64,
-        receive_window: policy.receive_window as f64,
-        send_window: policy.send_window as f64,
+        stream_receive_window: policy.stream_receive_window.get() as f64,
+        receive_window: policy.receive_window.get() as f64,
+        send_window: policy.send_window.get() as f64,
         datagram_channel_capacity: policy.datagram_channel_capacity as f64,
     })
 }
