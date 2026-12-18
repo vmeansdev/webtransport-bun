@@ -98,10 +98,11 @@ pub async fn exercise(conn: Connection, _permit: Permit) {
             }
             if data.starts_with(b"probe:uni-echo:")
                 && let Ok(opening) = conn.open_uni().await
-                    && let Ok(mut send) = opening.await {
-                        let _ = send.write_all(&data).await;
-                        let _ = send.finish().await;
-                    }
+                && let Ok(mut send) = opening.await
+            {
+                let _ = send.write_all(&data).await;
+                let _ = send.finish().await;
+            }
         }
     };
     let datagrams = async {

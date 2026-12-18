@@ -149,11 +149,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if let Ok((mut send, mut recv)) = conn_bidi.accept_bi().await {
                                     let mut buf = vec![0; 1024];
                                     if let Ok(Some(n)) = recv.read(&mut buf).await
-                                        && let Err(e) = send.write_all(&buf[..n]).await {
-                                            eprintln!(
-                                                "reference-server: bidi echo write failed: {e}"
-                                            );
-                                        }
+                                        && let Err(e) = send.write_all(&buf[..n]).await
+                                    {
+                                        eprintln!("reference-server: bidi echo write failed: {e}");
+                                    }
                                 }
                             });
 
@@ -163,12 +162,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     let mut buf = vec![0; 1024];
                                     if let Ok(Some(n)) = recv.read(&mut buf).await
                                         && let Ok(opening) = conn_uni.open_uni().await
-                                            && let Ok(mut send) = opening.await
-                                                && let Err(e) = send.write_all(&buf[..n]).await {
-                                                    eprintln!(
-                                                        "reference-server: uni echo write failed: {e}"
-                                                    );
-                                                }
+                                        && let Ok(mut send) = opening.await
+                                        && let Err(e) = send.write_all(&buf[..n]).await
+                                    {
+                                        eprintln!("reference-server: uni echo write failed: {e}");
+                                    }
                                 }
                             });
 

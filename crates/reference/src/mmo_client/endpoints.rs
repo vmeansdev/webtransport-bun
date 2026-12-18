@@ -58,13 +58,14 @@ pub(super) fn validate_endpoint_configuration(
         .into());
     }
     if let Some(base) = fixed_source_port_base
-        && (base == 0 || usize::from(base).saturating_add(count - 1) > usize::from(u16::MAX)) {
-            return Err(format!(
-                "mmo-client: fixed source port range {base}..+{} exceeds 1..65535",
-                count - 1
-            )
-            .into());
-        }
+        && (base == 0 || usize::from(base).saturating_add(count - 1) > usize::from(u16::MAX))
+    {
+        return Err(format!(
+            "mmo-client: fixed source port range {base}..+{} exceeds 1..65535",
+            count - 1
+        )
+        .into());
+    }
     if let Some(limit) = nofile_soft_limit {
         let required = u64::try_from(count)
             .unwrap_or(u64::MAX)

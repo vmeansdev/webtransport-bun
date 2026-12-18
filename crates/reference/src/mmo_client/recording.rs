@@ -1,5 +1,5 @@
 use super::*;
-use crate::latency_probe::{read_stamp, CLASS_ACK, CLASS_RAID};
+use crate::latency_probe::{CLASS_ACK, CLASS_RAID, read_stamp};
 use std::sync::atomic::Ordering;
 
 #[allow(

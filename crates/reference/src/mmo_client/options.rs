@@ -1,5 +1,5 @@
 use super::*;
-use crate::g6_protocol::{action_every_nth_tick, UPSTREAM_PAYLOAD_BYTES};
+use crate::g6_protocol::{UPSTREAM_PAYLOAD_BYTES, action_every_nth_tick};
 use crate::g6_sharding::{DcidPlan, REGISTERED_DCID_LEN};
 use std::time::Duration;
 

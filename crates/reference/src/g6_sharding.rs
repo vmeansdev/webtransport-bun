@@ -142,12 +142,13 @@ impl DcidPlan {
             ));
         }
         if let Some(slot) = self.target_slot
-            && slot >= self.shard_count {
-                return Err(format!(
-                    "mmo-client: --target-shard {slot} is not a slot of {} shards",
-                    self.shard_count
-                ));
-            }
+            && slot >= self.shard_count
+        {
+            return Err(format!(
+                "mmo-client: --target-shard {slot} is not a slot of {} shards",
+                self.shard_count
+            ));
+        }
         Ok(())
     }
 
@@ -161,7 +162,7 @@ impl DcidPlan {
             match self.target_slot {
                 None => return (dcid, attempts),
                 Some(target) if placement_slot(&dcid, self.shard_count) == Some(target) => {
-                    return (dcid, attempts)
+                    return (dcid, attempts);
                 }
                 Some(_) => {}
             }
@@ -187,9 +188,10 @@ pub struct OpeningRecord {
 impl OpeningRecord {
     fn record(&self, opening: Opening) {
         if let Ok(mut slot) = self.first.lock()
-            && slot.is_none() {
-                *slot = Some(opening);
-            }
+            && slot.is_none()
+        {
+            *slot = Some(opening);
+        }
     }
 
     pub fn take(&self) -> Option<Opening> {

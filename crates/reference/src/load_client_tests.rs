@@ -1,7 +1,7 @@
 use super::{
+    ArrivalProfile, ClientMode, Counters, DatagramSchedule, LatencyProbe,
     count_refused_after_accept, load_summary_json, parse_arrival_profile, parse_client_mode,
-    parse_or_default, session_load_pending, ArrivalProfile, ClientMode, Counters, DatagramSchedule,
-    LatencyProbe,
+    parse_or_default, session_load_pending,
 };
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

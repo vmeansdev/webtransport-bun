@@ -187,25 +187,22 @@ pub(super) fn parse_args_from(
                 o.raid_membership_explicit = match args.next().as_deref() {
                     Some("explicit") => true,
                     Some("legacy") => false,
-                    other => {
-                        return Err(format!(
+                    other => return Err(format!(
                         "mmo-client: --raid-membership must be explicit or legacy, got {other:?}"
                     )
-                        .into())
-                    }
+                    .into()),
                 }
             }
             "--storm-timeline" => {
-                o.storm_anchored = match args.next().as_deref() {
-                    Some("anchored") => true,
-                    Some("legacy") => false,
-                    other => {
-                        return Err(format!(
+                o.storm_anchored =
+                    match args.next().as_deref() {
+                        Some("anchored") => true,
+                        Some("legacy") => false,
+                        other => return Err(format!(
                             "mmo-client: --storm-timeline must be anchored or legacy, got {other:?}"
                         )
-                        .into())
+                        .into()),
                     }
-                }
             }
             _ => {}
         }

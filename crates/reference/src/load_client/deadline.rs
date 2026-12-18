@@ -1,7 +1,7 @@
 //! One clock per generator for tiny, high-rate uniform datagrams. Tokio's
 //! millisecond timers cannot reliably deliver a 1 ms period. Only nonblocking
 //! datagram submission runs here. Stream and receive work stays on Tokio.
-use super::{record_datagram, ArrivalProfile, Counters, DatagramSchedule};
+use super::{ArrivalProfile, Counters, DatagramSchedule, record_datagram};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};

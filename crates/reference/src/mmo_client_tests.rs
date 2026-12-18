@@ -85,11 +85,11 @@ fn schedule_accounting(
 }
 
 use crate::g6_protocol::{
-    class_for_tick, first_tick_offset, observe_tick, ticks_due_after, TickObservation,
+    TickObservation, class_for_tick, first_tick_offset, observe_tick, ticks_due_after,
 };
 use crate::g6_sharding::DcidPlan;
 use crate::latency_probe::{
-    monotonic_ns, write_stamp_v3, CLASS_ACK, CLASS_SNAPSHOT, STAMP_BYTES_V3,
+    CLASS_ACK, CLASS_SNAPSHOT, STAMP_BYTES_V3, monotonic_ns, write_stamp_v3,
 };
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -1148,10 +1148,12 @@ fn endpoint_modes_enforce_caps_port_ranges_and_file_limits() {
             .to_string()
             .contains("port range")
     );
-    assert!(validate_endpoint_configuration(512, true, None, Some(550))
-        .unwrap_err()
-        .to_string()
-        .contains("file-descriptor"));
+    assert!(
+        validate_endpoint_configuration(512, true, None, Some(550))
+            .unwrap_err()
+            .to_string()
+            .contains("file-descriptor")
+    );
 }
 
 #[test]
@@ -1202,10 +1204,12 @@ fn connect_start_rate_uses_monotonic_exact_offsets() {
 #[test]
 fn connect_control_values_fail_closed() {
     assert!(validate_connect_concurrency(1).is_ok());
-    assert!(validate_connect_concurrency(0)
-        .unwrap_err()
-        .to_string()
-        .contains("positive integer"));
+    assert!(
+        validate_connect_concurrency(0)
+            .unwrap_err()
+            .to_string()
+            .contains("positive integer")
+    );
     assert_eq!(
         parse_strict::<u64>("--connect-rate-per-sec", Some("0".into())).unwrap(),
         0
@@ -1374,26 +1378,34 @@ fn arms_options_are_validated_as_a_set() {
             target_slot: Some(23)
         })
     );
-    assert!(validate_arms_options(&Options {
-        target_slot: Some(24),
-        ..targeted.clone()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        shard_count: None,
-        ..targeted.clone()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        dcid_len: 11,
-        ..Options::defaults()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        dcid_len: 11,
-        ..targeted.clone()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            target_slot: Some(24),
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            shard_count: None,
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            dcid_len: 11,
+            ..Options::defaults()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            dcid_len: 11,
+            ..targeted.clone()
+        })
+        .is_ok()
+    );
     // An explicit-membership realm refuses a passive tail.
     let explicit = Options {
         raid_membership_explicit: true,
@@ -1402,45 +1414,59 @@ fn arms_options_are_validated_as_a_set() {
         ..Options::defaults()
     };
     assert!(validate_arms_options(&explicit).is_err());
-    assert!(validate_arms_options(&Options {
-        active_workload_sessions: Some(10),
-        ..explicit.clone()
-    })
-    .is_ok());
-    assert!(validate_arms_options(&Options {
-        role: Role::RaidSubscriber,
-        ..explicit.clone()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            active_workload_sessions: Some(10),
+            ..explicit.clone()
+        })
+        .is_ok()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            role: Role::RaidSubscriber,
+            ..explicit.clone()
+        })
+        .is_ok()
+    );
     // An anchored storm needs a cohort.
-    assert!(validate_arms_options(&Options {
-        storm_anchored: true,
-        ..Options::defaults()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        storm_anchored: true,
-        storm_cohort: 5,
-        ..Options::defaults()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            storm_anchored: true,
+            ..Options::defaults()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_anchored: true,
+            storm_cohort: 5,
+            ..Options::defaults()
+        })
+        .is_ok()
+    );
     // A sharded storm must be anchored to keep shard attribution.
-    assert!(validate_arms_options(&Options {
-        storm_cohort: 5,
-        ..targeted.clone()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        storm_cohort: 5,
-        storm_anchored: true,
-        ..targeted.clone()
-    })
-    .is_ok());
-    assert!(validate_arms_options(&Options {
-        storm_cohort: 5,
-        ..Options::defaults()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            storm_anchored: true,
+            ..targeted.clone()
+        })
+        .is_ok()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            ..Options::defaults()
+        })
+        .is_ok()
+    );
 }
 
 #[test]

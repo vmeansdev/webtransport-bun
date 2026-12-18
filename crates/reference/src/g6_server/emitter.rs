@@ -8,10 +8,10 @@
 // which should read the phase off-worker as a parsed enum, aggregate the
 // snapshot once, and send `Bytes`.
 use super::*;
-use crate::g6_protocol::{encode_snapshot_datagram, observe_tick, G6ServerCorePlan};
+use crate::g6_protocol::{G6ServerCorePlan, encode_snapshot_datagram, observe_tick};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
 

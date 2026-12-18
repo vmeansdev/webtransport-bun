@@ -104,7 +104,7 @@ pub fn report_json() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, Requested};
+    use super::{Requested, parse};
 
     #[test]
     fn parses_only_the_two_classes() {

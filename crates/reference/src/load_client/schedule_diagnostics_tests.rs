@@ -63,16 +63,18 @@ fn disabled_and_unsupported_shapes() {
             reader,
         )
     };
-    assert!(check(
-        ClientMode::Load,
-        ArrivalProfile::Uniform,
-        80,
-        8,
-        false,
-        Duration::ZERO,
-        false
-    )
-    .is_ok());
+    assert!(
+        check(
+            ClientMode::Load,
+            ArrivalProfile::Uniform,
+            80,
+            8,
+            false,
+            Duration::ZERO,
+            false
+        )
+        .is_ok()
+    );
     for (mode, arrival, dg, st, stamp, ramp, reader) in [
         (
             ClientMode::Reconnect,
@@ -376,10 +378,11 @@ pub(crate) struct TestStreamGate {
 }
 pub(crate) async fn test_gate(counters: &Counters, point: GatePoint) {
     if let Some(gate) = &counters.test_stream_gate
-        && gate.point == point {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
+        && gate.point == point
+    {
+        gate.reached.notify_one();
+        gate.release.notified().await;
+    }
 }
 async fn connected() -> (wtransport::Connection, wtransport::Connection) {
     use wtransport::{Endpoint, Identity, ServerConfig};

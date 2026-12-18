@@ -1,8 +1,8 @@
 use super::latency_probe::monotonic_ns;
 use super::reconnect::run_reconnect_worker;
 use super::*;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use wtransport::Endpoint;
 
@@ -160,16 +160,18 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             // driver.finish nor the schedule diagnostics write may mask it.
             let mut cleanup: Option<String> = None;
             if let Some(driver) = driver
-                && let Err(e) = driver.finish() {
-                    cleanup = Some(format!("load-client: deadline finish failed: {e}"));
-                }
+                && let Err(e) = driver.finish()
+            {
+                cleanup = Some(format!("load-client: deadline finish failed: {e}"));
+            }
             if let Some(diagnostics) = &counters.diagnostics
-                && let Err(e) = diagnostics.write(num_sessions, &counters) {
-                    cleanup = Some(match cleanup.take() {
-                        Some(existing) => format!("{existing}; {e}"),
-                        None => format!("load-client: {e}"),
-                    });
-                }
+                && let Err(e) = diagnostics.write(num_sessions, &counters)
+            {
+                cleanup = Some(match cleanup.take() {
+                    Some(existing) => format!("{existing}; {e}"),
+                    None => format!("load-client: {e}"),
+                });
+            }
             match (joined, cleanup) {
                 (Err(e), Some(c)) => {
                     return Err(join_diagnostics::join_failure_message(
@@ -177,12 +179,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                         &counters,
                         join.as_ref(),
                     )
-                    .into())
+                    .into());
                 }
                 (Err(e), None) => {
-                    return Err(
-                        join_diagnostics::join_failure_message(e, &counters, join.as_ref()).into(),
+                    return Err(join_diagnostics::join_failure_message(
+                        e,
+                        &counters,
+                        join.as_ref(),
                     )
+                    .into());
                 }
                 (Ok(()), Some(c)) => return Err(c.into()),
                 (Ok(()), None) => {}

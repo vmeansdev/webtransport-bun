@@ -180,25 +180,31 @@ fn plan_validation_refuses_bad_shapes() {
         target_slot: Some(23),
     };
     assert!(ok.validate().is_ok());
-    assert!(DcidPlan {
-        target_slot: Some(24),
-        ..ok
-    }
-    .validate()
-    .is_err());
-    assert!(DcidPlan {
-        shard_count: 0,
-        target_slot: None,
-        ..ok
-    }
-    .validate()
-    .is_err());
-    assert!(DcidPlan {
-        shard_count: 65,
-        ..ok
-    }
-    .validate()
-    .is_err());
+    assert!(
+        DcidPlan {
+            target_slot: Some(24),
+            ..ok
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        DcidPlan {
+            shard_count: 0,
+            target_slot: None,
+            ..ok
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        DcidPlan {
+            shard_count: 65,
+            ..ok
+        }
+        .validate()
+        .is_err()
+    );
     assert!(DcidPlan { len: 8, ..ok }.validate().is_ok());
     assert!(DcidPlan { len: 7, ..ok }.validate().is_err());
     assert!(DcidPlan { len: 21, ..ok }.validate().is_err());

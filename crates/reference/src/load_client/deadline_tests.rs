@@ -121,9 +121,11 @@ fn shutdown_joins_without_waiting_for_live_clocks_or_pending_deadlines() {
         .unwrap();
     worker.join().unwrap();
     assert_eq!(reg.sent(), 0);
-    assert!(clock
-        .register(schedule(start), start + Duration::from_secs(1), |_| true)
-        .is_none());
+    assert!(
+        clock
+            .register(schedule(start), start + Duration::from_secs(1), |_| true)
+            .is_none()
+    );
 }
 #[test]
 fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
@@ -218,13 +220,15 @@ fn rejected_registration_charges_the_whole_window_and_one_error() {
     let (tx, _rx) = mpsc::sync_channel(0);
     let counters = Arc::new(Counters::default());
     let start = Instant::now();
-    assert!(Clock(tx, 0, counters.clone())
-        .register(
-            schedule(start),
-            start + Duration::from_millis(6),
-            |_| panic!("unexpected send")
-        )
-        .is_none());
+    assert!(
+        Clock(tx, 0, counters.clone())
+            .register(
+                schedule(start),
+                start + Duration::from_millis(6),
+                |_| panic!("unexpected send")
+            )
+            .is_none()
+    );
     assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 5);
     assert_eq!(counters.expired.load(Ordering::Relaxed), 5);

@@ -118,14 +118,18 @@ fn descriptor_flags_peer_validation_and_drop() {
         io::ErrorKind::NotConnected
     );
     let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
-    assert!(reject_socket(stream.into_raw_fd())
-        .to_string()
-        .contains("requires AF_UNIX SOCK_DGRAM"));
+    assert!(
+        reject_socket(stream.into_raw_fd())
+            .to_string()
+            .contains("requires AF_UNIX SOCK_DGRAM")
+    );
     let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     udp.connect(udp.local_addr().unwrap()).unwrap();
-    assert!(reject_socket(udp.into_raw_fd())
-        .to_string()
-        .contains("requires AF_UNIX SOCK_DGRAM"));
+    assert!(
+        reject_socket(udp.into_raw_fd())
+            .to_string()
+            .contains("requires AF_UNIX SOCK_DGRAM")
+    );
 }
 
 #[tokio::test]
@@ -218,12 +222,14 @@ async fn ack_timeout_and_cancel_are_bounded() {
     assert!(began.elapsed() >= Duration::from_millis(2000));
     assert!(!channel.armed);
     let (mut channel, parent) = pair();
-    assert!(tokio::time::timeout(
-        Duration::from_millis(5),
-        channel.start(&["0.0.0.0:30000".parse().unwrap()])
-    )
-    .await
-    .is_err());
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(5),
+            channel.start(&["0.0.0.0:30000".parse().unwrap()])
+        )
+        .await
+        .is_err()
+    );
     drop(channel);
     assert_peer_closed(&parent);
 }

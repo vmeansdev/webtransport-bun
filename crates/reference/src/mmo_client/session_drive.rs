@@ -1,6 +1,6 @@
 use super::*;
 use crate::g6_protocol::{class_for_tick, observe_tick};
-use crate::latency_probe::{monotonic_ns, write_stamp_v3, CLASS_RAID};
+use crate::latency_probe::{CLASS_RAID, monotonic_ns, write_stamp_v3};
 use tokio::sync::watch;
 
 type Phase = watch::Receiver<(u8, tokio::time::Instant)>;

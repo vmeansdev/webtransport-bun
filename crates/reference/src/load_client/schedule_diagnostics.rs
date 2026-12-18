@@ -105,7 +105,7 @@ use report::{Report, StreamStage};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::{test_gate, GatePoint, TestStreamGate};
+pub(super) use tests::{GatePoint, TestStreamGate, test_gate};
 
 // The guard records cancellation even when the session future is dropped during an await.
 pub(super) struct SessionDiagnostic<'a> {

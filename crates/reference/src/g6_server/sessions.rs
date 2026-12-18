@@ -7,10 +7,10 @@
 // campaign baseline), which should forward one shared `Bytes` payload.
 use super::*;
 use crate::g6_protocol::{
-    encode_reflected_ack, read_stamp, CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN,
+    CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN, encode_reflected_ack, read_stamp,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use wtransport::Connection;
 
 pub(super) fn action_ack(

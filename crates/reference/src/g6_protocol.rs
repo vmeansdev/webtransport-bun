@@ -6,8 +6,8 @@ use std::time::Duration;
     reason = "re-exported for both g6 binaries; each imports a different subset"
 )]
 pub use crate::latency_probe::{
-    read_stamp, write_stamp_v3, CLASS_ACK, CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN,
-    CLASS_SNAPSHOT,
+    CLASS_ACK, CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN, CLASS_SNAPSHOT, read_stamp,
+    write_stamp_v3,
 };
 
 #[cfg_attr(

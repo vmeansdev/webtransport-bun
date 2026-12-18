@@ -28,9 +28,10 @@ pub(crate) async fn connection_flood(
         let name = name.to_string();
         tasks.push(tokio::spawn(async move {
             if let Ok(connecting) = ep.connect_with(client_config(), addr, &name)
-                && let Ok(Ok(conn)) = timeout(Duration::from_secs(3), connecting).await {
-                    conn.close(0u32.into(), b"flood");
-                }
+                && let Ok(Ok(conn)) = timeout(Duration::from_secs(3), connecting).await
+            {
+                conn.close(0u32.into(), b"flood");
+            }
         }));
     }
     count_panicked(tasks).await
@@ -42,9 +43,10 @@ pub(crate) async fn count_panicked(tasks: Vec<JoinHandle<()>>) -> usize {
     let mut panicked = 0;
     for task in tasks {
         if let Err(e) = task.await
-            && e.is_panic() {
-                panicked += 1;
-            }
+            && e.is_panic()
+        {
+            panicked += 1;
+        }
     }
     panicked
 }

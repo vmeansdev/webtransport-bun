@@ -3,7 +3,7 @@ use crate::g6_sharding::DcidRng;
 use crate::latency_probe::monotonic_ns;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{Semaphore, watch};
 
 pub(super) struct RunSetup {
     pub(super) active_workload_sessions: usize,

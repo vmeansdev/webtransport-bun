@@ -19769,8 +19769,8 @@
   ],
   "5779": [
     "crates/adversary/src/scenarios.rs",
-    "                panicked += 1;",
-    "                panicked += 0;",
+    "            panicked += 1;",
+    "            panicked += 0;",
     "adversary",
     "scenarios::tests::a_panicking_flood_task_is_counted",
     "panicked flood tasks"

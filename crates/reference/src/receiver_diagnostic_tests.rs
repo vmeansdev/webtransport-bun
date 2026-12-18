@@ -60,9 +60,11 @@ fn ready_bytes_map_bounds_and_duplicate_rejection() {
             .collect(),
         vec!["0.0.0.0:0".parse().unwrap()],
     ] {
-        assert!(Protocol::new("a".repeat(64), false)
-            .ready(&addresses, 17, 20)
-            .is_err());
+        assert!(
+            Protocol::new("a".repeat(64), false)
+                .ready(&addresses, 17, 20)
+                .is_err()
+        );
     }
     let large: Vec<SocketAddr> = (30000..30128)
         .map(|port| {
@@ -159,10 +161,12 @@ async fn disabled_runs_closure_even_without_subscribers_or_protocol_order() {
     diagnostic.start(&[]).await.unwrap();
     let (tx, rx) = tokio::sync::watch::channel(0);
     drop(rx);
-    assert!(diagnostic
-        .boundary("arbitrary", || tx.send(1))
-        .unwrap()
-        .is_err());
+    assert!(
+        diagnostic
+            .boundary("arbitrary", || tx.send(1))
+            .unwrap()
+            .is_err()
+    );
     assert_eq!(diagnostic.boundary("stop", || 7).unwrap(), 7);
     diagnostic.end().unwrap();
 }

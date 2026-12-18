@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{Semaphore, watch};
 
 pub(super) enum Step {
     Next,
