@@ -41,10 +41,12 @@ impl WtEndpoint {
         not_before_unix: i64,
         options: EndpointOptions,
     ) -> Result<(Self, String), String> {
-        let gen = crate::cert::generate(common_name, validity_days, not_before_unix)?;
-        let hash = crate::cert::sha256_base64(&gen.cert_der);
-        let (cfg, resolver) =
-            crate::server_tls::server_config_with_live_resolver(gen.cert_der, gen.key_der)?;
+        let generated = crate::cert::generate(common_name, validity_days, not_before_unix)?;
+        let hash = crate::cert::sha256_base64(&generated.cert_der);
+        let (cfg, resolver) = crate::server_tls::server_config_with_live_resolver(
+            generated.cert_der,
+            generated.key_der,
+        )?;
         let mut ep = Self::build(Role::Server(cfg), peer_addr, options)?;
         ep.tls_resolver = Some(resolver);
         Ok((ep, hash))

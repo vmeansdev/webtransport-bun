@@ -120,12 +120,12 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     let a2 = crate::cert::generate("a.example", 14, now_unix - 1).expect("a2 cert");
 
     // Two independent upserts accumulate; neither wipes the other.
-    for (name, gen) in [("a.example", &a), ("b.example", &b)] {
+    for (name, generated) in [("a.example", &a), ("b.example", &b)] {
         let payload = serde_json::json!({
             "sniUpsert": [{
                 "serverName": name,
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             }]
         })
         .to_string();
@@ -216,14 +216,14 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     )
     .expect("generated cert server");
 
-    let gen = crate::cert::generate("cap.example", 14, now_unix).expect("cap cert");
+    let generated = crate::cert::generate("cap.example", 14, now_unix).expect("cap cert");
     // Seed the map to exactly the cap via whole-map replacement.
     let full: Vec<serde_json::Value> = (0..1024)
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("host{i}.example"),
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             })
         })
         .collect();
@@ -243,8 +243,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     let payload = serde_json::json!({
         "sniUpsert": [{
             "serverName": "overflow.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -261,8 +261,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     let payload = serde_json::json!({
         "sniUpsert": [{
             "serverName": "host0.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -277,8 +277,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         "sniRemove": ["host1.example"],
         "sniUpsert": [{
             "serverName": "overflow.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -295,8 +295,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("big{i}.example"),
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             })
         })
         .collect();
@@ -323,8 +323,8 @@ fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
         WasmLimits::default(),
     )
     .expect("generated cert server");
-    let gen = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
-    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": gen.cert_pem, "keyPem": gen.key_pem });
+    let generated = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
+    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": generated.cert_pem, "keyPem": generated.key_pem });
     let apply = |payload: serde_json::Value| -> serde_json::Value {
         serde_json::from_str(&server.update_tls_json(&payload.to_string())).expect("json")
     };
@@ -656,12 +656,12 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
 fn pem_cert_server_pins_supplied_leaf_and_round_trips_qpack_settings() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let gen = crate::cert::generate("pem.test", 14, now_unix).expect("generated cert");
+    let generated = crate::cert::generate("pem.test", 14, now_unix).expect("generated cert");
 
     let (mut server, hash) = WtEndpoint::new_with_pem_cert_with_options(
         caddr,
-        &gen.cert_pem,
-        &gen.key_pem,
+        &generated.cert_pem,
+        &generated.key_pem,
         EndpointOptions::default(),
     )
     .expect("pem server");
@@ -670,7 +670,8 @@ fn pem_cert_server_pins_supplied_leaf_and_round_trips_qpack_settings() {
         {
             use base64::Engine as _;
             use sha2::Digest as _;
-            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&gen.cert_der))
+            base64::engine::general_purpose::STANDARD
+                .encode(sha2::Sha256::digest(&generated.cert_der))
         },
         "the returned pin must hash the caller's leaf"
     );
@@ -774,21 +775,23 @@ fn shared_ticket_store_does_not_replace_pinned_client_crypto() {
 #[test]
 fn parse_sni_entries_rejects_batches_missing_required_fields() {
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let gen = crate::cert::generate("sni.test", 14, now_unix).expect("generated cert");
+    let generated = crate::cert::generate("sni.test", 14, now_unix).expect("generated cert");
 
-    let missing_name = serde_json::json!([{ "certPem": gen.cert_pem, "keyPem": gen.key_pem }]);
+    let missing_name =
+        serde_json::json!([{ "certPem": generated.cert_pem, "keyPem": generated.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_name)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.serverName missing"
     );
 
-    let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": gen.key_pem }]);
+    let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": generated.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_cert)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.certPem missing"
     );
 
-    let missing_key = serde_json::json!([{ "serverName": "a.test", "certPem": gen.cert_pem }]);
+    let missing_key =
+        serde_json::json!([{ "serverName": "a.test", "certPem": generated.cert_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_key)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.keyPem missing"
@@ -796,8 +799,8 @@ fn parse_sni_entries_rejects_batches_missing_required_fields() {
 
     let ok = serde_json::json!([{
         "serverName": "a.test",
-        "certPem": gen.cert_pem,
-        "keyPem": gen.key_pem,
+        "certPem": generated.cert_pem,
+        "keyPem": generated.key_pem,
     }]);
     let parsed = parse_sni_entries(Some(&ok)).expect("valid sni batch");
     assert_eq!(parsed.len(), 1);

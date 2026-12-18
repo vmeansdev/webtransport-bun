@@ -7,8 +7,8 @@ fn independent_leaf_digest(der: &[u8]) -> String {
 }
 
 fn generated_certified_key(common_name: &str) -> Arc<CertifiedKey> {
-    let gen = crate::cert::generate(common_name, 14, 1_700_000_000).expect("cert");
-    certified_key_from_der(gen.cert_der, gen.key_der).expect("certified key")
+    let generated = crate::cert::generate(common_name, 14, 1_700_000_000).expect("cert");
+    certified_key_from_der(generated.cert_der, generated.key_der).expect("certified key")
 }
 
 #[test]
@@ -151,21 +151,22 @@ fn certified_key_from_pem_rejects_missing_cert_and_key() {
     let err = certified_key_from_pem("", "").unwrap_err();
     assert_eq!(err, "E_TLS: no certificates in certPem");
 
-    let gen = crate::cert::generate("pem.test", 14, 1_700_000_000).expect("cert");
-    let err = certified_key_from_pem(&gen.cert_pem, "").unwrap_err();
+    let generated = crate::cert::generate("pem.test", 14, 1_700_000_000).expect("cert");
+    let err = certified_key_from_pem(&generated.cert_pem, "").unwrap_err();
     assert_eq!(err, "E_TLS: no private key in keyPem");
 
-    let key = certified_key_from_pem(&gen.cert_pem, &gen.key_pem).expect("parsed pem key");
+    let key =
+        certified_key_from_pem(&generated.cert_pem, &generated.key_pem).expect("parsed pem key");
     assert_eq!(key.cert.len(), 1);
-    assert_eq!(key.cert[0].as_ref(), gen.cert_der);
+    assert_eq!(key.cert[0].as_ref(), generated.cert_der);
 }
 
 #[test]
 fn server_config_with_live_resolver_sets_h3_alpn_and_returns_matching_resolver() {
-    let gen = crate::cert::generate("cfg.test", 14, 1_700_000_000).expect("cert");
-    let expected_hash = independent_leaf_digest(&gen.cert_der);
-    let (cfg, resolver) =
-        server_config_with_live_resolver(gen.cert_der, gen.key_der).expect("server config");
+    let generated = crate::cert::generate("cfg.test", 14, 1_700_000_000).expect("cert");
+    let expected_hash = independent_leaf_digest(&generated.cert_der);
+    let (cfg, resolver) = server_config_with_live_resolver(generated.cert_der, generated.key_der)
+        .expect("server config");
     assert_eq!(cfg.alpn_protocols, vec![b"h3".to_vec()]);
     assert_eq!(resolver.default_cert_hash_base64(), Some(expected_hash));
 }

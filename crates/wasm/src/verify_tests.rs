@@ -319,8 +319,8 @@ fn ca_roots_reject_malformed_bundles_with_stable_tls_errors() {
     }
 
     // A PEM carrying a private key rather than a certificate is not a root.
-    let gen = crate::cert::generate("key.example", 14, 1_700_000_000).expect("cert");
-    let err = super::client_crypto_ca_roots(&gen.key_pem).expect_err("key pem is not a root");
+    let generated = crate::cert::generate("key.example", 14, 1_700_000_000).expect("cert");
+    let err = super::client_crypto_ca_roots(&generated.key_pem).expect_err("key pem is not a root");
     assert!(err.starts_with("E_TLS"), "unexpected error: {err}");
 }
 

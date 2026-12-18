@@ -78,17 +78,17 @@ fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and
         WasmLimits::default(),
     )
     .expect("server");
-    let gen = crate::cert::generate("combo.example", 14, now_unix).expect("cert");
+    let generated = crate::cert::generate("combo.example", 14, now_unix).expect("cert");
     let payload = serde_json::json!({
         "sni": [{
             "serverName": "base.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }],
         "sniUpsert": [{
             "serverName": "extra.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
