@@ -101,7 +101,11 @@ fn import_unknown_token_returns_false() {
 
 #[test]
 fn vault_server_name_validation() {
-    assert!(parse_vault_server_name(Some("not a hostname !!".to_string())).is_err());
+    assert_eq!(
+        parse_vault_server_name(Some("not a hostname !!".to_string())),
+        Err("E_INVALID_ARGUMENT: invalid vault serverName: not a hostname !!".to_string()),
+        "a caller's invalid serverName is a malformed argument"
+    );
     assert_eq!(
         parse_vault_server_name(Some("localhost".to_string())).expect("valid"),
         Some(name("localhost"))

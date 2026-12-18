@@ -39,7 +39,7 @@ pub(super) fn parse_vault_server_name(
         .filter(|s| !s.is_empty())
         .map(|s| {
             ServerName::try_from(s.clone())
-                .map_err(|_| format!("E_INTERNAL: invalid vault serverName: {}", s))
+                .map_err(|_| format!("E_INVALID_ARGUMENT: invalid vault serverName: {}", s))
         })
         .transpose()
 }

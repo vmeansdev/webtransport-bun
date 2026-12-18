@@ -651,7 +651,9 @@ and do nothing there. The options get `connect()`'s checks, so a malformed
 `tls` or `serverCertificateHashes` is refused as `connect()` refuses it, and a
 `serverName` or `token` that is not a string is `E_INVALID_ARGUMENT` (an
 omitted `serverName` exports every name; `null` is `serverName must not be
-null`).
+null`). A string `serverName` the TLS stack does not take as a server name is
+`E_INVALID_ARGUMENT: invalid vault serverName: <name>` (until 1.0.0 it was
+`E_INTERNAL`, a plain `Error` from the addon).
 
 #### Client log events
 

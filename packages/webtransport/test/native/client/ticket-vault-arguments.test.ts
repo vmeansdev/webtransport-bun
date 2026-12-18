@@ -94,6 +94,14 @@ describe("ticket vault identity options", () => {
 		});
 	});
 
+	test("exportTicketVault refuses a serverName the TLS stack does not take", () => {
+		for (const serverName of ["bad name", "a..example", "-x.example"]) {
+			expect(refusal(() => exportTicketVault({}, serverName))).toEqual(
+				invalid(`invalid vault serverName: ${serverName}`),
+			);
+		}
+	});
+
 	test("importTicketVault refuses a token that is not a string", () => {
 		for (const token of [5, true, {}, null, undefined]) {
 			expect(refusal(() => importTicketVault(token as never))).toEqual(
