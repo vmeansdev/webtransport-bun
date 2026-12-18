@@ -88,7 +88,7 @@ pub(crate) fn apply_self() {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn apply_self() {
+pub(crate) fn apply_self() {
     let _ = MAIN_ACHIEVED.set("null".to_string());
 }
 
