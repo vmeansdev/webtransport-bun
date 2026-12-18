@@ -1370,3 +1370,64 @@ async fn a_full_tier_is_refused_without_waking_other_sessions() {
     assert!(poll_now(&mut woken).is_pending(), "nobody was woken");
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn a_server_batch_is_charged_at_entry_and_refused_past_the_cap_unless_nothing_waits() {
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let waiting = || sm.datagram_bytes_waiting.load(Ordering::Acquire);
+    let join = |bytes| SendLinePlace::join_charged_batch(&sm, &notify, bytes, 1_000);
+    let oversized = join(10_000).expect("an idle session admits an oversized batch");
+    assert_eq!(waiting(), 10_000);
+    assert!(
+        matches!(join(1), Err(DatagramCapacityError::QueueFull)),
+        "nothing more while an oversized batch waits"
+    );
+    oversized.uncharge(4_000);
+    assert_eq!(waiting(), 6_000, "an element gives back only its share");
+    drop(oversized);
+    assert_eq!(waiting(), 0, "the place gives back the rest");
+
+    let first = join(600).expect("within the cap");
+    assert!(
+        matches!(join(401), Err(DatagramCapacityError::QueueFull)),
+        "past the cap while one waits"
+    );
+    let second = join(400).expect("up to the cap");
+    assert_eq!(waiting(), 1_000);
+    drop((first, second));
+    assert_eq!(waiting(), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn each_reserved_batch_element_gives_back_only_its_own_charge() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(AtomicBool::new(false));
+    let limits = parking_limits(1_000, 100);
+    let place = SendLinePlace::join_charged_batch(&sm, &notify, 24, 1_000).expect("admitted");
+    for left in [16, 8, 0] {
+        reserve_datagram_capacity(
+            DatagramCapacity {
+                metrics: &metrics,
+                session_metrics: &sm,
+                session_notify: &notify,
+                lifecycle_closed: &closed,
+                limits: &limits,
+            },
+            8,
+            Instant::now() + Duration::from_secs(1),
+            Some(&place),
+            || true,
+        )
+        .await
+        .expect("budget is free");
+        assert_eq!(
+            sm.datagram_bytes_waiting.load(Ordering::Acquire),
+            left,
+            "a reserved element moves its own bytes to the queue"
+        );
+    }
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 24);
+}

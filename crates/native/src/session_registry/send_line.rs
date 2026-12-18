@@ -59,6 +59,30 @@ impl SendLinePlace {
         }
     }
 
+    /// Joins the back of the line charged with a whole batch's payload bytes,
+    /// at the call and before the batch is copied. Refused when the charge
+    /// would take the session's waiting bytes past `cap`, unless nothing is
+    /// charged, so a batch larger than `cap` still goes out on an idle session.
+    pub fn join_charged_batch(
+        session_metrics: &Arc<SessionMetrics>,
+        session_notify: &Arc<Notify>,
+        bytes: u64,
+        cap: u64,
+    ) -> Result<Self, DatagramCapacityError> {
+        session_metrics
+            .datagram_bytes_waiting
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                if current == 0 {
+                    return Some(bytes);
+                }
+                current.checked_add(bytes).filter(|next| *next <= cap)
+            })
+            .map_err(|_| DatagramCapacityError::QueueFull)?;
+        let place = Self::join(session_metrics, session_notify);
+        place.waiting_bytes.store(bytes, Ordering::Relaxed);
+        Ok(place)
+    }
+
     pub fn is_front(&self) -> bool {
         self.session_metrics.datagram_send_line.tickets().front() == Some(&self.ticket)
     }
@@ -99,20 +123,29 @@ impl SendLinePlace {
         Ok(())
     }
 
-    /// Gives back what [`charge`](Self::charge) took; the place stays.
-    pub fn uncharge(&self) {
-        let bytes = self.waiting_bytes.swap(0, Ordering::Relaxed);
-        if bytes != 0 {
+    /// Gives back up to `bytes` of what this place charged, once a payload of
+    /// that size holds its queued-byte reservation; the place stays.
+    pub fn uncharge(&self, bytes: u64) {
+        let Ok(held) =
+            self.waiting_bytes
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+                    Some(held.saturating_sub(bytes))
+                })
+        else {
+            return;
+        };
+        let given = held.min(bytes);
+        if given != 0 {
             self.session_metrics
                 .datagram_bytes_waiting
-                .fetch_sub(bytes, Ordering::Relaxed);
+                .fetch_sub(given, Ordering::Relaxed);
         }
     }
 }
 
 impl Drop for SendLinePlace {
     fn drop(&mut self) {
-        self.uncharge();
+        self.uncharge(u64::MAX);
         let line = &self.session_metrics.datagram_send_line;
         let was_front = {
             let mut tickets = line.tickets();

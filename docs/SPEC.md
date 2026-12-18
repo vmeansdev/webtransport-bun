@@ -1333,6 +1333,18 @@ Contract points worth stating:
 - **The byte reservation is per element**, never `sum(len)` against
   `maxQueuedBytesPerSession`: a whole-batch reservation larger than the session
   budget would wait on a release that can never come.
+- **The copies are capped while they wait.** A server session's batch is
+  charged its whole payload (the elements one crossing carries) against the
+  session's waiting payload bytes when it is called, before anything is
+  copied, and each element gives its share back as it takes its reservation.
+  A batch that would take the waiting bytes past `maxQueuedBytesPerSession`
+  resolves `{ sent: 0, error: "E_QUEUE_FULL" }` at once and copies nothing,
+  except that a batch is always let in when nothing of the session's is
+  waiting, so a batch larger than the cap still goes out on an idle session.
+  Concurrent batches that together pass the cap therefore see `E_QUEUE_FULL`
+  even when budget is free (until 1.0.0 a server batch was charged one
+  element at a time, after all of it was copied). The native client charges
+  its batches the same way (see `sendDatagram()` semantics).
 - **No length limit.** Native carries at most 256 elements per call (the same
   constant as the receive cap) and the JavaScript layer chunks, so `sent` is
   always an absolute index into the caller's array. A raw-addon caller that

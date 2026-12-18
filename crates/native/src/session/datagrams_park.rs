@@ -149,15 +149,33 @@ pub(crate) async fn send_datagram_batch_for_session(
     .await
 }
 
-/// A batch send's place in its session's send line, taken at the call;
-/// `None` when the session is gone (the batch then reports that itself).
-pub(crate) fn begin_datagram_batch(id: &str) -> Option<session_registry::SendLinePlace> {
-    let session_registry::DatagramSendState {
+/// A batch send's place in its session's send line, taken at the call and
+/// charged with the `charge` bytes the batch will copy, before it copies them.
+/// Each element gives its share back as it takes its queued-byte reservation.
+/// `Ok(None)` when the session is gone (the batch then reports that itself);
+/// `QueueFull` when the charge would take the session's waiting bytes past
+/// `maxQueuedBytesPerSession` while any are charged.
+pub(crate) fn begin_datagram_batch(
+    id: &str,
+    charge: u64,
+) -> std::result::Result<Option<session_registry::SendLinePlace>, SendRefusal> {
+    let Some(session_registry::DatagramSendState {
         session_metrics: sm,
         capacity_notify: notify,
+        limits,
         ..
-    } = session_registry::get_datagram_send_state(id)?;
-    Some(session_registry::SendLinePlace::join(&sm, &notify))
+    }) = session_registry::get_datagram_send_state(id)
+    else {
+        return Ok(None);
+    };
+    session_registry::SendLinePlace::join_charged_batch(
+        &sm,
+        &notify,
+        charge,
+        limits.max_queued_bytes_per_session,
+    )
+    .map(Some)
+    .map_err(|_| SendRefusal::QueueFull)
 }
 
 /// Whether the session's path can carry `len` at all. Asked only of a send

@@ -104,7 +104,7 @@ pub async fn reserve_datagram_capacity(
                 return Err(DatagramCapacityError::Closed);
             }
             if let Some(place) = place {
-                place.uncharge();
+                place.uncharge(reserved);
             }
             return Ok(());
         }

@@ -816,6 +816,15 @@ struct LoopbackSession {
 #[path = "session/registry_lifecycle_tests.rs"]
 mod registry_lifecycle;
 
+/// A batch's place charged with its payload, as the binding takes it.
+fn admitted_batch(
+    id: &str,
+    prepared: &crate::datagram_batch::PreparedBatch,
+) -> Option<session_registry::SendLinePlace> {
+    let charge = crate::datagram_batch::batch_charge(prepared.items.iter().map(Vec::len));
+    begin_datagram_batch(id, charge).expect("batch admitted")
+}
+
 fn unique_registry_owner() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0xc105_ed00);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -945,7 +954,8 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
         items: vec![b"first".to_vec(), over.clone(), b"never".to_vec()],
         truncated: None,
     };
-    let batch = send_datagram_batch_for_session(id, prepared, 0, begin_datagram_batch(id)).await;
+    let place = admitted_batch(id, &prepared);
+    let batch = send_datagram_batch_for_session(id, prepared, 0, place).await;
     assert_eq!(
         (batch.sent, batch.code.as_deref()),
         (1, Some("E_QUEUE_FULL"))
@@ -967,9 +977,10 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
         items: vec![over.clone()],
         truncated: None,
     };
+    let batch_place = admitted_batch(id, &prepared);
     let batch = tokio::time::timeout(
         Duration::from_millis(500),
-        send_datagram_batch_for_session(id, prepared, 0, begin_datagram_batch(id)),
+        send_datagram_batch_for_session(id, prepared, 0, batch_place),
     );
     let batch = batch.await.expect("batch refused without waiting");
     assert_eq!(batch.code.as_deref(), Some("E_QUEUE_FULL"));
@@ -2631,10 +2642,12 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     let session = start_loopback_session(owner_id).await;
     let id = session.id.clone();
     assert!(
-        begin_datagram_batch("missing-batch-place").is_none(),
+        matches!(begin_datagram_batch("missing-batch-place", 16), Ok(None)),
         "a missing session has no line to join"
     );
-    let place = begin_datagram_batch(&id).expect("live session");
+    let place = begin_datagram_batch(&id, 16)
+        .expect("admitted")
+        .expect("live session");
     assert!(place.is_front(), "nobody waits ahead of it");
     // A send made after the batch's place was taken goes behind it.
     assert_eq!(
@@ -2652,6 +2665,15 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front_in
     )
     .await;
     assert_eq!((result.sent, result.code.as_deref()), (2, None));
+    let state = session_registry::get_datagram_send_state(&id).expect("live session");
+    assert_eq!(
+        state
+            .session_metrics
+            .datagram_bytes_waiting
+            .load(Ordering::Acquire),
+        0,
+        "a sent batch leaves nothing charged"
+    );
     assert_eq!(try_send_datagram_for_session(&id, b"later"), Ok(()));
     assert_eq!(session.metrics.datagrams_out.load(Ordering::Acquire), 3);
     session_registry::close_session(&id, 0, "done");

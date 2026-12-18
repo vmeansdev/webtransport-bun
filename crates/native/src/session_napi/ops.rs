@@ -66,10 +66,21 @@ impl SessionHandle {
         elapsed_ms: Option<u32>,
     ) -> Result<JsObject> {
         let id = self.id.clone();
-        let prepared = crate::datagram_batch::prepare_batch(&data);
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
-        let place = crate::session::begin_datagram_batch(&id);
+        // Charged with what it will copy before copying, as a client batch is.
+        let charge = crate::datagram_batch::batch_charge(data.iter().map(|item| item.len()));
+        let admitted = crate::session::begin_datagram_batch(&id, charge)
+            .map(|place| (place, crate::datagram_batch::prepare_batch(&data)));
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
+            let (place, prepared) = match admitted {
+                Ok(admitted) => admitted,
+                Err(refusal) => {
+                    return Ok(crate::datagram_batch::DatagramBatchResult::new(
+                        0,
+                        Some(refusal.code().to_string()),
+                    ))
+                }
+            };
             Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)
         })
     }

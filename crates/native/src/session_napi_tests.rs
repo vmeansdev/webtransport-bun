@@ -72,7 +72,7 @@ const HELPERS: &[Contract] = &[
     ("spawn_counted", OBJECT, "env.spawn_future", "guard kind { await }"),
     ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await RUNTIME.spawn }"),
     ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await RUNTIME.spawn { draining_or_closed } }"),
-    ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "prepare_batch begin_datagram_batch Datagram { await send_datagram_batch_for_session }"),
+    ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
     ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
     ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
     ("close_impl", "WtResult<()>", "", "close_session"),
