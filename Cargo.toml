@@ -4,7 +4,7 @@ members = [
   "crates/reference",
   "crates/adversary",
 ]
-resolver = "2"
+resolver = "3"
 exclude = ["vendor"]
 
 [workspace.dependencies]

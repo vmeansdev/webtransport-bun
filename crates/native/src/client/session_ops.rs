@@ -268,11 +268,10 @@ impl ClientSessionHandle {
 
     pub(super) fn initiate_close(&self, code: u32, reason: String) {
         mark_client_closed_and_notify(&self.closed, &self.datagram_lifecycle_notify);
-        if let Some(ref tx) = self.close_tx {
-            if tx.send((code, reason.clone())).is_err() {
+        if let Some(ref tx) = self.close_tx
+            && tx.send((code, reason.clone())).is_err() {
                 crate::report_channel_closed("client close signal");
             }
-        }
         if let Some((conn, endpoint)) = self.transport.get() {
             note_closing_connection(&conn, endpoint.as_ref());
             conn.close_session(code, &reason);

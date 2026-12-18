@@ -44,11 +44,10 @@ async fn wait_for_command(
     let idle = abortable(abort, next).await?;
     // Reset can fire after select polls the latch but before recv observes
     // disposal of the last sender. Never turn that reset into an implicit FIN.
-    if matches!(idle, Idle::Command(None)) {
-        if let Some(code) = abort.code() {
+    if matches!(idle, Idle::Command(None))
+        && let Some(code) = abort.code() {
             return Err(code);
         }
-    }
     Ok(idle)
 }
 

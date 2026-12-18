@@ -949,8 +949,7 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
         .await
         .expect("close signal deadline")
         .expect("close signal");
-    let pair = close_rx.borrow().clone();
-    pair
+    close_rx.borrow().clone()
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1500,11 +1499,10 @@ async fn join_close_test_tasks(
         tasks.abort_all();
         let cleanup = timeout(TEARDOWN_BOUND, async {
             while let Some(result) = tasks.join_next().await {
-                if let Err(error) = result {
-                    if !error.is_cancelled() {
+                if let Err(error) = result
+                    && !error.is_cancelled() {
                         failures.push(error.to_string());
                     }
-                }
             }
         })
         .await;

@@ -207,10 +207,10 @@ pub(super) fn flush(
                 Err(error)
             } else {
                 let sent = sent as usize;
-                if sent > 0 {
-                    if let Some(interval) = eagain_interval.borrow_mut().take() {
-                        interval.finish();
-                    }
+                if sent > 0
+                    && let Some(interval) = eagain_interval.borrow_mut().take()
+                {
+                    interval.finish();
                 }
                 CALLS.fetch_add(1, Ordering::Relaxed);
                 MESSAGES.fetch_add(sent as u64, Ordering::Relaxed);

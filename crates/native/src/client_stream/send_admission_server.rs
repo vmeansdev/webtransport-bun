@@ -229,12 +229,11 @@ impl StreamSendLine {
         if inner.server_entry != Some(ticket) {
             return Offer::Stale;
         }
-        if let Some(first) = first_ready(&inner.places) {
-            if eligible(first, &session.queued_bytes_send) {
+        if let Some(first) = first_ready(&inner.places)
+            && eligible(first, &session.queued_bytes_send) {
                 first.turn.notify_one();
                 return Offer::Woken;
             }
-        }
         inner.server_entry = None;
         server.remove(ticket);
         Offer::Removed

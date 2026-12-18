@@ -91,15 +91,14 @@ impl GroupShared {
     }
 
     pub(super) fn unregister(&self, key: u32, credit: &Arc<Credit>) {
-        if let Ok(mut credits) = self.credits.lock() {
-            if credits
+        if let Ok(mut credits) = self.credits.lock()
+            && credits
                 .live
                 .get(&key)
                 .is_some_and(|c| Arc::ptr_eq(c, credit))
             {
                 credits.live.remove(&key);
             }
-        }
     }
 
     pub(super) fn credit(&self, key: u32) -> Option<Arc<Credit>> {

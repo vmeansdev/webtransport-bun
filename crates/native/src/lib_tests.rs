@@ -347,11 +347,10 @@ struct CaptureCleanup(std::path::PathBuf);
 impl Drop for CaptureCleanup {
     fn drop(&mut self) {
         // ChildCapture drops its file first, including on Windows.
-        if let Err(error) = std::fs::remove_file(&self.0) {
-            if !std::thread::panicking() {
+        if let Err(error) = std::fs::remove_file(&self.0)
+            && !std::thread::panicking() {
                 panic!("could not remove child capture: {error}");
             }
-        }
     }
 }
 

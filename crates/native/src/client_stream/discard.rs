@@ -108,11 +108,10 @@ pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<Stre
     let mut slot = budget
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
-    if matches!(*slot, BudgetSlot::Deferred(_)) {
-        if let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None) {
+    if matches!(*slot, BudgetSlot::Deferred(_))
+        && let BudgetSlot::Deferred(config) = std::mem::replace(&mut *slot, BudgetSlot::None) {
             *slot = BudgetSlot::Installed(config.materialize());
         }
-    }
     Ok(slot.installed().cloned())
 }
 
@@ -223,11 +222,10 @@ pub(super) fn install_read_bridge(
     if !slots.read_aborted.load(Ordering::Acquire) {
         return Ok(());
     }
-    if let Ok(mut guard) = slots.stop_tx.lock() {
-        if let Some(tx) = guard.take() {
+    if let Ok(mut guard) = slots.stop_tx.lock()
+        && let Some(tx) = guard.take() {
             let _ = tx.send(slots.stop_code.load(Ordering::Acquire));
         }
-    }
     // Release must happen even past a poisoned lock: `take` is one step.
     slots
         .read_rx
@@ -267,12 +265,11 @@ pub(super) fn mark_abandoned_receive(
     if handled {
         return;
     }
-    if let Ok(mut deferred) = deferred_recv.lock() {
-        if let Some((_, guard)) = deferred.as_mut() {
+    if let Ok(mut deferred) = deferred_recv.lock()
+        && let Some((_, guard)) = deferred.as_mut() {
             guard.mark_abandoned();
             return;
         }
-    }
     if let Some(watch) = slot_watch.get() {
         watch.store(true, Ordering::Release);
     }

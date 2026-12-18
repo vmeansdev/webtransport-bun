@@ -79,13 +79,11 @@ impl Drop for ClientBidiStreamHandle {
             &self.slot_watch,
             dealt_with || self.read_aborted.load(Ordering::Acquire),
         );
-        if !dealt_with && !self.finished.load(Ordering::Acquire) {
-            if let Ok(mut slot) = self.send_slot.lock() {
-                if let Some(slot) = slot.as_mut() {
+        if !dealt_with && !self.finished.load(Ordering::Acquire)
+            && let Ok(mut slot) = self.send_slot.lock()
+                && let Some(slot) = slot.as_mut() {
                     slot.mark_abandoned();
                 }
-            }
-        }
         end_unfinished_lazy_send(
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),

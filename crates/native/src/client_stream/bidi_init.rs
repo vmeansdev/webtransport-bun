@@ -145,11 +145,10 @@ impl ClientBidiStreamHandle {
         }
         // The drain has nothing to answer: end the reply with a FIN here
         // rather than leave it to how the disposal below ends the half.
-        if let Ok(mut lazy) = self.lazy_send_stream.lock() {
-            if let Some(mut send) = lazy.take() {
+        if let Ok(mut lazy) = self.lazy_send_stream.lock()
+            && let Some(mut send) = lazy.take() {
                 let _ = send.quic_stream_mut().finish();
             }
-        }
         self.dispose_resources();
         self.release_live_counter();
         result

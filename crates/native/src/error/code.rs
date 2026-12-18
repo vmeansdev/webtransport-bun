@@ -42,11 +42,10 @@ impl WtCode {
             if message == marker {
                 return Some(code);
             }
-            if let Some(suffix) = message.strip_prefix(marker) {
-                if suffix.starts_with(':') {
+            if let Some(suffix) = message.strip_prefix(marker)
+                && suffix.starts_with(':') {
                     return Some(code);
                 }
-            }
         }
         None
     }

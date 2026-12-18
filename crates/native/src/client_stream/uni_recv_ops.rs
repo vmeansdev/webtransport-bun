@@ -55,18 +55,15 @@ impl ClientUniRecvHandle {
         self.read_aborted.store(true, Ordering::Release);
         self.read_abort.notify_waiters();
         self.read_hold.release();
-        if let Ok(mut guard) = self.stop_tx.lock() {
-            if let Some(tx) = guard.take() {
-                if tx.send(code).is_err() {
+        if let Ok(mut guard) = self.stop_tx.lock()
+            && let Some(tx) = guard.take()
+                && tx.send(code).is_err() {
                     return Err(wt_from_reason("E_SESSION_CLOSED"));
                 }
-            }
-        }
-        if let Ok(mut deferred) = self.deferred_recv.lock() {
-            if let Some((recv_stream, _guard)) = deferred.take() {
+        if let Ok(mut deferred) = self.deferred_recv.lock()
+            && let Some((recv_stream, _guard)) = deferred.take() {
                 recv_stream.stop(code);
             }
-        }
         Ok(())
     }
 }

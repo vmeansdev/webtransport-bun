@@ -147,9 +147,8 @@ pub(crate) fn send_startup_result(
     startup_tx: &mut Option<std::sync::mpsc::Sender<std::result::Result<u16, String>>>,
     res: std::result::Result<u16, String>,
 ) {
-    if let Some(tx) = startup_tx.take() {
-        if tx.send(res).is_err() {
+    if let Some(tx) = startup_tx.take()
+        && tx.send(res).is_err() {
             report_channel_failure("startup result");
         }
-    }
 }

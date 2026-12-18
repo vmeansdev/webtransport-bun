@@ -164,11 +164,10 @@ fn spawn_reader_thread(name: String, body: impl FnOnce() + Send + 'static) -> io
 
 impl Drop for SplitRuntime {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.shutdown.lock() {
-            if let Some(tx) = guard.take() {
+        if let Ok(mut guard) = self.shutdown.lock()
+            && let Some(tx) = guard.take() {
                 let _ = tx.send(());
             }
-        }
     }
 }
 

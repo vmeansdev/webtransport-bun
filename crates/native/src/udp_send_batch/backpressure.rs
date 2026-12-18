@@ -115,11 +115,10 @@ impl Backpressure {
             .update(Ordering::AcqRel, Ordering::Acquire, |state| {
                 ((state >> 1).wrapping_add(1)) << 1
             });
-        if let Some(episode) = episode.as_mut() {
-            if let Some(interval) = episode.take() {
+        if let Some(episode) = episode.as_mut()
+            && let Some(interval) = episode.take() {
                 interval.finish();
             }
-        }
         drop(episode);
         let wakers = {
             let mut registered = self
@@ -143,11 +142,10 @@ impl Backpressure {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let removed = registered.remove(&id);
-            if removed.is_some() {
-                if let Some(diag) = &self.diagnostics {
+            if removed.is_some()
+                && let Some(diag) = &self.diagnostics {
                     diag.change_gauge(GaugeKind::WaiterRegistrations, -1);
                 }
-            }
             removed
         };
         drop(removed);

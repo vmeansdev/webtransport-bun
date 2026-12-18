@@ -116,8 +116,8 @@ fn spawn_tracked_watcher(
     tokio::task::spawn(async move {
         let result = handle.await;
         OWNER_ABORTS.remove(&(owner_server_id, task_id));
-        if let Err(e) = result {
-            if e.is_panic() {
+        if let Err(e) = result
+            && e.is_panic() {
                 match scope {
                     panic_guard::PanicScope::Session(id) => {
                         crate::session_registry::abort_session(&id, 0, b"panic teardown");
@@ -146,7 +146,6 @@ fn spawn_tracked_watcher(
                     );
                 }
             }
-        }
     })
 }
 

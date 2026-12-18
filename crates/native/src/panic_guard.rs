@@ -130,8 +130,8 @@ where
 {
     let handle = tokio::task::spawn(fut);
     tokio::task::spawn(async move {
-        if let Err(e) = handle.await {
-            if e.is_panic() {
+        if let Err(e) = handle.await
+            && e.is_panic() {
                 match scope {
                     PanicScope::Session(id) => {
                         crate::session_registry::abort_session(&id, 0, b"panic teardown");
@@ -155,7 +155,6 @@ where
                     );
                 }
             }
-        }
     });
 }
 

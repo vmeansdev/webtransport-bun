@@ -106,11 +106,10 @@ impl WriteState {
 
     /// The first failure sticks.
     pub(super) fn record_fault(&self, fault: StreamFault) {
-        if let Ok(mut guard) = self.fault.lock() {
-            if guard.is_none() {
+        if let Ok(mut guard) = self.fault.lock()
+            && guard.is_none() {
                 *guard = Some(fault);
             }
-        }
         self.cancel_enqueues();
     }
 

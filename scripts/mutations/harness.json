@@ -1329,8 +1329,8 @@
   ],
   "1979": [
     "crates/native/src/server_tls/parse_config.rs",
-    "if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {\n                        self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);",
-    "if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {",
+    "&& let Some(cert) = inner.certs_by_name.get(&wildcard_key)",
+    "&& let Some(cert) = inner.certs_by_name.get(&wildcard_key).inspect(|_| { self.sni_cert_selections.fetch_sub(1, Ordering::Relaxed); })",
     "native",
     "server_tls::tests::sni_rules_handshakes_match_the_shared_fixture",
     "SNI selection for a.example.com"
@@ -15017,8 +15017,8 @@
   ],
   "4763": [
     "crates/native/src/client_stream/send_admission.rs",
-    "if first.ticket != ticket {",
-    "if self.inner.is_poisoned() && first.ticket != ticket { turn.notify_one(); } if first.ticket != ticket {",
+    "&& first.ticket != ticket",
+    "&& { if self.inner.is_poisoned() && first.ticket != ticket { turn.notify_one(); } first.ticket != ticket }",
     "native",
     "client_stream::send_admission_tests::a_poisoned_line_still_admits_and_wakes",
     "poison recovery must not wake the tail early"
@@ -15113,8 +15113,8 @@
   ],
   "4775": [
     "crates/native/src/client_stream/send_admission.rs",
-    "if first.ticket != ticket {",
-    "if first.ticket == ticket || first.ticket != ticket {",
+    "&& first.ticket != ticket",
+    "&& (first.ticket == ticket || first.ticket != ticket)",
     "native",
     "client_stream::send_admission_tests::a_join_wakes_the_first_ready_place_but_not_itself_r8",
     "a joiner that is first attempts anyway"

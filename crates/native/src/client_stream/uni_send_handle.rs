@@ -97,11 +97,9 @@ impl Drop for ClientUniSendHandle {
         if self.delivered.load(Ordering::Acquire)
             && !self.finished.load(Ordering::Acquire)
             && !self.released.load(Ordering::Acquire)
-        {
-            if let Some(watch) = self.slot_watch.get() {
+            && let Some(watch) = self.slot_watch.get() {
                 watch.store(true, Ordering::Release);
             }
-        }
         self.release_live_counter();
     }
 }
@@ -167,11 +165,10 @@ impl ClientUniSendHandle {
         // A write in flight queues the FIN as it ends, or resets the half if
         // it leaves part of itself queued.
         let state = &self.write_error_slot;
-        if state.gate.finish(&state.abort) {
-            if let Some(tx) = tx {
+        if state.gate.finish(&state.abort)
+            && let Some(tx) = tx {
                 state.send_finish(&tx);
             }
-        }
         Ok(())
     }
 

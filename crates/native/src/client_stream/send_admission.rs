@@ -157,11 +157,10 @@ impl StreamSendLine {
             session_half,
         });
         self.len.fetch_add(1, Ordering::SeqCst);
-        if let Some(first) = first_ready(&inner.places) {
-            if first.ticket != ticket {
+        if let Some(first) = first_ready(&inner.places)
+            && first.ticket != ticket {
                 first.turn.notify_one();
             }
-        }
         LinePlace {
             line: self,
             ticket,

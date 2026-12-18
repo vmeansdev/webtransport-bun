@@ -106,11 +106,10 @@ impl ClientDatagramSendState {
         deadline: tokio::time::Instant,
         place: Option<&ClientLinePlace>,
     ) -> Result<()> {
-        if let Some(place) = place {
-            if !place.wait_turn(deadline).await {
+        if let Some(place) = place
+            && !place.wait_turn(deadline).await {
                 return Err(self.backpressure_timeout());
             }
-        }
         if self.closed.load(Ordering::Relaxed) {
             return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
         }

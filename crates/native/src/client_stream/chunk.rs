@@ -134,11 +134,10 @@ impl ReadHold {
 
 impl Drop for StreamChunk {
     fn drop(&mut self) {
-        if self.reserved > 0 {
-            if let Some(ref b) = self.budget {
+        if self.reserved > 0
+            && let Some(ref b) = self.budget {
                 b.release(self.reserved);
             }
-        }
     }
 }
 

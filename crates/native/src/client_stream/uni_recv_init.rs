@@ -123,11 +123,10 @@ impl ClientUniRecvHandle {
         self.read_aborted.store(true, Ordering::Release);
         self.read_abort.notify_waiters();
         self.read_hold.release();
-        if let Ok(mut stop) = self.stop_tx.lock() {
-            if let Some(tx) = stop.take() {
+        if let Ok(mut stop) = self.stop_tx.lock()
+            && let Some(tx) = stop.take() {
                 let _ = tx.send(0);
             }
-        }
         if let Ok(mut read) = self.read_rx.lock() {
             read.take();
         }

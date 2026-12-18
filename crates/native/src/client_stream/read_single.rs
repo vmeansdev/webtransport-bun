@@ -281,13 +281,11 @@ async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuf
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            if let Some(slot) = deferred_slot {
-                if let Ok(guard) = slot.lock() {
-                    if let Some(fault) = *guard {
+            if let Some(slot) = deferred_slot
+                && let Ok(guard) = slot.lock()
+                    && let Some(fault) = *guard {
                         return Err(fault.into_napi());
                     }
-                }
-            }
             None
         }
     };
