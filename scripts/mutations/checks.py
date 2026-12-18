@@ -65,6 +65,36 @@ class RunnerChecks(unittest.TestCase):
         self.assertEqual(check(1, text, "selected", "unrelated", False), "detected")
         self.assertEqual(check(None, text, "selected", "unrelated", False), "timeout")
 
+    def test_rust_harness_reads_outcome_from_stdout_and_diagnostics_from_either_stream(self):
+        from harness import evaluate as check
+        ok = "test probe ... ok\ntest result: ok. 1 passed; 0 failed;\n"
+        fail = ("test probe ... FAILED\n---- probe stdout ----\n"
+                "thread 'probe' panicked at src/lib.rs:1:1:\nintended\n"
+                "test result: FAILED. 0 passed; 1 failed;\n")
+        noise = "webtransport-native: session closed event dropped\n"
+        self.assertEqual(check(0, ok, "probe", "intended", True, diagnostics=noise), "pass")
+        self.assertEqual(check(101, fail, "probe", "intended", True, diagnostics=noise), "detected")
+        # Stderr can neither supply the result nor a diagnostic outside a panic.
+        self.assertEqual(check(0, "", "probe", "intended", True, diagnostics=ok), "wrong-failure")
+        self.assertEqual(check(101, fail.replace("intended", "other"), "probe", "intended", True,
+                               diagnostics="intended\n"), "wrong-failure")
+        worker = "thread 'worker' panicked at src/lib.rs:2:2:\nintended\n"
+        self.assertEqual(check(101, fail.replace("intended", "other"), "probe", "intended", True,
+                               diagnostics=worker), "detected")
+        self.assertEqual(check(101, fail, "probe", "intended", True,
+                               diagnostics="test timed out after 60s"), "timeout")
+
+    def test_rust_harness_accepts_a_should_panic_test_that_returned(self):
+        from harness import evaluate as check
+        ok = "test probe - should panic ... ok\ntest result: ok. 1 passed; 0 failed;\n"
+        fail = ("test probe - should panic ... FAILED\n---- probe stdout ----\n"
+                "note: test did not panic as expected at src/lib.rs:1:1\n"
+                "test result: FAILED. 0 passed; 1 failed;\n")
+        self.assertEqual(check(0, ok, "probe", "test did not panic as expected", True), "pass")
+        self.assertEqual(check(101, fail, "probe", "test did not panic as expected", True), "detected")
+        self.assertEqual(check(101, fail.replace("note: test", "test"), "probe",
+                               "test did not panic as expected", True), "wrong-failure")
+
     def test_both_controls_must_pass(self):
         self.assertEqual(disposition(150, ["pass", "detected", "pass"]), "killed")
         self.assertEqual(disposition(150, ["pass"] * 3), "survived")

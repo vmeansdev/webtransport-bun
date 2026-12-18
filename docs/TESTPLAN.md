@@ -454,7 +454,10 @@ test process. Each run prints a new evidence directory under
 The harness, Rust fixture and WASM fixture shards use exact substitutions in a temporary archive.
 Their ledger records source hashes and exit codes for all three phases and the required
 diagnostic. These probes include deliberately corrupted fixtures as well as product changes.
-Rust harness tests allow 180 seconds including compilation. The fixture shard
+Rust harness tests allow 180 seconds including compilation. They read the
+test result from stdout and keep stderr in a separate log, so product output
+cannot split a result line. A diagnostic must follow a panic in either stream,
+or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
 The manifest in `scripts/mutations/targets.py` selects 2410 probes from the
