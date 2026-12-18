@@ -244,7 +244,7 @@ pub(super) fn drain_paced<F, G>(
     F: FnMut(&str),
     G: FnMut(usize),
 {
-    for clump in targets.chunks(cfg.clump) {
+    for clump in targets.chunks(cfg.clump()) {
         let txtime = core.next_txtime(Instant::now());
         wait_until(txtime);
         record_clump(txtime);

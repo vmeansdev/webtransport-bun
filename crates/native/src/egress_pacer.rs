@@ -82,44 +82,6 @@ const IDLE_EXIT: Duration = Duration::from_secs(5);
 /// 5 % loss was attributed to.
 const SPIN_SLACK: Duration = Duration::from_micros(150);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PacerConfig {
-    pub(crate) pps: u64,
-    pub(crate) clump: usize,
-    pub(crate) queue_ms: u64,
-}
-
-impl PacerConfig {
-    /// Datagrams the queue may hold before admission starts refusing.
-    ///
-    /// The knob is named in milliseconds but the bound is a **target count**,
-    /// and the conversion uses the *configured* rate. So `queue_ms` is the time
-    /// a full queue represents only while the pacer achieves `pps`: at half the
-    /// achieved rate the same 18 750 targets are 500 ms of work, not 250. Read
-    /// `queue_ms` as "milliseconds at the configured rate", and read the real
-    /// queue latency off the windowed stats as `pendingTargets ÷ achieved pps`
-    /// (`window.clumps × clump ÷ window seconds`).
-    ///
-    /// The bound is not a latency guarantee and cannot become one without
-    /// timestamping admissions, which would put a clock read on the JS thread's
-    /// per-target path to bound something the drain already bounds.
-    fn max_pending(&self) -> u64 {
-        // At least one clump, whatever the arithmetic says: a bound that admits
-        // nothing would turn the knob into a black hole.
-        (self.pps.saturating_mul(self.queue_ms) / 1_000).max(self.clump as u64)
-    }
-
-    fn interval(&self) -> Duration {
-        Duration::from_nanos(
-            (self.clump as u64)
-                .saturating_mul(1_000_000_000)
-                .checked_div(self.pps)
-                .unwrap_or(0)
-                .max(1),
-        )
-    }
-}
-
 /// The process-wide pacer configuration, resolved once: by the first
 /// `createServer({ egressPacer })` ([`install_config`]) or, failing that, from
 /// the environment on first use. One schedule and one thread per process, so
@@ -190,7 +152,7 @@ mod core;
 #[cfg(test)]
 use config::reconcile;
 pub(crate) use config::{
-    check_config, install_config, option_config, pacer_config, parse_knob, Knob,
+    check_config, install_config, option_config, pacer_config, parse_knob, Knob, PacerConfig,
 };
 mod metrics;
 mod priority;

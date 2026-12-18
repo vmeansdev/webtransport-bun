@@ -21,11 +21,7 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
     let (done, receiver) = std::sync::mpsc::channel();
     let start = Instant::now();
     std::thread::spawn(move || {
-        let reason = run(PacerConfig {
-            pps: 1000,
-            clump: 1,
-            queue_ms: 10,
-        });
+        let reason = run(pacer_config(1000, Some(1), Some(10)));
         done.send(reason).unwrap();
     });
     assert_eq!(IDLE_EXIT, Duration::from_secs(5));
@@ -114,11 +110,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         crate::lib_tests::diagnostic_child(false);
         return;
     }
-    let cfg = PacerConfig {
-        pps: 5000,
-        clump: 2,
-        queue_ms: 1,
-    };
+    let cfg = pacer_config(5000, Some(2), Some(1));
     let q = &pacer().queue;
     q.lock().unwrap().thread_running = true;
     q.lock().unwrap().recovering = true;

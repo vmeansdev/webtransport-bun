@@ -1,12 +1,8 @@
 use super::*;
 use crate::session::SendRefusal;
 
-fn cfg(pps: u64, clump: usize) -> PacerConfig {
-    PacerConfig {
-        pps,
-        clump,
-        queue_ms: QUEUE_MS_DEFAULT,
-    }
+fn cfg(pps: u64, clump: u64) -> PacerConfig {
+    pacer_config(pps, Some(clump), None)
 }
 
 #[test]
@@ -292,23 +288,19 @@ fn replay(
 
 #[test]
 fn paced_queue_latency_depends_on_actual_service_and_arrivals() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+    let cfg = cfg(75_000, 32);
     assert_eq!(cfg.max_pending(), 18_750);
 
     // Last night's shape: 10 000 targets per broadcast at 5 Hz — 50 k
     // targets/s offered against a 75 k schedule.
-    let fast = replay(&cfg, cfg.pps, 10_000, 200, 60);
+    let fast = replay(&cfg, cfg.pps(), 10_000, 200, 60);
     assert_eq!((fast.sent, fast.pending), (3_000_000, 0));
     let refused = fast.refused;
     let worst = fast.worst_completed;
     assert_eq!(worst, Duration::from_millis(133));
     assert_eq!(refused, 0, "a drain above the offered rate refuses nothing");
     assert!(
-        worst < Duration::from_millis(cfg.queue_ms),
+        worst < Duration::from_millis(cfg.queue_ms()),
         "queue latency {worst:?} at the configured rate must stay under the bound"
     );
 
@@ -347,31 +339,23 @@ fn paced_queue_latency_depends_on_actual_service_and_arrivals() {
 /// paced number.
 #[test]
 fn the_queue_bound_is_a_target_count_and_only_nominally_a_duration() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+    let cfg = cfg(75_000, 32);
     let bound = cfg.max_pending();
     assert_eq!(
-        bound * 1_000 / cfg.pps,
-        cfg.queue_ms,
+        bound * 1_000 / cfg.pps(),
+        cfg.queue_ms(),
         "nominal by construction"
     );
     assert_eq!(
-        bound * 1_000 / (cfg.pps / 2),
-        cfg.queue_ms * 2,
+        bound * 1_000 / (cfg.pps() / 2),
+        cfg.queue_ms() * 2,
         "the same bound is twice the wall time at half the achieved rate"
     );
 }
 
 #[test]
 fn the_admission_bound_is_at_least_one_clump() {
-    let tiny = PacerConfig {
-        pps: 10,
-        clump: 32,
-        queue_ms: 1,
-    };
+    let tiny = pacer_config(10, Some(32), Some(1));
     assert_eq!(tiny.max_pending(), 32);
 }
 
@@ -589,8 +573,12 @@ fn the_byte_cap_charges_the_payload_once_and_each_target() {
 fn the_option_reconciles_against_the_one_process_configuration() {
     let a = pacer_config(30_000, Some(32), None);
     assert_eq!(a, cfg(30_000, 32));
-    assert_eq!(pacer_config(1, Some(999), Some(0)).clump, CLUMP_MAX);
-    assert_eq!(pacer_config(1, Some(0), Some(0)).queue_ms, 1);
+    assert_eq!(pacer_config(1, Some(999), Some(0)).clump(), CLUMP_MAX);
+    assert_eq!(
+        pacer_config(1, Some(0), Some(0)).queue_ms(),
+        1,
+        "a zero window clamps to one millisecond"
+    );
     assert!(reconcile(Some(&a), &a).is_ok());
     let b = pacer_config(60_000, Some(32), None);
     let conflict = reconcile(Some(&a), &b).unwrap_err();
@@ -621,11 +609,7 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         } else {
             assert_eq!(
                 config().copied(),
-                Some(PacerConfig {
-                    pps: 30_000,
-                    clump: 32,
-                    queue_ms: 250,
-                })
+                Some(pacer_config(30_000, Some(32), Some(250)))
             );
             if mode == "explicit" {
                 assert_eq!(json["requestedNice"], -5);
@@ -975,11 +959,11 @@ fn microbench_schedule_overhead_and_smoothness() {
          spacing ns  p1 {} p50 {} p90 {} p99 {} max {} mean {}\n  \
          longest run of tight departures {worst_run} (bound {burst_bound})\n  \
          schedule cost {:?} total, {:?}/clump\n  stats {}",
-        cfg.clump,
-        cfg.pps,
+        cfg.clump(),
+        cfg.pps(),
         interval,
         wall,
-        (clumps * cfg.clump) as f64 / wall.as_secs_f64(),
+        (clumps * cfg.clump()) as f64 / wall.as_secs_f64(),
         pct(0.01),
         pct(0.50),
         pct(0.90),
