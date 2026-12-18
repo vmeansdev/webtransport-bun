@@ -40,6 +40,10 @@ pub(crate) fn parse_priority(nice: Option<&str>, sched: Option<&str>) -> Priorit
     request
 }
 
+// Exception (A5, 4.9 sibling): filled once, on the pacer worker when it
+// first starts, so that one read can race a JavaScript setenv. The pacer
+// is experimental and off by default. Expiry: when the addon snapshots its
+// environment knobs on the JavaScript thread at module load.
 pub(super) fn priority_request() -> &'static PriorityRequest {
     static REQUEST: OnceLock<PriorityRequest> = OnceLock::new();
     REQUEST.get_or_init(|| {

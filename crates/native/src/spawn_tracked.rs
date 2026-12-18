@@ -130,6 +130,11 @@ fn spawn_tracked_watcher(
                     }
                     panic_guard::PanicScope::LogOnly => {}
                 }
+                // Exception (A5, 4.9 sibling): read on the worker that contained the
+                // panic, so it can race a JavaScript setenv. It runs only after a
+                // contained panic, and memoizing it would change when the knob takes
+                // effect. Expiry: when the addon snapshots its environment knobs on the
+                // JavaScript thread at module load.
                 if std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1") {
                     crate::runtime_events::report_stderr!(
                         "webtransport-native: QUIC task panicked (contained): {:?}",

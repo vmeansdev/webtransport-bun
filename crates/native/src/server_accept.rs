@@ -167,6 +167,11 @@ fn build_server_endpoint(
     memory_policy.apply_flow_control(&mut transport);
     memory_policy.apply_datagram_buffers(&mut transport);
     client::apply_congestion_controller(&mut transport, congestion_control);
+    // Exception (A5, 4.9 sibling): this knob, the receive-runtime mode below
+    // and the send-batch wait are each read once per process, inside the async
+    // server start on a runtime worker, so that first read can race a
+    // JavaScript setenv. Expiry: when the addon snapshots its environment
+    // knobs on the JavaScript thread at module load.
     ack_cadence::apply(&mut transport, ack_cadence::server_ack_cadence_mode());
 
     let bound = if bind.reuse_port {

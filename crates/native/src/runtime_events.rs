@@ -197,6 +197,11 @@ pub(crate) fn tsfn_status_message(
     }
 }
 
+// Exception (A5, 4.9 sibling): read by whichever thread failed to deliver
+// a callback, so it can race a JavaScript setenv. It runs only on that
+// failure path, and memoizing it would change when the knob takes effect.
+// Expiry: when the addon snapshots its environment knobs on the JavaScript
+// thread at module load.
 fn log_expected_closes() -> bool {
     std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
         .ok()

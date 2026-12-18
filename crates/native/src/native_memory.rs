@@ -53,6 +53,11 @@ pub(crate) fn release_empty_shards<K: Eq + std::hash::Hash, V>(
 }
 
 fn release_with(drained: bool, before_collect: impl FnOnce()) -> ResidencyRelief {
+    // Exception (A5, 4.9 sibling): runtime workers read this when they
+    // collect their own caches, so it can race a JavaScript setenv. Collection
+    // runs only on an explicit releaseNativeMemory() request, and memoizing it
+    // would change when the knob takes effect. Expiry: when the addon snapshots
+    // its environment knobs on the JavaScript thread at module load.
     if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
         return ResidencyRelief {
             platform: platform_name(),
