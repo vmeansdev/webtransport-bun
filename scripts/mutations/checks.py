@@ -1,17 +1,97 @@
 """Small classification controls run before building any mutation binaries."""
 import os
 from pathlib import Path
+import shutil
 import sys
 import subprocess
 from unittest.mock import Mock, patch
 import tempfile
 import unittest
 
-from build import compile_command, compile_target, run
+from build import ROOT, compile_command, compile_target, instrument, run
 from run import disposition, evaluate
+
+# Every file an instrumented probe or its inspector can touch lives here.
+PROBE_SOURCES = ("crates/native/src", "crates/wasm/src", "packages/webtransport/src",
+                 "scripts/test-attempt.ts")
+
+
+def instrumented_groups():
+    """The (host, group, ids) batches run.py hands to build.instrument."""
+    from aggregate import supported_ids
+    from harness import CASES
+    from run import kind
+    for host in ("linux", "darwin", "win32"):
+        supported = supported_ids(host)
+        for group in ("native", "wasm", "addon", "rust-pool"):
+            ids = [n for n in sorted(supported) if n not in CASES and kind(n) == group]
+            if ids:
+                yield host, group, ids
+
+
+def copy_probe_sources(source, work):
+    for name in PROBE_SOURCES:
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        if (source / name).is_dir():
+            shutil.copytree(source / name, work / name)
+        else:
+            shutil.copy2(source / name, work / name)
+
+
+def anchor_failures(source):
+    """Instrument each batch in a copy of source and check every exact edit."""
+    from harness import CASES
+    failures = []
+    for host, group, ids in instrumented_groups():
+        with tempfile.TemporaryDirectory(prefix="wt-anchors-") as tmp:
+            work = Path(tmp)
+            copy_probe_sources(source, work)
+            try:
+                instrument(work, ids)
+            except (ValueError, AssertionError) as exc:
+                failures.append(f"{host} {group}: {exc or type(exc).__name__}")
+    texts = {}
+    for number, (path, before, after, *_) in sorted(CASES.items()):
+        if path not in texts:
+            file = source / path
+            texts[path] = file.read_text() if file.is_file() else None
+        text = texts[path]
+        if text is None or text.count(before) != 1 or before == after:
+            found = "missing file" if text is None else f"{text.count(before)} matches"
+            failures.append(f"harness {number}: {found} in {path}")
+    return failures
 
 
 class RunnerChecks(unittest.TestCase):
+    def test_every_probe_anchor_matches_exactly_once_at_head(self):
+        from aggregate import REQUIRED
+        from harness import CASES
+        covered = [n for _, _, ids in instrumented_groups() for n in ids]
+        self.assertEqual(set(covered) | CASES.keys(), REQUIRED)
+        self.assertEqual(anchor_failures(ROOT), [])
+
+    def test_anchor_gate_refuses_missing_and_duplicated_anchors(self):
+        from harness import CASES
+        from targets import TARGETS
+        harness_id = min(n for n, case in CASES.items() if case[0].startswith("crates/native/src/"))
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            copy_probe_sources(ROOT, source)
+            # A rewritten decision drops the 368 context; a copied line doubles 491.
+            path, context, _ = TARGETS[368]
+            file = source / path
+            file.write_text(file.read_text().replace(context, "if early_data.allows_early() {"))
+            path, _, expression = TARGETS[491]
+            file = source / path
+            file.write_text(file.read_text() + f"\n// {expression}\n")
+            path, before = CASES[harness_id][:2]
+            file = source / path
+            file.write_text(file.read_text().replace(before, before + before, 1))
+            failures = anchor_failures(source)
+        self.assertTrue(any("addon" in f and "368: ambiguous or missing target" in f for f in failures), failures)
+        self.assertTrue(any("native" in f and "491: ambiguous or missing target" in f for f in failures), failures)
+        self.assertIn(f"harness {harness_id}: 2 matches in {CASES[harness_id][0]}", failures)
+
     def test_build_commands_and_environment_are_scoped(self):
         for platform in ("darwin", "linux", "win32"):
             for kind in ("addon", "native", "wasm"):
