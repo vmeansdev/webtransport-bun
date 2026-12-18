@@ -18929,8 +18929,8 @@
   ],
   "5674": [
     "crates/native/src/session_napi.rs",
-    ".is_none_or(|state| state.get() != session_registry::ZeroRtt::Early)",
-    ".is_none_or(|state| state.get() == session_registry::ZeroRtt::Confirmed)",
+    "self.zero_rtt.get() != session_registry::ZeroRtt::Early",
+    "self.zero_rtt.get() == session_registry::ZeroRtt::Confirmed",
     "native",
     "session::tests::loopback_covers_datagram_stream_and_stats_paths",
     "handshake_confirmed"

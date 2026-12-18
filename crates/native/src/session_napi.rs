@@ -30,9 +30,9 @@ pub struct SessionHandle {
     /// counters outlive the registry entry. It holds the atomics only.
     pub(super) metrics: Option<std::sync::Arc<session_registry::SessionMetrics>>,
     /// The session's 0-RTT state, resolved once at construction so it
-    /// outlives the registry entry. `None` when no entry existed, read as
-    /// [`ZeroRtt::Off`](session_registry::ZeroRtt::Off).
-    zero_rtt: Option<session_registry::ZeroRttState>,
+    /// outlives the registry entry. A handle whose id had no entry gets its
+    /// own [`ZeroRtt::Off`](session_registry::ZeroRtt::Off) state.
+    zero_rtt: session_registry::ZeroRttState,
 }
 
 #[napi]
@@ -44,7 +44,8 @@ impl SessionHandle {
             None => crate::async_ops::orphan_ops(),
         };
         let metrics = session_registry::get_session_metrics(&id);
-        let zero_rtt = session_registry::zero_rtt_state(&id);
+        let zero_rtt = session_registry::zero_rtt_state(&id)
+            .unwrap_or_else(|| session_registry::ZeroRttState::new(false));
         Self {
             id: id.into(),
             peer_ip,
@@ -72,9 +73,7 @@ impl SessionHandle {
 
     #[napi(getter, js_name = "has0Rtt")]
     pub fn has_0rtt(&self) -> bool {
-        self.zero_rtt
-            .as_ref()
-            .is_some_and(|state| state.get() != session_registry::ZeroRtt::Off)
+        self.zero_rtt.get() != session_registry::ZeroRtt::Off
     }
 
     #[napi(getter, js_name = "accepted0Rtt")]
@@ -84,9 +83,7 @@ impl SessionHandle {
 
     #[napi(getter, js_name = "handshakeConfirmed")]
     pub fn handshake_confirmed(&self) -> bool {
-        self.zero_rtt
-            .as_ref()
-            .is_none_or(|state| state.get() != session_registry::ZeroRtt::Early)
+        self.zero_rtt.get() != session_registry::ZeroRtt::Early
     }
 
     #[napi]

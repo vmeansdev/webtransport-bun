@@ -33,13 +33,13 @@ const OBJECT: &str = "Result<JsObject>";
 
 #[rustfmt::skip]
 const SERVER: &[Contract] = &[
-    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics zero_rtt_state"),
+    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics ?.unwrap_or_else zero_rtt_state new"),
     ("id", "String", "", "id"),
     ("peer_ip", "String", "", "peer_ip"),
     ("peer_port", "u32", "", "peer_port"),
-    ("has_0rtt", "bool", "", "zero_rtt state.get"),
+    ("has_0rtt", "bool", "", "?.get zero_rtt"),
     ("accepted_0rtt", "bool", "self.has_0rtt", ""),
-    ("handshake_confirmed", "bool", "", "zero_rtt state.get"),
+    ("handshake_confirmed", "bool", "", "?.get zero_rtt"),
     ("connection_stats", STATS, "self.connection_stats_impl", ""),
     ("close", "WtResult<()>", "self.close_impl", ""),
     ("drain", "WtResult<()>", "", "drain_session"),
