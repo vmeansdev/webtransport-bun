@@ -45,7 +45,7 @@
     ]
   },
   "crates/native/src/arm64_allocator.rs": {
-    "sha256": "c3980dd69b6a6ddbf5139455215697dc05620a80bbbff80e58d7a97d4866bf5f",
+    "sha256": "7637ba8e2b09f3e58d7f3aa43901a920c180ac9682244ad28908c6afb813fd02",
     "candidates": [
       "const BATCH: usize = 1472 * 64 * 32;",
       "const EXPECTED_BATCH: usize = 1472 * 64 * 32;",
@@ -531,7 +531,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "3fbf606faee63bb6aba0b865e9c18523c3b346362228fa75e6e76a0db3b049d3",
+    "sha256": "42abcf9d1dec83de8149b3ffc17012b0c362b31837cc88bc5dab1abb6b95e473",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -980,7 +980,7 @@
     ]
   },
   "crates/native/src/egress_pacer_tests.rs": {
-    "sha256": "343ae5cf4142c0ebe56bc43d1bfae4d62e2c479ad061704db032eb1910d77c03",
+    "sha256": "3b2f9a98e0b5a85a5073439e12843f2d05980e32a92d1424d3b8011e37c766f8",
     "candidates": [
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
       "let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());",
@@ -1366,7 +1366,7 @@
     ]
   },
   "crates/native/src/reuseport_steering_tests.rs": {
-    "sha256": "76768d6deafc93c2215db155830340a49a51587d90869a92941a3ab2a1616dbc",
+    "sha256": "a18b45806b0001c0cd9962f65094640aea40b8b743293d2a9821156bb918b625",
     "candidates": [
       "key: 0,",
       "const BPF_MAP_CREATE: libc::c_int = 0;",
@@ -2132,7 +2132,7 @@
     "sha256": "2fec5f0612819b60c1dabb33ddc3e1d5c86d6ab5d8c44c59290c0c17ba2c3435"
   },
   "crates/native/src/spawn_tracked_tests.rs": {
-    "sha256": "65bf6e895fe68d5aea64050b31856b2e231f9abb23f20a924d2e3f2ec962556a",
+    "sha256": "ab0e4ddd9928d2ba2c26ffc0e255c87fdf65e4187f868d478671959cace58bad",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
@@ -2265,7 +2265,7 @@
     "sha256": "fd003760fea8b53ac237cc9de55e19dd95b1e2844d838ff2008fe914e133c0d0"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "48aa4d14f7c162f953e74a1f60771ff3ed72352de61a694ce47ac20f0278fb57",
+    "sha256": "506b7f473b9e2d88b4ccd2981ed88ed9db2afb36a0c9ca7441834d9a54f0e085",
     "candidates": [
       "aux: 0,",
       "const CAP: u32 = 1024;",
@@ -2429,7 +2429,7 @@
     ]
   },
   "crates/native/src/udp_send_batch/linux_tests.rs": {
-    "sha256": "bc5ae0453a8248f1a4c1b14af6320e38503c425b538e6c64bc020ec556f0bf2b",
+    "sha256": "f1d1bcf25e9694e6aa0f5e947511c8163b4ab0e199c8433da41ac41245d26302",
     "candidates": [
       "let control = Backpressure::default();",
       "let control = Backpressure::default();",
@@ -2460,7 +2460,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "64a7a786f0ff4066e046f783b80cee9501abde59a2a1231c8ec57bf5f8a2737f",
+    "sha256": "e33997ca9d9bde760a37d440c67758f70a8c530e3a513ba57b06dd3199633519",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",

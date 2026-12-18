@@ -153,8 +153,8 @@ fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
 
     let mut dst = [std::mem::MaybeUninit::uninit(); 5];
     batch.copy_to(&mut dst);
-    // SAFETY: `copy_to` returns only once every byte has been written.
     assert_eq!(
+        // SAFETY: `copy_to` returns only once every byte has been written.
         dst.map(|byte| unsafe { byte.assume_init() }),
         [1, 2, 3, 4, 5]
     );

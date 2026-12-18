@@ -38,14 +38,29 @@ impl RefConsumer {
             data_capacity,
         }
     }
+    fn at(&self, off: usize) -> *mut u8 {
+        // SAFETY: every offset the consumer reads lies inside the buffer behind `base`.
+        unsafe { self.base.add(off) }
+    }
     fn atomic_u32(&self, off: usize) -> &AtomicU32 {
-        unsafe { &*(self.base.add(off) as *const AtomicU32) }
+        // SAFETY: header words are 4-aligned in the 8-aligned buffer and only accessed atomically.
+        unsafe { &*self.at(off).cast::<AtomicU32>() }
     }
     fn read_u32(&self, pos: u32, off: usize) -> u32 {
-        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u32).read_unaligned() }
+        // SAFETY: the published record header lies inside the data region.
+        unsafe {
+            self.at(DATA_OFFSET + pos as usize + off)
+                .cast::<u32>()
+                .read_unaligned()
+        }
     }
     fn read_u64(&self, pos: u32, off: usize) -> u64 {
-        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u64).read_unaligned() }
+        // SAFETY: the published record header lies inside the data region.
+        unsafe {
+            self.at(DATA_OFFSET + pos as usize + off)
+                .cast::<u64>()
+                .read_unaligned()
+        }
     }
     fn next(&mut self) -> Option<RefRecord> {
         loop {
@@ -70,7 +85,8 @@ impl RefConsumer {
                 (32..=remaining.min(published)).contains(&rec_len) && rec_len.is_multiple_of(8),
                 "invalid record extent"
             );
-            let kind = unsafe { self.base.add(DATA_OFFSET + pos as usize + 4).read() };
+            // SAFETY: the published record header lies inside the data region.
+            let kind = unsafe { self.at(DATA_OFFSET + pos as usize + 4).read() };
             if kind == RecordType::Wrap as u8 {
                 assert_eq!(rec_len, remaining, "WRAP must reach the ring boundary");
                 self.atomic_u32(OFF_HEAD)
@@ -83,14 +99,10 @@ impl RefConsumer {
                 "payload exceeds published record"
             );
             let mut payload = vec![0u8; payload_len];
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.base
-                        .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES),
-                    payload.as_mut_ptr(),
-                    payload_len,
-                );
-            }
+            let src = self.at(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES);
+            // SAFETY: the payload lies inside the published record checked above,
+            // and `payload` is a separate local of `payload_len` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(src, payload.as_mut_ptr(), payload_len) };
             let record = RefRecord {
                 kind,
                 timestamp_ns: u64::from_le(self.read_u64(pos, 8)),
@@ -162,13 +174,16 @@ fn init_validates_geometry() {
     let mut buffer = TestBuffer::new(1024);
     let base = buffer.base();
     let len = buffer.len();
-    unsafe {
-        assert!(SinkRing::init(base, len, 1000, 0, OverflowMode::Block).is_err());
-        assert!(SinkRing::init(base, len, 512, 0, OverflowMode::Block).is_err());
-        assert!(SinkRing::init(base, 100, 1024, 0, OverflowMode::Block).is_err());
-        let ring = SinkRing::init(base, len, 1024, FLAG_FRAMING, OverflowMode::Block).unwrap();
-        assert_eq!(ring.state(), STATE_ACTIVE);
-    }
+    // SAFETY: `buffer` covers `len` bytes, outlives every ring below and has no
+    // other producer; a refused init writes nothing.
+    assert!(unsafe { SinkRing::init(base, len, 1000, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above.
+    assert!(unsafe { SinkRing::init(base, len, 512, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above; 100 bytes is less than the buffer.
+    assert!(unsafe { SinkRing::init(base, 100, 1024, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above.
+    let ring = unsafe { SinkRing::init(base, len, 1024, FLAG_FRAMING, OverflowMode::Block) };
+    assert_eq!(ring.unwrap().state(), STATE_ACTIVE);
     let consumer = RefConsumer::new(base, 1024);
     assert_eq!(
         consumer.atomic_u32(OFF_MAGIC).load(Ordering::Relaxed),
@@ -189,6 +204,7 @@ fn round_trip_preserves_records_exactly() {
     let mut buffer = TestBuffer::new(4096);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, 4096, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, 4096);
     let payloads = [3usize, 0, 17, 256, 800];
@@ -219,6 +235,7 @@ fn fuzz_wraparound_fifo_integrity() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, cap);
     let mut rng = Rng(0x5744_2026);
@@ -273,6 +290,7 @@ fn cursor_wraparound_across_u32_boundary() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     // Park both free-running cursors just below u32::MAX at a position
     // that is ring-aligned (a multiple of cap keeps geometry honest).
@@ -405,6 +423,7 @@ fn drop_newest_counts_and_discloses_gap() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe {
         SinkRing::init(base, len, cap, FLAG_DROP_NEWEST, OverflowMode::DropNewest).unwrap()
     };
@@ -481,6 +500,7 @@ fn terminal_always_commits_and_is_exactly_once() {
         let mut buffer = TestBuffer::new(cap);
         let base = buffer.base();
         let len = buffer.len();
+        // SAFETY: `buffer` outlives the ring and has no other producer.
         let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
         let mut consumer = RefConsumer::new(base, cap);
         // Position the tail: write one record whose padded length lands
@@ -514,6 +534,7 @@ fn exited_state_is_visible() {
     let mut buffer = TestBuffer::new(1024);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(base, len, 1024, FLAG_PRODUCER_NOTIFIES, OverflowMode::Block).unwrap()
     };
@@ -839,6 +860,7 @@ fn spawn_task_harness(
     let mut buffer = TestBuffer::new(data_capacity);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe { SinkRing::init(base, len, data_capacity, flags, mode).unwrap() };
     let (tx, rx) = tokio::sync::mpsc::channel(16);
     let counters = std::sync::Arc::new(SinkCounters::default());
@@ -1263,6 +1285,7 @@ fn exit_guard_fires_on_panic_unwind() {
 async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
     let cap: u32 = 4096;
     let mut buffer = TestBuffer::new(cap);
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
     };
@@ -1305,6 +1328,7 @@ async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
 async fn task_exit_callback_runs_once_after_eof() {
     let cap: u32 = 4096;
     let mut buffer = TestBuffer::new(cap);
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
     };
@@ -1463,6 +1487,7 @@ fn golden_vector_layout_v1() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe {
         SinkRing::init(
             base,
@@ -1483,7 +1508,12 @@ fn golden_vector_layout_v1() {
     ring.push_terminal(RecordType::Reset, 0x2122_2324_2526_2728, 45, &[], 77);
 
     let dump: Vec<u8> = (0..DATA_OFFSET + 160)
-        .map(|i| unsafe { base.add(i).read() })
+        .map(|i| {
+            // SAFETY: `i` stays below DATA_OFFSET + 160, inside `buffer`.
+            let byte = unsafe { base.add(i) };
+            // SAFETY: as above; the ring is idle while the dump is read.
+            unsafe { byte.read() }
+        })
         .collect();
     let hex: String = dump.iter().map(|b| format!("{b:02x}")).collect();
     // Spot-check the load-bearing fields before pinning the whole dump:

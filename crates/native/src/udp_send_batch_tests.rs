@@ -135,6 +135,8 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
                 refill,
                 fired: false.into(),
             });
+            // SAFETY: the waker owns the one `Arc<DrainOnClone>` reference
+            // passed in, and every VTABLE entry treats `data` as exactly that.
             let waker = unsafe {
                 Waker::from_raw(std::task::RawWaker::new(
                     Arc::into_raw(state).cast(),
@@ -674,6 +676,8 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
             drops: AtomicU64::new(0),
             locked_drops: AtomicU64::new(0),
         });
+        // SAFETY: the waker owns the cloned `Arc<Probe>` reference passed in,
+        // and every VTABLE entry treats `data` as exactly that.
         let waker = unsafe {
             Waker::from_raw(std::task::RawWaker::new(
                 Arc::into_raw(Arc::clone(&probe)).cast(),

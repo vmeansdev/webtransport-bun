@@ -32,12 +32,15 @@ fn tracked_idle(metrics: &ServerMetrics, owners: &[u64]) -> bool {
     outstanding == 0
 }
 
-async fn noop_task() {}
+fn noop_task() -> impl Future<Output = ()> {
+    std::future::ready(())
+}
 async fn hang_task() {
     pending::<()>().await;
 }
-async fn panic_task() {
-    panic!("tracked boom");
+/// Panics on its first poll, inside the tracked task.
+fn panic_task() -> impl Future<Output = ()> {
+    std::future::poll_fn(|_| panic!("tracked boom"))
 }
 
 #[tokio::test(flavor = "current_thread")]

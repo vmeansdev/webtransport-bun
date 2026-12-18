@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "e2a43a1dcdbdc1e8db0b02a6dcbc1732d36e6a9971ab3e2a13b0210be98f04d1",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "f8d9eca1f8359304f89f52722a5aeaf32e544f5df9a850eac772b165791b2fcd",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -671,8 +671,8 @@
   },
   "file/crates/native/src/egress_pacer_tests.rs": {
     "decision": "no-default",
-    "digest": "f072b5ddafa17486df92524446ced52d3952afa5cf22702536dcbfb596925dad",
-    "reason": "crates/native/src/egress_pacer_tests.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "dfac124993c8f10e5e51b5cea840c4c585cc86654494c83f25b74b5166a69738",
+    "reason": "crates/native/src/egress_pacer_tests.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/egress_pacer/reports.rs": {
     "decision": "no-default",
@@ -761,7 +761,7 @@
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
-    "digest": "0cd06a44e523ab4bb4f866cfb1510d8c441f998e518207cc876171aa8164bdb9",
+    "digest": "332ea3568a5dd13889fe0c9c46826df8a3501dd44f1db16590be3fcdd6143348",
     "reason": "crates/native/src/arm64_allocator.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/native_memory.rs": {
@@ -776,13 +776,13 @@
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "67711d77910a85882d4c577b6ff211ad1815216b265ca8dceff80e29b9fe00eb",
-    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault.; review fixes — d66d5d9b Skip empty chunks in the any-split framing fault test. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "d60f671d735b69dad4dc335ef40a794aaeb16746221a3c98f923db65811ce7a9",
+    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault.; review fixes — d66d5d9b Skip empty chunks in the any-split framing fault test. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "d1f66f28862edc41965d1afb684a5c62ec8c74b0b0be7daf04d2747786111b6b",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "bcefb35f8fca9acefa811a88e9055e9568fb247855be97bd25a80db2aea51809",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -826,8 +826,8 @@
   },
   "file/crates/native/src/udp_send_batch/linux_tests.rs": {
     "decision": "no-default",
-    "digest": "e556b9ed39693147d1ddbe460b83850b52ce42743459d12c281a64610dab9a9e",
-    "reason": "crates/native/src/udp_send_batch/linux_tests.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed."
+    "digest": "c6450c1e6dec887a56e1d4f205434cc12237542e4e79ae2adb5b4067809761c2",
+    "reason": "crates/native/src/udp_send_batch/linux_tests.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/vendor/wtransport-fork/wtransport/src/driver/session_commands.rs": {
     "decision": "no-default",
@@ -1521,8 +1521,8 @@
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "449a6e4e15496cefa3f92da425497aa7c87764ced34fd79e395dd93f78fbdfc8",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Accept a close that overtakes the connect in the per-connection panic test; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "49811aacdbadf62f153b683dababdfbe5ce6f1b1ef61c2c6e276baeb0f1fc57b",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Accept a close that overtakes the connect in the per-connection panic test; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
@@ -2376,8 +2376,8 @@
   },
   "file/crates/native/src/reuseport_steering_tests.rs": {
     "decision": "no-default",
-    "digest": "677f468d2508e665d5b204c32e3d0ee2295abe0fda1aa65e544de3539066812e",
-    "reason": "crates/native/src/reuseport_steering_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "cde6f35e1ed35830ebe3c08f458fa65a09b2eec96c8fadf3a5970a407ffa2ccb",
+    "reason": "crates/native/src/reuseport_steering_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/stream_sink/geometry.rs": {
     "decision": "no-default",

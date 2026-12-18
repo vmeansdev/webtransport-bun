@@ -1089,15 +1089,13 @@ fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     *priority_achieved().lock().unwrap() = Some(achieved);
     let value = &priority_json()["achieved"];
     assert!(value["schedErrno"].as_i64().is_some_and(|e| e > 0));
-    // SAFETY: Both getters address this thread and param is valid writable storage.
     let mut param = libc::sched_param { sched_priority: 0 };
-    let nice = unsafe {
-        assert_eq!(libc::sched_getparam(0, &mut param), 0);
-        *libc::__errno_location() = 0;
-        let level = libc::getpriority(libc::PRIO_PROCESS as _, 0);
-        assert_eq!(*libc::__errno_location(), 0);
-        level
-    };
+    // SAFETY: the call addresses this thread and `param` is valid writable storage.
+    assert_eq!(unsafe { libc::sched_getparam(0, &mut param) }, 0);
+    super::priority::clear_errno();
+    // SAFETY: plain integer arguments addressing this thread; no caller memory.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
+    assert_eq!(super::priority::errno(), 0);
     assert_eq!(value["rtPriority"], param.sched_priority);
     assert_eq!(value["nice"], nice);
     if nice != -20 {

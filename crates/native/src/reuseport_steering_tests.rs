@@ -108,6 +108,7 @@ fn live_sockarray_insert_and_noexist_refusal() {
         max_entries: 4,
         map_flags: 0,
     };
+    // SAFETY: `create` is a live, fully initialised attr of the size passed.
     let map_fd = unsafe {
         libc::syscall(
             libc::SYS_bpf,
@@ -131,6 +132,8 @@ fn live_sockarray_insert_and_noexist_refusal() {
         bpf_fd: map_fd as u32,
         file_flags: 0,
     };
+    // SAFETY: `pin` is a live, fully initialised attr of the size passed, and
+    // `c_path` outlives the call.
     let pinned = unsafe {
         libc::syscall(
             libc::SYS_bpf,
@@ -173,6 +176,7 @@ fn live_sockarray_insert_and_noexist_refusal() {
 
     drop(socket);
     drop(second);
+    // SAFETY: the test owns `map_fd` and closes it once.
     unsafe { libc::close(map_fd as libc::c_int) };
     let _ = std::fs::remove_file(&pin_path);
     let _ = std::fs::remove_dir(&pin_dir);
