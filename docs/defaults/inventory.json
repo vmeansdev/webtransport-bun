@@ -473,7 +473,7 @@
     ]
   },
   "crates/native/src/client_stream/bridge_panic_tests.rs": {
-    "sha256": "977937bf556bf36a71f611307ffc5ac707836e7600cdb119c5cdf98228bf7390",
+    "sha256": "73b29a86f7932144121b88fbf0d8f317e219b21a17b1285c29409c7a3686c0bb",
     "candidates": [
       "const BOUND: Duration = Duration::from_secs(3);",
       "const FAULT: StreamFault = StreamFault::Code(\"E_INTERNAL\");",
@@ -482,7 +482,8 @@
       "let session = Arc::new(crate::session_registry::SessionMetrics::default());",
       "let (tx, rx) = mpsc::channel(4);",
       "let (done_tx, done_rx) = oneshot::channel();",
-      "const CLOSED: StreamFault = StreamFault::Code(\"E_SESSION_CLOSED\");"
+      "const CLOSED: StreamFault = StreamFault::Code(\"E_SESSION_CLOSED\");",
+      "let (_tx, rx) = mpsc::channel(4);"
     ]
   },
   "crates/native/src/client_stream/bridge_release_tests.rs": {
@@ -507,14 +508,14 @@
     ]
   },
   "crates/native/src/client_stream/bridges_write.rs": {
-    "sha256": "ee9e046539211833c59cf6604d2bfbe40730144af72787a99db7280db8ec115d",
+    "sha256": "8df86270ab5f5bd0f89f000be78150ed5ec34f534aa34b993e7406ace0e01877",
     "candidates": [
       "ended: false,",
       "let (tx, mut rx) = mpsc::channel(1);"
     ]
   },
   "crates/native/src/client_stream/bridges_write/spawn.rs": {
-    "sha256": "df169cf326caa157798635cf53c0fea320255f48928556a21253191cc04c9cb5"
+    "sha256": "fb3378727dbec330030d14eb4f175eb03de073e4799c51a6b0a4be65c2324ca5"
   },
   "crates/native/src/client_stream/budget.rs": {
     "sha256": "69840baac2051a42b881cd99af77e73da57b18234431765a11437e27a78cb1aa"
