@@ -13,7 +13,7 @@ struct Ctrl([u8; CTRL_LEN]);
 /// ECN as IP_TOS / IPV6_TCLASS and, for a GSO transmit, UDP_SEGMENT.
 /// Returns the number of control bytes used. `hdr` keeps a pointer into
 /// `ctrl`, so `ctrl` must stay in place until the header has been sent.
-fn encode_ctrl(transmit: &OwnedTransmit, ctrl: &mut Ctrl, hdr: &mut libc::msghdr) -> usize {
+fn encode_ctrl(transmit: &Transmit<'_>, ctrl: &mut Ctrl, hdr: &mut libc::msghdr) -> usize {
     hdr.msg_control = ctrl.0.as_mut_ptr() as *mut libc::c_void;
     hdr.msg_controllen = CTRL_LEN as _;
     let mut used = 0usize;
@@ -95,11 +95,10 @@ pub(super) fn try_send_priority(
     socket: &std::net::UdpSocket,
     transmit: &Transmit<'_>,
 ) -> PrioritySend {
-    let owned = OwnedTransmit::from_transmit(transmit);
-    let name = socket2::SockAddr::from(owned.destination);
+    let name = socket2::SockAddr::from(transmit.destination);
     let mut iovec = libc::iovec {
-        iov_base: owned.contents.as_ptr() as *mut libc::c_void,
-        iov_len: owned.contents.len(),
+        iov_base: transmit.contents.as_ptr() as *mut libc::c_void,
+        iov_len: transmit.contents.len(),
     };
     let mut ctrl = Ctrl([0u8; CTRL_LEN]);
     // SAFETY: msghdr is plain C data; null pointers and zero lengths are valid.
@@ -108,10 +107,12 @@ pub(super) fn try_send_priority(
     hdr.msg_namelen = name.len();
     hdr.msg_iov = &mut iovec;
     hdr.msg_iovlen = 1;
-    encode_ctrl(&owned, &mut ctrl, &mut hdr);
-    classify_priority_send(owned.segment_size, owned.contents.len(), || {
-        // SAFETY: `name`, `iovec`, `ctrl` and the payload outlive this call and
-        // are only read by the kernel; the borrowed socket keeps the fd open.
+    encode_ctrl(transmit, &mut ctrl, &mut hdr);
+    classify_priority_send(transmit.segment_size, transmit.contents.len(), || {
+        // SAFETY: `name`, `iovec` and `ctrl` live on this frame. The iovec
+        // points into `transmit.contents`, which the `&Transmit` borrow keeps
+        // alive for this whole call, and sendmsg only reads it before it
+        // returns. The borrowed socket keeps the fd open.
         let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &hdr, 0) };
         if sent < 0 {
             Err(io::Error::last_os_error())
@@ -141,7 +142,7 @@ fn build_messages(
             hdr.msg_namelen = name.len();
             hdr.msg_iov = iovec;
             hdr.msg_iovlen = 1;
-            encode_ctrl(transmit, ctrl, &mut hdr);
+            encode_ctrl(&transmit.as_transmit(), ctrl, &mut hdr);
             libc::mmsghdr {
                 msg_hdr: hdr,
                 msg_len: 0,

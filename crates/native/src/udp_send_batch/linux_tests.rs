@@ -5,7 +5,7 @@ use super::*;
 fn controls(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int, Vec<u8>)> {
     let mut ctrl = Ctrl([0u8; CTRL_LEN]);
     let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
-    let used = encode_ctrl(&transmit, &mut ctrl, &mut hdr);
+    let used = encode_ctrl(&transmit.as_transmit(), &mut ctrl, &mut hdr);
     assert_eq!(hdr.msg_control, ctrl.0.as_mut_ptr().cast());
     assert_eq!(
         hdr.msg_controllen as usize, used,
