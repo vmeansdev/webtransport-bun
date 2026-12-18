@@ -33,6 +33,10 @@ pub(super) fn publish_ready_marker(path: &Path, port: u16) -> std::io::Result<()
 // getrusage/getrlimit are POSIX-only; on other hosts (Windows CI builds the
 // harness bins too) the resource readings report as absent.
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "getrusage has no std equivalent; the call writes one local MaybeUninit, read only after success"
+)]
 fn rusage_self() -> Option<libc::rusage> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: the out-pointer is a local of the right type.

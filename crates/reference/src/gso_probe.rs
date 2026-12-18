@@ -4,6 +4,11 @@
 //! probe fails, so this is the only direct way to see which world the bench
 //! runner is in.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 use std::net::UdpSocket;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

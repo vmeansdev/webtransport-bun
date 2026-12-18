@@ -1,3 +1,8 @@
+#![expect(
+    unsafe_code,
+    reason = "the inherited control socket arrives as a raw fd; checking its peer, adopting and reading it takes getppid/geteuid, fcntl, from_raw_fd, getsockopt and recv, each block documented"
+)]
+
 use super::*;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixDatagram;

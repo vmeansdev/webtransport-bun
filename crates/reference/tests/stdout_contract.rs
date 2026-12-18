@@ -3,6 +3,12 @@
 //! the load-client transcript). These run the real binaries and fail if a
 //! diagnostic reaches stdout instead of stderr.
 
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "this file is test code throughout; clippy exempts only #[test] fns and #[cfg(test)] modules, not the helpers of an integration test"
+)]
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

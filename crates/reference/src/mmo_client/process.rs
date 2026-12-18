@@ -3,6 +3,10 @@ use super::*;
 // getrusage/getrlimit are POSIX-only; on other hosts (Windows CI builds the
 // harness bins too) the resource readings report as absent.
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "getrusage/getrlimit have no std equivalent; each call writes one local MaybeUninit read only after success"
+)]
 fn rusage_self() -> Option<libc::rusage> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
     // SAFETY: the out-pointer is a local of the right type.
@@ -47,6 +51,10 @@ pub(super) fn self_cpu_ms() -> Option<f64> {
 }
 
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "getrusage/getrlimit have no std equivalent; each call writes one local MaybeUninit read only after success"
+)]
 pub(super) fn current_nofile_soft_limit() -> Option<u64> {
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
     // SAFETY: the out-pointer is a local of the right type.
@@ -88,6 +96,10 @@ pub(super) fn spawn_rss_guard() {
                     client_rss_limit_mb()
                 );
                 let _ = std::io::Write::flush(&mut std::io::stdout());
+                #[expect(
+                    clippy::exit,
+                    reason = "the RSS guard must stop the process from a task at once with its documented exit code; unwinding to main could wait on the very sessions that grew it"
+                )]
                 std::process::exit(EXIT_RSS_GUARD);
             }
         }

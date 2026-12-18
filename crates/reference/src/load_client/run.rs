@@ -260,6 +260,10 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         println!("load-client: PASS");
     } else {
         println!("load-client: FAIL (errors present or no successful sessions)");
+        #[expect(
+            clippy::exit,
+            reason = "FAIL is a verdict, not a run error: the report is complete, and main's Err path would add a misleading Error: line"
+        )]
         std::process::exit(1);
     }
 

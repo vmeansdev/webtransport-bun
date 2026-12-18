@@ -5,6 +5,12 @@
 //! Starts an HTTP health server on 127.0.0.1:4434 for Playwright readiness probing
 //! (QUIC/HTTP3 does not respond to regular HTTP GET).
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 mod admission;
 use admission::Admission;
 use std::net::SocketAddr;

@@ -49,6 +49,10 @@ fn class_name(class: u32) -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "pthread QoS calls have no std equivalent; each block makes one documented call"
+)]
 fn read_self() -> String {
     // Read as an integer: libc's type is a Rust enum, and a class it does not
     // list would be an invalid value.
@@ -70,6 +74,10 @@ fn read_self() -> String {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    unsafe_code,
+    reason = "pthread QoS calls have no std equivalent; each block makes one documented call"
+)]
 pub(crate) fn apply_self() {
     let Some(requested) = requested() else {
         let _ = MAIN_ACHIEVED.set(read_self());

@@ -7,6 +7,41 @@ members = [
 resolver = "3"
 exclude = ["vendor"]
 
+# Shared lint policy; every member opts in with `[lints] workspace = true`.
+# Exceptions are narrow `#[expect(lint, reason = "...")]` attributes, which
+# fail the build once they go stale. clippy.toml relaxes unwrap, expect,
+# panic, print and dbg for test code only.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_future = "deny"
+unused_async = "deny"
+or_fun_call = "deny"
+large_futures = "deny"
+large_enum_variant = "deny"
+large_stack_frames = "deny"
+mem_forget = "deny"
+exit = "deny"
+
 [workspace.dependencies]
 # Fork of BiagioFesta/wtransport carrying 0-RTT support, the WebTransport
 # conformance work, and dynamic QPACK (branch feat/qpack-dynamic, which stacks

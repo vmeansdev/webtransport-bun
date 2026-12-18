@@ -91,8 +91,8 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "9904328b2cd49c7ff87c6661c1098baaf73fd48dfd767858ae530e5f559cafb0",
-    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "18703cf896dc3f7411d5fb24ed7387df9f7a00033f5f43e5f2b4689da5f3768e",
+    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
@@ -101,8 +101,8 @@
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
-    "digest": "00297bd2788d7b226599bfaf35c150d7677878b0210b358190db1ab7c28a8cb6",
-    "reason": "crates/reference/src/main.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "2a39693698332b77fd7a23b23d1876f6b067b79b8ea48556b9879a063c10252f",
+    "reason": "crates/reference/src/main.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/recording.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "d015f98af9dc5955662936bbd6f67cc4ee27f0869a00eeee38f7dc07e785b353",
-    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched — behavior is nil unless the opt-in env equals 1; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
+    "digest": "5cee706f332e1374b3104fdb2471310845dd4f4f2d583a4943fef295ffda268f",
+    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched — behavior is nil unless the opt-in env equals 1; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -1611,8 +1611,8 @@
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
-    "digest": "ae3aad327e225d50af6e9790bbf51ea45b4066eeea491eff214e7411fae32a1c",
-    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
+    "digest": "4c13bdd1e92925f03850f9b3e5ab5e67a2599b5542ce5b565565942b74772f24",
+    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
@@ -1626,8 +1626,8 @@
   },
   "file/crates/reference/src/g6_server/sys.rs": {
     "decision": "no-default",
-    "digest": "6afbf24e20919500d3370c774608953e9037a3387039c822616bc61ba053316c",
-    "reason": "crates/reference/src/g6_server/sys.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "5e2c98c7fb841dfcea8af68fc9634833242eb151ecfd9029949a7efbfd641a8e",
+    "reason": "crates/reference/src/g6_server/sys.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/g6_sharding.rs": {
     "decision": "no-default",
@@ -1641,8 +1641,8 @@
   },
   "file/crates/reference/src/mmo_client.rs": {
     "decision": "no-default",
-    "digest": "971fbe28771b03ee5f31d77a6c8d74f7a560eef001067179679b53623ba8b423",
-    "reason": "crates/reference/src/mmo_client.rs: phase 6 P4 review — 11c72c65 parses MMO_CLIENT_QOS through thread_qos::init() at the top of main and exits 2 with the same message on refusal, so a bad value is refused before any output on every platform. The accepted values and the unset/empty opt-out are unchanged. No shipped default is added or changed; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
+    "digest": "e86914f287637461ca558440dcdead50596e281e9a925018d97e238c2d286771",
+    "reason": "crates/reference/src/mmo_client.rs: phase 6 P4 review — 11c72c65 parses MMO_CLIENT_QOS through thread_qos::init() at the top of main and exits 2 with the same message on refusal, so a bad value is refused before any output on every platform. The accepted values and the unset/empty opt-out are unchanged. No shipped default is added or changed; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/args.rs": {
     "decision": "no-default",
@@ -1661,8 +1661,8 @@
   },
   "file/crates/reference/src/mmo_client/process.rs": {
     "decision": "no-default",
-    "digest": "f8a527b3fbf494b699946b1731e0e8b53bf926d2f636b44e173112d74302a671",
-    "reason": "crates/reference/src/mmo_client/process.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "b22a7fd0d3809b4e4bce406f27b40f6343bd9141acbe0f6120d3fe022dc3d6e5",
+    "reason": "crates/reference/src/mmo_client/process.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/run.rs": {
     "decision": "no-default",
@@ -1686,8 +1686,8 @@
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
-    "digest": "242693fbb6d94574a5e1b2f3b66c29d421f1bfc19844404ad4bfb2554eed3525",
-    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed; phase 7 — the non-macOS apply_self narrows to pub(crate) like its macOS twin; no shipped default is added or changed"
+    "digest": "f8321133bfa65d52f3ef9c5e616e916a833827db09e4087eacefb02c35c3d2ff",
+    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed; phase 7 — the non-macOS apply_self narrows to pub(crate) like its macOS twin; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",
@@ -1696,8 +1696,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux.rs": {
     "decision": "no-default",
-    "digest": "53e4a506c06f347c3f5b883dafc5b1a5ff1f0d414aaf30a6ede7574acdf0ab80",
-    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed"
+    "digest": "d191b3d0bb4e1773e0b10ea8ba0983a4b492fee371c8ef43f11f9d819278cf97",
+    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/wasm/src/bridge.rs": {
     "decision": "no-default",
@@ -2121,8 +2121,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic.rs": {
     "decision": "no-default",
-    "digest": "7638442d30d854a6f7bc1d2eb63ca877138760595a3545f96af6c4274a6e5617",
-    "reason": "crates/reference/src/receiver_diagnostic.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "f8bd7ddfc6ba8671d88236d119a50e945f4bb59456a9a925705b77260d335e2c",
+    "reason": "crates/reference/src/receiver_diagnostic.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/wasm/src/bridge/session_io.rs": {
     "decision": "no-default",
@@ -2231,13 +2231,13 @@
   },
   "file/crates/adversary/Cargo.toml": {
     "decision": "no-default",
-    "digest": "93625eb34b85f685974711339c8dda801f5f9a73aba71d66c986137401d6fa06",
-    "reason": "crates/adversary/Cargo.toml: phase 6 P3 review — 085623eb inherits rustls (ring, std) and tokio from the workspace with the same features and updates the comment. Test tool, never shipped: no shipped default is added or changed."
+    "digest": "c31145c56627e288a3edb0a00d216e08648873fc097263e4669db40e44ff6784",
+    "reason": "crates/adversary/Cargo.toml: phase 6 P3 review — 085623eb inherits rustls (ring, std) and tokio from the workspace with the same features and updates the comment. Test tool, never shipped: no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/Cargo.toml": {
     "decision": "no-default",
-    "digest": "05382d65f850a9150446f1344c0e611618668017f2ae2deccb3c759461dc1ab6",
-    "reason": "crates/reference/Cargo.toml: phase 6 P3 review — 085623eb inherits libc, tokio, socket2 and serde_json from the workspace; de408981 takes quinn-udp without default features so its log feature no longer reaches workspace builds of native. Reference tool, never shipped: no shipped default is added or changed."
+    "digest": "7d9fd1fed87c4c48194626b36b1cfe6d41aa57769a29d3696026f1617f898f9d",
+    "reason": "crates/reference/Cargo.toml: phase 6 P3 review — 085623eb inherits libc, tokio, socket2 and serde_json from the workspace; de408981 takes quinn-udp without default features so its log feature no longer reaches workspace builds of native. Reference tool, never shipped: no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/g6_server/summary.rs": {
     "decision": "no-default",
@@ -2281,8 +2281,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux_tests.rs": {
     "decision": "no-default",
-    "digest": "9008999478708b4e49727d9e3ac8b1ab0ffc95dd3b178d7976136ca36ce41912",
-    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed"
+    "digest": "2d3b7a59146933a9fadf201d6d0234384f9d50542e8b39d5f862ed5fb492c079",
+    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/receiver_diagnostic_tests.rs": {
     "decision": "no-default",
@@ -2336,8 +2336,8 @@
   },
   "file/Cargo.toml": {
     "decision": "no-default",
-    "digest": "b305badd3188567b172a71c1f8f0ba69960f88124a49f49b91c7e7bbad51de9a",
-    "reason": "Cargo.toml: phase 6 P3 review — 085623eb adds [workspace.dependencies] entries for libc, rustls (default-features = false), serde_json, socket2 and tokio, which native, reference and adversary now inherit with their own feature lists. Cargo.lock byte-identical and the workspace feature set unchanged at that commit. No shipped default is added or changed."
+    "digest": "65850d8fabc43da54541adc4c1fd461339ddbce4c62227f4f722407f81cb13b6",
+    "reason": "Cargo.toml: phase 6 P3 review — 085623eb adds [workspace.dependencies] entries for libc, rustls (default-features = false), serde_json, socket2 and tokio, which native, reference and adversary now inherit with their own feature lists. Cargo.lock byte-identical and the workspace feature set unchanged at that commit. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/native/src/client/env_teardown.rs": {
     "decision": "no-default",
@@ -2421,8 +2421,8 @@
   },
   "file/crates/reference/tests/stdout_contract.rs": {
     "decision": "no-default",
-    "digest": "291183e6f47f38a732f29a8f8c07be85c1706e7d88e744cb75c064256ef9fd76",
-    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed. Then phase 6 review fix — Server::start now creates a ready dir unique to the run (pid, clock and a counter) with create_dir, so a stale ports file from an earlier run with the same pid is never read as current, and a ReadyDir guard removes it on drop even when start-up panics. Test-only; no shipped default is added or changed."
+    "digest": "4737cd762700fde9788d79221b557252765d587b7a399f8df5a3ed5768e69a3f",
+    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed. Then phase 6 review fix — Server::start now creates a ready dir unique to the run (pid, clock and a counter) with create_dir, so a stale ports file from an earlier run with the same pid is never read as current, and a ReadyDir guard removes it on drop even when start-up panics. Test-only; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   },
   "file/crates/reference/src/lib.rs": {
     "decision": "no-default",
@@ -2431,7 +2431,17 @@
   },
   "file/crates/reference/src/gso_probe.rs": {
     "decision": "no-default",
-    "digest": "20d8385394ad39cb2ab49c025980f5dace181bdc4600c25b4fd6b455bafd7935",
-    "reason": "crates/reference/src/gso_probe.rs: phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
+    "digest": "2b84ab9c3f74189a967e419136fffa63a9d8afb090e3b92b8114630d21689435",
+    "reason": "crates/reference/src/gso_probe.rs: phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+  },
+  "file/crates/reference/src/latency_probe.rs": {
+    "decision": "no-default",
+    "digest": "b5c3c7f8105b969adb59a17601fed3a73f695ebfb1031d21f9c7efc290415890",
+    "reason": "crates/reference/src/latency_probe.rs: phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+  },
+  "file/crates/reference/src/smoke_client.rs": {
+    "decision": "no-default",
+    "digest": "379fcdef50f7b8635264fe3c7cb789e15580fbe7ddb3c0b31e715914b603c0d7",
+    "reason": "crates/reference/src/smoke_client.rs: phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
   }
 }

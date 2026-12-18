@@ -1,3 +1,7 @@
+#![expect(
+    clippy::print_stdout,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
 #[path = "g6_server/admission.rs"]
 mod admission;
 #[path = "g6_server/emitter.rs"]

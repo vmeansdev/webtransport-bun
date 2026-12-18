@@ -26,6 +26,12 @@
 //! reconnects with **no permit pool at all** (`--storm-concurrency 0`), and the
 //! accept series the gate reads is the server's own.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 mod g6_sharding;
 mod receiver_diagnostic;
 

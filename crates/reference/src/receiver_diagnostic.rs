@@ -235,6 +235,13 @@ impl Diagnostic {
         }
     }
 
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(
+            clippy::unused_async,
+            reason = "one signature for both platforms; only the Linux channel awaits its ACK"
+        )
+    )]
     pub(crate) async fn start(&mut self, addresses: &[SocketAddr]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         if let Some(channel) = self.channel.as_mut() {

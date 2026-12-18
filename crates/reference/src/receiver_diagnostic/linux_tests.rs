@@ -1,3 +1,8 @@
+#![expect(
+    unsafe_code,
+    reason = "the tests read their own pid/euid and the channel's descriptor flags through libc, each block documented"
+)]
+
 use super::*;
 use std::os::fd::IntoRawFd;
 

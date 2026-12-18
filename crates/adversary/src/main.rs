@@ -11,6 +11,13 @@
 //! sent (the server, not this process, is the system under test), 2 on
 //! invalid arguments, and 3 if any of its own flood tasks panicked.
 
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; adversarial-protocol.test.ts matches its lines exactly"
+)]
+
 mod scenarios;
 
 use std::net::{Ipv4Addr, SocketAddr};

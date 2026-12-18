@@ -1,6 +1,12 @@
 //! WebTransport load client. Connects to a server and generates datagram + stream load.
 //! Used by tools/load for CI and soak tests.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 #[path = "load_client/config.rs"]
 mod config;
 #[path = "load_client/deadline.rs"]
