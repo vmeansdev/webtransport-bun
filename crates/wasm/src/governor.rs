@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use web_time::{Duration, Instant};
 
-const HOST_TIMER_MAX_MS: u64 = i32::MAX as u64;
 const RATE_LIMIT_FP_SCALE: u128 = 1_000_000;
 const MIN_RATE_LIMIT_BUCKET_CAP: usize = 64;
 
@@ -23,164 +22,6 @@ const IPV6_AGGREGATE_PREFIX_BITS: u32 = 64;
 /// throttled to one host's budget, while a spray across the block still hits a
 /// ceiling far below `hosts × per-IP rate`.
 const AGGREGATE_RATE_MULTIPLIER: u32 = 8;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WasmLimits {
-    pub max_sessions: usize,
-    pub max_handshakes_in_flight: usize,
-    pub max_streams_per_session_bidi: usize,
-    pub max_streams_per_session_uni: usize,
-    pub max_streams_global: usize,
-    pub max_datagram_size: usize,
-    pub max_queued_bytes_global: usize,
-    pub max_queued_bytes_per_session: usize,
-    pub max_queued_bytes_per_stream: usize,
-    pub backpressure_timeout_ms: u64,
-    pub handshake_timeout_ms: u64,
-    pub idle_timeout_ms: u64,
-}
-
-impl Default for WasmLimits {
-    fn default() -> Self {
-        Self {
-            max_sessions: 2000,
-            max_handshakes_in_flight: 200,
-            max_streams_per_session_bidi: 200,
-            max_streams_per_session_uni: 200,
-            max_streams_global: 50_000,
-            max_datagram_size: 1200,
-            max_queued_bytes_global: 512 * 1024 * 1024,
-            max_queued_bytes_per_session: 2 * 1024 * 1024,
-            max_queued_bytes_per_stream: 256 * 1024,
-            backpressure_timeout_ms: 5_000,
-            handshake_timeout_ms: 10_000,
-            idle_timeout_ms: 60_000,
-        }
-    }
-}
-
-impl WasmLimits {
-    pub fn validate(&self) -> Result<(), String> {
-        // The stream and queued-byte caps may be 0 (refuse everything), as on
-        // native; see LIMIT_FLOORS in packages/webtransport/src/shared/options/limit-ranges.ts.
-        let positive_usize = [
-            ("maxSessions", self.max_sessions),
-            ("maxHandshakesInFlight", self.max_handshakes_in_flight),
-            ("maxDatagramSize", self.max_datagram_size),
-        ];
-        for (name, value) in positive_usize {
-            if value == 0 {
-                return Err(format!("E_INTERNAL: {name} must be a positive integer"));
-            }
-        }
-        let positive_u64 = [
-            ("backpressureTimeoutMs", self.backpressure_timeout_ms),
-            ("handshakeTimeoutMs", self.handshake_timeout_ms),
-            ("idleTimeoutMs", self.idle_timeout_ms),
-        ];
-        for (name, value) in positive_u64 {
-            if value == 0 {
-                return Err(format!("E_INTERNAL: {name} must be a positive integer"));
-            }
-            if value > HOST_TIMER_MAX_MS {
-                return Err(format!(
-                    "E_INTERNAL: {name} exceeds the supported host timer range"
-                ));
-            }
-        }
-        if self.max_queued_bytes_per_stream > self.max_queued_bytes_per_session {
-            return Err(
-                "E_INTERNAL: maxQueuedBytesPerStream must be <= maxQueuedBytesPerSession"
-                    .to_string(),
-            );
-        }
-        if self.max_queued_bytes_per_session > self.max_queued_bytes_global {
-            return Err(
-                "E_INTERNAL: maxQueuedBytesPerSession must be <= maxQueuedBytesGlobal".to_string(),
-            );
-        }
-        if self.max_streams_per_session_bidi > self.max_streams_global {
-            return Err(
-                "E_INTERNAL: maxStreamsPerSessionBidi must be <= maxStreamsGlobal".to_string(),
-            );
-        }
-        if self.max_streams_per_session_uni > self.max_streams_global {
-            return Err(
-                "E_INTERNAL: maxStreamsPerSessionUni must be <= maxStreamsGlobal".to_string(),
-            );
-        }
-        if self.handshake_timeout_ms > self.idle_timeout_ms {
-            return Err("E_INTERNAL: handshakeTimeoutMs must be <= idleTimeoutMs".to_string());
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WasmRateLimits {
-    pub handshakes_per_sec: u32,
-    pub handshakes_burst: u32,
-    pub stream_opens_per_sec: u32,
-    pub stream_opens_burst: u32,
-    pub datagrams_ingress_per_sec: u32,
-    pub datagrams_ingress_burst: u32,
-}
-
-impl Default for WasmRateLimits {
-    fn default() -> Self {
-        Self {
-            handshakes_per_sec: 20,
-            handshakes_burst: 40,
-            stream_opens_per_sec: 200,
-            stream_opens_burst: 400,
-            datagrams_ingress_per_sec: 2000,
-            datagrams_ingress_burst: 5000,
-        }
-    }
-}
-
-impl WasmRateLimits {
-    pub fn validate(&self) -> Result<(), String> {
-        let positive = [
-            ("rateLimits.handshakesPerSec", self.handshakes_per_sec),
-            ("rateLimits.handshakesBurst", self.handshakes_burst),
-            ("rateLimits.streamOpensPerSec", self.stream_opens_per_sec),
-            ("rateLimits.streamOpensBurst", self.stream_opens_burst),
-            (
-                "rateLimits.datagramsIngressPerSec",
-                self.datagrams_ingress_per_sec,
-            ),
-            (
-                "rateLimits.datagramsIngressBurst",
-                self.datagrams_ingress_burst,
-            ),
-        ];
-        for (name, value) in positive {
-            if value == 0 {
-                return Err(format!("E_INTERNAL: {name} must be a positive integer"));
-            }
-        }
-        if self.handshakes_burst < self.handshakes_per_sec {
-            return Err(
-                "E_INTERNAL: rateLimits.handshakesBurst must be >= rateLimits.handshakesPerSec"
-                    .to_string(),
-            );
-        }
-        if self.stream_opens_burst < self.stream_opens_per_sec {
-            return Err(
-                "E_INTERNAL: rateLimits.streamOpensBurst must be >= rateLimits.streamOpensPerSec"
-                    .to_string(),
-            );
-        }
-        if self.datagrams_ingress_burst < self.datagrams_ingress_per_sec {
-            return Err(
-                "E_INTERNAL: rateLimits.datagramsIngressBurst must be >= rateLimits.datagramsIngressPerSec"
-                    .to_string(),
-            );
-        }
-        Ok(())
-    }
-}
 
 /// Why the peer rate limiter refused. `Display` is the text callers report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,12 +144,14 @@ pub struct RateLimitSnapshot {
 mod budget;
 mod budget_streams;
 mod budget_tokens;
+mod limits;
 mod rate_bucket;
 mod rate_limiter;
 mod rate_limiter_ops;
 
 pub use budget::{Governor, GovernorSnapshot, Reservation, StreamKind};
 use budget::{GovernorInner, HostToken, ReservationKind};
+pub use limits::{WasmLimits, WasmRateLimits};
 use rate_bucket::{PeerBucket, PeerKey, PrefixKey, TokenBucketConfig};
 pub use rate_limiter::PeerRateLimiter;
 
