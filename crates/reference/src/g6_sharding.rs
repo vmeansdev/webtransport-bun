@@ -141,14 +141,13 @@ impl DcidPlan {
                 self.len
             ));
         }
-        if let Some(slot) = self.target_slot {
-            if slot >= self.shard_count {
+        if let Some(slot) = self.target_slot
+            && slot >= self.shard_count {
                 return Err(format!(
                     "mmo-client: --target-shard {slot} is not a slot of {} shards",
                     self.shard_count
                 ));
             }
-        }
         Ok(())
     }
 
@@ -187,11 +186,10 @@ pub struct OpeningRecord {
 
 impl OpeningRecord {
     fn record(&self, opening: Opening) {
-        if let Ok(mut slot) = self.first.lock() {
-            if slot.is_none() {
+        if let Ok(mut slot) = self.first.lock()
+            && slot.is_none() {
                 *slot = Some(opening);
             }
-        }
     }
 
     pub fn take(&self) -> Option<Opening> {

@@ -159,19 +159,17 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             // Cleanup always runs, but a failed join stays primary: neither
             // driver.finish nor the schedule diagnostics write may mask it.
             let mut cleanup: Option<String> = None;
-            if let Some(driver) = driver {
-                if let Err(e) = driver.finish() {
+            if let Some(driver) = driver
+                && let Err(e) = driver.finish() {
                     cleanup = Some(format!("load-client: deadline finish failed: {e}"));
                 }
-            }
-            if let Some(diagnostics) = &counters.diagnostics {
-                if let Err(e) = diagnostics.write(num_sessions, &counters) {
+            if let Some(diagnostics) = &counters.diagnostics
+                && let Err(e) = diagnostics.write(num_sessions, &counters) {
                     cleanup = Some(match cleanup.take() {
                         Some(existing) => format!("{existing}; {e}"),
                         None => format!("load-client: {e}"),
                     });
                 }
-            }
             match (joined, cleanup) {
                 (Err(e), Some(c)) => {
                     return Err(join_diagnostics::join_failure_message(

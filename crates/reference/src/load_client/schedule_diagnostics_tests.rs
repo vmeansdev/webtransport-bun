@@ -375,12 +375,11 @@ pub(crate) struct TestStreamGate {
     release: tokio::sync::Notify,
 }
 pub(crate) async fn test_gate(counters: &Counters, point: GatePoint) {
-    if let Some(gate) = &counters.test_stream_gate {
-        if gate.point == point {
+    if let Some(gate) = &counters.test_stream_gate
+        && gate.point == point {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-    }
 }
 async fn connected() -> (wtransport::Connection, wtransport::Connection) {
     use wtransport::{Endpoint, Identity, ServerConfig};
