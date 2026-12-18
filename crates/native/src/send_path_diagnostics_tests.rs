@@ -61,7 +61,7 @@ fn registry_close_is_atomic_across_components_and_terminal_clock_is_stable() {
     };
     let outstanding = second.reserve(GaugeKind::ReflectReservedSlots, 1).unwrap();
     assert!(registry.close().is_err());
-    assert!(!registry.closed);
+    assert!(!registry.closed());
     let first_still_open = first.start_at(IntervalKind::UdpQueueWait, 10).unwrap();
     first_still_open.finish_at(20);
     drop(outstanding);
