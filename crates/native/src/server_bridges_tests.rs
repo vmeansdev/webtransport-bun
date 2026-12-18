@@ -58,3 +58,16 @@ async fn only_the_close_abort_phase_aborts_a_parked_bridge() {
     );
     until_unregistered(owner, "a parked bridge outlived the close abort phase").await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_abort_between_registration_and_spawn_still_aborts_the_bridge() {
+    let owner = u64::MAX - 0xb5;
+    let reservation = super::Reservation::new(owner);
+    assert_eq!(
+        super::abort_owner(owner),
+        1,
+        "a bridge whose spawner has not stored its handle yet is counted"
+    );
+    reservation.start(&crate::RUNTIME, std::future::pending());
+    until_unregistered(owner, "an abort before the handle was stored was lost").await;
+}
