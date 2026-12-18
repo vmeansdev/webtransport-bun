@@ -5,6 +5,7 @@ mod bidi_init;
 mod bidi_lifecycle;
 mod bidi_read;
 mod bidi_write;
+mod bridge_end;
 mod bridges_read;
 mod bridges_write;
 mod budget;

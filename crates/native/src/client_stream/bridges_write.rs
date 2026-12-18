@@ -1,5 +1,6 @@
 //! Background write-bridge tasks for bidi and uni send streams.
 
+use super::bridge_end::Abandoned;
 use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
 use crate::panic_guard::{panic_owner, panic_point};
@@ -70,16 +71,15 @@ impl Drop for WriteBridge {
         if self.ended {
             return;
         }
-        let fault = StreamFault::Code("E_INTERNAL");
+        let how = Abandoned::now();
+        let fault = how.fault();
         self.state.record_fault(fault);
         self.write_rx.close();
         let _ = self.send_stream.reset(0);
         if let Some(StreamCmd::FinishWithAck(done_tx)) = self.current.take() {
             let _ = done_tx.send(Err(fault));
         }
-        crate::runtime_events::report_stderr!(
-            "webtransport-native: stream write task panicked (contained)"
-        );
+        how.report("write", panic_owner(&*self.state));
     }
 }
 

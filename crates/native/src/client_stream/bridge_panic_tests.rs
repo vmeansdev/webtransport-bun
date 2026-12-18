@@ -1,7 +1,9 @@
 //! A stream bridge that panics must not look like a clean end: the handle
 //! reports `E_INTERNAL`, the peer sees a reset or STOP_SENDING, and every byte
-//! and slot comes back.
+//! and slot comes back. A bridge aborted at server close is no panic: its
+//! reader and writer get the session-closed code and nothing is reported.
 
+use super::bridge_end::{report_mark, reported_since};
 use super::bridge_release_tests::{payload, settled, Rig, CAP};
 use super::client_stream_tests::loopback_pair_with;
 use super::*;
@@ -82,6 +84,7 @@ async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets(
         .await;
         let parked = rig.write(payload(CAP, 2));
         rig.wait_for_parked_write().await;
+        let mark = report_mark();
         arm(rig.panic_owner, "mid-write");
         // Reading frees flow control, so the stalled write makes progress.
         let end = read_to_end(peer).await;
@@ -90,6 +93,10 @@ async fn a_uni_write_bridge_that_panics_mid_write_fails_every_writer_and_resets(
             wtransport::error::StreamReadError::Reset(wtransport::VarInt::from_u32(0))
         );
         assert_eq!(settled(parked).await, Err("E_INTERNAL".to_string()));
+        assert!(
+            reported_since(mark, rig.panic_owner),
+            "a panicking write bridge is reported"
+        );
         rig.wait_queued("every send byte is given back", |q| q == 0)
             .await;
         released(active).await;
@@ -147,6 +154,7 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
             spawn_recv_bridge_on_with_permit(runtime, recv, Some(guard), None, None);
         let first = bounded("the first chunk", rx.recv()).await;
         assert!(first.is_some());
+        let mark = report_mark();
         arm(panic_owner(&*fault), "read");
         peer.write_all(b"second").await.expect("write");
         assert!(bounded("the reader ends", rx.recv()).await.is_none());
@@ -154,6 +162,10 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
             *fault.lock().unwrap(),
             Some(FAULT),
             "a reader must not take a panic for the end of the data"
+        );
+        assert!(
+            reported_since(mark, panic_owner(&*fault)),
+            "a panicking read bridge is reported"
         );
         // On the wire: a stream merely dropped is stopped with a bare 0.
         let stopped = peer.quic_stream().stopped();
@@ -166,4 +178,61 @@ async fn a_read_bridge_that_panics_reports_the_fault_and_stops_the_peer() {
         );
         released(active).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic() {
+    const CLOSED: StreamFault = StreamFault::Code("E_SESSION_CLOSED");
+    let owner = u64::MAX - 0xb4;
+    let runtime = BridgeRuntime::Server { owner };
+    let lb = loopback_pair_with(None).await;
+    let mut peer = lb
+        .client
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    peer.write_all(b"first").await.expect("write");
+    let recv = bounded("accepted", lb.server.accept_uni())
+        .await
+        .expect("accept");
+    let (mut rx, _stop, read_fault) =
+        spawn_recv_bridge_on_with_permit(runtime, recv, None, None, None);
+    assert!(bounded("the first chunk", rx.recv()).await.is_some());
+    let send = lb
+        .server
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    let (_tx, write_state) = spawn_uni_send_bridge_on(runtime, send, None, None);
+    let write_state = write_state.expect("write state");
+
+    // Both bridges are parked: one on the peer, one on its next command.
+    let mark = report_mark();
+    assert_eq!(crate::server_bridges::abort_owner(owner), 2);
+    assert!(bounded("the reader ends", rx.recv()).await.is_none());
+    bounded("the writer hears the abort", async {
+        while write_state.fault().is_none() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        *read_fault.lock().unwrap(),
+        Some(CLOSED),
+        "an aborted read bridge leaves its reader the session-closed code"
+    );
+    assert_eq!(
+        write_state.fault(),
+        Some(CLOSED),
+        "an aborted write bridge leaves its writer the session-closed code"
+    );
+    assert!(
+        !reported_since(mark, panic_owner(&*read_fault))
+            && !reported_since(mark, panic_owner(&*write_state)),
+        "an abort is not a contained panic"
+    );
 }

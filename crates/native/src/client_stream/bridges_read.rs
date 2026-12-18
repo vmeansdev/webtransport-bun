@@ -1,5 +1,6 @@
 //! Background read-bridge tasks for bidi and uni receive streams.
 
+use super::bridge_end::Abandoned;
 use super::*;
 use crate::panic_guard::{panic_owner, panic_point};
 use crate::stream_fault::StreamFault;
@@ -48,11 +49,10 @@ impl Drop for ReadBridge {
         if self.ended {
             return;
         }
-        self.record(StreamFault::Code("E_INTERNAL"));
+        let how = Abandoned::now();
+        self.record(how.fault());
         self.stop(0);
-        crate::runtime_events::report_stderr!(
-            "webtransport-native: stream read task panicked (contained)"
-        );
+        how.report("read", panic_owner(&*self.fault));
     }
 }
 
