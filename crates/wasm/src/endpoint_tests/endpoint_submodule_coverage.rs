@@ -239,9 +239,11 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
             },
         );
     client.parse_pending_client_connect(h, stream_id);
-    assert!(client.sessions[&h].pending_client_connects[&stream_id]
-        .rx
-        .is_empty());
+    assert!(
+        client.sessions[&h].pending_client_connects[&stream_id]
+            .rx
+            .is_empty()
+    );
     assert!(client.poll_event().is_none());
     // Only the final field section is missing :status.
     client
@@ -254,9 +256,11 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
         .rx
         .extend_from_slice(&[h3::frame::HEADERS as u8, 0x02, 0x00, 0x00]);
     client.parse_pending_client_connect(h, stream_id);
-    assert!(!client.sessions[&h]
-        .pending_client_connects
-        .contains_key(&stream_id));
+    assert!(
+        !client.sessions[&h]
+            .pending_client_connects
+            .contains_key(&stream_id)
+    );
     let closed = std::iter::from_fn(|| client.poll_event()).any(|e| {
         matches!(
             e,

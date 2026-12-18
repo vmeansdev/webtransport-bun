@@ -423,10 +423,12 @@ fn server_post_accept_connect_deadline_fires() {
     );
     // The failed connection is reaped by the same call.
     assert!(!server.sessions.contains_key(&h));
-    assert!(server
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. })));
+    assert!(
+        server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. }))
+    );
     // A handshake that ran out of handshakeTimeoutMs is an admission refused
     // at a cap, as on native.
     assert_eq!(server.governor.snapshot(0, None).limit_exceeded_count, 1);

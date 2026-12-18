@@ -79,9 +79,10 @@ impl WtEndpoint {
         let closing: Vec<ConnectionHandle> = self.closing.keys().copied().collect();
         for h in closing {
             if let Some(c) = self.closing.get_mut(&h)
-                && c.poll_timeout().is_some_and(|t| t <= now) {
-                    c.handle_timeout(now);
-                }
+                && c.poll_timeout().is_some_and(|t| t <= now)
+            {
+                c.handle_timeout(now);
+            }
             self.service_closing(h, now);
         }
     }

@@ -679,15 +679,19 @@ fn live_connect_streams_drops_a_closed_primary_but_keeps_extras() {
 fn close_wt_session_unknown_ids_fail_closed() {
     let (mut client, _h, conn_id) = client_with_established_peer(2);
     assert!(!client.close_wt_session(999, 0, 0, b"x"));
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("E_SESSION_CLOSED"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("E_SESSION_CLOSED")
+    );
     assert!(!client.close_wt_session(conn_id, 99, 0, b"x"));
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("unknown WebTransport session id"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("unknown WebTransport session id")
+    );
 }
 
 /// A CONNECT that can never be answered fails the QUIC connection exactly
@@ -824,9 +828,10 @@ fn closing_a_primary_session_before_its_connect_is_answered_aborts_the_connect()
     assert!(client.close_wt_session(cid, 0, 9, b"never mind"));
     let s = &client.sessions[&h];
     assert!(s.primary.is_closed());
-    assert!(!s
-        .connect_stop_after_fin_ack
-        .contains(&s.primary.stream().unwrap()));
+    assert!(
+        !s.connect_stop_after_fin_ack
+            .contains(&s.primary.stream().unwrap())
+    );
     assert!(matches!(
         client.poll_event(),
         Some(WtEvent::SessionClosed {

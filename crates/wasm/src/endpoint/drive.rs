@@ -236,13 +236,13 @@ impl WtEndpoint {
                 .conns
                 .get_mut(&h)
                 .and_then(|c| c.streams().open(Dir::Bi))
-            {
-                let Some(s) = self.sessions.get_mut(&h) else {
-                    return;
-                };
-                s.primary.open(bidi);
-                let encoded = s.encode_connect_request(bidi);
-                self.write_encoded_headers(h, bidi, encoded);
-            }
+        {
+            let Some(s) = self.sessions.get_mut(&h) else {
+                return;
+            };
+            s.primary.open(bidi);
+            let encoded = s.encode_connect_request(bidi);
+            self.write_encoded_headers(h, bidi, encoded);
+        }
     }
 }

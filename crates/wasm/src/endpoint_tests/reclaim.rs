@@ -405,9 +405,11 @@ fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() 
         .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
         .count();
     assert_eq!(draining, 1);
-    assert!(events
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. })));
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. }))
+    );
 }
 
 #[test]
@@ -622,8 +624,8 @@ fn retirement_forwards_identifier_requests_behind_the_reset_token() {
         ConnectionId, ConnectionIdGenerator, Endpoint, EndpointConfig, RandomConnectionIdGenerator,
     };
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
 
     struct CountedIds(Arc<AtomicUsize>, RandomConnectionIdGenerator);
@@ -659,10 +661,12 @@ fn retirement_forwards_identifier_requests_behind_the_reset_token() {
     client.inner = Endpoint::new(Arc::new(config), None, true, None);
     let id = client.connect("localhost");
     pump(&mut client, &mut server, 600);
-    assert!(client
-        .sessions
-        .values()
-        .any(|session| session.primary.established()));
+    assert!(
+        client
+            .sessions
+            .values()
+            .any(|session| session.primary.established())
+    );
     let before = generated.load(Ordering::Relaxed);
     let now = Instant::now();
     client.close_conn(id as u32, 0, b"", now);

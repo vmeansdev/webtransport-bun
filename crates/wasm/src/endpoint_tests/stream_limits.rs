@@ -495,16 +495,20 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
     crate::varint::encode(999, &mut bytes); // unknown session id
     bytes.extend_from_slice(b"x");
     server.process_in_stream(h, wt, &bytes, false, Instant::now());
-    assert!(server
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("unknown WebTransport session id"));
-    assert!(!server
-        .sessions
-        .get(&h)
-        .unwrap()
-        .in_streams
-        .contains_key(&wt));
+    assert!(
+        server
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("unknown WebTransport session id")
+    );
+    assert!(
+        !server
+            .sessions
+            .get(&h)
+            .unwrap()
+            .in_streams
+            .contains_key(&wt)
+    );
 }
 
 /// §4.6: a WebTransport stream the receiver cannot associate with a session is
@@ -536,10 +540,11 @@ fn unassociated_wt_stream_is_rejected_with_buffered_stream_rejected() {
         while client.poll_event().is_some() {}
         while server.poll_event().is_some() {}
         if let Some(conn) = client.conns.get_mut(&ch)
-            && let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload") {
-                stop_code = Some(code.into_inner());
-                break;
-            }
+            && let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload")
+        {
+            stop_code = Some(code.into_inner());
+            break;
+        }
         if !a && !b {
             let now = Instant::now();
             server.handle_timeout(now);
@@ -624,9 +629,11 @@ fn stream_handles_stop_at_the_signed_abi_boundary_before_opening_a_quic_stream()
             break;
         }
     }
-    assert!(server
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::StreamOpened { stream, .. } if *stream == last)));
+    assert!(
+        server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::StreamOpened { stream, .. } if *stream == last))
+    );
     assert_eq!(server.next_stream, last + 1);
 }

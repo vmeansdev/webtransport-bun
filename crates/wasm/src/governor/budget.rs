@@ -12,11 +12,7 @@ impl StreamKind {
     /// The kind a `bidi` flag names, for the bindgen boundary and the
     /// peer-stream state that still carries the QUIC direction as a flag.
     pub fn from_bidi(bidi: bool) -> Self {
-        if bidi {
-            Self::Bidi
-        } else {
-            Self::Uni
-        }
+        if bidi { Self::Bidi } else { Self::Uni }
     }
 }
 

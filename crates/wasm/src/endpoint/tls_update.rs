@@ -113,7 +113,7 @@ impl WtEndpoint {
                             return Err(serde_json::json!({
                                 "error": format!("E_INVALID_ARGUMENT: {detail}")
                             })
-                            .to_string())
+                            .to_string());
                         }
                     }
                 }

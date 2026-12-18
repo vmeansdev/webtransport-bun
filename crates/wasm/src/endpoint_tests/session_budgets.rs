@@ -103,10 +103,12 @@ fn a_full_session_drops_its_own_datagrams_and_not_its_siblings() {
             .unwrap_or(0)
     };
     assert!(relay_until(&mut server, &mut client, |s| dropped_first(s) == 1));
-    assert!(server
-        .events
-        .iter()
-        .all(|ev| !matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == first)));
+    assert!(
+        server
+            .events
+            .iter()
+            .all(|ev| !matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == first))
+    );
     assert_eq!(server.governor.session_queued_bytes(sconn, first), 100);
     assert_eq!(
         server.governor.session_queued_bytes(sconn, second),

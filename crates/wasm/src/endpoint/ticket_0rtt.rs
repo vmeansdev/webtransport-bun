@@ -96,8 +96,8 @@ pub(super) fn ticket_store_for_0rtt(mode: ZeroRttMode) -> Option<Arc<InMemoryTic
 /// endpoint offers 0-RTT from tickets a prior endpoint minted only with the
 /// same crypto config (rustls resumes only into a compatible config), so it is
 /// shared; the transport is each endpoint's own, built from its limits.
-pub(super) fn shared_0rtt_accept_any_client_crypto(
-) -> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
+pub(super) fn shared_0rtt_accept_any_client_crypto()
+-> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
     static CRYPTO: OnceLock<Arc<quinn_proto::crypto::rustls::QuicClientConfig>> = OnceLock::new();
     if let Some(crypto) = CRYPTO.get() {
         return Ok(Arc::clone(crypto));

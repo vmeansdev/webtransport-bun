@@ -83,9 +83,10 @@ pub(super) fn push_transmit_if_ready(
     dest: Option<SocketAddr>,
 ) {
     if let Some(destination) = dest
-        && !buf.is_empty() {
-            out.push((buf, destination));
-        }
+        && !buf.is_empty()
+    {
+        out.push((buf, destination));
+    }
 }
 
 /// Backpressure when the byte budget is exhausted and the stream made no

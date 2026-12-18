@@ -409,11 +409,12 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
             && client_a_established
             && client_b_established
             && !opened
-            && let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b) {
-                assert!(server.open_stream(conn_a, 0, StreamKind::Bidi) >= 0);
-                assert!(server.open_stream(conn_b, 0, StreamKind::Bidi) >= 0);
-                opened = true;
-            }
+            && let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b)
+        {
+            assert!(server.open_stream(conn_a, 0, StreamKind::Bidi) >= 0);
+            assert!(server.open_stream(conn_b, 0, StreamKind::Bidi) >= 0);
+            opened = true;
+        }
         if stream_a.is_some() && stream_b.is_some() {
             break;
         }
@@ -454,10 +455,10 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
             }
             if let Some(encoded) = server.poll_event_encoded()
                 && let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
-                {
-                    assert_eq!(data, b"aaaa");
-                    break 'token_a (conn, token);
-                }
+            {
+                assert_eq!(data, b"aaaa");
+                break 'token_a (conn, token);
+            }
             if !moved {
                 let now = Instant::now();
                 server.handle_timeout(now);
@@ -575,10 +576,12 @@ fn connect_on_server_and_limit_exhaustion_fail_closed() {
     let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     assert!(client.connect("localhost") >= 0);
     assert_eq!(client.connect("localhost"), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("E_LIMIT_EXCEEDED"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("E_LIMIT_EXCEEDED")
+    );
 }
 
 // Native answers a CONNECT over the handshake rate with 429 after the QUIC
@@ -706,9 +709,11 @@ fn server_closes_a_new_peer_when_the_rate_limit_table_is_pinned_full() {
     }
     let detail = server_close_detail.expect("the server must report the refusal");
     assert!(detail.starts_with("E_RATE_LIMITED"), "{detail}");
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_RATE_LIMITED"))
+    );
     assert!(!client_established);
     assert!(
         client_closed,
@@ -865,10 +870,12 @@ fn process_in_stream_rate_limits_server_stream_opens() {
     crate::varint::encode(u64::from(connect), &mut bytes);
     bytes.extend_from_slice(b"z");
     server.process_in_stream(h, wt, &bytes, false, now);
-    assert!(server
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("E_RATE_LIMITED"));
+    assert!(
+        server
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("E_RATE_LIMITED")
+    );
 }
 
 #[test]

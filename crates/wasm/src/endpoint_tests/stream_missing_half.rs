@@ -172,9 +172,11 @@ fn ops_after_the_peer_stopped_the_send_half_are_harmless() {
     let peer = opened_handle(&drain(&mut client));
     client.stream_stop(peer, 4);
     settle(&mut client, &mut server);
-    assert!(drain(&mut server)
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::StreamStopped { stream, code: 4, .. } if *stream == h)));
+    assert!(
+        drain(&mut server)
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::StreamStopped { stream, code: 4, .. } if *stream == h))
+    );
     poke(&mut server, h);
     assert_released(&server, h);
     client.stream_finish(peer);

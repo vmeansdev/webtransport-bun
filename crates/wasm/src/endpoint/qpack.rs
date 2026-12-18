@@ -30,9 +30,10 @@ impl WtEndpoint {
         encoded: h3::EncodedHeaders,
     ) {
         if !encoded.encoder_stream.is_empty()
-            && let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send) {
-                self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
-            }
+            && let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send)
+        {
+            self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
+        }
         self.write_protocol(h, stream_id, &encoded.headers_frame, false);
     }
 
@@ -67,14 +68,15 @@ impl WtEndpoint {
         };
         s.qpack_blocked_streams.remove(&sid);
         if s.qpack_decoder.max_table_capacity() > 0
-            && let Some(decoder) = s.qpack_decoder_send {
-                self.write_protocol(
-                    h,
-                    decoder,
-                    &h3::encode_stream_cancellation(u64::from(sid)),
-                    false,
-                );
-            }
+            && let Some(decoder) = s.qpack_decoder_send
+        {
+            self.write_protocol(
+                h,
+                decoder,
+                &h3::encode_stream_cancellation(u64::from(sid)),
+                false,
+            );
+        }
     }
 
     pub(super) fn qpack_read_blocked(&self, h: ConnectionHandle, sid: StreamId) -> bool {

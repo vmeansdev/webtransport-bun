@@ -73,7 +73,7 @@ impl WtEndpoint {
                 let qsc = match quinn_proto::crypto::rustls::QuicServerConfig::try_from(cfg) {
                     Ok(qsc) => qsc,
                     Err(error) => {
-                        return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"))
+                        return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"));
                     }
                 };
                 let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));

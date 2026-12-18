@@ -9,7 +9,7 @@ use quinn_proto::{
 };
 use web_time::Instant;
 
-use super::{configure_client_early_data, configure_server_early_data, InMemoryTicketStore};
+use super::{InMemoryTicketStore, configure_client_early_data, configure_server_early_data};
 use crate::spike::{client_crypto, server_crypto};
 
 const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433));

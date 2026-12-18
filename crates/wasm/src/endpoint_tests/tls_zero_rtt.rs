@@ -40,10 +40,12 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     // E_INVALID_ARGUMENT error and leaves the previous resolver state untouched.
     let bad = server.update_tls_json("{not-json");
     let bad_result: serde_json::Value = serde_json::from_str(&bad).expect("bad result json");
-    assert!(bad_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_INVALID_ARGUMENT:"));
+    assert!(
+        bad_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_INVALID_ARGUMENT:")
+    );
 
     let after_bad: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
     assert_eq!(after_bad, snapshot);
@@ -92,10 +94,12 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     let invalid = serde_json::json!({ "certPem": "not-a-cert", "keyPem": "not-a-key" }).to_string();
     let invalid_result: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&invalid)).expect("invalid result json");
-    assert!(invalid_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_TLS:"));
+    assert!(
+        invalid_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_TLS:")
+    );
     // Resolver state from the successful rotation above must be unaffected.
     let snapshot_unchanged: serde_json::Value =
         serde_json::from_str(&server.tls_snapshot_json()).expect("unchanged snapshot json");
@@ -250,10 +254,12 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     .to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("overflow result");
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_LIMIT_EXCEEDED:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_LIMIT_EXCEEDED:")
+    );
 
     assert_eq!(sni_names(&server), expected);
 
@@ -304,10 +310,12 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         &server.update_tls_json(&serde_json::json!({ "sni": over }).to_string()),
     )
     .expect("over result");
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_LIMIT_EXCEEDED:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_LIMIT_EXCEEDED:")
+    );
     assert_eq!(sni_names(&server), expected);
 }
 
@@ -357,10 +365,12 @@ fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
         "sniRemove": ["KEEP.example", "nope.example"],
         "sniUpsert": [entry("added.example")],
     }));
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_INVALID_ARGUMENT:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_INVALID_ARGUMENT:")
+    );
     assert_eq!(names(), vec!["keep.example".to_string()]);
 
     // A known name, in any case, still removes; a name carried by the same
@@ -389,10 +399,12 @@ fn tls_snapshot_json_on_client_endpoint_has_no_live_resolver() {
 
     let update_result: serde_json::Value =
         serde_json::from_str(&client.update_tls_json("{}")).expect("client update result json");
-    assert!(update_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_UNSUPPORTED_ARGUMENT:"));
+    assert!(
+        update_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_UNSUPPORTED_ARGUMENT:")
+    );
 }
 
 #[test]

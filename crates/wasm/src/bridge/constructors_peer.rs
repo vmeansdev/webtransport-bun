@@ -11,7 +11,7 @@ pub fn wt_new_server_with_options(config_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(config_json) {
         Ok(value) => value,
         Err(err) => {
-            return serde_json::json!({ "error": format!("config json: {err}") }).to_string()
+            return serde_json::json!({ "error": format!("config json: {err}") }).to_string();
         }
     };
     let peer_addr = match parsed.get("peerAddr").and_then(|v| v.as_str()) {
@@ -121,7 +121,7 @@ pub fn wt_new_client_with_options(config_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(config_json) {
         Ok(value) => value,
         Err(err) => {
-            return serde_json::json!({ "error": format!("config json: {err}") }).to_string()
+            return serde_json::json!({ "error": format!("config json: {err}") }).to_string();
         }
     };
     let peer_addr = match parsed.get("peerAddr").and_then(|v| v.as_str()) {

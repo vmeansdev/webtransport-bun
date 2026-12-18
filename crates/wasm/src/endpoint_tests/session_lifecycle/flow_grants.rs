@@ -153,11 +153,13 @@ fn churn_through_a_small_window(kind: StreamKind) {
 
     let (mut opened, mut seen_by_server, mut ran_ahead) = (0usize, 0usize, false);
     let (b, u) = stream_limits(&client, sid);
-    let mut limits_seen: Vec<u64> = vec![match kind {
-        StreamKind::Bidi => b,
-        StreamKind::Uni => u,
-    }
-    .expect("granted")];
+    let mut limits_seen: Vec<u64> = vec![
+        match kind {
+            StreamKind::Bidi => b,
+            StreamKind::Uni => u,
+        }
+        .expect("granted"),
+    ];
     for _ in 0..400 {
         while opened < TOTAL {
             let handle = client.open_stream(cid, sid, kind);
@@ -385,9 +387,11 @@ fn the_per_session_cap_still_rejects_only_the_excess_stream() {
     let sev = drain(&mut server);
     assert_eq!(opened_streams(&sev).len(), 4, "{sev:?}");
     assert!(closed_codes(&sev).is_empty());
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.contains("maxStreamsPerSessionUni")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.contains("maxStreamsPerSessionUni"))
+    );
     // The rejected stream was counted and its credit came straight back.
     let rec = recv_of(&server, sid);
     assert_eq!(
@@ -434,9 +438,11 @@ fn a_stream_rejected_by_the_rate_limiter_gives_its_credit_back_at_once() {
     pump(&mut client, &mut server, 40);
     let sev = drain(&mut server);
     assert_eq!(opened_streams(&sev).len(), 2, "{sev:?}");
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_RATE_LIMITED"))
+    );
     let rec = recv_of(&server, sid);
     assert_eq!(
         (rec.opened(StreamKind::Uni), rec.released(StreamKind::Uni)),
@@ -463,12 +469,15 @@ fn a_flow_control_peer_that_overruns_its_credit_loses_only_that_session() {
         vec![(primary, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
         "{sev:?}"
     );
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.contains("stream limit exceeded")));
-    assert!(!sev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.contains("stream limit exceeded"))
+    );
+    assert!(
+        !sev.iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+    );
     assert!(
         server.open_stream(sconn, second, StreamKind::Bidi) > 0,
         "the other session lives"

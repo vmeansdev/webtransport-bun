@@ -33,13 +33,15 @@ fn the_servers_grants_follow_its_2xx_and_break_nothing() {
     // the response headers.
     assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);
     let cev = drain(&mut client);
-    assert!(client
-        .sessions
-        .values()
-        .next()
-        .unwrap()
-        .primary
-        .established());
+    assert!(
+        client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .established()
+    );
     assert!(!cev.iter().any(|ev| matches!(
         ev,
         WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
@@ -498,12 +500,15 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         vec![(primary, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
         "{sev:?}"
     );
-    assert!(!sev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.starts_with("E_PROTOCOL: WebTransport flow control violated")));
+    assert!(
+        !sev.iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+    );
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_PROTOCOL: WebTransport flow control violated"))
+    );
     assert_eq!(flow_records(&server), 1);
     assert!(
         server.open_stream(sconn, second, StreamKind::Bidi) > 0,
@@ -518,9 +523,10 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         )),
         "the peer sees its session end: {cev:?}"
     );
-    assert!(!cev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+    assert!(
+        !cev.iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+    );
 }
 
 #[test]
@@ -640,9 +646,11 @@ fn a_per_stream_capsule_ends_the_session_for_a_true_multi_session_peer() {
         )),
         "{sev:?}"
     );
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.contains("per-stream flow-control capsule")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.contains("per-stream flow-control capsule"))
+    );
 }
 
 fn server_with_flow_session(local_max_sessions: u64) -> (WtEndpoint, ConnectionHandle, StreamId) {

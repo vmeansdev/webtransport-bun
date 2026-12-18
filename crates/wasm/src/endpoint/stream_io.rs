@@ -105,9 +105,10 @@ impl WtEndpoint {
         self.index_insert(handle, h, sid, session_id);
         self.half_done.insert(handle, halves);
         if kind == StreamKind::Bidi
-            && let Some(s) = self.sessions.get_mut(&h) {
-                s.self_bidi.insert(sid, handle);
-            }
+            && let Some(s) = self.sessions.get_mut(&h)
+        {
+            s.self_bidi.insert(sid, handle);
+        }
         self.stream_reservations.insert(handle, reservation);
         signed_handle
     }

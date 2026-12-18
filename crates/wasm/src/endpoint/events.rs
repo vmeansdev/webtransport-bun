@@ -116,9 +116,10 @@ impl WtEndpoint {
         for s in self.sessions.values() {
             if (s.primary.awaiting_establish()
                 || session_less_after_handshake(s.primary.established(), s.active_wt_count()))
-                && let Some(t) = s.connect_deadline {
-                    soonest = sooner_deadline(soonest, t);
-                }
+                && let Some(t) = s.connect_deadline
+            {
+                soonest = sooner_deadline(soonest, t);
+            }
             for pending in s.pending_client_connects.values() {
                 if let Some(t) = pending.deadline {
                     soonest = sooner_deadline(soonest, t);
@@ -135,9 +136,10 @@ impl WtEndpoint {
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
             if let Some(c) = self.conns.get_mut(h)
-                && c.poll_timeout().is_some_and(|t| t <= now) {
-                    c.handle_timeout(now);
-                }
+                && c.poll_timeout().is_some_and(|t| t <= now)
+            {
+                c.handle_timeout(now);
+            }
         }
         // Fail any session whose post-accept / client CONNECT deadline passed
         // unanswered (releases handshake+session reservations).

@@ -91,9 +91,11 @@ fn a_connection_over_max_sessions_is_closed_with_3992_at_its_connect() {
         server_closes,
         [(3992, "E_LIMIT_EXCEEDED: maxSessions reached")]
     );
-    assert!(server_events
-        .iter()
-        .all(|ev| !matches!(ev, WtEvent::StreamOpened { .. } | WtEvent::Datagram { .. })));
+    assert!(
+        server_events
+            .iter()
+            .all(|ev| !matches!(ev, WtEvent::StreamOpened { .. } | WtEvent::Datagram { .. }))
+    );
     assert!(server.conns.is_empty());
     let snapshot = server.governor.snapshot(0, None);
     assert_eq!(snapshot.sessions_active, 1, "only the held session");

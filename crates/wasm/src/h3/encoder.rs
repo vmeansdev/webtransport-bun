@@ -191,9 +191,11 @@ impl QpackEncoder {
         let count = self.table.insert_count();
         for abs in self.table.oldest_absolute()?..=count {
             if let Some((n, v)) = self.table.get_absolute(abs)
-                && n == name && v == value {
-                    return Some(abs);
-                }
+                && n == name
+                && v == value
+            {
+                return Some(abs);
+            }
         }
         None
     }

@@ -103,9 +103,11 @@ fn a_bidi_stream_is_released_when_its_finished_half_is_acked_last() {
     let peer = opened_handle(&drain(&mut server));
     server.stream_finish(peer);
     settle(&mut client, &mut server);
-    assert!(drain(&mut client)
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::StreamData { fin: true, .. })));
+    assert!(
+        drain(&mut client)
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::StreamData { fin: true, .. }))
+    );
     assert!(client.stream_index.contains_key(&s), "send half still open");
 
     client.stream_finish(s);
@@ -190,7 +192,9 @@ fn connect_streams_raise_no_finished_event() {
     events.extend(drain(&mut client));
     events.extend(drain(&mut server));
     assert!(!any_finished(&events), "{events:?}");
-    assert!(events
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+    );
 }

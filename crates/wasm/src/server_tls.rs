@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
+use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::ServerConfig;
 
 /// Upper bound on live SNI entries. Each entry pins a parsed certificate chain
 /// and signing key in wasm linear memory, and incremental upserts otherwise let
@@ -179,8 +179,8 @@ impl ResolvesServerCert for LiveServerCertResolver {
 mod sni_config;
 
 pub use sni_config::{
-    certified_key_from_der, certified_key_from_pem, install_resolver, normalize_sni_name,
-    server_config_with_live_resolver, server_config_with_live_resolver_key, SniName, SniNameBatch,
+    SniName, SniNameBatch, certified_key_from_der, certified_key_from_pem, install_resolver,
+    normalize_sni_name, server_config_with_live_resolver, server_config_with_live_resolver_key,
 };
 use sni_config::{default_cert_hash, wildcard_lookup_key};
 

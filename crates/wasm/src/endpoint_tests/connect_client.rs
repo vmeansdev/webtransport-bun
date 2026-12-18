@@ -214,10 +214,12 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
     .unwrap();
     assert!(client.connect("localhost") >= 0);
     assert_eq!(client.connect("localhost"), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("maxSessions"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("maxSessions")
+    );
 
     let mut client2 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client2.next_id = u32::MAX - 1;
@@ -227,20 +229,24 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
     assert_eq!(client2.conns.len(), 1);
     assert_eq!(client2.handshake_reservations.len(), 1);
     assert_eq!(client2.session_reservations.len(), 1);
-    assert!(client2
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("connection id space exhausted"));
+    assert!(
+        client2
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("connection id space exhausted")
+    );
 }
 
 #[test]
 fn open_wt_session_error_arms_without_quic() {
     let (mut client, _h, _conn_id) = client_with_established_peer(2);
     assert_eq!(client.open_wt_session(999), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("E_SESSION_CLOSED"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("E_SESSION_CLOSED")
+    );
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
@@ -251,35 +257,43 @@ fn open_wt_session_error_arms_without_quic() {
         .sessions
         .insert(ConnectionHandle(0), Session::default());
     assert_eq!(server.open_wt_session(1), -1);
-    assert!(server
-        .take_last_error()
-        .unwrap()
-        .contains("E_UNSUPPORTED_ARGUMENT"));
+    assert!(
+        server
+            .take_last_error()
+            .unwrap()
+            .contains("E_UNSUPPORTED_ARGUMENT")
+    );
 
     let (mut client, h, conn_id) = client_with_established_peer(2);
     let session = client.sessions.get_mut(&h).unwrap();
     session.primary = Primary::Pending(session.primary.connect().unwrap());
     assert_eq!(client.open_wt_session(conn_id), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("primary session not established"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("primary session not established")
+    );
 
     let (mut client, h, conn_id) = client_with_established_peer(2);
     let session = client.sessions.get_mut(&h).unwrap();
     session.peer_settings = None;
     assert_eq!(client.open_wt_session(conn_id), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("E_HANDSHAKE_TIMEOUT"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("E_HANDSHAKE_TIMEOUT")
+    );
 
     let (mut client, _h, conn_id) = client_with_established_peer(1);
     assert_eq!(client.open_wt_session(conn_id), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap()
-        .contains("E_LIMIT_EXCEEDED"));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap()
+            .contains("E_LIMIT_EXCEEDED")
+    );
 }
 
 #[test]
@@ -300,12 +314,14 @@ fn parse_pending_client_connect_non_200_and_200() {
             },
         );
     client.parse_pending_client_connect(h, pending_sid);
-    assert!(!client
-        .sessions
-        .get(&h)
-        .unwrap()
-        .pending_client_connects
-        .contains_key(&pending_sid));
+    assert!(
+        !client
+            .sessions
+            .get(&h)
+            .unwrap()
+            .pending_client_connects
+            .contains_key(&pending_sid)
+    );
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::SessionClosed {
@@ -362,12 +378,14 @@ fn pending_client_connect_deadline_expires_in_handle_timeout() {
             },
         );
     client.handle_timeout(t0 + std::time::Duration::from_millis(1));
-    assert!(!client
-        .sessions
-        .get(&h)
-        .unwrap()
-        .pending_client_connects
-        .contains_key(&pending_sid));
+    assert!(
+        !client
+            .sessions
+            .get(&h)
+            .unwrap()
+            .pending_client_connects
+            .contains_key(&pending_sid)
+    );
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::SessionClosed {
@@ -432,10 +450,12 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
             },
         );
     client.parse_pending_client_connect(h, pending_sid);
-    assert!(client
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })));
+    assert!(
+        client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. }))
+    );
 
     // Unknown extension drained, then 200 establishes.
     let (mut client, h, conn_id) = client_with_established_peer(2);
@@ -455,12 +475,14 @@ fn parse_pending_client_connect_qpack_blocked_invalid_and_extension_skip() {
             },
         );
     client.parse_pending_client_connect(h, pending_sid);
-    assert!(client
-        .sessions
-        .get(&h)
-        .unwrap()
-        .extra_sessions
-        .contains(&pending_sid));
+    assert!(
+        client
+            .sessions
+            .get(&h)
+            .unwrap()
+            .extra_sessions
+            .contains(&pending_sid)
+    );
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::SessionEstablished { conn, session_id, .. }
@@ -489,10 +511,12 @@ fn parse_client_connect_blocked_fail_closed() {
     };
     client.sessions.insert(h, sess);
     client.parse_client_connect(h);
-    assert!(client
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })));
+    assert!(
+        client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. }))
+    );
 }
 
 #[test]
@@ -619,17 +643,18 @@ fn check_pending_connect_fin(with_response: bool) {
                 detail,
                 ..
             } = ev
-                && session_id == secondary {
-                    assert_eq!(conn, cid);
-                    assert_eq!(established, with_response);
-                    assert!(!closed);
-                    if with_response {
-                        assert_eq!(detail, "");
-                    } else {
-                        assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
-                    }
-                    closed = true;
+                && session_id == secondary
+            {
+                assert_eq!(conn, cid);
+                assert_eq!(established, with_response);
+                assert!(!closed);
+                if with_response {
+                    assert_eq!(detail, "");
+                } else {
+                    assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
                 }
+                closed = true;
+            }
         }
         while server.poll_event().is_some() {}
         if closed || with_response {
@@ -676,12 +701,14 @@ fn parse_pending_failure_resets_live_quic_stream() {
         e,
         WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(pending_sid)
     )));
-    assert!(!client
-        .sessions
-        .get(&h)
-        .unwrap()
-        .pending_client_connects
-        .contains_key(&pending_sid));
+    assert!(
+        !client
+            .sessions
+            .get(&h)
+            .unwrap()
+            .pending_client_connects
+            .contains_key(&pending_sid)
+    );
 }
 
 #[test]

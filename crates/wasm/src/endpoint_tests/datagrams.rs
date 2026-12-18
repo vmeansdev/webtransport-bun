@@ -652,9 +652,11 @@ fn server_datagram_ingress_rate_limit_drops_and_keeps_the_connection() {
             .rate_limited_datagram_ingress_count,
         1
     );
-    assert!(server
-        .take_last_error()
-        .is_some_and(|err| err == "E_RATE_LIMITED: datagramsIngress rate limit reached"));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|err| err == "E_RATE_LIMITED: datagramsIngress rate limit reached")
+    );
 
     // Once the bucket refills the same connection delivers again.
     std::thread::sleep(std::time::Duration::from_millis(1_100));
@@ -754,8 +756,7 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     assert!(!client_closed, "peer must not see a connection close");
     assert_eq!(server.conns.len(), 1);
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()
-            ["datagramsDroppedCount"],
+        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()["datagramsDroppedCount"],
         1
     );
     // getStats() reports the drop on the session it was for, and only there.
@@ -820,8 +821,7 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     assert!(!client_closed);
     assert_eq!(server.conns.len(), 1);
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()
-            ["datagramsDroppedCount"],
+        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()["datagramsDroppedCount"],
         1
     );
 }

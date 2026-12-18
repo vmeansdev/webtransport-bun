@@ -507,10 +507,12 @@ fn encode_status_and_connect_ok_fall_back_when_dynamic_qpack_insert_fails() {
         } else {
             assert_eq!(response, expected);
         }
-        assert!(server.sessions[&sh]
-            .in_streams
-            .get(&sid)
-            .is_none_or(|s| s.buf.is_empty()));
+        assert!(
+            server.sessions[&sh]
+                .in_streams
+                .get(&sid)
+                .is_none_or(|s| s.buf.is_empty())
+        );
         assert_eq!(
             server.sessions[&sh].extra_sessions.contains(&sid),
             status == b"200"

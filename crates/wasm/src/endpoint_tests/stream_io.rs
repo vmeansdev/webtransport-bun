@@ -37,10 +37,11 @@ fn wt_bidi_stream_echo() {
             client_stream = Some(s as u32);
         }
         if let Some(s) = client_stream
-            && !sent {
-                client.stream_write(s, b"hello-bidi");
-                sent = true;
-            }
+            && !sent
+        {
+            client.stream_write(s, b"hello-bidi");
+            sent = true;
+        }
         if echo.len() >= b"hello-bidi".len() {
             break;
         }
@@ -492,10 +493,12 @@ fn stream_write_blocked_and_reset_error_arms() {
     }
     client.stream_reset(stream2, 7);
     assert_eq!(client.stream_write(stream2, b"after-reset"), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap_or_default()
-        .starts_with("E_STREAM_RESET: "));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .starts_with("E_STREAM_RESET: ")
+    );
 }
 
 /// §6 teardown must not reach for a stream half that does not exist. A
@@ -701,10 +704,12 @@ fn read_streams_skips_self_opened_connect_streams() {
     ] if *conn == cid && *stream == plain && data == b"reply" && *drain_conn == cid && *session_id == sid),
         "live WT reply must precede the secondary drain: {events:?}"
     );
-    assert!(client.sessions[&h]
-        .extra_rx
-        .get(&extra)
-        .is_none_or(|buf| buf.is_empty()));
+    assert!(
+        client.sessions[&h]
+            .extra_rx
+            .get(&extra)
+            .is_none_or(|buf| buf.is_empty())
+    );
 
     // Also model a stale generic index for this CONNECT. With both CONNECTs
     // now idle, each must be polled exactly once, in the protocol pass only.
@@ -830,14 +835,18 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
     let victim =
         u32::try_from(server.open_stream(sconn, sid, StreamKind::Uni)).expect("late stream");
     let (connection, wire_id) = server.stream_index[&victim];
-    assert!(server.sessions[&connection]
-        .pending_out
-        .contains_key(&wire_id));
+    assert!(
+        server.sessions[&connection]
+            .pending_out
+            .contains_key(&wire_id)
+    );
     assert_eq!(pending_count(&server), before + 1);
     server.stream_reset(victim, 5);
-    assert!(!server.sessions[&connection]
-        .pending_out
-        .contains_key(&wire_id));
+    assert!(
+        !server.sessions[&connection]
+            .pending_out
+            .contains_key(&wire_id)
+    );
     assert_eq!(pending_count(&server), before);
 }
 

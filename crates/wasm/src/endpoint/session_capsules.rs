@@ -142,7 +142,7 @@ impl WtEndpoint {
         s.flow
             .insert(sid, crate::flow_control::SendFlow::new(initial));
         if local_max_sessions > 1 {
-            use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+            use crate::capsule::{FlowCapsule, flow_capsule_data_frame};
             let flow = crate::flow_control::RecvFlow::new(
                 limits.max_streams_per_session_bidi as u64,
                 limits.max_streams_per_session_uni as u64,

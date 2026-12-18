@@ -215,10 +215,11 @@ mod tests {
 
         let (_, leaf) =
             x509_parser::parse_x509_certificate(&chain.leaf.cert_der).expect("leaf der");
-        assert!(leaf
-            .basic_constraints()
-            .expect("bc")
-            .is_none_or(|bc| !bc.value.ca));
+        assert!(
+            leaf.basic_constraints()
+                .expect("bc")
+                .is_none_or(|bc| !bc.value.ca)
+        );
         assert_eq!(leaf.issuer(), ca.subject(), "leaf must chain to the CA");
         assert_ne!(
             leaf.issuer(),

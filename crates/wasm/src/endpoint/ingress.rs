@@ -122,18 +122,12 @@ impl WtEndpoint {
                             if self.is_server
                                 && let Err(err) =
                                     self.rate_limiter.attach_connection(id, source, now)
-                                {
-                                    let detail = err.to_string();
-                                    self.set_last_error(detail.clone());
-                                    self.close_conn_with_detail(
-                                        id,
-                                        0,
-                                        b"rate limited",
-                                        detail,
-                                        now,
-                                    );
-                                    return;
-                                }
+                            {
+                                let detail = err.to_string();
+                                self.set_last_error(detail.clone());
+                                self.close_conn_with_detail(id, 0, b"rate limited", detail, now);
+                                return;
+                            }
                             self.handshake_reservations.insert(handle, handshake);
                             affected = Some(handle);
                         }

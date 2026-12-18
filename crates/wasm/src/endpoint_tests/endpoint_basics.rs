@@ -207,7 +207,7 @@ fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     )
     .expect("0rtt generated cert server");
     assert!(server.enable_0rtt());
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     assert_eq!(STANDARD.decode(&hash).unwrap().len(), 32);
     let snapshot: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
     assert_eq!(snapshot["defaultCertHashBase64"], hash);

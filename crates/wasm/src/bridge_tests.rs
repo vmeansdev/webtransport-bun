@@ -2,7 +2,7 @@ use super::constructors_endpoint::wt_new_endpoint_with_options;
 use super::constructors_peer::{wt_new_client_with_options, wt_new_server_with_options};
 use super::session_io::{push_transmit_record, wt_recv_packet, wt_take_last_error};
 use super::stream_tls_ops::wt_close_endpoint;
-use super::{parse_qpack_settings, REGISTRY};
+use super::{REGISTRY, parse_qpack_settings};
 use crate::h3;
 
 /// The explicit capacity is the more specific request, so it wins over the

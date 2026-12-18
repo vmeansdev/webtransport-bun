@@ -109,15 +109,15 @@ impl WtEndpoint {
                 && let Err(err) =
                     self.rate_limiter
                         .check_connection(now, conn_id, RateLimitDimension::StreamOpen)
-                {
-                    release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
-                    st.buf.clear();
-                    return InStreamRoute::RejectWt {
-                        error: err.message().into(),
-                        bidi: st.is_bidi,
-                        code: remap_wt_app_error(0),
-                    };
-                }
+            {
+                release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
+                st.buf.clear();
+                return InStreamRoute::RejectWt {
+                    error: err.message().into(),
+                    bidi: st.is_bidi,
+                    code: remap_wt_app_error(0),
+                };
+            }
             let reservation = match self
                 .governor
                 .reserve_stream(conn_id, session_id, stream_kind)

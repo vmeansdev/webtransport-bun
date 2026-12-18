@@ -4457,8 +4457,8 @@
   ],
   "2458": [
     "crates/wasm/src/h3/encoder.rs",
-    "&& n == name && v == value {",
-    "&& v == value {",
+    "&& n == name\n                && v == value",
+    "&& v == value",
     "wasm",
     "h3::tests::encoder_evicts_only_acknowledged_entries_and_drops_their_indexes",
     "a live value under another name must miss"

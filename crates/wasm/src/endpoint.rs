@@ -55,7 +55,7 @@ use crate::governor::{
 use crate::h3;
 use crate::spike;
 use crate::ticket_store::{
-    configure_client_early_data, configure_server_early_data, InMemoryTicketStore,
+    InMemoryTicketStore, configure_client_early_data, configure_server_early_data,
 };
 
 #[cfg(test)]

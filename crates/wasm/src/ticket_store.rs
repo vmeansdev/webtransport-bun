@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use rustls::client::ClientSessionStore;
 use rustls::pki_types::ServerName;
 use rustls::server::StoresServerSessions;
-use rustls::{client as rustls_client, NamedGroup};
+use rustls::{NamedGroup, client as rustls_client};
 
 /// Opaque blob magic for process-local client-ticket vault entries (`WT0T`).
 const CLIENT_TICKET_BLOB_MAGIC: &[u8; 4] = b"WT0T";
@@ -230,12 +230,12 @@ mod early_data;
 pub use early_data::{configure_client_early_data, configure_server_early_data};
 mod vault;
 
+use vault::{
+    ExportedClientTickets, client_ticket_vault_put, client_ticket_vault_restore,
+    client_ticket_vault_take, parse_client_ticket_blob_token,
+};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use vault::{client_ticket_vault_clear_for_test, client_ticket_vault_len_for_test};
-use vault::{
-    client_ticket_vault_put, client_ticket_vault_restore, client_ticket_vault_take,
-    parse_client_ticket_blob_token, ExportedClientTickets,
-};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ticket_store_tests.rs"]

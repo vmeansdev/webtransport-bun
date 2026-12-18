@@ -157,9 +157,11 @@ fn rate_limit_normalizes_ip_and_bounds_source_port_churn() {
         5001,
     );
 
-    assert!(limiter
-        .check(now, ipv4_a, RateLimitDimension::Handshake)
-        .is_ok());
+    assert!(
+        limiter
+            .check(now, ipv4_a, RateLimitDimension::Handshake)
+            .is_ok()
+    );
     assert_eq!(
         limiter
             .check(now, ipv4_b, RateLimitDimension::Handshake)
@@ -205,9 +207,11 @@ fn rate_limit_idle_eviction_cleanup_and_cross_peer_isolation_hold() {
     let peer_a = SocketAddr::from((Ipv4Addr::new(127, 0, 0, 1), 4000));
     let peer_b = SocketAddr::from((Ipv4Addr::new(127, 0, 0, 2), 4000));
 
-    assert!(limiter
-        .check(now, peer_a, RateLimitDimension::Handshake)
-        .is_ok());
+    assert!(
+        limiter
+            .check(now, peer_a, RateLimitDimension::Handshake)
+            .is_ok()
+    );
     limiter
         .attach_connection(10, peer_a, now)
         .expect("attach connection A");
@@ -269,9 +273,11 @@ fn rate_limit_unknown_connection_fails_closed_and_cleanup_removes_ownership() {
     limiter
         .attach_connection(10, peer, now)
         .expect("attach connection");
-    assert!(limiter
-        .check_connection(now, 10, RateLimitDimension::StreamOpen)
-        .is_ok());
+    assert!(
+        limiter
+            .check_connection(now, 10, RateLimitDimension::StreamOpen)
+            .is_ok()
+    );
 
     limiter.release_connection(10, now + Duration::from_millis(1));
     assert_eq!(
@@ -741,9 +747,11 @@ fn a_retried_stream_reservation_does_not_count_its_refusal_again() {
     let held = governor
         .reserve_stream(conn, session, StreamKind::Bidi)
         .unwrap();
-    assert!(governor
-        .reserve_stream(conn, session, StreamKind::Bidi)
-        .is_err());
+    assert!(
+        governor
+            .reserve_stream(conn, session, StreamKind::Bidi)
+            .is_err()
+    );
     for _ in 0..30 {
         assert_eq!(
             governor
@@ -935,10 +943,12 @@ fn timer_limits_reject_values_the_js_host_cannot_schedule() {
             ..WasmLimits::default()
         },
     ] {
-        assert!(Governor::new(limits)
-            .err()
-            .expect("timer overflow must be rejected")
-            .contains("host timer range"));
+        assert!(
+            Governor::new(limits)
+                .err()
+                .expect("timer overflow must be rejected")
+                .contains("host timer range")
+        );
     }
 }
 
@@ -1081,69 +1091,83 @@ fn host_timer_limits_accept_equality_and_reject_overflow() {
 
 #[test]
 fn limits_validation_rejects_zeros_and_inconsistent_relationships() {
-    assert!(WasmLimits {
-        max_sessions: 0,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("maxSessions"));
+    assert!(
+        WasmLimits {
+            max_sessions: 0,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("maxSessions")
+    );
 
-    assert!(WasmLimits {
-        backpressure_timeout_ms: 0,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("backpressureTimeoutMs"));
+    assert!(
+        WasmLimits {
+            backpressure_timeout_ms: 0,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("backpressureTimeoutMs")
+    );
 
-    assert!(WasmLimits {
-        max_queued_bytes_per_stream: 8,
-        max_queued_bytes_per_session: 4,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("maxQueuedBytesPerStream"));
+    assert!(
+        WasmLimits {
+            max_queued_bytes_per_stream: 8,
+            max_queued_bytes_per_session: 4,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("maxQueuedBytesPerStream")
+    );
 
-    assert!(WasmLimits {
-        max_queued_bytes_per_session: 8,
-        max_queued_bytes_global: 4,
-        max_queued_bytes_per_stream: 2,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("maxQueuedBytesPerSession"));
+    assert!(
+        WasmLimits {
+            max_queued_bytes_per_session: 8,
+            max_queued_bytes_global: 4,
+            max_queued_bytes_per_stream: 2,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("maxQueuedBytesPerSession")
+    );
 
-    assert!(WasmLimits {
-        max_streams_per_session_bidi: 8,
-        max_streams_per_session_uni: 1,
-        max_streams_global: 4,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("maxStreamsPerSessionBidi"));
+    assert!(
+        WasmLimits {
+            max_streams_per_session_bidi: 8,
+            max_streams_per_session_uni: 1,
+            max_streams_global: 4,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("maxStreamsPerSessionBidi")
+    );
 
-    assert!(WasmLimits {
-        max_streams_per_session_bidi: 1,
-        max_streams_per_session_uni: 8,
-        max_streams_global: 4,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("maxStreamsPerSessionUni"));
+    assert!(
+        WasmLimits {
+            max_streams_per_session_bidi: 1,
+            max_streams_per_session_uni: 8,
+            max_streams_global: 4,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("maxStreamsPerSessionUni")
+    );
 
-    assert!(WasmLimits {
-        handshake_timeout_ms: 20,
-        idle_timeout_ms: 10,
-        ..WasmLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("handshakeTimeoutMs"));
+    assert!(
+        WasmLimits {
+            handshake_timeout_ms: 20,
+            idle_timeout_ms: 10,
+            ..WasmLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("handshakeTimeoutMs")
+    );
 }
 
 #[test]
@@ -1187,34 +1211,42 @@ fn zero_stream_and_queued_byte_caps_are_accepted_and_refuse_everything() {
             .as_deref(),
         Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
     );
-    assert!(per_session_only
-        .reserve_stream(1, 0, StreamKind::Uni)
-        .is_ok());
-    assert!(per_session_only
-        .reserve_event_bytes(1, 0, Some(2), 1)
-        .is_err());
+    assert!(
+        per_session_only
+            .reserve_stream(1, 0, StreamKind::Uni)
+            .is_ok()
+    );
+    assert!(
+        per_session_only
+            .reserve_event_bytes(1, 0, Some(2), 1)
+            .is_err()
+    );
     assert!(per_session_only.reserve_event_bytes(1, 0, None, 1).is_ok());
 }
 
 #[test]
 fn rate_limit_validation_rejects_handshake_and_datagram_burst_below_rate() {
-    assert!(WasmRateLimits {
-        handshakes_burst: 1,
-        handshakes_per_sec: 2,
-        ..WasmRateLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("handshakesBurst"));
+    assert!(
+        WasmRateLimits {
+            handshakes_burst: 1,
+            handshakes_per_sec: 2,
+            ..WasmRateLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("handshakesBurst")
+    );
 
-    assert!(WasmRateLimits {
-        datagrams_ingress_burst: 1,
-        datagrams_ingress_per_sec: 2,
-        ..WasmRateLimits::default()
-    }
-    .validate()
-    .unwrap_err()
-    .contains("datagramsIngressBurst"));
+    assert!(
+        WasmRateLimits {
+            datagrams_ingress_burst: 1,
+            datagrams_ingress_per_sec: 2,
+            ..WasmRateLimits::default()
+        }
+        .validate()
+        .unwrap_err()
+        .contains("datagramsIngressBurst")
+    );
 }
 
 #[test]
@@ -1243,12 +1275,16 @@ fn rate_limit_pure_ipv6_peer_isolation_and_bucket_capacity() {
 
     let v6_a = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 4000);
     let v6_b = SocketAddr::new(IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().unwrap()), 4000);
-    assert!(limiter
-        .check(now, v6_a, RateLimitDimension::Handshake)
-        .is_ok());
-    assert!(limiter
-        .check(now, v6_b, RateLimitDimension::Handshake)
-        .is_ok());
+    assert!(
+        limiter
+            .check(now, v6_a, RateLimitDimension::Handshake)
+            .is_ok()
+    );
+    assert!(
+        limiter
+            .check(now, v6_b, RateLimitDimension::Handshake)
+            .is_ok()
+    );
     // Every bucket is pinned by a live connection, so none may be evicted
     // to admit a newcomer (idle zero-owner buckets would be).
     limiter.attach_connection(1000, v6_a, now).expect("attach");
@@ -1306,9 +1342,11 @@ fn full_bucket_table_admits_a_new_peer_by_evicting_the_lru_idle_bucket() {
     assert_eq!(cap, 4000);
     for i in 0..cap as u32 {
         let at = now + Duration::from_micros(u64::from(i));
-        assert!(limiter
-            .check(at, distinct_source(i), RateLimitDimension::Handshake)
-            .is_ok());
+        assert!(
+            limiter
+                .check(at, distinct_source(i), RateLimitDimension::Handshake)
+                .is_ok()
+        );
     }
     assert_eq!(limiter.snapshot().bucket_count, cap);
     assert_eq!(limiter.snapshot().prefix_bucket_count, cap);
@@ -1343,13 +1381,15 @@ fn full_bucket_table_sweeps_all_idle_buckets_in_one_pass() {
         let _ = limiter.check(now, distinct_source(i), RateLimitDimension::Handshake);
     }
     let after_ttl = now + Duration::from_secs(61);
-    assert!(limiter
-        .check(
-            after_ttl,
-            distinct_source(cap),
-            RateLimitDimension::Handshake
-        )
-        .is_ok());
+    assert!(
+        limiter
+            .check(
+                after_ttl,
+                distinct_source(cap),
+                RateLimitDimension::Handshake
+            )
+            .is_ok()
+    );
     assert_eq!(limiter.snapshot().bucket_count, 1);
     assert_eq!(limiter.snapshot().prefix_bucket_count, 1);
     assert_eq!(
@@ -1370,19 +1410,23 @@ fn full_bucket_table_never_evicts_an_owned_bucket() {
         .expect("attach");
     for i in 1..cap {
         let at = now + Duration::from_micros(u64::from(i));
-        assert!(limiter
-            .check(at, distinct_source(i), RateLimitDimension::Handshake)
-            .is_ok());
+        assert!(
+            limiter
+                .check(at, distinct_source(i), RateLimitDimension::Handshake)
+                .is_ok()
+        );
     }
     let later = now + Duration::from_millis(10);
     for extra in 0..10 {
-        assert!(limiter
-            .check(
-                later,
-                distinct_source(cap + extra),
-                RateLimitDimension::Handshake
-            )
-            .is_ok());
+        assert!(
+            limiter
+                .check(
+                    later,
+                    distinct_source(cap + extra),
+                    RateLimitDimension::Handshake
+                )
+                .is_ok()
+        );
     }
     let owned = PeerKey::from_socket_addr(distinct_source(0));
     assert_eq!(limiter.buckets.get(&owned).map(|b| b.owner_count), Some(1));
@@ -1403,17 +1447,23 @@ fn bucket_checks_below_capacity_scan_nothing_and_a_staying_source_stays_limited(
         "no table scan below the capacity"
     );
     // Burst 1: the stay-source spent its token above, so it is limited.
-    assert!(limiter
-        .check(now, stay, RateLimitDimension::Handshake)
-        .is_err());
+    assert!(
+        limiter
+            .check(now, stay, RateLimitDimension::Handshake)
+            .is_err()
+    );
     // Even long after the idle TTL, a check below capacity scans nothing.
     let much_later = now + Duration::from_secs(3600);
-    assert!(limiter
-        .check(much_later, stay, RateLimitDimension::Handshake)
-        .is_ok());
-    assert!(limiter
-        .check(much_later, stay, RateLimitDimension::Handshake)
-        .is_err());
+    assert!(
+        limiter
+            .check(much_later, stay, RateLimitDimension::Handshake)
+            .is_ok()
+    );
+    assert!(
+        limiter
+            .check(much_later, stay, RateLimitDimension::Handshake)
+            .is_err()
+    );
     assert_eq!(limiter.eviction_visits, 0);
 }
 
@@ -1469,9 +1519,11 @@ fn rate_limit_aggregates_a_flood_spread_across_one_prefix() {
     // A neighbouring /24 is unaffected: aggregation must not become a
     // global limit.
     let neighbour = SocketAddr::from((Ipv4Addr::new(198, 51, 101, 1), 443));
-    assert!(limiter
-        .check(now, neighbour, RateLimitDimension::Handshake)
-        .is_ok());
+    assert!(
+        limiter
+            .check(now, neighbour, RateLimitDimension::Handshake)
+            .is_ok()
+    );
     assert_eq!(limiter.snapshot().prefix_bucket_count, 2);
 
     // The rejection names the prefix so operators can tell the two apart.
@@ -1500,14 +1552,18 @@ fn rate_limit_aggregate_refills_and_does_not_charge_rejected_requests() {
     // Drain the /24 aggregate (burst 1 * 8) using eight distinct addresses.
     for i in 0..8u8 {
         let peer = SocketAddr::from((Ipv4Addr::new(192, 0, 2, i), 443));
-        assert!(limiter
-            .check(now, peer, RateLimitDimension::Handshake)
-            .is_ok());
+        assert!(
+            limiter
+                .check(now, peer, RateLimitDimension::Handshake)
+                .is_ok()
+        );
     }
     let blocked = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 100), 443));
-    assert!(limiter
-        .check(now, blocked, RateLimitDimension::Handshake)
-        .is_err());
+    assert!(
+        limiter
+            .check(now, blocked, RateLimitDimension::Handshake)
+            .is_err()
+    );
 
     // The rejected request must not have spent the fresh per-IP token: once
     // the aggregate refills, that address gets its full per-IP burst.
@@ -1523,16 +1579,20 @@ fn rate_limit_aggregate_refills_and_does_not_charge_rejected_requests() {
         "prefix token must not refill early"
     );
     let later = now + Duration::from_millis(125);
-    assert!(limiter
-        .check(later, blocked, RateLimitDimension::Handshake)
-        .is_ok());
+    assert!(
+        limiter
+            .check(later, blocked, RateLimitDimension::Handshake)
+            .is_ok()
+    );
 
     // Aggregation is per dimension: draining handshakes leaves datagram
     // ingress for the same block untouched.
     let peer = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 443));
-    assert!(limiter
-        .check(later, peer, RateLimitDimension::DatagramIngress)
-        .is_ok());
+    assert!(
+        limiter
+            .check(later, peer, RateLimitDimension::DatagramIngress)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -1568,15 +1628,21 @@ fn rate_limit_reattach_replaces_owner_and_connection_checks_all_dimensions() {
     assert_eq!(limiter.buckets[&a].owner_count, 0);
     assert_eq!(limiter.buckets[&b].owner_count, 1);
     assert_eq!(limiter.connection_owners.get(&1), Some(&b));
-    assert!(limiter
-        .check_connection(now, 1, RateLimitDimension::Handshake)
-        .is_ok());
-    assert!(limiter
-        .check_connection(now, 1, RateLimitDimension::StreamOpen)
-        .is_ok());
-    assert!(limiter
-        .check_connection(now, 1, RateLimitDimension::DatagramIngress)
-        .is_ok());
+    assert!(
+        limiter
+            .check_connection(now, 1, RateLimitDimension::Handshake)
+            .is_ok()
+    );
+    assert!(
+        limiter
+            .check_connection(now, 1, RateLimitDimension::StreamOpen)
+            .is_ok()
+    );
+    assert!(
+        limiter
+            .check_connection(now, 1, RateLimitDimension::DatagramIngress)
+            .is_ok()
+    );
 }
 
 #[test]

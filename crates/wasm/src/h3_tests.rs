@@ -100,9 +100,11 @@ fn max_sessions_uses_chromium_draft07_codepoint() {
     assert_eq!(setting::WEBTRANSPORT_MAX_SESSIONS, 0xc671_706a);
     let buf = encode_control_preamble(42);
     // Eight-byte QUIC varint for draft-07 followed by the one-byte limit.
-    assert!(settings_payload(&buf)
-        .windows(9)
-        .any(|w| w == [0xc0, 0, 0, 0, 0xc6, 0x71, 0x70, 0x6a, 42]));
+    assert!(
+        settings_payload(&buf)
+            .windows(9)
+            .any(|w| w == [0xc0, 0, 0, 0, 0xc6, 0x71, 0x70, 0x6a, 42])
+    );
 }
 
 #[test]
@@ -397,9 +399,10 @@ fn encode_connect_request_with_indexes_when_capacity_nonzero() {
     let (hdrs, ric) = decode_field_section(section, &dec).unwrap();
     assert_eq!(ric, encoded.ric);
     assert!(hdrs.iter().any(|(n, v)| n == ":method" && v == "CONNECT"));
-    assert!(hdrs
-        .iter()
-        .any(|(n, v)| n == ":protocol" && v == "webtransport"));
+    assert!(
+        hdrs.iter()
+            .any(|(n, v)| n == ":protocol" && v == "webtransport")
+    );
 }
 
 /// Decoder whose table holds one `value_len`-byte entry, and a section of
@@ -504,9 +507,10 @@ fn a_large_but_legitimate_connect_request_still_decodes() {
     let (len, n1) = varint::decode(&frame[n0..]).unwrap();
     let hdrs = decode_literal_headers(&frame[n0 + n1..n0 + n1 + len as usize]).unwrap();
     assert_eq!(hdrs.len(), 5);
-    assert!(hdrs
-        .iter()
-        .any(|(name, value)| name == ":path" && value == &path));
+    assert!(
+        hdrs.iter()
+            .any(|(name, value)| name == ":path" && value == &path)
+    );
 }
 
 #[test]
@@ -1266,12 +1270,16 @@ fn encoder_evicts_only_acknowledged_entries_and_drops_their_indexes() {
 /// must fall back to literals instead of emitting a dangling index.
 #[test]
 fn indexed_newest_section_is_none_before_any_insert() {
-    assert!(QpackEncoder::disabled()
-        .encode_indexed_newest_section()
-        .is_none());
-    assert!(QpackEncoder::new(4096)
-        .encode_indexed_newest_section()
-        .is_none());
+    assert!(
+        QpackEncoder::disabled()
+            .encode_indexed_newest_section()
+            .is_none()
+    );
+    assert!(
+        QpackEncoder::new(4096)
+            .encode_indexed_newest_section()
+            .is_none()
+    );
 }
 
 /// The decoder table is bounded by our advertised SETTINGS capacity, and

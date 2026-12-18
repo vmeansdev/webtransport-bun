@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use quinn_proto::congestion::{BbrConfig, ControllerFactory, CubicConfig, NewRenoConfig};
 use quinn_proto::TransportConfig;
+use quinn_proto::congestion::{BbrConfig, ControllerFactory, CubicConfig, NewRenoConfig};
 
 /// W3C-shaped congestion preference (matches native addon labels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -17,13 +17,13 @@ pub enum CongestionControlMode {
 impl CongestionControlMode {
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         match value.unwrap_or("default") {
-			"default" => Ok(Self::Default),
-			"throughput" => Ok(Self::Throughput),
-			"low-latency" => Ok(Self::LowLatency),
-			other => Err(format!(
-				"E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"{other}\""
-			)),
-		}
+            "default" => Ok(Self::Default),
+            "throughput" => Ok(Self::Throughput),
+            "low-latency" => Ok(Self::LowLatency),
+            other => Err(format!(
+                "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"{other}\""
+            )),
+        }
     }
 
     pub fn as_str(self) -> &'static str {
