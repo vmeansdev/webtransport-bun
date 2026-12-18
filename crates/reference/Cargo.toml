@@ -29,7 +29,9 @@ path = "src/g6_server.rs"
 
 [dependencies]
 wtransport = { workspace = true }
-quinn-udp = "0.5"
+# Default features would add quinn-udp's "log" (tracing/log) to every
+# `cargo test --workspace` build of native, which the shipped addon lacks.
+quinn-udp = { version = "0.5", default-features = false }
 libc = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
 

@@ -1,5 +1,5 @@
-# Standalone workspace for the wasm spike so the parent workspace's
-# aws-lc-rs-based native crate features don't leak into the wasm build.
+# Standalone workspace so the parent workspace's native-only dependencies and
+# features (napi, tokio, wtransport) don't leak into the wasm build.
 [workspace]
 
 [package]
