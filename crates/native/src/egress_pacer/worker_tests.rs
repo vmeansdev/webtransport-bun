@@ -6,18 +6,18 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
         crate::lib_tests::diagnostic_child(false);
         return;
     }
-    let running = |value| pacer().queue.lock().unwrap().thread_running = value;
-    running(true);
+    let set = |worker| pacer().queue.lock().unwrap().worker = worker;
+    set(Worker::Running);
     // The retiring worker may have a successor by the time its guard drops.
     drop(ExitGuard {
         clean: true,
         active: None,
         completed: 0,
     });
-    assert!(pacer().queue.lock().unwrap().thread_running);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Running);
     drop(ExitGuard::default());
-    assert!(!pacer().queue.lock().unwrap().thread_running);
-    running(true);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Stopped);
+    set(Worker::Running);
     let (done, receiver) = std::sync::mpsc::channel();
     let start = Instant::now();
     std::thread::spawn(move || {
@@ -34,7 +34,7 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
         elapsed >= Duration::from_secs(5),
         "pacer {reason:?} after {elapsed:?}"
     );
-    assert!(!pacer().queue.lock().unwrap().thread_running);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Stopped);
 }
 
 #[test]
@@ -112,12 +112,11 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
     }
     let cfg = pacer_config(5000, Some(2), Some(1));
     let q = &pacer().queue;
-    q.lock().unwrap().thread_running = true;
-    q.lock().unwrap().recovering = true;
+    q.lock().unwrap().worker = Worker::Recovering;
     let during = submit(&cfg, 70, vec!["late".into()], vec![9]);
     assert_eq!(during.codes, [3], "admission during cleanup");
     assert!(q.lock().unwrap().jobs.is_empty());
-    q.lock().unwrap().recovering = false;
+    q.lock().unwrap().worker = Worker::Running;
     let ids = ["done1", "done2", "done3", "failed", "tail"].map(String::from);
     assert_eq!(submit(&cfg, 71, ids.to_vec(), vec![1]).sent, 5);
     let mut seen = Vec::new();
@@ -146,7 +145,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         assert_eq!(queue.pending_targets, 0, "abandoned target charge");
         assert_eq!(queue.pending_bytes, 0, "abandoned byte charge");
         assert!(queue.jobs.is_empty());
-        assert!(!queue.thread_running && !queue.recovering);
+        assert_eq!(queue.worker, Worker::Stopped);
     }
     assert_eq!(
         drain_reports(71, 10),

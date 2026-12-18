@@ -89,11 +89,11 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     // job before it is sent. Restore the process-wide queue before asserting.
     let owner = u64::MAX - 104;
     let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
-    pacer().queue.lock().unwrap().thread_running = true;
+    pacer().queue.lock().unwrap().worker = Worker::Running;
     let outcome = submit(&cfg(12, 1), owner, targets.to_vec(), vec![1, 2]);
     let (job, pending, bytes) = {
         let mut queue = pacer().queue.lock().unwrap();
-        queue.thread_running = false;
+        queue.worker = Worker::Stopped;
         let pending = std::mem::take(&mut queue.pending_targets);
         let bytes = std::mem::take(&mut queue.pending_bytes);
         (queue.jobs.pop_front(), pending, bytes)
@@ -410,11 +410,11 @@ fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() 
     let owner = u64::MAX - 105;
     let targets: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
     // A simulated running worker, so the job stays queued for inspection.
-    pacer().queue.lock().unwrap().thread_running = true;
+    pacer().queue.lock().unwrap().worker = Worker::Running;
     let outcome = submit(&cfg(12, 1), owner, targets.clone(), vec![1]);
     let job = {
         let mut queue = pacer().queue.lock().unwrap();
-        queue.thread_running = false;
+        queue.worker = Worker::Stopped;
         queue.pending_targets = 0;
         queue.pending_bytes = 0;
         queue.jobs.pop_front()
@@ -432,6 +432,63 @@ fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() 
     assert_eq!(refused.sent, 0, "a failed spawn refuses every index");
     assert_eq!(refused.failed, (0..10).collect::<Vec<u32>>());
     assert_eq!(refused.codes, [3; 10]);
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
+/// One worker at most: a submission starts one only from `Stopped`, joins a
+/// `Running` one, and admits nothing while a dead one is `Recovering`.
+#[test]
+fn a_submission_starts_a_worker_only_from_stopped() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 106;
+    let worker = || pacer().queue.lock().unwrap().worker;
+    let set = |state| pacer().queue.lock().unwrap().worker = state;
+    // Any spawn attempt fails, so an attempt shows up as a refusal.
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let failures = || THREAD_START_FAILURES.load(Ordering::Relaxed);
+    let pair = || vec!["w0".to_string(), "w1".to_string()];
+
+    set(Worker::Running);
+    let before = failures();
+    let joined = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let joined_failures = failures() - before;
+    let joined_worker = worker();
+    {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.jobs.clear();
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+    }
+
+    set(Worker::Recovering);
+    let before = failures();
+    let recovering = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let recovering_failures = failures() - before;
+    let recovering_worker = worker();
+    let recovering_queue = queue_totals();
+
+    set(Worker::Stopped);
+    let before = failures();
+    let stopped = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let stopped_failures = failures() - before;
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
+    assert_eq!(
+        (joined.sent, joined_failures, joined_worker),
+        (2, 0, Worker::Running),
+        "a running worker takes the job without a second spawn"
+    );
+    assert_eq!(
+        (recovering.sent, recovering_failures, recovering_worker),
+        (0, 0, Worker::Recovering),
+        "nothing is admitted or spawned during recovery"
+    );
+    assert_eq!(recovering_queue, (0, 0, 0));
+    assert_eq!(
+        (stopped.sent, stopped_failures, worker()),
+        (0, 1, Worker::Stopped),
+        "a stopped worker is started, and a failed start leaves it stopped"
+    );
     assert_eq!(queue_totals(), (0, 0, 0));
 }
 

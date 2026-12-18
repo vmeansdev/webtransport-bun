@@ -32,7 +32,7 @@ pub(crate) fn submit(
             // Expires if the pacer gains a supervised restart.
             Err(_) => return crate::datagram_mirror::fan_out(offered, |_| Err(WouldBlock)),
         };
-        let by_count = if queue.recovering {
+        let by_count = if queue.worker == Worker::Recovering {
             0
         } else {
             admit_count(queue.pending_targets, in_cap, cfg.max_pending())
@@ -63,10 +63,10 @@ pub(crate) fn submit(
                 bytes: job_bytes,
             });
         }
-        if !queue.thread_running && admitted > 0 {
+        if queue.worker == Worker::Stopped && admitted > 0 {
             match spawn_pacer_thread(*cfg) {
                 Ok(()) => {
-                    queue.thread_running = true;
+                    queue.worker = Worker::Running;
                     THREAD_STARTS.fetch_add(1, Ordering::Relaxed);
                 }
                 // No worker means nothing would ever deliver or report what
@@ -184,7 +184,7 @@ fn run_with(cfg: PacerConfig, mut send: impl FnMut(&Job, &str)) -> WorkerExit {
             let deadline = Instant::now() + IDLE_EXIT;
             loop {
                 let Some(remaining) = idle_wait(deadline, Instant::now(), &queue) else {
-                    queue.thread_running = false;
+                    queue.worker = Worker::Stopped;
                     guard.clean = true;
                     return WorkerExit::Idle;
                 };

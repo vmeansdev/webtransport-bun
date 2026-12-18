@@ -8761,7 +8761,7 @@
   ],
   "3440": [
     "crates/native/src/egress_pacer/worker.rs",
-    "let by_count = if queue.recovering",
+    "let by_count = if queue.worker == Worker::Recovering",
     "let by_count = if false",
     "native",
     "egress_pacer::worker::lifecycle_tests::panic_releases_full_queue_and_reports_only_unfinished_targets",
@@ -8777,8 +8777,8 @@
   ],
   "3442": [
     "crates/native/src/egress_pacer/worker/exit.rs",
-    "queue.pending_bytes = 0;\n        queue.thread_running = false;",
-    "queue.thread_running = false;",
+    "queue.pending_bytes = 0;\n        queue.worker = Worker::Stopped;",
+    "queue.worker = Worker::Stopped;",
     "native",
     "egress_pacer::worker::lifecycle_tests::panic_releases_full_queue_and_reports_only_unfinished_targets",
     "abandoned byte charge"

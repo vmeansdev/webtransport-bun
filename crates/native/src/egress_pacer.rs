@@ -159,7 +159,7 @@ mod priority;
 mod reports;
 mod worker;
 
-use core::{pacer, wait_until, Job, PacerCore};
+use core::{pacer, wait_until, Job, PacerCore, Worker};
 #[cfg(test)]
 use metrics::Counters;
 #[cfg(test)]
