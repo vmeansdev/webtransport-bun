@@ -21,21 +21,22 @@ pub(super) fn platform_root_certs() -> &'static [rustls::pki_types::CertificateD
     PLATFORM_ROOTS.get_or_init(load_platform_roots)
 }
 
-/// Reads the OS trust store before a secure connect builds its TLS config.
-/// The first read walks the whole store (half a second on a macOS Keychain);
-/// done inside the build it would stall the client runtime's one worker, and
-/// with it every other session's timers, while holding the pool or 0-RTT
-/// cache lock. Insecure connects never use the store.
+/// Reads and parses the OS trust store before a secure connect builds its TLS
+/// config. The first read walks the whole store (half a second on a macOS
+/// Keychain) and the parse checks every root; done inside the build either
+/// would stall the client runtime's one worker, and with it every other
+/// session's timers, while holding the pool or 0-RTT cache lock. Insecure
+/// connects never use the store.
 pub(super) async fn preload_platform_roots(insecure_skip_verify: bool) -> std::io::Result<()> {
     if insecure_skip_verify {
         return Ok(());
     }
-    preload_roots(&PLATFORM_ROOTS, load_platform_roots).await
+    preload_roots(&PLATFORM_STORE, parse_platform_root_store).await
 }
 
-pub(super) async fn preload_roots(
-    cell: &'static std::sync::OnceLock<Roots>,
-    load: fn() -> Roots,
+pub(super) async fn preload_roots<T: Send + Sync + 'static>(
+    cell: &'static std::sync::OnceLock<T>,
+    load: fn() -> T,
 ) -> std::io::Result<()> {
     if cell.get().is_some() {
         return Ok(());
@@ -54,14 +55,21 @@ pub(super) async fn preload_roots(
 static PLATFORM_STORE: std::sync::OnceLock<std::sync::Arc<rustls::RootCertStore>> =
     std::sync::OnceLock::new();
 
+#[cfg(test)]
+pub(super) fn platform_root_store_parsed() -> bool {
+    PLATFORM_STORE.get().is_some()
+}
+
 /// The platform roots parsed into a store once; certificates rustls refuses
 /// are skipped, as before.
 fn platform_root_store() -> &'static std::sync::Arc<rustls::RootCertStore> {
-    PLATFORM_STORE.get_or_init(|| {
-        let mut store = rustls::RootCertStore::empty();
-        store.add_parsable_certificates(platform_root_certs().iter().cloned());
-        std::sync::Arc::new(store)
-    })
+    PLATFORM_STORE.get_or_init(parse_platform_root_store)
+}
+
+fn parse_platform_root_store() -> std::sync::Arc<rustls::RootCertStore> {
+    let mut store = rustls::RootCertStore::empty();
+    store.add_parsable_certificates(platform_root_certs().iter().cloned());
+    std::sync::Arc::new(store)
 }
 
 /// The platform roots, plus the certificates in `ca_pem` when given. Without

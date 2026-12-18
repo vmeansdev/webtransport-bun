@@ -2762,3 +2762,42 @@ async fn the_first_trust_store_read_leaves_the_client_worker_running() {
     let ticks = ticks.load(Ordering::SeqCst);
     assert!(ticks >= 10, "the worker stalled: {ticks} ticks in 300 ms");
 }
+
+/// The preload parses the platform store as well as reading it, so the first
+/// secure connect does not parse every root while holding the pool lock. The
+/// store is process-wide, so this runs alone in a child process.
+#[test]
+fn the_platform_preload_leaves_the_parsed_store_ready() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|reason| panic!("{reason}"));
+        return;
+    }
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "the child parsed the store before the preload"
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    runtime
+        .block_on(super::tls::preload_platform_roots(true))
+        .expect("insecure preload");
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "an insecure preload parsed the store"
+    );
+    runtime
+        .block_on(super::tls::preload_platform_roots(false))
+        .expect("secure preload");
+    assert!(
+        super::tls::platform_root_store_parsed(),
+        "platform store unparsed after the preload"
+    );
+}
