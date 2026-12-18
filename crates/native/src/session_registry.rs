@@ -59,11 +59,28 @@ impl SessionMetrics {
 pub(crate) const DGRAM_CHANNEL_CAPACITY: usize = 2048;
 const STREAM_ACCEPT_CAPACITY: usize = 256;
 
-/// Retries still pass through admission. Only a repeated local cap refusal
-/// for the same caller-visible open is omitted from limitExceededCount.
+/// Which attempt of one caller-visible stream open a request is. Retries
+/// still pass through admission; only a repeated local cap refusal is
+/// omitted from limitExceededCount.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenAttempt {
+    First,
+    AfterRefusal,
+}
+
+impl OpenAttempt {
+    /// The JavaScript `alreadyRefused` argument; absent is a first attempt.
+    pub fn from_js(already_refused: Option<bool>) -> Self {
+        match already_refused {
+            Some(true) => Self::AfterRefusal,
+            Some(false) | None => Self::First,
+        }
+    }
+}
+
 pub struct CreateRequest<T> {
     pub reply: oneshot::Sender<std::result::Result<T, String>>,
-    pub already_refused: bool,
+    pub attempt: OpenAttempt,
 }
 pub type CreateBiReq = CreateRequest<ClientBidiStreamHandle>;
 pub type CreateUniReq = CreateRequest<ClientUniSendHandle>;

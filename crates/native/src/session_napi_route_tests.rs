@@ -346,11 +346,11 @@ impl<'ast> Visit<'ast> for Forwarding {
             {
                 "create_bidi_stream_for_session" => parse_quote!(create_bidi_stream_for_session(
                     &id,
-                    already_refused.unwrap_or(false)
+                    OpenAttempt::from_js(already_refused)
                 )),
                 "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
                     &id,
-                    already_refused.unwrap_or(false)
+                    OpenAttempt::from_js(already_refused)
                 )),
                 "discard_datagram_for_session" => {
                     parse_quote!(discard_datagram_for_session(&id, timeout))

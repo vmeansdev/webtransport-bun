@@ -28,7 +28,7 @@ pub(super) fn spawn_create_bidi_loop(
         async move {
             while let Some(session_registry::CreateRequest {
                 reply: resp_tx,
-                already_refused,
+                attempt,
             }) = rx.recv().await
             {
                 if !m_create_bi.try_admit_stream_with_session(
@@ -36,7 +36,7 @@ pub(super) fn spawn_create_bidi_loop(
                     lim_create_bi.max_streams_global,
                     lim_create_bi.max_streams_per_session_bidi,
                 ) {
-                    if !already_refused {
+                    if attempt == session_registry::OpenAttempt::First {
                         m_create_bi
                             .limit_exceeded_count
                             .fetch_add(1, Ordering::Relaxed);
@@ -112,7 +112,7 @@ pub(super) fn spawn_create_uni_loop(
         async move {
             while let Some(session_registry::CreateRequest {
                 reply: resp_tx,
-                already_refused,
+                attempt,
             }) = rx.recv().await
             {
                 if !m_create_uni.try_admit_stream_with_session(
@@ -120,7 +120,7 @@ pub(super) fn spawn_create_uni_loop(
                     lim_create_uni.max_streams_global,
                     lim_create_uni.max_streams_per_session_uni,
                 ) {
-                    if !already_refused {
+                    if attempt == session_registry::OpenAttempt::First {
                         m_create_uni
                             .limit_exceeded_count
                             .fetch_add(1, Ordering::Relaxed);

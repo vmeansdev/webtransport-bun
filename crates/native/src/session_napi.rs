@@ -16,7 +16,7 @@ use crate::session::{
     handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
     send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
 };
-use crate::session_registry;
+use crate::session_registry::{self, OpenAttempt};
 use crate::RUNTIME;
 
 #[napi]
@@ -213,7 +213,7 @@ impl SessionHandle {
     pub fn create_bidi_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_bidi_stream_for_session(&id, already_refused.unwrap_or(false)).await
+            create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
         })
     }
 
@@ -245,7 +245,7 @@ impl SessionHandle {
     pub fn create_uni_stream(&self, env: Env, already_refused: Option<bool>) -> Result<JsObject> {
         let id = self.id.clone();
         self.spawn_on_runtime(env, AsyncOpKind::Stream, async move {
-            create_uni_stream_for_session(&id, already_refused.unwrap_or(false)).await
+            create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused)).await
         })
     }
 

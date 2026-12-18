@@ -6761,7 +6761,7 @@
   ],
   "2874": [
     "crates/native/src/server_accept/stream_create.rs",
-    "if !already_refused {\n                        m_create_bi\n",
+    "if attempt == session_registry::OpenAttempt::First {\n                        m_create_bi\n",
     "if true {\n                        m_create_bi\n",
     "native",
     "session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
@@ -6769,7 +6769,7 @@
   ],
   "2875": [
     "crates/native/src/server_accept/stream_create.rs",
-    "if !already_refused {\n                        m_create_uni\n",
+    "if attempt == session_registry::OpenAttempt::First {\n                        m_create_uni\n",
     "if true {\n                        m_create_uni\n",
     "native",
     "session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
@@ -8257,16 +8257,16 @@
   ],
   "3333": [
     "crates/native/src/session_napi.rs",
-    "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))",
-    "create_bidi_stream_for_session(&id,false)",
+    "create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+    "create_bidi_stream_for_session(&id,OpenAttempt::from_js(None))",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "create_bidi_stream: argument forwarding"
   ],
   "3334": [
     "crates/native/src/session_napi.rs",
-    "create_uni_stream_for_session(&id, already_refused.unwrap_or(false))",
-    "create_uni_stream_for_session(&id,true)",
+    "create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+    "create_uni_stream_for_session(&id,OpenAttempt::from_js(Some(true)))",
     "native",
     "session_napi::tests::session_promise_routes_follow_counted_helpers",
     "create_uni_stream: argument forwarding"

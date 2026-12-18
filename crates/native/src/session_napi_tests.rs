@@ -57,11 +57,11 @@ const SERVER: &[Contract] = &[
     ("discard_datagrams", "Promise<number | null>", "self.discard_count_impl", "Datagram { await discard_datagrams_for_session }"),
     ("discard_bidi_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_bidi_streams_for_session }"),
     ("discard_uni_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_uni_streams_for_session }"),
-    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session }"),
+    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session from_js }"),
     ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Bidi }"),
     ("accept_bidi_stream", "Promise<ClientBidiStreamHandle | null>", "self.spawn_on_runtime", "Stream { await accept_bidi_stream_for_session }"),
     ("handle_bidi_probe", "Promise<boolean>", "self.spawn_on_runtime", "Stream { await handle_bidi_probe_for_session }"),
-    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session }"),
+    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session from_js }"),
     ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Uni }"),
     ("accept_uni_stream", "Promise<ClientUniRecvHandle | null>", "self.spawn_on_runtime", "Stream { await accept_uni_stream_for_session }"),
     ("handle_uni_probe", "Promise<number>", "self.spawn_on_runtime", "Stream { await handle_uni_probe_for_session }"),
@@ -330,8 +330,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let bidi = changed(
         API,
-        "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))",
-        "create_bidi_stream_for_session(&id,false)",
+        "create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+        "create_bidi_stream_for_session(&id,OpenAttempt::from_js(None))",
     );
     assert_eq!(
         routes::inspect(&bidi, SERVER, true, false),
@@ -339,8 +339,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let uni = changed(
         API,
-        "create_uni_stream_for_session(&id, already_refused.unwrap_or(false))",
-        "create_uni_stream_for_session(&id,true)",
+        "create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+        "create_uni_stream_for_session(&id,OpenAttempt::from_js(Some(true)))",
     );
     assert_eq!(
         routes::inspect(&uni, SERVER, true, false),

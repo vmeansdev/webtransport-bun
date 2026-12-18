@@ -23,18 +23,15 @@ async fn while_stream_session_open<T>(
 async fn request_stream<T>(
     id: &str,
     tx: tokio::sync::mpsc::Sender<session_registry::CreateRequest<T>>,
-    already_refused: bool,
+    attempt: session_registry::OpenAttempt,
 ) -> Result<T> {
     let closed = || napi::Error::from_reason("E_SESSION_CLOSED");
     let sm = session_registry::get_session_metrics(id).ok_or_else(closed)?;
     let (reply, response) = tokio::sync::oneshot::channel();
     while_stream_session_open(&sm, async {
-        tx.send(session_registry::CreateRequest {
-            reply,
-            already_refused,
-        })
-        .await
-        .map_err(|_| closed())
+        tx.send(session_registry::CreateRequest { reply, attempt })
+            .await
+            .map_err(|_| closed())
     })
     .await?;
     // Once submitted, consume the response even if closing. Dropping
@@ -48,7 +45,7 @@ async fn request_stream<T>(
 
 pub(crate) async fn create_bidi_stream_for_session(
     id: &str,
-    already_refused: bool,
+    attempt: session_registry::OpenAttempt,
 ) -> Result<ClientBidiStreamHandle> {
     let Some(session_registry::SessionHandles {
         metrics,
@@ -59,7 +56,7 @@ pub(crate) async fn create_bidi_stream_for_session(
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let result = request_stream(id, create_bi_tx, already_refused).await;
+    let result = request_stream(id, create_bi_tx, attempt).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -128,7 +125,7 @@ pub(crate) async fn handle_bidi_probe_for_session(id: &str) -> Result<bool> {
 
 pub(crate) async fn create_uni_stream_for_session(
     id: &str,
-    already_refused: bool,
+    attempt: session_registry::OpenAttempt,
 ) -> Result<ClientUniSendHandle> {
     let Some(session_registry::SessionHandles {
         metrics,
@@ -139,7 +136,7 @@ pub(crate) async fn create_uni_stream_for_session(
         return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
     };
     let start = std::time::Instant::now();
-    let result = request_stream(id, create_uni_tx, already_refused).await;
+    let result = request_stream(id, create_uni_tx, attempt).await;
     if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
         // From here the handle is the application's to finish.
@@ -177,7 +174,7 @@ pub(crate) async fn handle_uni_probe_for_session(id: &str) -> Result<u32> {
     };
     let payload = stream.read_native_probe().await?;
     let result = if payload.starts_with(b"probe:uni-echo:") {
-        let send = create_uni_stream_for_session(id, false).await?;
+        let send = create_uni_stream_for_session(id, session_registry::OpenAttempt::First).await?;
         send.write_bytes(payload).await?;
         send.finish_wait_inner().await?;
         let _ = send.dispose();

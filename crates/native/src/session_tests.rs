@@ -1564,10 +1564,10 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     .await
     .expect("uni capacity");
 
-    let _bidi = create_bidi_stream_for_session(&id, false)
+    let _bidi = create_bidi_stream_for_session(&id, crate::session_registry::OpenAttempt::First)
         .await
         .expect("create bidi");
-    let _uni = create_uni_stream_for_session(&id, false)
+    let _uni = create_uni_stream_for_session(&id, crate::session_registry::OpenAttempt::First)
         .await
         .expect("create uni");
 
@@ -1643,7 +1643,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     drop(create_uni_rx);
     for target in [client_id.as_str(), "missing-create"] {
         assert_eq!(
-            create_bidi_stream_for_session(target, false)
+            create_bidi_stream_for_session(target, crate::session_registry::OpenAttempt::First)
                 .await
                 .err()
                 .expect("no bidi handler")
@@ -1651,7 +1651,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             "E_SESSION_CLOSED"
         );
         assert_eq!(
-            create_uni_stream_for_session(target, false)
+            create_uni_stream_for_session(target, crate::session_registry::OpenAttempt::First)
                 .await
                 .err()
                 .expect("no uni handler")
@@ -2707,14 +2707,14 @@ async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
         drop(rx);
         bidi.try_send(session_registry::CreateRequest {
             reply: tx,
-            already_refused: false,
+            attempt: session_registry::OpenAttempt::First,
         })
         .expect("bidi request");
         let (tx, rx) = tokio::sync::oneshot::channel();
         drop(rx);
         uni.try_send(session_registry::CreateRequest {
             reply: tx,
-            already_refused: false,
+            attempt: session_registry::OpenAttempt::First,
         })
         .expect("uni request");
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -2970,12 +2970,16 @@ async fn another_session_releases_the_global_stream_slot() {
             panic!("second accept")
         };
         assert_ne!(a.id, b.id);
-        let first = create_uni_stream_for_session(&a.id, false).await.unwrap();
+        let first =
+            create_uni_stream_for_session(&a.id, crate::session_registry::OpenAttempt::First)
+                .await
+                .unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
-        let refused = create_bidi_stream_for_session(&b.id, false)
-            .await
-            .err()
-            .expect("global cap must refuse second stream");
+        let refused =
+            create_bidi_stream_for_session(&b.id, crate::session_registry::OpenAttempt::First)
+                .await
+                .err()
+                .expect("global cap must refuse second stream");
         assert_eq!(refused.reason, "E_LIMIT_EXCEEDED");
         let mut wait = std::pin::pin!(wait_session_stream_capacity(
             Arc::from(b.id.as_str()),
@@ -2998,7 +3002,10 @@ async fn another_session_releases_the_global_stream_slot() {
             result.is_ok(),
             "other session freed the global slot: {result:?}"
         );
-        let second = create_bidi_stream_for_session(&b.id, false).await.unwrap();
+        let second =
+            create_bidi_stream_for_session(&b.id, crate::session_registry::OpenAttempt::First)
+                .await
+                .unwrap();
         assert_eq!(metrics.streams_active.load(Ordering::Acquire), 1);
         second.dispose().unwrap();
         drop(second);
@@ -3141,10 +3148,13 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
         };
         let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
         for (retry, expected) in [(false, 1), (true, 1), (true, 1), (false, 2)] {
-            let error = create_bidi_stream_for_session(&session.id, retry)
-                .await
-                .err()
-                .expect("bidi cap remains enforced");
+            let error = create_bidi_stream_for_session(
+                &session.id,
+                session_registry::OpenAttempt::from_js(Some(retry)),
+            )
+            .await
+            .err()
+            .expect("bidi cap remains enforced");
             assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
             assert_eq!(
                 session.metrics.limit_exceeded_count.load(Ordering::Acquire),
@@ -3153,10 +3163,13 @@ async fn stream_open_retries_count_only_the_first_local_cap_refusal() {
             );
         }
         for (retry, expected) in [(false, 3), (true, 3), (true, 3), (false, 4)] {
-            let error = create_uni_stream_for_session(&session.id, retry)
-                .await
-                .err()
-                .expect("uni cap remains enforced");
+            let error = create_uni_stream_for_session(
+                &session.id,
+                session_registry::OpenAttempt::from_js(Some(retry)),
+            )
+            .await
+            .err()
+            .expect("uni cap remains enforced");
             assert_eq!(error.reason, "E_LIMIT_EXCEEDED");
             assert_eq!(
                 session.metrics.limit_exceeded_count.load(Ordering::Acquire),
@@ -3486,12 +3499,12 @@ async fn stream_capacity_after_writer_observed_session_loss() {
             err.reason, "E_SESSION_CLOSED",
             "spare capacity after lifecycle close"
         );
-        let err = create_bidi_stream_for_session(id, false)
+        let err = create_bidi_stream_for_session(id, crate::session_registry::OpenAttempt::First)
             .await
             .err()
             .expect("closed bidi admission");
         assert_eq!(err.reason, "E_SESSION_CLOSED");
-        let err = create_uni_stream_for_session(id, false)
+        let err = create_uni_stream_for_session(id, crate::session_registry::OpenAttempt::First)
             .await
             .err()
             .expect("closed uni admission");
@@ -3531,18 +3544,30 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             crate::limits::Limits::default(),
             false,
         );
-        let mut opening = std::pin::pin!(create_bidi_stream_for_session(&id, false));
-        let mut retry = std::pin::pin!(create_uni_stream_for_session(&id, true));
+        let mut opening = std::pin::pin!(create_bidi_stream_for_session(
+            &id,
+            crate::session_registry::OpenAttempt::First
+        ));
+        let mut retry = std::pin::pin!(create_uni_stream_for_session(
+            &id,
+            crate::session_registry::OpenAttempt::AfterRefusal
+        ));
         let mut cx = Context::from_waker(Waker::noop());
         assert!(opening.as_mut().poll(&mut cx).is_pending());
         assert!(retry.as_mut().poll(&mut cx).is_pending());
         let bidi_request = bidi.try_recv().expect("bidi request");
         let uni_request = uni.try_recv().expect("uni request");
-        assert!(!bidi_request.already_refused);
-        assert!(uni_request.already_refused);
-        let handle = create_bidi_stream_for_session(&session.id, false)
-            .await
-            .unwrap();
+        assert_eq!(bidi_request.attempt, session_registry::OpenAttempt::First);
+        assert_eq!(
+            uni_request.attempt,
+            session_registry::OpenAttempt::AfterRefusal
+        );
+        let handle = create_bidi_stream_for_session(
+            &session.id,
+            crate::session_registry::OpenAttempt::First,
+        )
+        .await
+        .unwrap();
         assert!(bidi_request.reply.send(Ok(handle)).is_ok());
         assert!(uni_request
             .reply
