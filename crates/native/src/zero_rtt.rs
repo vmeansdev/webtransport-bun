@@ -173,7 +173,7 @@ pub use connect_tickets::ConnectTickets;
 use shared_cache::{existing_store_for_identity, LruMap};
 pub use shared_cache::{shared_tls_for_identity, TlsIdentityKey, ZeroRttHandleState};
 #[cfg(test)]
-use shared_cache::{shared_tls_in, SharedTlsCache};
+use shared_cache::{shared_tls_in, shared_tls_with, SharedTlsCache};
 #[cfg(test)]
 use vault::{
     export_vault_inner, identity_from_opts_json, import_vault_inner, parse_vault_server_name,

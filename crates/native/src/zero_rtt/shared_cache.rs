@@ -43,6 +43,12 @@ pub(super) struct SharedTlsEntry {
     pub(super) store: Arc<ZeroRttTicketStore>,
 }
 
+impl SharedTlsEntry {
+    fn parts(&self) -> (rustls::ClientConfig, Arc<ZeroRttTicketStore>) {
+        (self.config.clone(), Arc::clone(&self.store))
+    }
+}
+
 /// Distinct TLS identities kept with 0-RTT enabled. An identity with pins or
 /// a `caPem` owns its own root store (a few hundred KB, unmeasured), and
 /// pinned certificates rotate at least every 14 days, so an app that rotates
@@ -142,17 +148,38 @@ pub(super) fn shared_tls_in(
     ca_pem: Option<&str>,
     pinned_hashes: &[[u8; 32]],
 ) -> std::result::Result<(rustls::ClientConfig, Arc<ZeroRttTicketStore>), String> {
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(entry) = cache.get(key) {
-        return Ok((entry.config.clone(), Arc::clone(&entry.store)));
+    shared_tls_with(cache, key, || {
+        crate::client::build_client_tls_parts(key.insecure_skip_verify, ca_pem, pinned_hashes)
+    })
+}
+
+/// A miss builds without holding the cache lock, so a slow build (on a vault
+/// import from the JavaScript thread with nothing preloaded, the platform root
+/// read, which spec 3.12 Rev2 leaves there) does not stall every 0-RTT connect
+/// on `wt-client` behind it. Two racing misses both build; the later one takes
+/// the entry the first inserted, config and store together, so an identity
+/// keeps one ticket store.
+pub(super) fn shared_tls_with(
+    cache: &SharedTlsCache,
+    key: &TlsIdentityKey,
+    build: impl FnOnce() -> std::result::Result<rustls::ClientConfig, String>,
+) -> std::result::Result<(rustls::ClientConfig, Arc<ZeroRttTicketStore>), String> {
+    let lock = || {
+        cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    if let Some(entry) = lock().get(key) {
+        return Ok(entry.parts());
     }
     let store = Arc::new(ZeroRttTicketStore::default());
-    let mut config =
-        crate::client::build_client_tls_parts(key.insecure_skip_verify, ca_pem, pinned_hashes)?;
+    let mut config = build()?;
     config.resumption =
         rustls::client::Resumption::store(Arc::clone(&store) as Arc<dyn ClientSessionStore>);
+    let mut cache = lock();
+    if let Some(entry) = cache.get(key) {
+        return Ok(entry.parts());
+    }
     cache.insert(
         key.clone(),
         SharedTlsEntry {

@@ -172,6 +172,49 @@ fn identity_key_canonicalises_pin_order_and_repeats() {
     assert_eq!(cache_len(&cache), 1);
 }
 
+/// Two misses for one identity build at the same time, outside the cache
+/// lock, and both leave with the store the first one inserted.
+#[test]
+fn racing_misses_build_outside_the_lock_and_share_one_store() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let cache = small_cache(8);
+    let key = pin_key(&[[7u8; 32]]);
+    let building = AtomicUsize::new(0);
+    let build = || {
+        building.fetch_add(1, Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while building.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let both = building.load(Ordering::SeqCst) == 2;
+        crate::client::build_client_tls_parts(true, None, &[[7u8; 32]]).map(|tls| (tls, both))
+    };
+    let race = || {
+        let mut both = false;
+        let (_, store) = shared_tls_with(&cache, &key, || {
+            build().map(|(tls, met)| {
+                both = met;
+                tls
+            })
+        })
+        .expect("build");
+        (store, both)
+    };
+    let ((a, a_met), (b, b_met)) = std::thread::scope(|scope| {
+        let first = scope.spawn(race);
+        let second = scope.spawn(race);
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert!(a_met && b_met, "one build waited on the cache lock");
+    assert!(Arc::ptr_eq(&a, &b), "racing misses got different stores");
+    assert_eq!(cache_len(&cache), 1);
+    let (_, again) = shared_tls_in(&cache, &key, None, &[[7u8; 32]]).expect("hit");
+    assert!(
+        Arc::ptr_eq(&a, &again),
+        "the kept entry is not the one returned"
+    );
+}
+
 #[test]
 fn shared_tls_cache_stays_at_cap_and_evicts_least_recently_used() {
     let cache = small_cache(3);
