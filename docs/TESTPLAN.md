@@ -460,7 +460,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2595 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2596 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -732,6 +732,7 @@ failure fails the suite.
 | 5779–5782 | Reference binaries: the adversary counts panicked flood tasks and refuses a bad target, the MMO client keeps its validated active session count, and the load client spreads uniform arrivals over one period. |
 | 5783–5798 | WASM: a poisoned resolver still resolves, stream routing, direction and transmit buffers stay correct, rate-limit refusals keep their text, QPACK name references fail early, 0-RTT ticket storage follows one mode, a second or malformed SETTINGS closes once, reservations release, endpoint construction validates limits once and the pinned config cache keeps the 64 newest pin sets. 5789 is retired. |
 | 5799–5803 | A stream bridge aborted at server close leaves its reader and writer the session-closed code and reports no panic, even a write bridge aborted before its first poll (5803, the rust-guide-25 job), a server datagram batch past the session cap behind a parked send is refused at the call (5800, an addon probe in the core job), an abort between a bridge's registration and its spawn still aborts it, and a send-path diagnostics refusal carries one code. |
+| 5804 | Reference binaries: the MMO client leaves its QoS class unrecorded after a refused value, so a later valid class is still recorded (the rust-guide-ref-b job). |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -786,7 +787,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2594 detected mutations and this one equivalent case.
+The combined expected result is 2595 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

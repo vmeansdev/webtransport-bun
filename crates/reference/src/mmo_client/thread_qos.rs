@@ -108,7 +108,7 @@ pub fn report_json() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Requested, init, parse, requested};
+    use super::{REQUESTED, Requested, init, parse, requested};
 
     #[test]
     fn parses_only_the_two_classes() {
@@ -128,7 +128,15 @@ mod tests {
 
     #[test]
     fn a_refused_class_is_never_recorded() {
+        // `requested()` reads an unset slot and a recorded `None` alike, so
+        // check the slot itself and that a valid class can still be recorded.
         assert!(init(Some("background")).is_err());
-        assert_eq!(requested(), None);
+        assert_eq!(REQUESTED.get(), None, "a refused class filled the slot");
+        init(Some("user-initiated")).expect("a valid class after a refusal");
+        assert_eq!(
+            requested(),
+            Some(Requested::UserInitiated),
+            "the class recorded after a refusal"
+        );
     }
 }

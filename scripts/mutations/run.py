@@ -113,14 +113,15 @@ from split_shards import SPLITS
 # The second wave (5710 on) continues the native numbering after shard 12 and
 # splits its WASM probes over two jobs. Its review fixes (5799-5803) add four
 # native probes, filling rust-guide-24 and opening rust-guide-25; 5800 is an
-# addon probe and runs in core.
+# addon probe and runs in core. 5804, a reference probe from the phase 6
+# review, joins rust-guide-ref-b.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
 
 GUIDE_NATIVE = guide_suite(5617, 5709, "native")
-GUIDE_NATIVE_B = guide_suite(5710, 5803, "native")
-GUIDE_WASM_B = guide_suite(5710, 5803, "wasm")
+GUIDE_NATIVE_B = guide_suite(5710, 5804, "native")
+GUIDE_WASM_B = guide_suite(5710, 5804, "wasm")
 
 
 def guide_shard(number):
@@ -147,7 +148,7 @@ def kind(number):
         return "rust-lifecycle"
     if 5597 <= number <= 5607 or 5612 <= number <= 5616:
         return "rust-load-open"
-    if 5617 <= number <= 5803 and number in harness.CASES:
+    if 5617 <= number <= 5804 and number in harness.CASES:
         return guide_shard(number)
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"

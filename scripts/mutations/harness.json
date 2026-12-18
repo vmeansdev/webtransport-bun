@@ -19950,5 +19950,13 @@
     "native",
     "client_stream::bridge_panic_tests::a_write_bridge_dropped_before_its_first_poll_reports_the_session_closing",
     "a write bridge dropped unpolled leaves its writer the session-closed code"
+  ],
+  "5804": [
+    "crates/reference/src/mmo_client/thread_qos.rs",
+    "    let requested = parse(raw)?;\n    let _ = REQUESTED.set(requested);\n",
+    "    let _ = REQUESTED.set(parse(raw).ok().flatten());\n    parse(raw)?;\n",
+    "mmo-client",
+    "thread_qos::tests::a_refused_class_is_never_recorded",
+    "a refused class filled the slot"
   ]
 }

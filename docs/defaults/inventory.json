@@ -3336,7 +3336,7 @@
     "sha256": "4f11193e8b9032071092e30521384e9d718b79dea019d1a7b20a1d51074be14d"
   },
   "crates/reference/src/mmo_client/thread_qos.rs": {
-    "sha256": "a561804a7a5a14625958216faab703ba0c70b7107640daf9358abb51a00701e4",
+    "sha256": "1f73f391bb18f691c5270f16d1e62ee67525b3ad673e9d731317afecbe0c4095",
     "candidates": [
       ".unwrap_or_else(|| \"null\".to_string());"
     ]
