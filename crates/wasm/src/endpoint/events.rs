@@ -59,6 +59,13 @@ impl WtEndpoint {
         }
     }
 
+    // Exception (P1, proposal-p4 4.61): this, `next_timeout_ms`,
+    // `handle_timeout` and `read_streams` scan every connection or stream per
+    // call. Spec 3.16 deferred them until measured; the browser engine
+    // typically holds one connection, and a readable set or timer heap would
+    // change event ordering in the sans-IO engine (CONNECT-last reads). Expires
+    // on a WASM server-mode benchmark with more than about 16 connections, or a
+    // profile attributing poll time to these scans.
     pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
         self.note_now(now);
         // While NST flush is pending, drive connections so crypto tickets are
@@ -96,6 +103,7 @@ impl WtEndpoint {
     }
 
     /// Milliseconds until the soonest connection timer, or -1 if none.
+    // Rescans every connection and session: see the exception on poll_transmits.
     pub fn next_timeout_ms(&mut self) -> f64 {
         let now = Instant::now();
         let mut soonest: Option<Instant> = None;
@@ -122,6 +130,7 @@ impl WtEndpoint {
         next_timeout_value(now, soonest)
     }
 
+    // Drives every stream whatever fired: see the exception on poll_transmits.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.note_now(now);
         self.handle_closing_timeouts(now);

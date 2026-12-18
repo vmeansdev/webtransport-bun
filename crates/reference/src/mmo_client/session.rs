@@ -29,6 +29,11 @@ pub(super) struct Session<'a> {
     pub(super) phase_offset: f64,
     pub(super) shared: &'a Shared,
     pub(super) slot: Option<u32>,
+    // Exception (T1, proposal-p4 4.56): `severed` is static cohort membership
+    // and `reconnect_pending`/`severed_yet` a three-step progression, kept as
+    // bools because this is load-generator schedule state frozen by spec 3.17.
+    // Expires with the next instrument revision (`enum Storm { Survivor,
+    // Severed(SeverStep) }`).
     pub(super) reconnect_pending: bool,
     pub(super) track_schedule: bool,
     pub(super) severed: bool,

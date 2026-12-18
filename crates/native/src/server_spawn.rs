@@ -213,6 +213,11 @@ impl ServerSpawn {
     }
 }
 
+// Exception (E2): one `String` carries knob, bind, TLS, timeout and
+// disconnect causes. No Rust caller branches on the cause; init.rs renders it
+// into one napi reason whose leading code TypeScript reads, which a typed enum
+// would render back to the same text. Expires with the first caller that must
+// branch on the cause, for example a bind retry on EADDRINUSE.
 pub(crate) fn spawn_server_instance(
     spawn: ServerSpawn,
 ) -> std::result::Result<(watch::Sender<()>, u16), String> {

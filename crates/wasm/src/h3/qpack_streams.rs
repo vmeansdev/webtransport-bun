@@ -105,6 +105,12 @@ pub(super) fn apply_encoder_instruction(
             .insert_count()
             .checked_sub(idx)
             .ok_or(QpackError::Invalid)?;
+        // Exception (P1, proposal-p4 4.67): the table stores owned strings and a
+        // duplicate is a new entry, so the copy is inherent. One copy is bounded
+        // by the dynamic table capacity this engine advertises (0 unless dynamic
+        // QPACK is on) and arrives on a flow-controlled encoder stream. Expires
+        // if WASM enables dynamic QPACK by default or a decoder profile shows
+        // duplicate copies.
         let (name, value) = decoder
             .table
             .get_absolute(abs)

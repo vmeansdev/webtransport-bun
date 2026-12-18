@@ -6,6 +6,13 @@ pub(super) type Roots = Vec<rustls::pki_types::CertificateDer<'static>>;
 
 static PLATFORM_ROOTS: std::sync::OnceLock<Roots> = std::sync::OnceLock::new();
 
+// Exception (A5): rustls-native-certs reads SSL_CERT_FILE and SSL_CERT_DIR
+// here, on the blocking pool, so the read can race a JavaScript `setenv`.
+// Reading them on the JavaScript thread first would not help: with neither
+// set, the Linux platform loader (`openssl_probe::probe()`) reads the same
+// variables itself, so no env-free path exists for the default case.
+// Expires when openssl-probe or rustls-native-certs offers env-free platform
+// probing, or the addon stops supporting `SSL_CERT_*` overrides.
 fn load_platform_roots() -> Roots {
     rustls_native_certs::load_native_certs().certs
 }

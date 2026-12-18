@@ -78,6 +78,14 @@ pub(crate) const SOCKET_HELD_LOG: &str =
 /// unsettled `Env::spawn_future` promise is not — it keeps the host event loop
 /// referenced until it resolves. A close that ignored them could report a
 /// clean shutdown and still leave the process alive with no sockets open.
+///
+/// Exception (A3): server stream bridges are not counted, so a clean close does
+/// not wait for them. Counting them would hold every close that has a parked,
+/// unread stream until the grace period ends, a close-timing change the
+/// maintainer declined (proposal-p4 4.32(ii), 2026-12-18); a bridge holds a
+/// connection clone and ends when close closes that connection. Expires if
+/// close must guarantee a bridge's last write reached the peer before it
+/// resolves.
 pub(crate) fn server_runtime_is_idle(
     session_tasks: u64,
     stream_tasks: u64,

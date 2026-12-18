@@ -91,6 +91,11 @@ pub(super) struct GovernorInner {
 }
 
 impl Governor {
+    // Exception (T2, proposal-p4 4.73): `build` and PeerRateLimiter::new also
+    // validate these limits. Each public constructor guards its own input,
+    // since tests call them directly; a validated-limits type would churn
+    // every caller for a construction-time cost. Expires with a third
+    // constructor taking the same limits or a validated-options type.
     pub fn new(limits: WasmLimits) -> Result<Self, String> {
         limits.validate()?;
         Ok(Self {

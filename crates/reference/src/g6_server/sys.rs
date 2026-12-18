@@ -76,6 +76,8 @@ pub(super) fn self_rss_mb() -> Option<f64> {
     None
 }
 
+// A blocking read returning text, on the emitter's worker every tick: part of
+// the frozen g6 instrument (see the exception at the top of emitter.rs).
 pub(super) fn phase_from_file(path: Option<&PathBuf>) -> String {
     let Some(path) = path else {
         return "steady".to_string();

@@ -157,6 +157,15 @@ pub(super) async fn drive_accepted_session(
         if allow_early_session {
             if let Some(zero_rtt) = zero_rtt {
                 let conn_confirm = connection.clone();
+                // Exception (A3): this watcher is untracked by gauges and
+                // OWNER_ABORTS. It awaits only `handshake_confirmed()`, which
+                // resolves when the handshake confirms or the connection is
+                // lost, and every close path closes the connection first, so
+                // its lifetime is bounded by the connection; the socket wait in
+                // close covers the residual clone, and PanicScope::Session
+                // observes a panic. Counting it would change the visible
+                // sessionTasksActive/streamTasksActive during early sessions.
+                // Expires if it ever awaits anything but the connection.
                 panic_guard::spawn_quic_task_scoped(
                     panic_guard::PanicScope::Session(id.clone()),
                     async move {

@@ -38,6 +38,13 @@ impl GroupQueue {
     }
 
     /// Take every entry `key` has queued, keeping the others in order.
+    ///
+    /// Exception (P1): cancelling N keys one by one scans the queue N times.
+    /// Each key's entries are bounded by its credit, a whole-group teardown
+    /// uses `clear()` (O(Q)), and purged entries must come back at once to
+    /// release their reservations, which rules out tombstones. Expires if a
+    /// benchmark of single-stream cancels at the group's maximum stream count
+    /// shows teardown above budget.
     pub(super) fn purge(&mut self, key: u32) -> Vec<GroupEntry> {
         let Some(count) = self.per_key.remove(&key) else {
             return Vec::new();

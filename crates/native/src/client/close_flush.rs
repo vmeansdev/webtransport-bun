@@ -43,6 +43,14 @@ impl ClosingConnection {
     fn close_sent(&self) -> bool {
         match &self.witness {
             CloseWitness::Endpoint(endpoint) => endpoint.open_connections() == 0,
+            // Exception (T4): closing one pooled session leaves the shared
+            // connection open, so this never settles for it: the entry ages
+            // out at CLOSE_IN_FLIGHT_LIMIT and an exit flush right after it
+            // waits its whole timeout. Recording it still lets the flush wait
+            // for a close frame when the shared connection does end; the
+            // maintainer kept that (proposal-p4 4.8, 2026-12-18). Expires if
+            // the pool gains a per-session close witness or the exit wait for
+            // pooled clients becomes a reported problem.
             CloseWitness::Shared(conn) => matches!(
                 conn.quic_connection().close_reason(),
                 Some(reason) if !matches!(reason, wtransport::quinn::ConnectionError::LocallyClosed)

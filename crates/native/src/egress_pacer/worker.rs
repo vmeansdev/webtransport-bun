@@ -24,6 +24,12 @@ pub(crate) fn submit(
             Ok(queue) => queue,
             // A poisoned pacer must not take the broadcast down: refuse
             // everything and let the caller fall back per target.
+            // Exception (E3): permanent by design. Poison is never cleared, so
+            // a pacer that panicked under its lock never paces again in this
+            // process (see ExitGuard). Rev2 3.9 kept the refusal: a panic in
+            // `submit` itself poisons the lock while a worker may still be
+            // running, and clearing it then could start a second cursor.
+            // Expires if the pacer gains a supervised restart.
             Err(_) => return crate::datagram_mirror::fan_out(offered, |_| Err(WouldBlock)),
         };
         let by_count = if queue.recovering {

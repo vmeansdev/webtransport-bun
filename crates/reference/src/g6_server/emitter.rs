@@ -1,3 +1,12 @@
+// Frozen instrument (exception, proposal-p4 4.53): the per-tick phase-file
+// read and its text match, the two connection-list clones, the per-tick
+// snapshot aggregate and the fresh snapshot datagram buffer are part of the
+// measured relay. Spec 3.17 keeps measurement cadence and load generation as
+// they are, and changing them would move server CPU and phase-boundary timing
+// in sealed comparisons; the WebSocket comparator carries its own costs.
+// Expires with the next g6 instrument revision (a new campaign baseline),
+// which should read the phase off-worker as a parsed enum, aggregate the
+// snapshot once, and send `Bytes`.
 use super::*;
 use crate::g6_protocol::{encode_snapshot_datagram, observe_tick, G6ServerCorePlan};
 use std::path::PathBuf;

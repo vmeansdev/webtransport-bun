@@ -157,6 +157,8 @@ pub fn observe_tick(
     }
 }
 
+// A fresh buffer per snapshot datagram is part of the frozen g6 instrument
+// (see the exception at the top of g6_server/emitter.rs).
 pub fn encode_snapshot_datagram(intended_ns: u64, actual_ns: u64, sequence: u64) -> Vec<u8> {
     let mut datagram = vec![0x77; SNAPSHOT_PAYLOAD_BYTES];
     write_stamp_v3(

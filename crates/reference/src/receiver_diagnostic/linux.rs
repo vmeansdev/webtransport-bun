@@ -21,6 +21,8 @@ impl Channel {
         })
     }
 
+    // Re-checks the fd and token although `Config` validated them: defence in
+    // depth at the fd boundary (see the exception on `Config`).
     fn with_peer(
         fd: i32,
         token: String,

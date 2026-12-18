@@ -41,6 +41,13 @@ fn valid_token(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+// Exception (T1/T2, proposal-p4 4.55): `Config` accumulates flags one at a
+// time (`set_fd`, `set_token`), so two `Option`s are its pre-validation shape.
+// The pair is checked at parse and again at open, in `Channel::open` and in
+// `Protocol::ready` on purpose: they guard a file descriptor handed across a
+// process boundary by the supervisor, each layer can be entered on its own,
+// and the checks run once per run. Expires if the diagnostic gains a second
+// consumer or moves into the shipped addon.
 #[derive(Clone, Default)]
 pub(crate) struct Config {
     fd: Option<i32>,

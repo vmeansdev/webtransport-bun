@@ -75,6 +75,13 @@ impl ServerHandle {
             .unwrap_or(0)
     }
 
+    // Exception (A5): the four rotation calls below parse PEM (up to
+    // MAX_SNI_ENTRIES SNI entries) inside `with_state`, on the N-API runtime
+    // and under the server state lock. Spec 3.12 Rev2 kept rotation as it is;
+    // it runs at operator rate, handshakes resolve through the resolver's own
+    // lock, and MAX_SNI_ENTRIES bounds one parse. Expires on a measured stall
+    // of per-datagram N-API work during rotation, or a rotation API that takes
+    // more than MAX_SNI_ENTRIES.
     #[napi]
     pub async fn update_cert(&self, cert_pem: String, key_pem: String) -> Result<()> {
         self.with_state(|s| rotate_default_cert(s, &cert_pem, &key_pem))

@@ -231,6 +231,11 @@ pub fn get(session_id: &str) -> Option<SessionHandles> {
 
 /// The accepted-stream queues plus the close signal used to interrupt a JS
 /// accept pull that is parked while the session is being removed.
+///
+/// Exception (T5): the queue locks stay `pub` fields. `native` is a cdylib, so
+/// this is no Rust API and cannot leak to another crate, and a wrapper would
+/// churn every reader of these fields for no change in behaviour. Expires if
+/// `native` gains an rlib crate type or a Rust consumer.
 pub struct StreamAcceptState {
     pub bidi_rx: Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
     pub uni_rx: Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
@@ -252,6 +257,9 @@ pub fn get_stream_accept_state(session_id: &str) -> Option<StreamAcceptState> {
 /// The sticky flag and the dedicated lifecycle notifier travel together so a
 /// reader that captured this state before registry removal still observes the
 /// close: the flag is stored with `Release` before the notify fires.
+///
+/// Exception (T5): `rx` stays a `pub` queue lock for the same reason as
+/// [`StreamAcceptState`]; expires under the same condition.
 pub struct DatagramReadState {
     pub rx: Arc<Mutex<mpsc::Receiver<DatagramSlot>>>,
     pub closed: Arc<AtomicBool>,

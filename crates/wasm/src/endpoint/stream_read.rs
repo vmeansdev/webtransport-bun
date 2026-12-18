@@ -38,6 +38,8 @@ impl WtEndpoint {
     /// are processed LAST: a FIN on the primary ends the connection session
     /// (emitting Closed), and any WT stream data co-arriving in the same flight
     /// must be surfaced first so a final payload is not dropped behind Closed.
+    // Visits every non-paused stream per drive: see the exception (proposal-p4
+    // 4.61) on `poll_transmits` in events.rs.
     pub(super) fn read_streams(&mut self, h: ConnectionHandle, now: Instant) {
         let connect_ids: HashSet<StreamId> = self
             .sessions

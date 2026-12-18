@@ -42,7 +42,12 @@ pub(super) fn parse_client_ticket_blob_token(blob: &[u8]) -> Option<[u8; CLIENT_
 
 pub(super) fn random_vault_token() -> [u8; CLIENT_TICKET_TOKEN_LEN] {
     let mut token = [0u8; CLIENT_TICKET_TOKEN_LEN];
-    getrandom::getrandom(&mut token).expect("getrandom for ticket vault token");
+    // Exception (E3, proposal-p4 4.59): a vault is exported only from a client
+    // that completed a TLS 1.3 handshake, whose key shares came from this same
+    // getrandom source, so failure here means the CSPRNG vanished mid-process.
+    // Expires if a vault can be exported before any handshake.
+    getrandom::getrandom(&mut token)
+        .expect("getrandom: the CSPRNG that keyed this client's TLS handshake is gone");
     token
 }
 

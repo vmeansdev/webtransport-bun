@@ -85,7 +85,9 @@ always present; the others exist only when their feature is in use:
 
 - **napi-rs's async runtime**, which drives every `Env::spawn_future` call:
   the per-datagram read, batch read, send and discard paths below, and the
-  stream read group's `next()`.
+  stream read group's `next()`. Server TLS rotation (`updateCert`,
+  `updateTls`, `replaceSniCerts`, `upsertSniCert`) also parses its PEM here,
+  under the server state lock, bounded by `MAX_SNI_ENTRIES` entries per call.
 - **`wt-egress-pacer`**: one OS thread per process, started on first use of
   the experimental egress pacer (`ServerOptions.egressPacer` or
   `WEBTRANSPORT_PACER_PPS`). It owns the paced-mirror schedule.

@@ -57,6 +57,14 @@ pub async fn reserve_datagram_capacity(
         let session_notified = session_notify.notified();
         tokio::pin!(session_notified);
         session_notified.as_mut().enable();
+        // Exception (P1, provisional): every parked send waits on the
+        // owner-wide notify, so one release wakes every parked send of the
+        // server. A global-budget release can unblock any session's sender,
+        // so that tier needs an owner-wide wake; each woken send re-checks in
+        // O(1) and re-parks. Provisional: it rests on the 3.8 benchmark with
+        // parked waiters, which has not run yet; running it is the first
+        // expiry check. Expires if that benchmark puts the wake cost above
+        // its measured uncertainty, or a profile shows wake storms at scale.
         let owner_notified = metrics.datagram_capacity_notify.notified();
         tokio::pin!(owner_notified);
         owner_notified.as_mut().enable();

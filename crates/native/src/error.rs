@@ -200,6 +200,12 @@ pub fn upstream_error_message(detail: impl std::fmt::Display) -> String {
             return detail;
         }
     }
+    // Exception (E2): foreign errors are classified by substring, so a DNS
+    // failure whose OS text says "connection timed out" reports
+    // E_SESSION_IDLE_TIMEOUT. Classifying wtransport's ConnectingError by
+    // variant would change the shipped code of such errors; the maintainer
+    // kept the text rules (proposal-p4 4.3, 2026-12-18). Expires if an
+    // application depends on the code of a DNS or URL connect failure.
     let err = if contains_ignore_ascii_case(&detail, "connection timed out") {
         WtError::with_code(WtCode::ESessionIdleTimeout, detail)
     } else if contains_ignore_ascii_case(&detail, "connection locally closed")
