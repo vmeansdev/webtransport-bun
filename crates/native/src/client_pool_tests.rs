@@ -21,7 +21,7 @@ fn key_with(ca_pem: Option<&str>, pinned: bool, insecure: bool, shape: EndpointS
         has_pinned_hashes: pinned,
         ca_pem_fingerprint: ca_pem_fingerprint(ca_pem),
         require_unreliable: false,
-        congestion: "default".to_string(),
+        congestion: crate::client::CongestionControlMode::Default,
         shape,
     }
 }

@@ -779,6 +779,28 @@ fn client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive() {
     }
 }
 
+/// The pool key holds the parsed congestion controller: an omitted field and
+/// "default" share an entry, a different controller does not.
+#[test]
+fn pooled_connects_share_an_entry_only_with_the_same_congestion_controller() {
+    let url = "https://example.test/";
+    let key = |congestion: Option<&str>| {
+        let mut opts = json!({"allowPooling": true});
+        if let Some(mode) = congestion {
+            opts["congestionControl"] = json!(mode);
+        }
+        super::connect::pool_key_for(url, opts)
+    };
+    assert_eq!(key(None), key(Some("default")));
+    assert_ne!(
+        key(Some("throughput")),
+        key(Some("default")),
+        "throughput shared"
+    );
+    assert_ne!(key(Some("low-latency")), key(None), "low-latency shared");
+    assert_ne!(key(Some("throughput")), key(Some("low-latency")));
+}
+
 #[test]
 fn parse_congestion_control_maps_supported_values() {
     let throughput = parse_congestion_control(&json!({ "congestionControl": "throughput" }))

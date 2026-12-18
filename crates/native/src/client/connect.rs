@@ -27,7 +27,6 @@ pub type RunConnectResult = ConnectedSession;
 type ConnectResult<T> = std::result::Result<T, WtError>;
 
 struct ConnectOptions {
-    opts: serde_json::Value,
     client_limits: crate::limits::Limits,
     insecure_skip_verify: bool,
     ca_pem: Option<String>,
@@ -104,7 +103,6 @@ fn parse_connect_options(
     let ca_pem = ca_pem.map(String::from);
     let server_name = server_name.map(String::from);
     Ok(ConnectOptions {
-        opts,
         client_limits,
         insecure_skip_verify,
         ca_pem,
@@ -121,6 +119,38 @@ fn parse_connect_options(
     })
 }
 
+/// The pool entry a connect may share: every option applied at endpoint
+/// creation, with the congestion controller as parsed.
+fn pool_key(url: &str, o: &ConnectOptions) -> ConnectResult<PoolKey> {
+    let parsed = url::Url::parse(url)
+        .map_err(|e| WtError::new(WtCode::EInvalidArgument, format!("invalid URL: {e}")))?;
+    Ok(PoolKey {
+        scheme: parsed.scheme().to_string(),
+        host: parsed.host_str().unwrap_or("").to_string(),
+        port: parsed.port().unwrap_or(443),
+        sni: o.server_name.clone(),
+        insecure_skip_verify: o.insecure_skip_verify,
+        has_pinned_hashes: !o.pinned_hashes.is_empty(),
+        ca_pem_fingerprint: client_pool::ca_pem_fingerprint(o.ca_pem.as_deref()),
+        require_unreliable: o.require_unreliable,
+        congestion: o.congestion_control,
+        shape: client_pool::EndpointShape::new(
+            o.idle_timeout_ms,
+            o.keep_alive_interval_ms,
+            o.qpack_max_table_capacity,
+            &o.client_limits,
+        ),
+    })
+}
+
+/// [`pool_key`] for a connect's options JSON, for tests.
+#[cfg(test)]
+pub(super) fn pool_key_for(url: &str, opts: serde_json::Value) -> PoolKey {
+    let client = super::parse_client_limits(&opts).expect("valid limits");
+    let o = parse_connect_options(opts, client).expect("valid options");
+    pool_key(url, &o).expect("valid URL")
+}
+
 async fn connect_pooled(
     url: &str,
     id: String,
@@ -129,12 +159,11 @@ async fn connect_pooled(
     custom_resolver: Option<super::resolver::StaticSocketResolver>,
     destination_ip: Option<std::net::IpAddr>,
 ) -> ConnectResult<RunConnectResult> {
+    let pool_key = pool_key(url, o)?;
     let ConnectOptions {
-        opts,
         client_limits,
         insecure_skip_verify,
         pinned_hashes,
-        require_unreliable,
         qpack_max_table_capacity,
         handshake_timeout_ms,
         idle_timeout_ms,
@@ -142,36 +171,12 @@ async fn connect_pooled(
         congestion_control,
         ..
     } = o;
-    let (insecure_skip_verify, require_unreliable) = (*insecure_skip_verify, *require_unreliable);
+    let insecure_skip_verify = *insecure_skip_verify;
     let (qpack_max_table_capacity, handshake_timeout_ms) =
         (*qpack_max_table_capacity, *handshake_timeout_ms);
     let (idle_timeout_ms, keep_alive_interval_ms) = (*idle_timeout_ms, *keep_alive_interval_ms);
     let congestion_control = *congestion_control;
     let ca_pem = o.ca_pem.as_deref();
-    let server_name = o.server_name.as_deref();
-    let parsed = url::Url::parse(url)
-        .map_err(|e| WtError::new(WtCode::EInvalidArgument, format!("invalid URL: {e}")))?;
-    let pool_key = PoolKey {
-        scheme: parsed.scheme().to_string(),
-        host: parsed.host_str().unwrap_or("").to_string(),
-        port: parsed.port().unwrap_or(443),
-        sni: server_name.map(String::from),
-        insecure_skip_verify,
-        has_pinned_hashes: !pinned_hashes.is_empty(),
-        ca_pem_fingerprint: client_pool::ca_pem_fingerprint(ca_pem),
-        require_unreliable,
-        congestion: opts
-            .get("congestionControl")
-            .and_then(|v| v.as_str())
-            .unwrap_or("default")
-            .to_string(),
-        shape: client_pool::EndpointShape::new(
-            idle_timeout_ms,
-            keep_alive_interval_ms,
-            qpack_max_table_capacity,
-            client_limits,
-        ),
-    };
     let ca_pem_owned = ca_pem.map(String::from);
     let pinned_hashes_clone = pinned_hashes.clone();
     let client_limits_for_endpoint = client_limits.clone();

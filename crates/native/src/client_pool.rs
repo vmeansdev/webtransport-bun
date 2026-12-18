@@ -22,7 +22,7 @@ pub struct PoolKey {
     pub has_pinned_hashes: bool,
     pub ca_pem_fingerprint: Option<[u8; 32]>,
     pub require_unreliable: bool,
-    pub congestion: String,
+    pub(crate) congestion: crate::client::CongestionControlMode,
     pub shape: EndpointShape,
 }
 

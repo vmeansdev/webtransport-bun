@@ -4,7 +4,7 @@ use super::client_bind_config;
 use super::tls::{build_client_tls_config, build_root_cert_store};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum CongestionControlMode {
     Default,
     Throughput,
