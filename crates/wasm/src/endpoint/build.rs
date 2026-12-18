@@ -138,6 +138,7 @@ impl WtEndpoint {
             transport_settings,
             endpoint_tx: Vec::new(),
             stateless_resp: Vec::new(),
+            transmit_scratch: Vec::new(),
             governor,
             rate_limiter,
             handshake_reservations: HashMap::new(),

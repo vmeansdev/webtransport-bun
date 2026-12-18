@@ -97,7 +97,7 @@ impl WtEndpoint {
             // since the last `drive`; send the grant with this flight.
             self.emit_flow_grants(h);
             if let Some(conn) = self.conns.get_mut(&h) {
-                drain_conn_transmits(conn, now, out);
+                drain_conn_transmits(conn, now, &mut self.transmit_scratch, out);
             }
         }
     }
@@ -261,18 +261,19 @@ impl WtEndpoint {
     }
 }
 
+/// Poll `conn`'s transmits into `out` through the endpoint's `scratch`.
 pub(super) fn drain_conn_transmits(
     conn: &mut Connection,
     now: Instant,
+    scratch: &mut Vec<u8>,
     out: &mut Vec<(Vec<u8>, SocketAddr)>,
 ) {
-    let mtu = conn.current_mtu() as usize;
-    // One scratch buffer for the whole drain. quinn-proto writes each packet
-    // from offset 0, so it must be empty at every poll_transmit call.
-    let mut scratch = Vec::with_capacity(mtu);
+    scratch.reserve(conn.current_mtu() as usize);
     loop {
+        // quinn-proto writes each packet from offset 0, so the scratch must
+        // be empty at every poll_transmit call.
         scratch.clear();
-        match conn.poll_transmit(now, 1, &mut scratch) {
+        match conn.poll_transmit(now, 1, scratch) {
             // Sized to the packet rather than the MTU: most transmits (ACKs,
             // probes) are a fraction of it.
             Some(t) => out.push((scratch.as_slice().to_vec(), t.destination)),

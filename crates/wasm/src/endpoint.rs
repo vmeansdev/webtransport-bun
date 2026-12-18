@@ -145,6 +145,9 @@ pub struct WtEndpoint {
     /// Scratch for quinn's stateless responses (retry / version negotiation).
     /// Reused across `recv` calls; cleared on entry, never read before use.
     pub(super) stateless_resp: Vec<u8>,
+    /// Scratch every connection's transmits are polled into, kept so a poll
+    /// that sends nothing allocates nothing.
+    pub(super) transmit_scratch: Vec<u8>,
     pub(super) governor: Governor,
     pub(super) rate_limiter: PeerRateLimiter,
     pub(super) handshake_reservations: HashMap<ConnectionHandle, Reservation>,

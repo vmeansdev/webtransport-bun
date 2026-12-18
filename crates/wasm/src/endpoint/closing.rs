@@ -29,7 +29,7 @@ impl WtEndpoint {
         let Some(conn) = self.closing.get_mut(&h) else {
             return;
         };
-        drain_conn_transmits(conn, now, &mut self.endpoint_tx);
+        drain_conn_transmits(conn, now, &mut self.transmit_scratch, &mut self.endpoint_tx);
         while conn.poll().is_some() {}
         if conn.is_drained() {
             self.retire_closing(h);

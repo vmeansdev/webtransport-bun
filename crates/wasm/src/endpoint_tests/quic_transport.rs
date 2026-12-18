@@ -262,3 +262,49 @@ fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
         "closed after {closed_at:?}, not at the 1.5 s idle timeout"
     );
 }
+
+#[test]
+fn every_packet_of_one_drain_leaves_as_its_own_datagram() {
+    let (_server, mut client, cid) = establish_pair(1);
+    let session = u64::from(
+        client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .stream()
+            .unwrap(),
+    );
+    let s = client.open_stream(cid, session, StreamKind::Uni);
+    assert!(s > 0, "{:?}", client.take_last_error());
+    assert_eq!(client.stream_write(s as u32, &[7; 6000]), 6000);
+    let mut out = Vec::new();
+    client.poll_transmits(Instant::now(), &mut out);
+    assert!(out.len() >= 3, "6000 bytes left in {} datagrams", out.len());
+    // A scratch left dirty between polls would carry each packet into the
+    // next datagram as its prefix.
+    for pair in out.windows(2) {
+        assert!(
+            !pair[1].0.starts_with(&pair[0].0),
+            "a datagram carried the packet before it"
+        );
+    }
+}
+
+#[test]
+fn polling_transmits_reuses_the_endpoint_scratch() {
+    let (_server, mut client, _cid) = establish_pair(1);
+    // Sized past any MTU, so a correct drain never needs to grow it.
+    client.transmit_scratch.reserve(1 << 16);
+    let before = client.transmit_scratch.as_ptr();
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        client.poll_transmits(Instant::now(), &mut out);
+    }
+    assert_eq!(
+        client.transmit_scratch.as_ptr(),
+        before,
+        "a poll replaced the transmit scratch"
+    );
+}
