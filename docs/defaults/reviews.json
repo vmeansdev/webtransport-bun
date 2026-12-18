@@ -1096,8 +1096,8 @@
   },
   "file/crates/native/Cargo.toml": {
     "decision": "no-default",
-    "digest": "85544b58dcc9ed84b585cda3e0e26a493eb1e206cea455906896efe396822a2f",
-    "reason": "crates/native/Cargo.toml: mimalloc is depended on only on targets where lib.rs selects it (ed5af9e1), and the unused webtransport_test_seams feature is gone; the allocator on every target is unchanged.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "13dbc00a07be38714f8a66c62bf68c7f04a9439307275e63861e86563ae3513f",
+    "reason": "crates/native/Cargo.toml: phase 6 P3 review — 085623eb inherits tokio, serde_json, socket2 (features all) and libc from the workspace; de408981 inherits rustls without default features and keeps ring, logging, std and tls12. aws-lc-rs was compiled but never selected (all configs use rustls::crypto::ring). No shipped default is added or changed; TS tls/client/server/hardening suites pass on the rebuilt addon."
   },
   "file/crates/native/src/client.rs": {
     "decision": "no-default",
@@ -1641,8 +1641,8 @@
   },
   "file/crates/reference/src/mmo_client.rs": {
     "decision": "no-default",
-    "digest": "5ad815b38b9cd67f8475155c509d18798efd2595d5e9700bd963249f690f1022",
-    "reason": "crates/reference/src/mmo_client.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "15194d347aecf1b6f97fec34f82a38ee41b8700fcd37b3ee25afbeb7fb8c993e",
+    "reason": "crates/reference/src/mmo_client.rs: phase 6 P4 review — 11c72c65 parses MMO_CLIENT_QOS through thread_qos::init() at the top of main and exits 2 with the same message on refusal, so a bad value is refused before any output on every platform. The accepted values and the unset/empty opt-out are unchanged. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/args.rs": {
     "decision": "no-default",
@@ -1686,8 +1686,8 @@
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
-    "digest": "12f0230f88a37ec6e48668aeb351f84850c3eefa89a83fcd736d8e2e2923e381",
-    "reason": "crates/reference/src/mmo_client/thread_qos.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "1f908ecc4ed3d2b1513e93152ea890ca11172d33ee60a18af35c291ce6f64f32",
+    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",
@@ -2231,13 +2231,13 @@
   },
   "file/crates/adversary/Cargo.toml": {
     "decision": "no-default",
-    "digest": "646263bded9a9ac078b77ee28cf1917b607de0c2c5a3a45ca2e4a422a8dcd577",
-    "reason": "crates/adversary/Cargo.toml: phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "93625eb34b85f685974711339c8dda801f5f9a73aba71d66c986137401d6fa06",
+    "reason": "crates/adversary/Cargo.toml: phase 6 P3 review — 085623eb inherits rustls (ring, std) and tokio from the workspace with the same features and updates the comment. Test tool, never shipped: no shipped default is added or changed."
   },
   "file/crates/reference/Cargo.toml": {
     "decision": "no-default",
-    "digest": "cca0dece691bf36435c55ea9c99a52d9cff44775658d7870e83734466c0bf5e2",
-    "reason": "crates/reference/Cargo.toml: phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "05382d65f850a9150446f1344c0e611618668017f2ae2deccb3c759461dc1ab6",
+    "reason": "crates/reference/Cargo.toml: phase 6 P3 review — 085623eb inherits libc, tokio, socket2 and serde_json from the workspace; de408981 takes quinn-udp without default features so its log feature no longer reaches workspace builds of native. Reference tool, never shipped: no shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/summary.rs": {
     "decision": "no-default",
@@ -2291,8 +2291,8 @@
   },
   "file/crates/wasm/Cargo.toml": {
     "decision": "no-default",
-    "digest": "26f45eecf1e9387946e7a67261a9021b663a7deefffab35e7422170022fce59a",
-    "reason": "crates/wasm/Cargo.toml: phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "cdb7becc0ee8620470f9a2e6ebd47e643df27ff260b1396b99b977e5f678ffd7",
+    "reason": "crates/wasm/Cargo.toml: phase 6 P3 review — de408981 rewords the standalone-workspace comment (it named the aws-lc-rs features native no longer enables). Comment only; no shipped default is added or changed."
   },
   "file/crates/wasm/src/capsule.rs": {
     "decision": "no-default",
@@ -2336,8 +2336,8 @@
   },
   "file/Cargo.toml": {
     "decision": "no-default",
-    "digest": "d359353af6753cbd674cb81a9940d19410261df40e9ace65799dc2d00c805302",
-    "reason": "Cargo.toml: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
+    "digest": "b305badd3188567b172a71c1f8f0ba69960f88124a49f49b91c7e7bbad51de9a",
+    "reason": "Cargo.toml: phase 6 P3 review — 085623eb adds [workspace.dependencies] entries for libc, rustls (default-features = false), serde_json, socket2 and tokio, which native, reference and adversary now inherit with their own feature lists. Cargo.lock byte-identical and the workspace feature set unchanged at that commit. No shipped default is added or changed."
   },
   "file/crates/native/src/client/env_teardown.rs": {
     "decision": "no-default",
@@ -2408,5 +2408,20 @@
     "decision": "no-default",
     "digest": "ade274090a800fbeaba7d162f96bef8f52bc2e62ad7a42086df911522814fbf9",
     "reason": "tools/bench/mirror-send/fanout/src/lib.rs: phase 6 tool crates — 9e34592b reformats under rustfmt style edition 2024 (import order, single-line if/else); formatting only, no constant or behaviour changes. No shipped default is added or changed."
+  },
+  "file/Cargo.lock": {
+    "decision": "no-default",
+    "digest": "787f9b41229f2485404056ca124e97fb9eff7f94c4bee4b3d7a002cf07f9e4e4",
+    "reason": "Cargo.lock: phase 6 P3 review — de408981 drops rustls' unused aws-lc-rs default in native and quinn-udp's default log feature in reference. The lock only loses packages (aws-lc-rs, aws-lc-sys, cmake, dunce, fs_extra, getrandom 0.3.4, jobserver, pkg-config, r-efi 5.3.0, wasip2, wit-bindgen) and edges (cc: jobserver, libc; rustls and rustls-webpki: aws-lc-rs; tracing: log); no version, source or checksum of a remaining package changes. Every native TLS config already names ring, so no runtime default changes."
+  },
+  "file/crates/wasm/src/lib.rs": {
+    "decision": "no-default",
+    "digest": "8be44f04a8327dc4642097388aacea1c4ca8db57be202aa48cfcf8e8826654f7",
+    "reason": "crates/wasm/src/lib.rs: phase 6 P4 review — d152f326 reads the host-only CA handshake test's wall clock through web_time::SystemTime (std's type on the host) instead of std::time. Test code only; no shipped default is added or changed."
+  },
+  "file/crates/reference/tests/stdout_contract.rs": {
+    "decision": "no-default",
+    "digest": "cf6c6bf4c9f75d1b4a496b562a4822b1e6499c2cd0345dc958b311ae0b4f9cff",
+    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed."
   }
 }

@@ -6,19 +6,19 @@
     "sha256": "be3b127374f136fbe1223a70f364850253500375157104f556e04cc6c348a8c2"
   },
   "Cargo.lock": {
-    "sha256": "219d7c61845a4bf3d8367756a06b02051955b0706b5aafef8859add60097a041"
+    "sha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c"
   },
   "Cargo.toml": {
-    "sha256": "c3234c6235c32231f342b46e0613d685a67cc6c8e0d1254529f17fa2fb53c40b"
+    "sha256": "0a883a9d0386c89960afaa58c321de9b40f86a504f64e446baa26fdb71d81959"
   },
   "bun.lock": {
     "sha256": "f14288c89706bf5c020a8c79fb0dd467c7be294695bdb4b35881b5c3c653c525"
   },
   "crates/adversary/Cargo.toml": {
-    "sha256": "63827ce5ce27f7a6a95c6a9452a70e6dcabccf0714b794b2008ad97b1183abbd"
+    "sha256": "f987f2bfe348126bb381044ea1a7ff5c5ccc452e5f49c3d7fdd70e2efe72f18f"
   },
   "crates/native/Cargo.toml": {
-    "sha256": "4ec5e9662ef0334d2fc7f26e4278ff5c967fd65dc388799c6bda5732de8a88c1"
+    "sha256": "29c7d518115cb395b1759ea2e0cf90b0a476aa676d1fd6464e23e30bfab2986c"
   },
   "crates/native/build.rs": {
     "sha256": "aa7d2ac01ee024deb2df8891a498123bb7c15d9303fb767f6085a9aac92f0d4f"
@@ -2570,7 +2570,7 @@
     "sha256": "e982c9b60af8afc71e83b6305f992fee8b5773dbba3acc4cdadfc154d45573bd"
   },
   "crates/reference/Cargo.toml": {
-    "sha256": "7619530200c8f629a83ba98f1ec01294853d159d52be23267da783dc40ec30c2"
+    "sha256": "89a9c0d1a856f124f5962e888844df6d1fa610c8caf84b186f9ed3fb8173999c"
   },
   "crates/reference/src/admission.rs": {
     "sha256": "ba49e321dc204554e087850965c20ed6f4312d3fef52fd464a361b847ed2cec4",
@@ -3157,7 +3157,7 @@
     ]
   },
   "crates/reference/src/mmo_client.rs": {
-    "sha256": "d72a6ef8a3bc5f0ab14aa28741fe7ec6e7f771516b362b330b4ec4ddf2214917"
+    "sha256": "c3693bacb7d9e2316b7496a1cb17b42caf0a2ca22b8f3efa350d1836f0a91d8d"
   },
   "crates/reference/src/mmo_client/args.rs": {
     "sha256": "7fd7cb3c2d5c9a4f6e157ab9c825c957daafb06efa0465ea884813c28af5282e",
@@ -3336,9 +3336,8 @@
     "sha256": "4f11193e8b9032071092e30521384e9d718b79dea019d1a7b20a1d51074be14d"
   },
   "crates/reference/src/mmo_client/thread_qos.rs": {
-    "sha256": "aa09bd4a14b2002468a90f1f9ab185c11391b01b6c8fd51dc0df105f13a3922c",
+    "sha256": "a561804a7a5a14625958216faab703ba0c70b7107640daf9358abb51a00701e4",
     "candidates": [
-      "parse(std::env::var(\"MMO_CLIENT_QOS\").ok().as_deref()).unwrap_or_else(|error| {",
       ".unwrap_or_else(|| \"null\".to_string());"
     ]
   },
@@ -3488,6 +3487,16 @@
       "std::str::from_utf8(&buf[..n]).unwrap_or(\"\")"
     ]
   },
+  "crates/reference/tests/stdout_contract.rs": {
+    "sha256": "bb8226aa087e957aaf08c676aed4228bc8f3ef025c847014246ba17ae99fc24f",
+    "candidates": [
+      "const RUN_LIMIT: Duration = Duration::from_secs(60);",
+      "quic_port: 0,",
+      "let quic = ports.split(' ').next().unwrap_or_default();",
+      ".unwrap_or_else(|_| panic!(\"ports file {ports:?}\"))",
+      "const LOAD_RECORDS: &[&str] = &["
+    ]
+  },
   "crates/wasm/.gitignore": {
     "sha256": "1d5c9ccb03377f9ae22d148e15943b49cce5ee0d0c45e6f6f5159c9077e56d58"
   },
@@ -3495,7 +3504,7 @@
     "sha256": "93db08794161d23c802ddb6f8427bda58d319500b56b084a34eab8afa15ea18a"
   },
   "crates/wasm/Cargo.toml": {
-    "sha256": "2414a55016aaaea5d5f98859ef17866d09c94ad3876c69c7b40cdcf3544c129f"
+    "sha256": "a224109baa5a721f24a19bcda6ec25e41b9614de7ea9bf673657fa9c7a5bf4ef"
   },
   "crates/wasm/build-wasm.sh": {
     "sha256": "fcf9823d354e546f8787faab2d89543ee40a609647dbac32d377ca233bfdcbf9"
@@ -5007,7 +5016,7 @@
     ]
   },
   "crates/wasm/src/lib.rs": {
-    "sha256": "ebb5a5259319815059cb4c29a8a46a59e58a8702b6d71527cc58156132ed6ced"
+    "sha256": "8faf65162e59ef2d30964c3e6c48fb6a71c267cd0cac52a759b582d9fef58c9b"
   },
   "crates/wasm/src/server_tls.rs": {
     "sha256": "a7c12b812c46567af6594896047667c627b4700cdbbb231471e7a48e4bd2d850",
