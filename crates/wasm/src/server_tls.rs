@@ -124,8 +124,10 @@ impl LiveServerCertResolver {
 
     /// Drop one SNI entry. Returns whether it was present.
     pub fn remove_sni(&self, server_name: &SniName) -> bool {
-        let mut guard = self.state();
-        guard.sni.remove(server_name).is_some()
+        // The guard ends with this statement, so the removed key is freed
+        // after the lock is released.
+        let removed = self.state().sni.remove(server_name);
+        removed.is_some()
     }
 
     /// Configured SNI names, sorted — lets a caller simulate the result of a
