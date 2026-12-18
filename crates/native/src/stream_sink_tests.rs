@@ -1028,7 +1028,12 @@ async fn task_delivers_every_complete_frame_before_a_fault_at_any_split() {
             std::time::Duration::from_secs(5),
             None,
         );
+        // An empty part carries nothing. After a whole wire, the task may
+        // already have ended on the fault and closed its channel.
         for part in [&wire[..split], &wire[split..]] {
+            if part.is_empty() {
+                continue;
+            }
             harness
                 .tx
                 .send_timeout(
