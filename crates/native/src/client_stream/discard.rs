@@ -123,29 +123,29 @@ pub(super) fn installed_budget(budget: &Mutex<BudgetSlot>) -> Result<Option<Stre
 pub(crate) mod await_probe {
     use std::sync::atomic::{AtomicI64, Ordering};
 
-    pub static READ_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static WRITE_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static FINISH_METHOD: AtomicI64 = AtomicI64::new(0);
-    pub static PERMIT_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static RX_MUTEX: AtomicI64 = AtomicI64::new(0);
-    pub static RX_RECV: AtomicI64 = AtomicI64::new(0);
-    pub static DIRECT_QUINN_READ: AtomicI64 = AtomicI64::new(0);
-    pub static DIRECT_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_SELECT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
-    pub static BRIDGE_SEND: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static READ_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static WRITE_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static FINISH_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static PERMIT_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static RX_MUTEX: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static RX_RECV: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static DIRECT_QUINN_READ: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static DIRECT_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_SELECT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub(crate) static BRIDGE_SEND: AtomicI64 = AtomicI64::new(0);
 
-    pub struct Guard(&'static AtomicI64);
+    pub(crate) struct Guard(&'static AtomicI64);
     impl Drop for Guard {
         fn drop(&mut self) {
             self.0.fetch_sub(1, Ordering::Relaxed);
         }
     }
-    pub fn enter(counter: &'static AtomicI64) -> Guard {
+    pub(crate) fn enter(counter: &'static AtomicI64) -> Guard {
         counter.fetch_add(1, Ordering::Relaxed);
         Guard(counter)
     }
-    pub fn snapshot() -> Vec<(&'static str, i64)> {
+    pub(crate) fn snapshot() -> Vec<(&'static str, i64)> {
         [
             ("readMethod", &READ_METHOD),
             ("writeMethod", &WRITE_METHOD),

@@ -53,7 +53,7 @@ impl StreamFault {
     }
 
     /// The failure from quinn's chunk-level reads (deferred-direct lane).
-    pub fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
+    pub(crate) fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
         match err {
             wtransport::quinn::ReadError::Reset(code) => Self::peer_reset(wire_code(*code)),
             wtransport::quinn::ReadError::ConnectionLost(_)
@@ -64,7 +64,7 @@ impl StreamFault {
     }
 
     /// The bridge and discard readers preserve the original wire reset code.
-    pub fn from_read(err: &StreamReadError) -> Self {
+    pub(crate) fn from_read(err: &StreamReadError) -> Self {
         match err {
             StreamReadError::Reset(code) => Self::peer_reset(*code),
             StreamReadError::NotConnected | StreamReadError::QuicProto => {
@@ -75,7 +75,7 @@ impl StreamFault {
 
     /// The failure from a write or finish on the send half. A connection that
     /// closed under the write, locally or by the peer, ended the session.
-    pub fn from_write(err: &StreamWriteError) -> Self {
+    pub(crate) fn from_write(err: &StreamWriteError) -> Self {
         match err {
             StreamWriteError::Stopped(code) => Self::peer_stopped(*code),
             StreamWriteError::NotConnected => Self::Code(E_SESSION_CLOSED),
@@ -84,7 +84,7 @@ impl StreamFault {
     }
 
     /// The stable `E_*` code.
-    pub fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Code(code) => code,
             Self::PeerReset(_) => E_STREAM_RESET,
@@ -95,7 +95,7 @@ impl StreamFault {
     /// The wire message: the bare `E_CODE`, or `E_CODE: detail` for a peer
     /// code, rendered exactly as the wasm backend renders it, so one TS parser
     /// serves both backends.
-    pub fn message(self) -> String {
+    pub(crate) fn message(self) -> String {
         match self {
             Self::Code(code) => code.to_string(),
             Self::PeerReset(app) => format!("{E_STREAM_RESET}: stream reset by peer (code {app})"),
@@ -105,7 +105,7 @@ impl StreamFault {
         }
     }
 
-    pub fn into_napi(self) -> napi::Error {
+    pub(crate) fn into_napi(self) -> napi::Error {
         match self {
             Self::Code(code) => crate::error::from_static_code(code),
             Self::PeerReset(_) | Self::PeerStopped(_) => napi::Error::from_reason(self.message()),

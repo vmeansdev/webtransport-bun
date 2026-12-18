@@ -50,7 +50,7 @@ pub(crate) mod alloc_counter {
         static COUNT: Cell<u64> = const { Cell::new(0) };
     }
 
-    pub struct CountingAllocator;
+    pub(crate) struct CountingAllocator;
 
     // SAFETY: every method forwards its arguments unchanged to NativeAllocator.
     // The counters are const thread-locals, which never allocate.
@@ -87,7 +87,7 @@ pub(crate) mod alloc_counter {
 
     /// Run `f` with this thread's allocations counted. Only same-thread
     /// allocations are observed — drive measured work on the current thread.
-    pub fn measure<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    pub(crate) fn measure<R>(f: impl FnOnce() -> R) -> (R, u64) {
         COUNT.with(|c| c.set(0));
         ARMED.with(|a| a.set(true));
         let result = f();

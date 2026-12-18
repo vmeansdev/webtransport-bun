@@ -5,8 +5,8 @@ use super::*;
 /// Product floor for the data region: the structural minimum admits tiny
 /// test rings, but a product sink below 64 KiB cannot absorb even one
 /// scheduling hiccup at latency-critical rates.
-pub const PRODUCT_MIN_DATA_CAPACITY: u32 = 64 * 1024;
-pub const DEFAULT_BACKPRESSURE_TIMEOUT_MS: f64 = 5000.0;
+pub(crate) const PRODUCT_MIN_DATA_CAPACITY: u32 = 64 * 1024;
+pub(crate) const DEFAULT_BACKPRESSURE_TIMEOUT_MS: f64 = 5000.0;
 
 #[napi(object)]
 pub struct StreamSinkFramingOptions {
