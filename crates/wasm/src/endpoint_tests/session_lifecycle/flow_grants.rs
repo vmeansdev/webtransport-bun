@@ -138,12 +138,12 @@ fn the_first_grants_are_the_configured_windows_and_data_stays_maximum() {
         (Some(4), Some(7), Some((1 << 62) - 1))
     );
     assert_eq!(limits(flow_of(&server, sid)), GRANTED);
-    assert_eq!(recv_of(&server, sid).advertised(true), 4);
-    assert_eq!(recv_of(&server, sid).advertised(false), 7);
-    assert_eq!(recv_of(&client, sid).advertised(true), 200);
+    assert_eq!(recv_of(&server, sid).advertised(StreamKind::Bidi), 4);
+    assert_eq!(recv_of(&server, sid).advertised(StreamKind::Uni), 7);
+    assert_eq!(recv_of(&client, sid).advertised(StreamKind::Bidi), 200);
 }
 
-fn churn_through_a_small_window(bidi: bool) {
+fn churn_through_a_small_window(kind: StreamKind) {
     const WINDOW: u64 = 4;
     const TOTAL: usize = 14;
     let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 2);
@@ -153,10 +153,14 @@ fn churn_through_a_small_window(bidi: bool) {
 
     let (mut opened, mut seen_by_server, mut ran_ahead) = (0usize, 0usize, false);
     let (b, u) = stream_limits(&client, sid);
-    let mut limits_seen: Vec<u64> = vec![if bidi { b } else { u }.expect("granted")];
+    let mut limits_seen: Vec<u64> = vec![match kind {
+        StreamKind::Bidi => b,
+        StreamKind::Uni => u,
+    }
+    .expect("granted")];
     for _ in 0..400 {
         while opened < TOTAL {
-            let handle = client.open_stream(cid, sid, bidi);
+            let handle = client.open_stream(cid, sid, kind);
             if handle < 0 {
                 assert_eq!(client.take_last_error().as_deref(), Some(LIMIT_ERROR));
                 ran_ahead = true;
@@ -176,11 +180,15 @@ fn churn_through_a_small_window(bidi: bool) {
         pump(&mut client, &mut server, 40);
         drain(&mut client);
         let (b, u) = stream_limits(&client, sid);
-        let limit = if bidi { b } else { u }.expect("granted");
+        let limit = match kind {
+            StreamKind::Bidi => b,
+            StreamKind::Uni => u,
+        }
+        .expect("granted");
         if limits_seen.last() != Some(&limit) {
             limits_seen.push(limit);
             assert!(
-                limit - WINDOW <= recv_of(&server, sid).released(bidi),
+                limit - WINDOW <= recv_of(&server, sid).released(kind),
                 "limit {limit} was granted before its streams were released"
             );
         }
@@ -196,7 +204,11 @@ fn churn_through_a_small_window(bidi: bool) {
     }
     pump(&mut client, &mut server, 40);
     let (b, u) = stream_limits(&client, sid);
-    let last = if bidi { b } else { u }.unwrap();
+    let last = match kind {
+        StreamKind::Bidi => b,
+        StreamKind::Uni => u,
+    }
+    .unwrap();
     if limits_seen.last() != Some(&last) {
         limits_seen.push(last);
     }
@@ -210,10 +222,10 @@ fn churn_through_a_small_window(bidi: bool) {
     );
     let rec = recv_of(&server, sid);
     assert_eq!(
-        (rec.opened(bidi), rec.released(bidi)),
+        (rec.opened(kind), rec.released(kind)),
         (TOTAL as u64, TOTAL as u64)
     );
-    assert_eq!(rec.advertised(bidi), last);
+    assert_eq!(rec.advertised(kind), last);
     assert!(last > 3 * WINDOW, "{limits_seen:?}");
     assert!(last <= TOTAL as u64 + WINDOW);
     assert!(server.stream_index.is_empty() && server.half_done.is_empty());
@@ -221,12 +233,12 @@ fn churn_through_a_small_window(bidi: bool) {
 
 #[test]
 fn uni_streams_beyond_three_windows_flow_through_a_small_window() {
-    churn_through_a_small_window(false);
+    churn_through_a_small_window(StreamKind::Uni);
 }
 
 #[test]
 fn bidi_streams_beyond_three_windows_flow_through_a_small_window() {
-    churn_through_a_small_window(true);
+    churn_through_a_small_window(StreamKind::Bidi);
 }
 
 #[test]
@@ -236,7 +248,7 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
     drain(&mut client);
     drain(&mut server);
     for _ in 0..4 {
-        let handle = client.open_stream(cid, sid, true);
+        let handle = client.open_stream(cid, sid, StreamKind::Bidi);
         assert!(handle > 0);
         assert_eq!(client.stream_write(handle as u32, b"x"), 1);
         client.stream_finish(handle as u32);
@@ -271,17 +283,22 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
     for (stream, _) in &streams[..3] {
         server.stream_reset(*stream, 0);
     }
-    assert_eq!(recv_of(&server, sid).released(true), 3);
+    assert_eq!(recv_of(&server, sid).released(StreamKind::Bidi), 3);
     let now = Instant::now();
     server.handle_timeout(now);
     server.poll_transmits(now, &mut Vec::new());
     assert!(backlogged(&server), "the window is still closed");
     assert_eq!(
-        recv_of(&server, sid).advertised(true),
+        recv_of(&server, sid).advertised(StreamKind::Bidi),
         4,
         "a grant must not be taken while the CONNECT stream has a backlog"
     );
-    assert_eq!(recv_of(&server, sid).clone().take_due_grant(true), Some(7));
+    assert_eq!(
+        recv_of(&server, sid)
+            .clone()
+            .take_due_grant(StreamKind::Bidi),
+        Some(7)
+    );
 
     let mut seen = vec![stream_limits(&client, sid).0.unwrap()];
     for _ in 0..1000 {
@@ -305,7 +322,7 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
         }
     }
     assert_eq!(seen, vec![4, 7], "only the newest grant becomes visible");
-    assert_eq!(recv_of(&server, sid).advertised(true), 7);
+    assert_eq!(recv_of(&server, sid).advertised(StreamKind::Bidi), 7);
 }
 
 #[test]
@@ -316,7 +333,7 @@ fn nothing_is_granted_after_the_session_is_closed() {
     drain(&mut client);
     drain(&mut server);
     for _ in 0..4 {
-        let handle = client.open_stream(cid, sid, true);
+        let handle = client.open_stream(cid, sid, StreamKind::Bidi);
         assert_eq!(client.stream_write(handle as u32, b"x"), 1);
         client.stream_finish(handle as u32);
     }
@@ -325,7 +342,7 @@ fn nothing_is_granted_after_the_session_is_closed() {
     for (stream, _) in &streams[..3] {
         server.stream_reset(*stream, 0);
     }
-    assert_eq!(recv_of(&server, sid).released(true), 3);
+    assert_eq!(recv_of(&server, sid).released(StreamKind::Bidi), 3);
 
     assert!(server.close_wt_session(sconn, sid, 0, b"bye"));
     assert!(server.sessions[&h].recv_flow.is_empty());
@@ -352,7 +369,7 @@ fn a_peer_that_ignores_our_limit_keeps_working_unless_it_runs_flow_control() {
     let sev = drain(&mut server);
     assert_eq!(opened_streams(&sev).len(), 12);
     assert!(closed_codes(&sev).is_empty(), "{sev:?}");
-    assert_eq!(recv_of(&server, sid).opened(false), 12);
+    assert_eq!(recv_of(&server, sid).opened(StreamKind::Uni), 12);
     assert!(server.stream_index.is_empty());
 }
 
@@ -373,8 +390,15 @@ fn the_per_session_cap_still_rejects_only_the_excess_stream() {
         .is_some_and(|e| e.contains("maxStreamsPerSessionUni")));
     // The rejected stream was counted and its credit came straight back.
     let rec = recv_of(&server, sid);
-    assert_eq!((rec.opened(false), rec.released(false)), (5, 1));
-    assert_eq!(rec.advertised(false), 5, "the grant for it was taken");
+    assert_eq!(
+        (rec.opened(StreamKind::Uni), rec.released(StreamKind::Uni)),
+        (5, 1)
+    );
+    assert_eq!(
+        rec.advertised(StreamKind::Uni),
+        5,
+        "the grant for it was taken"
+    );
 }
 
 #[test]
@@ -414,7 +438,10 @@ fn a_stream_rejected_by_the_rate_limiter_gives_its_credit_back_at_once() {
         .take_last_error()
         .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
     let rec = recv_of(&server, sid);
-    assert_eq!((rec.opened(false), rec.released(false)), (3, 1));
+    assert_eq!(
+        (rec.opened(StreamKind::Uni), rec.released(StreamKind::Uni)),
+        (3, 1)
+    );
 }
 
 #[test]
@@ -443,7 +470,7 @@ fn a_flow_control_peer_that_overruns_its_credit_loses_only_that_session() {
         .iter()
         .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
     assert!(
-        server.open_stream(sconn, second, true) > 0,
+        server.open_stream(sconn, second, StreamKind::Bidi) > 0,
         "the other session lives"
     );
     assert_eq!(flow_records(&server), 1);
@@ -497,11 +524,14 @@ fn a_stream_that_ends_before_its_session_id_is_counted_and_released_on_every_ses
     for session in [primary, second] {
         let rec = recv_of(&server, session);
         assert_eq!(
-            (rec.opened(false), rec.released(false)),
+            (rec.opened(StreamKind::Uni), rec.released(StreamKind::Uni)),
             (2, 2),
             "session {session}"
         );
-        assert_eq!((rec.opened(true), rec.released(true)), (0, 0));
+        assert_eq!(
+            (rec.opened(StreamKind::Bidi), rec.released(StreamKind::Bidi)),
+            (0, 0)
+        );
     }
     assert!(opened_streams(&drain(&mut server)).is_empty());
 }
@@ -512,8 +542,8 @@ fn a_locally_opened_stream_is_never_counted() {
     let (sconn, sid) = (only_conn(&server), primary_id(&client));
     drain(&mut server);
     drain(&mut client);
-    let uni = server.open_stream(sconn, sid, false) as u32;
-    let bidi = server.open_stream(sconn, sid, true) as u32;
+    let uni = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
+    let bidi = server.open_stream(sconn, sid, StreamKind::Bidi) as u32;
     assert_eq!(server.stream_write(uni, b"u"), 1);
     assert_eq!(server.stream_write(bidi, b"b"), 1);
     pump(&mut client, &mut server, 40);
@@ -525,9 +555,18 @@ fn a_locally_opened_stream_is_never_counted() {
     server.stream_finish(uni);
     server.stream_finish(bidi);
     let rec = recv_of(&server, sid);
-    assert_eq!((rec.opened(true), rec.released(true)), (0, 0));
-    assert_eq!((rec.opened(false), rec.released(false)), (0, 0));
+    assert_eq!(
+        (rec.opened(StreamKind::Bidi), rec.released(StreamKind::Bidi)),
+        (0, 0)
+    );
+    assert_eq!(
+        (rec.opened(StreamKind::Uni), rec.released(StreamKind::Uni)),
+        (0, 0)
+    );
     // The client, on the other hand, counted the peer's streams.
     let rec = recv_of(&client, sid);
-    assert_eq!((rec.opened(true), rec.opened(false)), (1, 1));
+    assert_eq!(
+        (rec.opened(StreamKind::Bidi), rec.opened(StreamKind::Uni)),
+        (1, 1)
+    );
 }

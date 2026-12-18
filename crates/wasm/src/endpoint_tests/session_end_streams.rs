@@ -50,7 +50,7 @@ fn pair_with_open_stream() -> (WtEndpoint, WtEndpoint, u32, u64) {
     );
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"ping"), 4);
     pump(&mut client, &mut server);
@@ -144,7 +144,7 @@ fn an_over_cap_peer_stream_is_refused_with_application_code_0() {
     );
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"x"), 1);
     pump(&mut client, &mut server);
@@ -181,7 +181,7 @@ fn a_session_gone_stop_fails_writes_with_session_closed_until_the_session_ends()
     drain(&mut client);
     drain(&mut server);
     for bidi in [false, true] {
-        let s = client.open_stream(cid, sid, bidi) as u32;
+        let s = client.open_stream(cid, sid, StreamKind::from_bidi(bidi)) as u32;
         assert_eq!(client.stream_write(s, b"hi"), 2);
         pump(&mut client, &mut server);
         let h = opened_handle(&drain(&mut server));

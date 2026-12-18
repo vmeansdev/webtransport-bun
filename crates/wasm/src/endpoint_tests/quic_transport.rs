@@ -50,7 +50,7 @@ fn a_session_opens_streams_up_to_its_cap_past_quinns_default_of_100() {
             .unwrap(),
     );
     for i in 0..150 {
-        let s = client.open_stream(cid, session, true);
+        let s = client.open_stream(cid, session, StreamKind::Bidi);
         assert!(s > 0, "stream {i}: {:?}", client.take_last_error());
         assert_eq!(client.stream_write(s as u32, b"x"), 1);
     }
@@ -89,7 +89,7 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
                 .stream()
                 .unwrap(),
         );
-        let s = client.open_stream(cid, session, false) as u32;
+        let s = client.open_stream(cid, session, StreamKind::Uni) as u32;
         let mut written = 0;
         let mut drive = |server: &mut WtEndpoint, client: &mut WtEndpoint| {
             for _ in 0..400 {

@@ -183,7 +183,7 @@ fn release_unknown_host_token_is_false_and_open_stream_unknown_fails() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert!(!endpoint.release_host_token(123));
-    assert_eq!(endpoint.open_stream(7, 0, true), -1);
+    assert_eq!(endpoint.open_stream(7, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: unknown connection")

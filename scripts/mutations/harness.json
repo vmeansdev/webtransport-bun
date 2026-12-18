@@ -4137,16 +4137,16 @@
   ],
   "2404": [
     "crates/wasm/src/endpoint/stream_io.rs",
-    "!flow.may_open(bidi)",
-    "!flow.may_open(bidi) || (!bidi && flow.writable(1) == 0)",
+    "!flow.may_open(kind)",
+    "!flow.may_open(kind) || (kind == StreamKind::Uni && flow.writable(1) == 0)",
     "wasm",
     "endpoint::tests::session_lifecycle::flow_limits::the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header",
     "exhausted data credit must allow a uni header"
   ],
   "2405": [
     "crates/wasm/src/endpoint/stream_io.rs",
-    "!flow.may_open(bidi)",
-    "!flow.may_open(bidi) || (bidi && flow.writable(1) == 0)",
+    "!flow.may_open(kind)",
+    "!flow.may_open(kind) || (kind == StreamKind::Bidi && flow.writable(1) == 0)",
     "wasm",
     "endpoint::tests::session_lifecycle::flow_limits::a_zero_data_limit_still_lets_streams_open",
     "zero data credit must allow a bidi header"

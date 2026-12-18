@@ -154,7 +154,7 @@ fn error_close_releases_governor_budget_before_connection_lost() {
         }
     }
     assert!(established, "session establishes before budget assertions");
-    assert!(client.open_stream(conn, 0, true) > 0);
+    assert!(client.open_stream(conn, 0, StreamKind::Bidi) > 0);
     let h = *client.id_to_handle.get(&conn).unwrap();
     assert!(
         client.session_reservations.contains_key(&h),
@@ -214,7 +214,7 @@ fn reliable_stream_data_larger_than_event_budget_is_backpressured_not_dropped() 
     }
     assert!(server_established && client_established);
 
-    let stream = client.open_stream(conn, 0, true);
+    let stream = client.open_stream(conn, 0, StreamKind::Bidi);
     assert!(stream >= 0);
     let stream = stream as u32;
     let payload: Vec<u8> = (0..64 * 1024).map(|index| (index % 251) as u8).collect();
@@ -278,7 +278,7 @@ fn full_event_queue_backpressures_reliable_stream_reads_without_losing_bytes() {
             }
         }
         if client_established && client_stream.is_none() {
-            let stream = server.open_stream(server_conn.expect("server conn"), 0, true);
+            let stream = server.open_stream(server_conn.expect("server conn"), 0, StreamKind::Bidi);
             assert!(stream >= 0);
         }
         if client_established && client_stream.is_some() {
@@ -411,8 +411,8 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
             && !opened
         {
             if let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b) {
-                assert!(server.open_stream(conn_a, 0, true) >= 0);
-                assert!(server.open_stream(conn_b, 0, true) >= 0);
+                assert!(server.open_stream(conn_a, 0, StreamKind::Bidi) >= 0);
+                assert!(server.open_stream(conn_b, 0, StreamKind::Bidi) >= 0);
                 opened = true;
             }
         }

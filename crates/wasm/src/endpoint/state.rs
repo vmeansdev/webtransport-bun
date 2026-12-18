@@ -19,6 +19,12 @@ pub(super) struct InStream {
     pub(super) buf: FrameBuf,
 }
 
+impl InStream {
+    pub(super) fn stream_kind(&self) -> StreamKind {
+        StreamKind::from_bidi(self.is_bidi)
+    }
+}
+
 /// The credit we grant the peer on one session, and whether that peer has
 /// shown it runs session flow control (sent any flow-control capsule on it).
 pub(super) struct RecvRecord {
@@ -31,13 +37,13 @@ pub(super) struct RecvRecord {
 pub(super) fn release_recv_credit(
     recv_flow: &mut HashMap<StreamId, RecvRecord>,
     session_id: u64,
-    bidi: bool,
+    kind: StreamKind,
 ) {
     if let Some(rec) = recv_flow
         .iter_mut()
         .find_map(|(sid, rec)| (u64::from(*sid) == session_id).then_some(rec))
     {
-        rec.flow.note_released(bidi);
+        rec.flow.note_released(kind);
     }
 }
 

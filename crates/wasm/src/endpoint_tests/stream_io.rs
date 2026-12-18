@@ -32,7 +32,7 @@ fn wt_bidi_stream_echo() {
             }
         }
         if server_est && client_est && client_stream.is_none() {
-            let s = client.open_stream(cid, 0, true);
+            let s = client.open_stream(cid, 0, StreamKind::Bidi);
             assert!(s > 0);
             client_stream = Some(s as u32);
         }
@@ -84,7 +84,7 @@ fn wt_uni_stream_oneway() {
             }
         }
         if server_est && client_est && !opened {
-            let s = client.open_stream(cid, 0, false);
+            let s = client.open_stream(cid, 0, StreamKind::Uni);
             assert!(s > 0);
             client.stream_write(s as u32, b"uni-msg");
             client.stream_finish(s as u32);
@@ -138,7 +138,7 @@ fn finished_streams_are_pruned() {
             }
         }
         if server_est && client_est && opened < ROUNDS && fins.len() == opened {
-            let s = client.open_stream(cid, 0, false);
+            let s = client.open_stream(cid, 0, StreamKind::Uni);
             assert!(s > 0);
             client.stream_write(s as u32, b"cycle");
             client.stream_finish(s as u32);
@@ -233,7 +233,7 @@ fn finished_bidi_streams_are_pruned() {
         }
         if server_est && client_est && opened < ROUNDS && open_handle.is_none() && echoes == opened
         {
-            let s = client.open_stream(cid, 0, true);
+            let s = client.open_stream(cid, 0, StreamKind::Bidi);
             assert!(s > 0);
             let s = s as u32;
             client.stream_write(s, b"bidi-cycle");
@@ -322,7 +322,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
 #[test]
 fn stream_pause_resume_reset_stop_and_close_all_on_live_session() {
     let (mut server, mut client, cid) = establish_pair(1);
-    let stream = u32::try_from(client.open_stream(cid, 0, true)).expect("client bidi");
+    let stream = u32::try_from(client.open_stream(cid, 0, StreamKind::Bidi)).expect("client bidi");
     assert_eq!(client.stream_write(stream, b"pause-me"), 8);
     let mut peer = None;
     let mut received = Vec::new();
@@ -444,7 +444,7 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
     endpoint.sessions.insert(h, Session::default());
-    assert_eq!(endpoint.open_stream(1, 0, true), -1);
+    assert_eq!(endpoint.open_stream(1, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: session not established")
@@ -454,7 +454,7 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
 #[test]
 fn stream_write_blocked_and_reset_error_arms() {
     let (mut server, mut client, cid) = establish_pair(2);
-    let stream = client.open_stream(cid, 0, true);
+    let stream = client.open_stream(cid, 0, StreamKind::Bidi);
     assert!(stream > 0);
     let stream = stream as u32;
     // Deliver STREAM frames so the stream exists, then stop pumping so the
@@ -482,7 +482,7 @@ fn stream_write_blocked_and_reset_error_arms() {
     }
     assert!(saw_blocked, "unpumped large writes must eventually Block");
 
-    let stream2 = client.open_stream(cid, 0, true);
+    let stream2 = client.open_stream(cid, 0, StreamKind::Bidi);
     assert!(stream2 > 0);
     let stream2 = stream2 as u32;
     for _ in 0..40 {
@@ -531,9 +531,9 @@ fn closing_a_session_with_unidirectional_streams_does_not_trap() {
 
     // Send-only half locally, and let the peer's uni stream arrive so the
     // recv-only case is covered on the client too.
-    assert!(client.open_stream(cid, 0, false) > 0);
+    assert!(client.open_stream(cid, 0, StreamKind::Uni) > 0);
     let scid = *server.id_to_handle.keys().next().unwrap();
-    assert!(server.open_stream(scid, 0, false) > 0);
+    assert!(server.open_stream(scid, 0, StreamKind::Uni) > 0);
     let mut peers = [0; 2];
     for _ in 0..200 {
         let a = relay_client_to_server(&mut client, &mut server);
@@ -667,7 +667,7 @@ fn read_streams_skips_self_opened_connect_streams() {
     assert!(client.sessions[&h].extra_sessions.contains(&extra));
     drain(&mut client);
     drain(&mut server);
-    let plain = u32::try_from(client.open_stream(cid, 0, true)).expect("primary bidi");
+    let plain = u32::try_from(client.open_stream(cid, 0, StreamKind::Bidi)).expect("primary bidi");
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut server));
     drain(&mut client);
@@ -734,7 +734,7 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
     let sid = server_primary_session(&server);
     let bulk = exhaust_send_window(&mut server, sconn);
 
-    let victim = server.open_stream(sconn, sid, false);
+    let victim = server.open_stream(sconn, sid, StreamKind::Uni);
     assert!(
         victim > 0,
         "open must succeed or fail, never lose the header"
@@ -828,7 +828,8 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
             .sum::<usize>()
     };
     let before = pending_count(&server);
-    let victim = u32::try_from(server.open_stream(sconn, sid, false)).expect("late stream");
+    let victim =
+        u32::try_from(server.open_stream(sconn, sid, StreamKind::Uni)).expect("late stream");
     let (connection, wire_id) = server.stream_index[&victim];
     assert!(server.sessions[&connection]
         .pending_out
@@ -870,7 +871,7 @@ fn a_peer_stream_delivers_nothing_until_the_host_resumes_it() {
     };
     let (mut server, mut client, cid) = establish_pair(1);
     let sid = server_primary_session(&server);
-    let s = client.open_stream(cid, sid, false);
+    let s = client.open_stream(cid, sid, StreamKind::Uni);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"held"), 4);
     client.stream_finish(s as u32);

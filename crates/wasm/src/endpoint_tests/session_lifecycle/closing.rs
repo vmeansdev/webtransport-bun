@@ -18,8 +18,8 @@ fn operations_on_a_closed_session_fail_and_a_second_close_is_a_noop() {
         assert!(ep
             .take_last_error()
             .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")),);
-        assert_eq!(ep.open_stream(conn, sid, true), -1);
-        assert_eq!(ep.open_stream(conn, sid, false), -1);
+        assert_eq!(ep.open_stream(conn, sid, StreamKind::Bidi), -1);
+        assert_eq!(ep.open_stream(conn, sid, StreamKind::Uni), -1);
         assert!(!ep.drain_wt_session(conn, sid));
         assert!(!ep.close_wt_session(conn, sid, 1, b"again"));
         assert!(ep
@@ -75,7 +75,7 @@ fn a_connect_awaiting_its_answer_is_not_a_usable_session() {
     // Not relayed yet: the 200 has not arrived.
     let sid = sid as u64;
     assert!(!client.send_datagram(cid, sid, b"early"));
-    assert_eq!(client.open_stream(cid, sid, true), -1);
+    assert_eq!(client.open_stream(cid, sid, StreamKind::Bidi), -1);
     assert!(!client.drain_wt_session(cid, sid));
     assert_eq!(client.max_datagram_size(cid, sid), None);
     // Aborting it is still allowed.

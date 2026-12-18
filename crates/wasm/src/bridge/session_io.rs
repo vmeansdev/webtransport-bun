@@ -1,6 +1,7 @@
 //! WASM bridge connection, packet, timer, event, datagram, and session bindings.
 
 use super::*;
+use crate::governor::StreamKind;
 
 /// Close ONE connection with an application code + reason. The peer receives a
 /// CONNECTION_CLOSE (pump transmits afterwards); other connections on the
@@ -136,10 +137,12 @@ pub fn wt_max_datagram_size(eid: u32, conn: u32, session_id: u64) -> f64 {
 
 #[wasm_bindgen]
 pub fn wt_open_stream(eid: u32, conn: u32, session_id: u64, bidi: bool) -> i32 {
-    with_endpoint_mut(eid, |endpoint| endpoint.open_stream(conn, session_id, bidi))
-        .ok()
-        .flatten()
-        .unwrap_or(-1)
+    with_endpoint_mut(eid, |endpoint| {
+        endpoint.open_stream(conn, session_id, StreamKind::from_bidi(bidi))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(-1)
 }
 
 /// [`wt_open_stream`] for an open retrying while it waits for a slot
@@ -147,7 +150,7 @@ pub fn wt_open_stream(eid: u32, conn: u32, session_id: u64, bidi: bool) -> i32 {
 #[wasm_bindgen]
 pub fn wt_retry_open_stream(eid: u32, conn: u32, session_id: u64, bidi: bool) -> i32 {
     with_endpoint_mut(eid, |endpoint| {
-        endpoint.retry_open_stream(conn, session_id, bidi)
+        endpoint.retry_open_stream(conn, session_id, StreamKind::from_bidi(bidi))
     })
     .ok()
     .flatten()

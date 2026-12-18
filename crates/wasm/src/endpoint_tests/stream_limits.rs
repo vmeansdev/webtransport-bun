@@ -36,7 +36,7 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
     );
 
     assert!(
-        client.open_stream(conn, 0, true) > 0,
+        client.open_stream(conn, 0, StreamKind::Bidi) > 0,
         "exact limit succeeds"
     );
     // The parser accepts both WebTransport signals. Verify what was sent
@@ -56,13 +56,17 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
     }
     assert_eq!(signal, Some(0x41));
     let next_handle = client.next_stream;
-    assert_eq!(client.open_stream(conn, 0, true), -1, "limit+1 fails");
+    assert_eq!(
+        client.open_stream(conn, 0, StreamKind::Bidi),
+        -1,
+        "limit+1 fails"
+    );
     assert_eq!(
         client.next_stream, next_handle,
         "rejected open must not consume or expose a stream handle"
     );
     assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
-    assert_eq!(client.retry_open_stream(conn, 0, true), -1);
+    assert_eq!(client.retry_open_stream(conn, 0, StreamKind::Bidi), -1);
     assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
     assert_eq!(client.stream_index.len(), 1);
     assert_eq!(client.stream_reservations.len(), 1);
@@ -333,7 +337,7 @@ fn open_stream_and_write_fail_when_quic_conn_missing() {
             ..Session::default()
         },
     );
-    assert_eq!(endpoint.open_stream(1, 0, true), -1);
+    assert_eq!(endpoint.open_stream(1, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: connection missing")
@@ -596,11 +600,11 @@ fn stream_handles_stop_at_the_signed_abi_boundary_before_opening_a_quic_stream()
     let last = i32::MAX as u32;
     client.next_stream = last;
     server.next_stream = last;
-    let stream = client.open_stream(cid, 0, true);
+    let stream = client.open_stream(cid, 0, StreamKind::Bidi);
     assert_eq!(stream, i32::MAX);
     let quic_stream = client.stream_index[&last].1;
-    assert_eq!(client.open_stream(cid, 0, true), -1);
-    assert_eq!(client.retry_open_stream(cid, 0, true), -1);
+    assert_eq!(client.open_stream(cid, 0, StreamKind::Bidi), -1);
+    assert_eq!(client.retry_open_stream(cid, 0, StreamKind::Bidi), -1);
     assert_eq!(
         client.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: stream handle space exhausted")

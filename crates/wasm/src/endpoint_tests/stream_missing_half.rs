@@ -19,7 +19,7 @@ fn poke(ep: &mut WtEndpoint, handle: u32) {
 fn assert_usable(client: &mut WtEndpoint, server: &mut WtEndpoint, cid: u32) {
     let sid = session(client);
     drain(server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0, "{:?}", client.take_last_error());
     assert_eq!(client.stream_write(s as u32, b"alive"), 5);
     pump(client, server, 40);
@@ -66,7 +66,7 @@ fn pair() -> (WtEndpoint, WtEndpoint, u32, u32, u64) {
 #[test]
 fn a_self_opened_uni_stream_has_no_recv_half_to_stop() {
     let (mut server, mut client, cid, sconn, sid) = pair();
-    let h = server.open_stream(sconn, sid, false) as u32;
+    let h = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
     assert_eq!(server.stream_write(h, b"hi"), 2);
     server.stream_stop(h, 3);
     assert!(
@@ -82,7 +82,7 @@ fn a_self_opened_uni_stream_has_no_recv_half_to_stop() {
 #[test]
 fn a_peer_opened_uni_stream_has_no_send_half_to_write_finish_or_reset() {
     let (mut server, mut client, cid, sconn, sid) = pair();
-    let s = client.open_stream(cid, sid, false);
+    let s = client.open_stream(cid, sid, StreamKind::Uni);
     assert_eq!(client.stream_write(s as u32, b"hi"), 2);
     pump(&mut client, &mut server, 40);
     let h = opened_handle(&drain(&mut server));
@@ -107,9 +107,9 @@ fn a_peer_opened_uni_stream_has_no_send_half_to_write_finish_or_reset() {
 #[test]
 fn every_op_on_a_fresh_bidi_stream_in_both_directions_releases_it_once() {
     let (mut server, mut client, cid, sconn, sid) = pair();
-    let local = server.open_stream(sconn, sid, true) as u32;
+    let local = server.open_stream(sconn, sid, StreamKind::Bidi) as u32;
     assert_eq!(server.stream_write(local, b"hi"), 2);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert_eq!(client.stream_write(s as u32, b"hi"), 2);
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut server));
@@ -125,9 +125,9 @@ fn every_op_on_a_fresh_bidi_stream_in_both_directions_releases_it_once() {
 #[test]
 fn ops_after_the_recv_half_finished_or_the_send_half_ended_are_harmless() {
     let (mut server, mut client, cid, sconn, sid) = pair();
-    let fin = client.open_stream(cid, sid, true) as u32;
-    let finished = client.open_stream(cid, sid, true) as u32;
-    let reset = client.open_stream(cid, sid, true) as u32;
+    let fin = client.open_stream(cid, sid, StreamKind::Bidi) as u32;
+    let finished = client.open_stream(cid, sid, StreamKind::Bidi) as u32;
+    let reset = client.open_stream(cid, sid, StreamKind::Bidi) as u32;
     for h in [fin, finished, reset] {
         assert_eq!(client.stream_write(h, b"x"), 1);
     }
@@ -166,7 +166,7 @@ fn ops_after_the_recv_half_finished_or_the_send_half_ended_are_harmless() {
 #[test]
 fn ops_after_the_peer_stopped_the_send_half_are_harmless() {
     let (mut server, mut client, cid, sconn, sid) = pair();
-    let h = server.open_stream(sconn, sid, true) as u32;
+    let h = server.open_stream(sconn, sid, StreamKind::Bidi) as u32;
     assert_eq!(server.stream_write(h, b"hi"), 2);
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut client));
@@ -189,7 +189,7 @@ fn ops_after_the_peer_stopped_the_send_half_are_harmless() {
 fn a_send_half_the_peer_stopped_is_reset() {
     let (mut server, mut client, cid, sconn, sid) = pair();
     for bidi in [false, true] {
-        let h = server.open_stream(sconn, sid, bidi) as u32;
+        let h = server.open_stream(sconn, sid, StreamKind::from_bidi(bidi)) as u32;
         let (sh, qsid) = server.stream_index[&h];
         assert_eq!(server.stream_write(h, b"hi"), 2);
         pump(&mut client, &mut server, 40);
@@ -230,8 +230,8 @@ fn a_send_half_the_peer_stopped_is_reset() {
 fn ops_on_streams_whose_header_is_still_queued_are_harmless() {
     let (mut server, mut client, cid, sconn, sid) = pair();
     let bulk = exhaust_send_window(&mut server, sconn);
-    let uni = server.open_stream(sconn, sid, false) as u32;
-    let bidi = server.open_stream(sconn, sid, true) as u32;
+    let uni = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
+    let bidi = server.open_stream(sconn, sid, StreamKind::Bidi) as u32;
     for handle in [uni, bidi] {
         let (conn, stream) = server.stream_index[&handle];
         assert!(!server.sessions[&conn].pending_out[&stream].buf.is_empty());

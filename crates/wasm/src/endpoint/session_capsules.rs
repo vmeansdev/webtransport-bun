@@ -148,8 +148,11 @@ impl WtEndpoint {
                 limits.max_streams_per_session_uni as u64,
             );
             let grants = [
-                (FlowCapsule::MaxStreamsBidi, flow.advertised(true)),
-                (FlowCapsule::MaxStreamsUni, flow.advertised(false)),
+                (
+                    FlowCapsule::MaxStreamsBidi,
+                    flow.advertised(StreamKind::Bidi),
+                ),
+                (FlowCapsule::MaxStreamsUni, flow.advertised(StreamKind::Uni)),
                 (FlowCapsule::MaxData, GRANT_MAX_DATA),
             ];
             s.recv_flow.insert(

@@ -160,8 +160,8 @@ fn a_full_session_parks_its_own_streams_and_not_its_siblings() {
         .unwrap();
     let token = server.governor.transfer_to_host(held).unwrap();
 
-    let on_first = client.open_stream(cid, first, false);
-    let on_second = client.open_stream(cid, second, false);
+    let on_first = client.open_stream(cid, first, StreamKind::Uni);
+    let on_second = client.open_stream(cid, second, StreamKind::Uni);
     assert!(on_first > 0 && on_second > 0);
     assert_eq!(client.stream_write(on_first as u32, &[1u8; 40]), 40);
     assert_eq!(client.stream_write(on_second as u32, &[2u8; 40]), 40);
@@ -212,7 +212,7 @@ fn a_session_at_its_stream_cap_refuses_its_own_streams_and_not_its_siblings() {
         let handles: Vec<u32> = opens
             .iter()
             .map(|&session| {
-                let s = client.open_stream(cid, session, true);
+                let s = client.open_stream(cid, session, StreamKind::Bidi);
                 assert!(s > 0, "{:?}", client.take_last_error());
                 assert_eq!(client.stream_write(s as u32, b"x"), 1);
                 s as u32

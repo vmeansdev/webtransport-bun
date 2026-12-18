@@ -272,7 +272,7 @@ fn many_unanswered_initials_retain_nothing_after_the_deadline() {
 fn teardown_removes_stream_sessions_on_both_sides() {
     let (mut server, mut client, cid) = establish_pair(2);
     for _ in 0..20 {
-        let s = client.open_stream(cid, 0, true);
+        let s = client.open_stream(cid, 0, StreamKind::Bidi);
         assert!(s > 0);
         client.stream_write(s as u32, b"x");
     }

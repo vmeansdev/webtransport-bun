@@ -73,7 +73,7 @@ impl WtEndpoint {
                 st.buf.consume(n);
                 let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
                 if let Some((&session, rec)) = record {
-                    let within = rec.flow.note_peer_opened(st.is_bidi);
+                    let within = rec.flow.note_peer_opened(st.stream_kind());
                     if !within && (multi_session_peer || rec.peer_sent_capsule) {
                         st.buf.clear();
                         return InStreamRoute::FlowViolation {
@@ -92,8 +92,9 @@ impl WtEndpoint {
         let mut opened: Option<(u32, u64, u32, bool)> = None;
         if st.handle.is_none() {
             let handle = self.next_stream;
+            let stream_kind = st.stream_kind();
             if i32::try_from(handle).is_err() {
-                release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                 st.buf.clear();
                 return InStreamRoute::RejectWt {
                     error: "E_LIMIT_EXCEEDED: stream handle space exhausted".into(),
@@ -104,17 +105,12 @@ impl WtEndpoint {
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
                 return InStreamRoute::None;
             };
-            let stream_kind = if st.is_bidi {
-                StreamKind::Bidi
-            } else {
-                StreamKind::Uni
-            };
             if self.is_server {
                 if let Err(err) =
                     self.rate_limiter
                         .check_connection(now, conn_id, RateLimitDimension::StreamOpen)
                 {
-                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                    release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
                         error: err.to_string().into(),
@@ -129,7 +125,7 @@ impl WtEndpoint {
             {
                 Ok(reservation) => reservation,
                 Err(err) => {
-                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                    release_recv_credit(&mut s.recv_flow, session_id, stream_kind);
                     st.buf.clear();
                     return InStreamRoute::RejectWt {
                         error: err,

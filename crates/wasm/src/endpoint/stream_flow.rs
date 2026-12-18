@@ -63,10 +63,10 @@ impl WtEndpoint {
         if !may_be_wt {
             return;
         }
-        let bidi = st.is_bidi;
+        let kind = st.stream_kind();
         for rec in s.recv_flow.values_mut() {
-            rec.flow.note_peer_opened(bidi);
-            rec.flow.note_released(bidi);
+            rec.flow.note_peer_opened(kind);
+            rec.flow.note_released(kind);
         }
     }
 
@@ -91,10 +91,10 @@ impl WtEndpoint {
                 let Some(rec) = s.recv_flow.get_mut(&sid) else {
                     continue;
                 };
-                if let Some(limit) = rec.flow.take_due_grant(true) {
+                if let Some(limit) = rec.flow.take_due_grant(StreamKind::Bidi) {
                     grants.push((sid, FlowCapsule::MaxStreamsBidi, limit));
                 }
-                if let Some(limit) = rec.flow.take_due_grant(false) {
+                if let Some(limit) = rec.flow.take_due_grant(StreamKind::Uni) {
                     grants.push((sid, FlowCapsule::MaxStreamsUni, limit));
                 }
             }
@@ -151,8 +151,9 @@ impl WtEndpoint {
         let Some(&session_id) = self.stream_sessions.get(&handle) else {
             return;
         };
+        let kind = StreamKind::from_bidi(id.dir() == Dir::Bi);
         if let Some(s) = self.sessions.get_mut(&h) {
-            release_recv_credit(&mut s.recv_flow, session_id, id.dir() == Dir::Bi);
+            release_recv_credit(&mut s.recv_flow, session_id, kind);
         }
     }
 

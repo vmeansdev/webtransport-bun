@@ -506,7 +506,8 @@ fn open_and_close_wt_session_live_multi_session() {
         client_established && server_established,
         "secondary CONNECT"
     );
-    let stream = u32::try_from(client.open_stream(cid, secondary, true)).expect("open stream");
+    let stream =
+        u32::try_from(client.open_stream(cid, secondary, StreamKind::Bidi)).expect("open stream");
     assert_eq!(client.stream_write(stream, b"x"), 1);
     assert!(client.close_wt_session(cid, secondary, 17, b"extra-done"));
     let mut local = 0;

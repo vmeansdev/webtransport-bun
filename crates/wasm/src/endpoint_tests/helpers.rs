@@ -217,7 +217,7 @@ pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u3
         .session_window
         .saturating_mul(server.wt_max_sessions());
     for _ in 0..64 {
-        let s = server.open_stream(sconn, server_primary_session(server), false);
+        let s = server.open_stream(sconn, server_primary_session(server), StreamKind::Uni);
         assert!(s > 0);
         let before = total;
         loop {

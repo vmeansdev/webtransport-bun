@@ -744,7 +744,7 @@ fn open_wt_session_stream_capacity_unavailable_arm() {
     });
     let mut opened = 0usize;
     for _ in 0..10_000 {
-        let s = client.open_stream(cid, 0, true);
+        let s = client.open_stream(cid, 0, StreamKind::Bidi);
         if s < 0 {
             break;
         }

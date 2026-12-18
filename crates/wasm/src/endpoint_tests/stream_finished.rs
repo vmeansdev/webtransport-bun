@@ -49,9 +49,9 @@ fn a_finished_send_half_is_reported_once_after_the_peer_acks_it() {
     let (sconn, sid) = (conn(&server), session(&client));
     drain(&mut client);
     drain(&mut server);
-    let uni = client.open_stream(cid, sid, false) as u32;
-    let bidi = client.open_stream(cid, sid, true) as u32;
-    let server_uni = server.open_stream(sconn, sid, false) as u32;
+    let uni = client.open_stream(cid, sid, StreamKind::Uni) as u32;
+    let bidi = client.open_stream(cid, sid, StreamKind::Bidi) as u32;
+    let server_uni = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
     for h in [uni, bidi] {
         assert_eq!(client.stream_write(h, b"payload"), 7);
         client.stream_finish(h);
@@ -97,7 +97,7 @@ fn a_bidi_stream_is_released_when_its_finished_half_is_acked_last() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true) as u32;
+    let s = client.open_stream(cid, sid, StreamKind::Bidi) as u32;
     assert_eq!(client.stream_write(s, b"ping"), 4);
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut server));
@@ -121,7 +121,7 @@ fn a_send_half_reset_after_finish_is_never_reported_finished() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, false) as u32;
+    let s = client.open_stream(cid, sid, StreamKind::Uni) as u32;
     assert_eq!(client.stream_write(s, b"doomed"), 6);
     client.stream_finish(s);
     client.stream_reset(s, 9);
@@ -137,7 +137,7 @@ fn a_send_half_stopped_before_its_fin_is_acked_is_never_reported_finished() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, false) as u32;
+    let s = client.open_stream(cid, sid, StreamKind::Uni) as u32;
     assert_eq!(client.stream_write(s, b"head"), 4);
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut server));
@@ -168,7 +168,7 @@ fn a_send_half_whose_session_ends_first_is_never_reported_finished() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, false) as u32;
+    let s = client.open_stream(cid, sid, StreamKind::Uni) as u32;
     assert_eq!(client.stream_write(s, b"late"), 4);
     client.stream_finish(s);
     assert!(client.close_wt_session(cid, sid, 0, b""));

@@ -47,7 +47,7 @@ fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another(
             .unwrap(),
     );
     let chunk = vec![0xabu8; 64 * 1024];
-    let stream = server.open_stream(conn_a, session_a, false);
+    let stream = server.open_stream(conn_a, session_a, StreamKind::Uni);
     assert!(stream > 0);
     // No packets leave A. Bound setup even if a regression removes flow control.
     let blocked = (0..1024).any(|_| {
