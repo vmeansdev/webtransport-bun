@@ -112,7 +112,9 @@ pub(crate) fn drain_reports(owner_server_id: u64, max: usize) -> Vec<(String, u8
     let mut index = 0;
     while index < ring.len() && drained.len() < max {
         if ring[index].owner_server_id == owner_server_id {
-            let report = ring.remove(index).expect("index is in range");
+            let Some(report) = ring.remove(index) else {
+                break;
+            };
             drained.push((report.target.to_string(), report.code));
         } else {
             index += 1;

@@ -676,8 +676,8 @@
   },
   "file/crates/native/src/egress_pacer/reports.rs": {
     "decision": "no-default",
-    "digest": "197d693fbc8b42c863c8065c0cc0c002de115ef4618cf29f6f6444759ca6388e",
-    "reason": "crates/native/src/egress_pacer/reports.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length. No shipped default is added or changed."
+    "digest": "eb74007c57a996522b7d113ba8a969dbed980ea196fc015199a15ad4f48a3d8c",
+    "reason": "crates/native/src/egress_pacer/reports.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/docs/egress-pacer.md": {
     "decision": "no-default",

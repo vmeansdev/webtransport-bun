@@ -948,7 +948,7 @@
     ]
   },
   "crates/native/src/egress_pacer/reports.rs": {
-    "sha256": "722ba0e8b593df7debf065fd97690b73cc30f0936bc55667b5d42eedbdc08119",
+    "sha256": "4f9d2ca11bb6904a9f4be042185fe66261204a3c39ce3c193f87d27fc6c0642b",
     "candidates": [
       "pub(super) const MIRROR_REPORTS_CAP: usize = 4_096;",
       "REPORTS.get_or_init(|| Mutex::new(VecDeque::with_capacity(MIRROR_REPORTS_CAP)))"
