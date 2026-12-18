@@ -85,13 +85,12 @@ fn second_settings_closes_once_without_replacing_credit_for_any_split() {
             let s = &server.sessions[&h];
             if split < first.len() {
                 assert_eq!(s.control_rx, &first[..split]);
-                assert!(!s.settings_received);
                 assert!(s.peer_settings.is_none());
                 assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
                 assert_eq!(limits(&s.flow[&sid]), (None, None, None));
             } else {
                 assert_eq!(s.control_rx, &second[..split - first.len()]);
-                assert!(s.settings_received);
+                assert!(s.peer_settings.is_some());
             }
             server
                 .sessions
@@ -102,7 +101,11 @@ fn second_settings_closes_once_without_replacing_credit_for_any_split() {
             server.parse_control(h);
         }
         let s = &server.sessions[&h];
-        assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
+        assert_eq!(
+            s.peer_settings.as_ref().map(|p| p.max_sessions),
+            Some(2),
+            "a second SETTINGS must not replace the first (split {split})"
+        );
         assert_eq!(s.qpack_encoder.table().max_capacity(), 256);
         assert_eq!(limits(&s.flow[&sid]), (Some(2), Some(3), Some(1000)));
         assert!(s.control_rx.is_empty());
@@ -131,8 +134,10 @@ fn invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame()
         server.sessions.get_mut(&h).unwrap().control_rx = first.into();
         server.parse_control(h);
         let s = &server.sessions[&h];
-        assert!(s.settings_received);
-        assert!(s.peer_settings.is_none());
+        assert!(
+            s.peer_settings.is_none(),
+            "a valid SETTINGS after a malformed one must not be applied"
+        );
         assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
         assert_eq!(limits(&s.flow[&sid]), (None, None, None));
         assert!(s.control_rx.is_empty());
@@ -148,7 +153,6 @@ fn closing_connection_ignores_its_first_settings_frame() {
     s.control_rx = settings_with_credit().into();
     server.parse_control(h);
     let s = &server.sessions[&h];
-    assert!(!s.settings_received);
     assert!(s.peer_settings.is_none());
     assert_eq!(limits(&s.flow[&sid]), (None, None, None));
     assert!(s.control_rx.is_empty());

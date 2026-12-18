@@ -140,11 +140,13 @@ impl WtEndpoint {
                 return;
             }
             if ftype == h3::frame::SETTINGS {
-                // RFC 9114 §7.2.4 counts frames, not successful decodes.
-                if s.settings_received {
+                // RFC 9114 §7.2.4 counts frames, not successful decodes. Only a
+                // decoded frame is stored, but a malformed one closes the
+                // connection below, and a locally closed connection never parses
+                // its control stream again, so no later frame counts as first.
+                if s.peer_settings.is_some() {
                     break (H3_FRAME_UNEXPECTED, b"second SETTINGS frame");
                 }
-                s.settings_received = true;
                 // The complete outer frame leaves no more bytes for a partial
                 // setting identifier or value. Reject before applying any pair.
                 let Some(ps) = h3::parse_settings(&buf[header..total]) else {

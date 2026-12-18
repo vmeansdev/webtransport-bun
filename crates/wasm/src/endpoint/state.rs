@@ -71,8 +71,7 @@ pub(super) struct Session {
     /// Protocol bytes waiting for send credit, per QUIC send stream.
     pub(super) pending_out: HashMap<StreamId, PendingOut>,
     pub(super) authority: String,
-    /// A complete SETTINGS frame arrived, even when its payload failed decoding.
-    pub(super) settings_received: bool,
+    /// The peer's SETTINGS, set only when its frame decoded.
     pub(super) peer_settings: Option<h3::PeerSettings>,
     pub(super) control_send_stream: Option<StreamId>,
     pub(super) primary: Primary,

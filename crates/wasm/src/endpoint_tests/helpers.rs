@@ -112,7 +112,6 @@ pub(super) fn client_with_established_peer(
     let sess = Session {
         primary: Primary::live_accepted(primary),
         authority: "localhost".into(),
-        settings_received: true,
         peer_settings: Some(h3::PeerSettings {
             max_sessions,
             ..h3::PeerSettings::default()
