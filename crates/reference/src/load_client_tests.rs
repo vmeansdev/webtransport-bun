@@ -27,6 +27,16 @@ fn parse_arrival_profile_accepts_tick_and_falls_back_otherwise() {
 }
 
 #[test]
+fn uniform_arrivals_spread_over_one_period_and_tick_arrivals_share_its_start() {
+    let offsets = |profile: ArrivalProfile| -> Vec<u64> {
+        (0..4).map(|i| profile.offset_ns(1_000, i, 4)).collect()
+    };
+    assert_eq!(offsets(ArrivalProfile::Uniform), [0, 250, 500, 750]);
+    assert_eq!(offsets(ArrivalProfile::Tick), [0, 0, 0, 0]);
+    assert_eq!(ArrivalProfile::Uniform.offset_ns(1_000, 0, 1), 0);
+}
+
+#[test]
 fn schedule_deadlines_advance_by_one_period() {
     let anchor = Instant::now();
     let mut sched = schedule(1_000_000, anchor);

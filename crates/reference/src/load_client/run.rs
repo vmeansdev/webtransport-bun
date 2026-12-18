@@ -74,14 +74,8 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 let latency = latency.clone();
                 let clock = driver.as_ref().map(|driver| driver.clock(i));
                 let record = join.as_ref().and_then(|tasks| tasks.get(i));
-                // Uniform spreads sessions evenly across one send period; tick
-                // deliberately does not.
-                let phase_ns = match arrival {
-                    ArrivalProfile::Uniform if num_sessions > 0 => {
-                        period_ns * i as u64 / num_sessions as u64
-                    }
-                    _ => 0,
-                };
+                // Inside `0..num_sessions`, so `num_sessions > 0`.
+                let phase_ns = arrival.offset_ns(period_ns, i, num_sessions);
                 if i > 0 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
