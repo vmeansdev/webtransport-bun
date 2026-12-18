@@ -3,11 +3,12 @@
 use std::net::SocketAddr;
 
 use libfuzzer_sys::fuzz_target;
+use quinn_proto::Side;
 use web_time::Instant;
 use webtransport_wasm::{
     endpoint::WtEndpoint,
     event::tag,
-    governor::{WasmLimits, WasmRateLimits},
+    governor::{StreamKind, WasmLimits},
     varint,
 };
 
@@ -131,25 +132,16 @@ fn drain_events(
 
 fuzz_target!(|data: &[u8]| {
     let limits = bounded_limits(data);
-    let rate_limits = WasmRateLimits::default();
     let server_addr = SocketAddr::from(([127, 0, 0, 1], 4433));
     let client_addr = SocketAddr::from(([127, 0, 0, 1], 5544));
-    let Ok(mut server) = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
-        server_addr,
-        client_addr,
-        limits.clone(),
-        rate_limits.clone(),
-    ) else {
+    let Ok(mut server) =
+        WtEndpoint::new_with_limits(Side::Server, server_addr, client_addr, limits.clone())
+    else {
         return;
     };
-    let Ok(mut client) = WtEndpoint::new_with_limits_and_rate_limits(
-        false,
-        client_addr,
-        server_addr,
-        limits,
-        rate_limits,
-    ) else {
+    let Ok(mut client) =
+        WtEndpoint::new_with_limits(Side::Client, client_addr, server_addr, limits)
+    else {
         return;
     };
 
@@ -180,7 +172,7 @@ fuzz_target!(|data: &[u8]| {
             }
             1 => {
                 if let Some((_, session_id)) = client_session {
-                    let stream = client.open_stream(client_conn, session_id, true);
+                    let stream = client.open_stream(client_conn, session_id, StreamKind::Bidi);
                     if stream >= 0 {
                         let stream = stream as u32;
                         let _ = client.stream_write(stream, payload(data, offset + 1));
@@ -195,7 +187,7 @@ fuzz_target!(|data: &[u8]| {
             }
             3 => {
                 if let Some((conn, session_id)) = server_session {
-                    let stream = server.open_stream(conn, session_id, true);
+                    let stream = server.open_stream(conn, session_id, StreamKind::Bidi);
                     if stream >= 0 {
                         let stream = stream as u32;
                         let _ = server.stream_write(stream, payload(data, offset + 1));
