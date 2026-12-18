@@ -56,18 +56,18 @@
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
-    "digest": "78a5664ccb3dc0f79be395c566a7353f1a72ead82e91027b1038478f924f31dd",
-    "reason": "crates/reference/src/admission.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock"
+    "digest": "c13c8a713fdc472395413e1a22844871aa763ffd99c2f1b81afcd4d3e102778f",
+    "reason": "crates/reference/src/admission.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/sessions.rs": {
     "decision": "no-default",
-    "digest": "73d9c029b34ae2ea8d517e9c7332303505898327e90743edd4595a7e3fc33f64",
-    "reason": "crates/reference/src/g6_server/sessions.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "784898ff7402ab234809f0263dcbd26a6feb4562cb4392db39c62df698d11f93",
+    "reason": "crates/reference/src/g6_server/sessions.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server_tests.rs": {
     "decision": "no-default",
-    "digest": "cb6b233b93d24bd3ef04e63caad2c3180be26640ccfab3e8bb669d3e0f62443c",
-    "reason": "crates/reference/src/g6_server_tests.rs: Test-only change; no shipped default. Commits: Stop the g6 emitter by flag and join the server tasks"
+    "digest": "d19884a86491413fb2206939943e6bbd932ba04d5bea0ab6ef5a732b7a55ba72",
+    "reason": "crates/reference/src/g6_server_tests.rs: Test-only change; no shipped default. Commits: Stop the g6 emitter by flag and join the server tasks; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/latency_probe_tests.rs": {
     "decision": "no-default",
@@ -76,8 +76,8 @@
   },
   "file/crates/reference/src/load_client/deadline_tests.rs": {
     "decision": "no-default",
-    "digest": "1fe447b8004f63212dc48bb1a8e6c4dca0a8244a84125d9ab83d7d13e8ffbf71",
-    "reason": "crates/reference/src/load_client/deadline_tests.rs: Test-only change; no shipped default. Commits: Recover load-client lane and report locks instead of cascading a panic"
+    "digest": "03342ba06df432249042d0caab25d9b76bec314cb1822f1d9d65a757b4e05459",
+    "reason": "crates/reference/src/load_client/deadline_tests.rs: Test-only change; no shipped default. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/join_tests.rs": {
     "decision": "no-default",
@@ -86,33 +86,33 @@
   },
   "file/crates/reference/src/load_client/pacing.rs": {
     "decision": "no-default",
-    "digest": "ecb14aa02fc9dba8ea56569c08f15c6ee19513267353925343b1d72d4d9de1bc",
-    "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines."
+    "digest": "fb57608e4171e2431dd6bad85d568a02d03ab06999e3fd986627101802a1cc86",
+    "reason": "Keep the successful reader slot limit alongside timer eligibility logic without changing quota or deadlines.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "792777b1a43042289d2c54ac88c92be09de95a75922a8cbf14f799cb710ef76c",
-    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
+    "digest": "9904328b2cd49c7ff87c6661c1098baaf73fd48dfd767858ae530e5f559cafb0",
+    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "4650b9d2b32d212ac261306ce7bd88b6850951d182658e9ffbe6c3687d018866",
-    "reason": "crates/reference/src/load_client_tests.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match. No shipped default is added or changed."
+    "digest": "71db467b21fa89c32abc1f8f4e11ef6bd29245c9f9541ecd6ae2e469d3fc6f8f",
+    "reason": "crates/reference/src/load_client_tests.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
-    "digest": "ede93f5d6d6170bf4b0c5340e0c83ea51a220ea7bd4e6b4dbb31de3d81ab2c45",
-    "reason": "crates/reference/src/main.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock"
+    "digest": "00297bd2788d7b226599bfaf35c150d7677878b0210b358190db1ab7c28a8cb6",
+    "reason": "crates/reference/src/main.rs: No shipped default value changes. Commits: Keep the reference server counting through a poisoned admission lock; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/recording.rs": {
     "decision": "no-default",
-    "digest": "cd0c8350d79ecdd15cde02ad5e7492bc2c61f28cb44993dbcca95e073277846a",
-    "reason": "crates/reference/src/mmo_client/recording.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "0f08e78811d7fd9867e6184b7cd903c3efaef631b27a738b70b03a43f516df4b",
+    "reason": "crates/reference/src/mmo_client/recording.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client_tests.rs": {
     "decision": "no-default",
-    "digest": "cc68b97a973e47bf59d922458803a071b1ba0efba4aa91bebb670ac80d33d87d",
-    "reason": "crates/reference/src/mmo_client_tests.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "b648430d0bc9aded2b5b7fb10b8a39d8a935e27deb94d4dbd461c7b23d60c4f8",
+    "reason": "crates/reference/src/mmo_client_tests.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/server/server-internals.ts": {
     "decision": "no-default",
@@ -191,8 +191,8 @@
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
-    "digest": "9d64872ad6ea5b145192aa4c373f123687052aa3f2cd86a9bd88c6e51e97e2a2",
-    "reason": "crates/reference/src/g6_protocol.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "c27f6f796fd2b6f5e20f3f0aba7bb20f1df2bf0967d53c999c813bc6f2782d98",
+    "reason": "crates/reference/src/g6_protocol.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/scripts/check-defaults.test.py": {
     "decision": "no-default",
@@ -271,8 +271,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "055e85a7fd221402c4cfe09fc9c37b3eb0ce9bd3e07ba48fe7f6983670281f96",
-    "reason": "crates/reference/src/load_client/deadline.rs: No shipped default value changes. Commits: Recover load-client lane and report locks instead of cascading a panic"
+    "digest": "61e0775abc37fe67aac2833c11cdf63995b703b271a18382937bcc8c93b7fe4a",
+    "reason": "crates/reference/src/load_client/deadline.rs: No shipped default value changes. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -736,8 +736,8 @@
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
-    "digest": "54e9b093b05162009a546ef2ad8907aaaa4ff9ebb9712d806a1055d0b3b0a833",
-    "reason": "Store optional diagnostic state alongside existing load counters."
+    "digest": "13c7c70e93467b6bffbe41d06fd74e05a9963b99e732c0c124c2a01da6df2fee",
+    "reason": "Store optional diagnostic state alongside existing load counters.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/connection/spaces.rs": {
     "decision": "no-default",
@@ -996,8 +996,8 @@
   },
   "file/crates/reference/src/load_client/schedule_report.rs": {
     "decision": "no-default",
-    "digest": "32540c570c8476ed3688be1e97ad4d1f21f62ff0cdc9aebc3f207876e7ad5aac",
-    "reason": "crates/reference/src/load_client/schedule_report.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "12950a1c6154c36b7eeac5433dc0caad4c081f1d7134a425492d573970583e52",
+    "reason": "crates/reference/src/load_client/schedule_report.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/session_admission.rs": {
     "decision": "no-default",
@@ -1006,13 +1006,13 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "fc4e3ebb0b1ad3bbaefb6de364738ce532868d2cb52df0542c8c987c16ba01ff",
-    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; Recover load-client lane and report locks instead of cascading a panic"
+    "digest": "3ea4d17e2581cbd7a4b9e59fb9922a115a5d77d7d494f9c4d33dd0a0458c8a3b",
+    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/reconnect.rs": {
     "decision": "no-default",
-    "digest": "700032e216147a3ed64fd56ff975ab060e0ee01020f31ec12609cb2beb57b84a",
-    "reason": "Same Option threading plus connect-path phase marks; reconnect cadence and deadline logic unchanged."
+    "digest": "5f242d7732cc356a9a95710f642e165e3ce253f44b4d267ccd59f473114ec7bd",
+    "reason": "Same Option threading plus connect-path phase marks; reconnect cadence and deadline logic unchanged.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/session_receive.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "d1fc82424b9f6e12cd47926ca946645c8dcb9da2a7527cf237a2c377a17d469c",
-    "reason": "New bounded real-session wiring tests: join_wiring_suffixes_blocked_write_phase_across_reap, join_wiring_grace_path_captures_phase_before_abort, disabled_join_wiring_leaves_primary_error_verbatim. Inject JoinTasks::for_test via SessionLoad.join + real blocked write await via existing GatePoint::AfterWrite gate; existing pub(super) reap with short bounded grace/abort-wait; no new production API (wait_for_handles stays private)."
+    "digest": "054e53d08049ce97c246f0bc500b8ae676ba3a533e439ff8108f69cf02eea685",
+    "reason": "New bounded real-session wiring tests: join_wiring_suffixes_blocked_write_phase_across_reap, join_wiring_grace_path_captures_phase_before_abort, disabled_join_wiring_leaves_primary_error_verbatim. Inject JoinTasks::for_test via SessionLoad.join + real blocked write await via existing GatePoint::AfterWrite gate; existing pub(super) reap with short bounded grace/abort-wait; no new production API (wait_for_handles stays private).; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1616,8 +1616,8 @@
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
-    "digest": "bc26154751308dacc72c8c1ca35a74a2dad3f4e8da576f19321291e78642937a",
-    "reason": "crates/reference/src/g6_server/emitter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "8e3be1f81971b2b37164d55f00adc5e6b20796ae2742b4c8558a552c97264651",
+    "reason": "crates/reference/src/g6_server/emitter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/run.rs": {
     "decision": "no-default",
@@ -1631,8 +1631,8 @@
   },
   "file/crates/reference/src/g6_sharding.rs": {
     "decision": "no-default",
-    "digest": "4f5ae5bae82351f3b2e9b9f6eae9e5b0df6112f6b5117c8f0676fe604e3577ea",
-    "reason": "crates/reference/src/g6_sharding.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not"
+    "digest": "2cd18f60f25738a7a55d8800492616fa73f8f17eebe65d48cdb8711fab062864",
+    "reason": "crates/reference/src/g6_sharding.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/latency_probe/stamp.rs": {
     "decision": "no-default",
@@ -1646,8 +1646,8 @@
   },
   "file/crates/reference/src/mmo_client/args.rs": {
     "decision": "no-default",
-    "digest": "6394972e79c73f5606e42d2218d1299113692e3a4ea49da1c4ebfb1e60982f1a",
-    "reason": "crates/reference/src/mmo_client/args.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "385dd48306cc70641a4b1f3798b4028abfdf8dcdedef463e915563bf17a3d315",
+    "reason": "crates/reference/src/mmo_client/args.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/config.rs": {
     "decision": "no-default",
@@ -1666,8 +1666,8 @@
   },
   "file/crates/reference/src/mmo_client/run.rs": {
     "decision": "no-default",
-    "digest": "ccd2fe5ea16704a13f0db90cd31d2506fed326ddf5da93113d60f398c56f0182",
-    "reason": "crates/reference/src/mmo_client/run.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "e5673841540c22f62d2690b9f2d2f2d957d04f967e4176fdab7699fce5c79918",
+    "reason": "crates/reference/src/mmo_client/run.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/run_phases.rs": {
     "decision": "no-default",
@@ -1681,13 +1681,13 @@
   },
   "file/crates/reference/src/mmo_client/session.rs": {
     "decision": "no-default",
-    "digest": "5875723aa295cfeebd35a18a4aef9e0ed908da4b56e4aa3344390c78a40a7514",
-    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "3c6971ffffaa096b6705bf7348ef771474fc2e384188598eb7f31e9eb80c4591",
+    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
-    "digest": "8ea24cc72e83ffdc6425518debfae65d81ce6a08dc68a3e76dfcf863b4602c0b",
-    "reason": "crates/reference/src/mmo_client/thread_qos.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on"
+    "digest": "12f0230f88a37ec6e48668aeb351f84850c3eefa89a83fcd736d8e2e2923e381",
+    "reason": "crates/reference/src/mmo_client/thread_qos.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",
@@ -2111,13 +2111,13 @@
   },
   "file/crates/reference/src/mmo_client/endpoints.rs": {
     "decision": "no-default",
-    "digest": "344a7f8ae0413f2a74ec1093f5ca74287d1515a62b7a0a92e80a6077562ae7fb",
-    "reason": "crates/reference/src/mmo_client/endpoints.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "e2cc794a1262e7331ed36abedc7307cde729040d466ffd14f6d94d2782ac8647",
+    "reason": "crates/reference/src/mmo_client/endpoints.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/options.rs": {
     "decision": "no-default",
-    "digest": "ca89a64800858acae554695879c00deb4cf9495b222728716e3206097c5e6aca",
-    "reason": "crates/reference/src/mmo_client/options.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options. No shipped default is added or changed."
+    "digest": "992d22bc8cd4eeca4da8dcfc1f711493e31b2c724e8d5d07c30d001da053082a",
+    "reason": "crates/reference/src/mmo_client/options.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   },
   "file/crates/reference/src/receiver_diagnostic.rs": {
     "decision": "no-default",
@@ -2228,5 +2228,65 @@
     "decision": "no-default",
     "digest": "978d9aa793e71d9f7255f7d05283cd881509704c85ed046a00a9e30c3fe5058e",
     "reason": "crates/native/src/client_stream/bridge_end.rs: wave 2 review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
+  },
+  "file/crates/adversary/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "646263bded9a9ac078b77ee28cf1917b607de0c2c5a3a45ca2e4a422a8dcd577",
+    "reason": "crates/adversary/Cargo.toml: phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+  },
+  "file/crates/reference/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "cca0dece691bf36435c55ea9c99a52d9cff44775658d7870e83734466c0bf5e2",
+    "reason": "crates/reference/Cargo.toml: phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_server/summary.rs": {
+    "decision": "no-default",
+    "digest": "0d1479b5b004417348dbdec3f0627a8372ac1fdf8c5779fc3ff93c0a16fb6dc5",
+    "reason": "crates/reference/src/g6_server/summary.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_sharding_tests.rs": {
+    "decision": "no-default",
+    "digest": "41cbe8581fa549dd7d1d1c6e1fad916dca33030de06dec21fe1a9e6db86da7aa",
+    "reason": "crates/reference/src/g6_sharding_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/reports.rs": {
+    "decision": "no-default",
+    "digest": "41a951b68c13d68ab718b0b73d38b1996346d08ed576c9521d4ae5a4305aba5f",
+    "reason": "crates/reference/src/mmo_client/reports.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/run_connect.rs": {
+    "decision": "no-default",
+    "digest": "a95110cee4fb982ff33cc22a8886bcce89720d58510967b5b6fadaaefb8f2a38",
+    "reason": "crates/reference/src/mmo_client/run_connect.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/run_report.rs": {
+    "decision": "no-default",
+    "digest": "7187e32ab03152275ae906d28e26c83cb1f31dc77faae5364f8a8d15c7f65783",
+    "reason": "crates/reference/src/mmo_client/run_report.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/session_drive.rs": {
+    "decision": "no-default",
+    "digest": "9f9e0dd077323c5809f273ae82f81e01fa0de3af37d6bbe6dd4d9dbc2b8b037f",
+    "reason": "crates/reference/src/mmo_client/session_drive.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/session_storm.rs": {
+    "decision": "no-default",
+    "digest": "693ed7414ec2d9df61f2bbe69fb110095bbf90c36a48b270311abec2ca20db49",
+    "reason": "crates/reference/src/mmo_client/session_storm.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/mmo_client/shared.rs": {
+    "decision": "no-default",
+    "digest": "957ffcd0750e87fb4842e8a083edcfe40404169de4b6520ece38e29e4513c8ea",
+    "reason": "crates/reference/src/mmo_client/shared.rs: phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/receiver_diagnostic/linux_tests.rs": {
+    "decision": "no-default",
+    "digest": "fee4dfb7e5c0242d8ae23b44ee604d14a9398affe2e911dc9fcdb08b40ddfdf0",
+    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/receiver_diagnostic_tests.rs": {
+    "decision": "no-default",
+    "digest": "0de261d670f171c10d83b1d7e026ceff9f29061b1917edf4809225140e8e179e",
+    "reason": "crates/reference/src/receiver_diagnostic_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
   }
 }

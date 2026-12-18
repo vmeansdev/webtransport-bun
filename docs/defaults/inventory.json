@@ -15,7 +15,7 @@
     "sha256": "f14288c89706bf5c020a8c79fb0dd467c7be294695bdb4b35881b5c3c653c525"
   },
   "crates/adversary/Cargo.toml": {
-    "sha256": "4adc269c2ca79c4219c51b1fd0411fa65d305da8826cf5b38e489362fe83b673"
+    "sha256": "63827ce5ce27f7a6a95c6a9452a70e6dcabccf0714b794b2008ad97b1183abbd"
   },
   "crates/native/Cargo.toml": {
     "sha256": "973a173c5ca5d8191bdc34a122383d84f7097aadc46b958a7c0da5c24a878584"
@@ -2570,17 +2570,17 @@
     "sha256": "e982c9b60af8afc71e83b6305f992fee8b5773dbba3acc4cdadfc154d45573bd"
   },
   "crates/reference/Cargo.toml": {
-    "sha256": "b5d1d3b86661544c9a66fcf4ae1f9bc4e93facea29f7424e523ef54a80f85cf1"
+    "sha256": "7619530200c8f629a83ba98f1ec01294853d159d52be23267da783dc40ec30c2"
   },
   "crates/reference/src/admission.rs": {
-    "sha256": "131f721fa22afec4e5fc7a8cabdb66ae71c4ba1963d01bacb59090d75986f2c2",
+    "sha256": "ba49e321dc204554e087850965c20ed6f4312d3fef52fd464a361b847ed2cec4",
     "candidates": [
       "..Self::default()",
       "state.lock().unwrap_or_else(PoisonError::into_inner)"
     ]
   },
   "crates/reference/src/g6_protocol.rs": {
-    "sha256": "1d14d1a6d385d94f4212eaf5f6ed68434d2947044cc18960c2bbf6aca9cde3de",
+    "sha256": "49f259bfc45e367d9109cc11966722bb6b6713cde3e3eb117181b8c2939af65e",
     "candidates": [
       "pub const MOVE_HZ: u64 = 4;",
       "pub const ACTION_HZ_NUMERATOR: u64 = 1;",
@@ -2629,7 +2629,7 @@
     ]
   },
   "crates/reference/src/g6_server/emitter.rs": {
-    "sha256": "19da871456c4c0911fc3e854367e4b8db69176fbce1e324869b5f11244f56b7a",
+    "sha256": "6561bba5c21e46677247c487d6d525aa00c553639db0b919dc1770dfbd13111d",
     "candidates": [
       ".unwrap_or(false)",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
@@ -2673,7 +2673,7 @@
     ]
   },
   "crates/reference/src/g6_server/sessions.rs": {
-    "sha256": "bb05f2b7e8c48b771bd9de3f519e9315a7708c9bb7b9bd1492a21f9694b6ddfd",
+    "sha256": "92285f788c839c50e526517c171c594bdc4135024f73aaed1998661adb1d96aa",
     "candidates": [
       ".unwrap_or_else(|poisoned| poisoned.into_inner());",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
@@ -2710,7 +2710,7 @@
     ]
   },
   "crates/reference/src/g6_server/summary.rs": {
-    "sha256": "708028539a2db17a66ab138282069ec35328af7e21fb72da212c9f374dd18997",
+    "sha256": "2596ad6efc422386ab61e7b9a6570c6871d72df0571bf27aa617dfdd64c07c78",
     "candidates": [
       "let mut totals = RawConnectionStats::default();",
       ".unwrap_or_else(|| \"null\".to_string()),",
@@ -2726,7 +2726,7 @@
     ]
   },
   "crates/reference/src/g6_server_tests.rs": {
-    "sha256": "c271945184cecc03809959eab103408c07fdafa77493a019e12305017185d91f",
+    "sha256": "fc8da870c67e4ac342eed7c3a68ec829e1e6f853fa50d6c8c2a61efd0240ca72",
     "candidates": [
       "intended_ns: 123,",
       "lag_ns: 0,",
@@ -2763,7 +2763,7 @@
     ]
   },
   "crates/reference/src/g6_sharding.rs": {
-    "sha256": "559213eafb403ec94d9d3fc2048272318ec8e6012515ad9955a024fb84971d62",
+    "sha256": "c44ec659771a20336a74e6b27c60c2d08065ba77892eaa9a9c6d2e8b365a3dd9",
     "candidates": [
       "pub const REGISTERED_DCID_LEN: usize = 20;",
       "pub const SERVER_CID_LEN: usize = 1 + 2 + 8;",
@@ -2775,7 +2775,7 @@
     ]
   },
   "crates/reference/src/g6_sharding_tests.rs": {
-    "sha256": "8be9fdf91ea99f5bb856006c1d71491a38b33f2e68d5df4b318247e1f86e97d4",
+    "sha256": "67fdb69500dfe30547eca29f7d61986707530055031addcecc35054420f21b18",
     "candidates": [
       "const BPF_SOURCE: &str = include_str!(\"../../../examples/quic-lb/steer_by_cid.bpf.c\");",
       "shard_count: 4,",
@@ -2881,14 +2881,14 @@
     ]
   },
   "crates/reference/src/load_client/deadline.rs": {
-    "sha256": "9aafb0a13308da02ae1c40f791a9087b3ca2705025b46e6c58e8bf4b8bdf4991",
+    "sha256": "ed97b422d92ffa15a80bff110f25295eb38abd92f4de2e80d2d1ea5f91d23127",
     "candidates": [
       "state.lock().unwrap_or_else(PoisonError::into_inner)",
       "let reg = Registration(Default::default(), self.2.clone());"
     ]
   },
   "crates/reference/src/load_client/deadline_tests.rs": {
-    "sha256": "f4d6138757e7c73abe3403b7e22064b240bff4c0cfc5872cd4b31f645c653c47",
+    "sha256": "5394e832dfc47c0643371c1382ff6474310eb7fcee79f291bed5ede9c4eb3634",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 1_000_000,",
@@ -3001,7 +3001,7 @@
     ]
   },
   "crates/reference/src/load_client/pacing.rs": {
-    "sha256": "3a9836b3b2a137d2e43e48902506dc9dec8bf03ef9316ba8c43a184802012018"
+    "sha256": "97861016d5a327cf089e477ab8c278980586e9d7788dd46e475906cd03daa457"
   },
   "crates/reference/src/load_client/probes.rs": {
     "sha256": "d495f6733c9b03349db1a7677437ccf0baabc68aad57a1fe1d892e33758c2d8e",
@@ -3020,10 +3020,10 @@
     ]
   },
   "crates/reference/src/load_client/reconnect.rs": {
-    "sha256": "f635091ac09ba1ce0ceb482e83ae8e10cb48c8ee1bcf0b486dd7315062480837"
+    "sha256": "78c2513f50a2e538ec3d97deb1cc3bcc4b59c60bdecb7ed0d97a1dcd743cb02f"
   },
   "crates/reference/src/load_client/run.rs": {
-    "sha256": "755be90e1f05433c80c2eab1053ab6de939cf7dfe3cd08735121880c841f6450",
+    "sha256": "82513ae61bafd3d1ce8b6232438929f2faa0d5081103776c5a82e34860f32fca",
     "candidates": [
       "let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));",
       "let mut handles = Vec::with_capacity(num_sessions);",
@@ -3032,13 +3032,13 @@
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics.rs": {
-    "sha256": "6ab681e64cdbc9fc05d7345c1ad1d2bd83c674f99c6971ba1c2b6df18344527b",
+    "sha256": "e8ebee91dffe7bcba5b63aadebe6be7082f85f4a8c2b82950ba07cae3db1478a",
     "candidates": [
       "self.reports.lock().unwrap_or_else(PoisonError::into_inner)"
     ]
   },
   "crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
-    "sha256": "f4d27a875872be0d63310c61712805690b278e807004e3f7837c41ccec4d1658",
+    "sha256": "a205bc33ee44e4d4d5ea14e6338e0947dfb8e6dca0901998dd809f62705e9a69",
     "candidates": [
       "anchor_ns: 0,",
       "period_ns: 10_000_000,",
@@ -3064,7 +3064,7 @@
     ]
   },
   "crates/reference/src/load_client/schedule_report.rs": {
-    "sha256": "8fa8afd7349f2e502a530624738a804c9935ce68fe92cbfd7a7f4b3c70f3ad21",
+    "sha256": "fa9c928c0877ecd9341b39338225e3a4b39ff7544cd748ad73d7e3ce4ce2ee1b",
     "candidates": [
       "finished: false,",
       "cleanup_complete: false,",
@@ -3116,7 +3116,7 @@
     "sha256": "66cee44d521d73be520059ef3837e4a6d149d1a45845d513b1088ef032e20d02"
   },
   "crates/reference/src/load_client/stats.rs": {
-    "sha256": "429c0469c6e5b929edd170a6119d844ba77b397051d1f73cf3799300d8cb0df9",
+    "sha256": "b8879b70ee79fccc693c5310e0e5a5597f4729958816e503e006516c8ce515bf",
     "candidates": [
       "..Default::default()",
       "soak: Some(SoakStats::default()),",
@@ -3130,7 +3130,7 @@
     ]
   },
   "crates/reference/src/load_client_tests.rs": {
-    "sha256": "1f3d4c641c0e5c3a4a6c9838eb1b11699459d5b12bed10588eeac6ebb28964e5",
+    "sha256": "403056430c1a6fb3cbcfe1079d4acefdd5e869ca2e92d70170b2ede84b259997",
     "candidates": [
       "anchor_ns: 1_000_000_000,",
       "burst: 1,",
@@ -3151,7 +3151,7 @@
     ]
   },
   "crates/reference/src/main.rs": {
-    "sha256": "88f35b9eb60ed509ad65d60de4418dc5043b9a5e9da875879c0ab40a6f8c87e8",
+    "sha256": "4c25617e03bdb2b7d640eb0736db3f391cf6ae283f2e0552bb9bcaabeb592340",
     "candidates": [
       "const HEALTH_PORT: u16 = 4434;"
     ]
@@ -3160,7 +3160,7 @@
     "sha256": "d72a6ef8a3bc5f0ab14aa28741fe7ec6e7f771516b362b330b4ec4ddf2214917"
   },
   "crates/reference/src/mmo_client/args.rs": {
-    "sha256": "fe8b6a1a6a54b2681835fd4a7c858cf868c61f9ed95ee78d4b1a1b73dc53a5fe",
+    "sha256": "7fd7cb3c2d5c9a4f6e157ab9c825c957daafb06efa0465ea884813c28af5282e",
     "candidates": [
       "let raw = args.next().unwrap_or_default();",
       "\"--url\" => o.url = args.next().unwrap_or_else(|| DEFAULT_URL.to_string()),"
@@ -3196,7 +3196,7 @@
     ]
   },
   "crates/reference/src/mmo_client/endpoints.rs": {
-    "sha256": "17db69bba932de06c3d3f774fd512c03dc33c9594a710215f8a7a54028c4860d",
+    "sha256": "3e6774258c7ac907b3f8ce0f630527e7e07ebc66e2200b68fbeec77e00b46410",
     "candidates": [
       "const LOOPBACK_DISTINCT_IP_ENDPOINT_CAP: usize = 250;",
       "const ENDPOINT_FD_RESERVE: u64 = 64;",
@@ -3221,7 +3221,7 @@
     ]
   },
   "crates/reference/src/mmo_client/options.rs": {
-    "sha256": "9a9cc44ed0942c43a9aa7ff60373e9c67e7341cd929b3ba68307f776eb161f50",
+    "sha256": "b93692b43f486a0bd67419be347ff4c5089c4f61616d03f44c0e118b6c92f734",
     "candidates": [
       "endpoints: 1,",
       "bind_default: false,",
@@ -3251,16 +3251,16 @@
     "sha256": "e190e188fd91a4d0c7a3bed3bdc6fc726d4d82ab3dbf0f8c412aafecaf4f1b7d"
   },
   "crates/reference/src/mmo_client/recording.rs": {
-    "sha256": "6a20190462009fba804c6d1f483f32f9936cb5a6a4bc512033a2fd345985dbc8"
+    "sha256": "a0e325616b33749c3d7195468b273d541cf8e7aa0c5d9bc1247dfd7355220dfb"
   },
   "crates/reference/src/mmo_client/reports.rs": {
-    "sha256": "3a8e0f6203a5d611f21b1dd76690e4e492cae02cdd7b619c69f3c871e5bbbcc2",
+    "sha256": "5dba1e7653b1e67ce51e383885d3211d1550a85d9e9c86418f28085bf6aad606",
     "candidates": [
       ".unwrap_or_else(|| \"null\".to_string()),"
     ]
   },
   "crates/reference/src/mmo_client/run.rs": {
-    "sha256": "5cc793e134c3bfae165f6e322aee6b7b0ad31299d7c72c2ef9857f639e2e579f",
+    "sha256": "55cf47450008cf38a7f93ce0857f51561e79369cbbeb4138ef452ba05812bd4b",
     "candidates": [
       "options.shard_count.unwrap_or(0) as usize,",
       "let (phase_tx, phase_rx) = watch::channel((PHASE_CONNECT, tokio::time::Instant::now()));",
@@ -3268,7 +3268,7 @@
     ]
   },
   "crates/reference/src/mmo_client/run_connect.rs": {
-    "sha256": "3a26c7453ce3c1ce6eeaf5f240ab1c8d20ba9295bf8cc18e62198cca5a503373",
+    "sha256": "2b1c129bb36957dc54819d37744d838492e6ee897b90af99304e041cd8b477ef",
     "candidates": [
       "let opening = Arc::new(OpeningRecord::default());",
       ".unwrap_or_else(|_| \"?\".to_string());",
@@ -3282,7 +3282,7 @@
     ]
   },
   "crates/reference/src/mmo_client/run_report.rs": {
-    "sha256": "674987e200033589ce3bd7047902466f6cb6583f4379002cb3493ec974539f3c",
+    "sha256": "514f8e05e211aa7ac560dbd044a7955b8b8cc34f9b37424660582fad00a77d36",
     "candidates": [
       ".unwrap_or_default();",
       ".unwrap_or_default();",
@@ -3300,7 +3300,7 @@
     ]
   },
   "crates/reference/src/mmo_client/session.rs": {
-    "sha256": "9f6c1223fa74ed252a29d9f8ec95a846e0a61c26a089de9310acb233112e8695",
+    "sha256": "e4b97c9669734dcc3b93dd7e2d075f055f8224d19ee128d618b41e8abb82a98b",
     "candidates": [
       "reconnect_pending: false,",
       "severed: false,",
@@ -3309,16 +3309,16 @@
     ]
   },
   "crates/reference/src/mmo_client/session_drive.rs": {
-    "sha256": "0afb069b475b599d6ee1e152a2d761a4c1037798da97690f82afedea45d2dcbc"
+    "sha256": "ca2513defe525f936e86dd71d13bc4bac97008e79551551570e3b76268f892a2"
   },
   "crates/reference/src/mmo_client/session_storm.rs": {
-    "sha256": "2286266e2992dcaf8909b5505475c0d07843a1ed9a478983204abd6e4d990925",
+    "sha256": "0436a09c3621df8f91de1854430fcf8cf32412cdf6a4ba8883583c7ddd962802",
     "candidates": [
       "let record = Arc::new(OpeningRecord::default());"
     ]
   },
   "crates/reference/src/mmo_client/shared.rs": {
-    "sha256": "c96433135e06df164b10e63e8c0f4342ea017c2076b631f357352f7f86aaf306",
+    "sha256": "478697805764b79f1a59f16a4b7d13ceb081f9c39a4e3874f72c2d711ba78773",
     "candidates": [
       "let mut tap = QuicTap::default();",
       "shards: (0..shard_count).map(|_| ShardStats::default()).collect(),",
@@ -3336,7 +3336,7 @@
     "sha256": "4f11193e8b9032071092e30521384e9d718b79dea019d1a7b20a1d51074be14d"
   },
   "crates/reference/src/mmo_client/thread_qos.rs": {
-    "sha256": "05408b47aba61a65e3a1af53c4afada5b647e649d6d63a8879de68cd92ca2b1a",
+    "sha256": "aa09bd4a14b2002468a90f1f9ab185c11391b01b6c8fd51dc0df105f13a3922c",
     "candidates": [
       "parse(std::env::var(\"MMO_CLIENT_QOS\").ok().as_deref()).unwrap_or_else(|error| {",
       ".unwrap_or_else(|| \"null\".to_string());"
@@ -3352,7 +3352,7 @@
     "sha256": "9a21ac4fd3fd94e09ccc5a972bf4de9fd676e6fd4fd1a18babbf0146c791792e"
   },
   "crates/reference/src/mmo_client_tests.rs": {
-    "sha256": "2479db37a0fe4c089402f3b261cc8980a271ded9d802fcd0805d8753ed3a2cbb",
+    "sha256": "adbc53ae924b2206c24ecad41d35c74503c2570267ec79151a0fe2b2ef536816",
     "candidates": [
       "pump: true,",
       "pumps_spawned: 7,",
@@ -3468,10 +3468,10 @@
     ]
   },
   "crates/reference/src/receiver_diagnostic/linux_tests.rs": {
-    "sha256": "aabc9c802522564ebfb14a56825d32861c698bdd87fcb5c115c4e938e9f55bcb"
+    "sha256": "0ebbb3eaf7f81451cfdfeebbddc13da0b9a8a40528438768b7d2a0c32ac9d6f9"
   },
   "crates/reference/src/receiver_diagnostic_tests.rs": {
-    "sha256": "0f4f6d689849c9debcbe7ecaa658e08b0cb037c658acec514f3d58d849076f76",
+    "sha256": "17ab5429054f5db4dd721afae26fd630cf977082f58b00bbb8725ef503252fdb",
     "candidates": [
       "let mut config = Config::default();",
       "let mut diagnostic = Diagnostic::open(&Config::default(), false).unwrap();",
