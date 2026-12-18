@@ -97,7 +97,10 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
         fired: AtomicBool,
     }
     unsafe fn clone_hook(data: *const ()) -> std::task::RawWaker {
-        let state = std::mem::ManuallyDrop::new(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: `data` came from `Arc::into_raw` of an `Arc<DrainOnClone>`
+        // that the waker still owns; ManuallyDrop leaves its count alone.
+        let state =
+            std::mem::ManuallyDrop::new(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
         if !state.fired.swap(true, Ordering::SeqCst) {
             state.backpressure.drained();
             if state.refill {
@@ -107,11 +110,13 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
         std::task::RawWaker::new(Arc::into_raw(Arc::clone(&state)).cast(), &VTABLE)
     }
     unsafe fn wake(data: *const ()) {
-        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: waking by value consumes the waker's own reference.
+        drop(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
     }
     unsafe fn wake_by_ref(_data: *const ()) {}
     unsafe fn drop_hook(data: *const ()) {
-        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: dropping the waker gives back the reference it owns.
+        drop(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
     }
     const VTABLE: std::task::RawWakerVTable =
         std::task::RawWakerVTable::new(clone_hook, wake, wake_by_ref, drop_hook);
@@ -594,18 +599,22 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
         locked_drops: AtomicU64,
     }
     unsafe fn clone_probe(data: *const ()) -> std::task::RawWaker {
-        Arc::increment_strong_count(data.cast::<Probe>());
+        // SAFETY: `data` is a live `Arc<Probe>` pointer owned by the waker
+        // being cloned; the clone takes its own count.
+        unsafe { Arc::increment_strong_count(data.cast::<Probe>()) };
         std::task::RawWaker::new(data, &VTABLE)
     }
     unsafe fn drop_probe(data: *const ()) {
-        let probe = Arc::from_raw(data.cast::<Probe>());
+        // SAFETY: dropping the waker gives back the reference it owns.
+        let probe = unsafe { Arc::from_raw(data.cast::<Probe>()) };
         probe.drops.fetch_add(1, Ordering::SeqCst);
         if probe.control.recv_waker.try_lock().is_err() {
             probe.locked_drops.fetch_add(1, Ordering::SeqCst);
         }
     }
     unsafe fn wake_probe(data: *const ()) {
-        drop_probe(data);
+        // SAFETY: waking by value hands over the same owned reference.
+        unsafe { drop_probe(data) };
     }
     unsafe fn wake_by_ref_probe(_: *const ()) {}
     const VTABLE: std::task::RawWakerVTable =
