@@ -6,13 +6,13 @@
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
-    "digest": "62e3be533c249b455442e133809933d4810e1fb342fd61425806af8b17b90600",
-    "reason": "Assert waiter identity and queue state inside the admission unit test only."
+    "digest": "7396eb09ba87e8011dc74991e4e5664b2bf1d56b57d8d4edb5229c5ccc380ad6",
+    "reason": "crates/native/src/client_stream/send_admission_server.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/histogram.rs": {
     "decision": "no-default",
-    "digest": "55f9c413b41287616075db11c3bdf7204fe1ec028d87f689e9882f96dbfdb71d",
-    "reason": "Expose quiescent integer sums to Rust tests only for exact nanosecond carry checks in both banks."
+    "digest": "ce65075cd9b6320d8b623d5bd75dae245d0ab1f8339f85ce8b4f0a07b8b9a004",
+    "reason": "crates/native/src/histogram.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",
@@ -31,13 +31,13 @@
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
-    "digest": "36cbecb44496f0019cd29fb270d356d61330a7aa8c84e099fa0a98d98e608060",
-    "reason": "crates/native/src/server_accept/handshake.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "b0aeb5912c25a4490deeb0b18301df783c85fdc9643c276c219302d9959027ee",
+    "reason": "crates/native/src/server_accept/handshake.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics.rs": {
     "decision": "no-default",
-    "digest": "2d20e9604554d6ee5e5a3485fcda5f02121a5a3f34b07f5843967cb906cda973",
-    "reason": "crates/native/src/server_metrics.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Wake datagram sends when stream data frees the global budget so none waits for its deadline"
+    "digest": "9b1972c3ccafa6524a8cb0cfc89b6094706b0aa01f5bc998dbe697d9900092fd",
+    "reason": "crates/native/src/server_metrics.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Wake datagram sends when stream data frees the global budget so none waits for its deadline; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics/snapshot.rs": {
     "decision": "no-default",
@@ -46,13 +46,13 @@
   },
   "file/crates/native/src/server_metrics_tests.rs": {
     "decision": "no-default",
-    "digest": "ff83aa48ef42100ec2b38fcbb4ae04e846b8f78b98b119811e2e9b8508d41443",
-    "reason": "crates/native/src/server_metrics_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "749eb860e89b6048b024ef2d4170b8d41467009ac8099147026ac1e18fa85732",
+    "reason": "crates/native/src/server_metrics_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tests.rs": {
     "decision": "no-default",
-    "digest": "cd40eb8aa37c200dc459017a82a2530540961eb2c2becae4a5ef61f37fc64cce",
-    "reason": "crates/native/src/server_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "8a9eb851af5c07575b57c5e1f245982a94c3c54f161439d35d8c4874411924c9",
+    "reason": "crates/native/src/server_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
@@ -201,8 +201,8 @@
   },
   "file/crates/native/src/rate_limit/acquire.rs": {
     "decision": "no-default",
-    "digest": "a65440eba5357398772fe5d391719c3ab23300bebed3a0fef1dfcf10a317ff98",
-    "reason": "All four IP and prefix acquisition and release updates retain the same bounds and SeqCst ordering."
+    "digest": "2bd93a0b1102e308f41e88fcfaa8e89592966a20e70f79919edcb3a03a213a26",
+    "reason": "crates/native/src/rate_limit/acquire.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/rate_limit_tests.rs": {
     "decision": "no-default",
@@ -216,8 +216,8 @@
   },
   "file/crates/native/src/session_registry.rs": {
     "decision": "no-default",
-    "digest": "6dd716c9140b47bc57c95823af913854ec004e6bdc6725ef86a888419bf0fed8",
-    "reason": "crates/native/src/session_registry.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed."
+    "digest": "feba5e0be3318fd4e5f7882dd4ffe68d8e1b3420b3a53b731f5cf328a4530250",
+    "reason": "crates/native/src/session_registry.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
@@ -226,8 +226,8 @@
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
-    "digest": "745c6855df4878cacb0e7282bfacef9d7ab2e65b607023de1b82d4c3f4b650ea",
-    "reason": "crates/native/src/session_registry_tests.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "d71a8ff6d725fae2ab098a8992ffebc24a8c434286849b57187a677b17aec792",
+    "reason": "crates/native/src/session_registry_tests.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
@@ -246,13 +246,13 @@
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
-    "digest": "d851df9f73bc698d5c80dd45692065c1804803a46bc168c6768074ca4809d177",
-    "reason": "The test helper still checks subtraction from available global room using SeqCst on both paths."
+    "digest": "03214edff9bd4334977bfa27c2f11d5f05f1131c02402f879c3a8ab9f123003e",
+    "reason": "crates/native/src/client_stream/send_admission_server_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "c61c753385fe9df9cf14cb7fe121fb6276284b16c1651346f659b0968c8cdcaa",
-    "reason": "Verify ownership at synchronous successor wake and cancellation at grant. These fixtures leave credit, limits and locking unchanged."
+    "digest": "10486c9266be91d5e40be36fca86bc9ecb3430402425f0a2269b77fcf7383b64",
+    "reason": "crates/native/src/client_stream/send_admission_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -261,13 +261,13 @@
   },
   "file/crates/native/src/server_tls_tests.rs": {
     "decision": "no-default",
-    "digest": "cbb4719ae9128ea7fc4b6808e0c1c01782b858fa3f45f67cf97dcec9d2321731",
-    "reason": "crates/native/src/server_tls_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "7e03cb0838fd7b3199b55b6ad4a2a8b70f77966fbaec47ff8d159434de2ed090",
+    "reason": "crates/native/src/server_tls_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init/opts.rs": {
     "decision": "no-default",
-    "digest": "a9e485b417412e3b0c17b95a059358e0a79cac33e6e0e220418a43345d2f2433",
-    "reason": "crates/native/src/server_napi/init/opts.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed."
+    "digest": "b51c6d4deaccbb5f0f4f01b2d4e71336d631691e20ae71f50807961e31ac8e88",
+    "reason": "crates/native/src/server_napi/init/opts.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
@@ -371,13 +371,13 @@
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
-    "digest": "9a2a7ef415468bfe91e3c3893a05c1635a11d3715b2a48b76b55784d2419dad1",
-    "reason": "crates/native/src/client_stream/budget.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Wake datagram sends when stream data frees the global budget so none waits for its deadline"
+    "digest": "0c7f0179e9f311378120567531a7b01f1258d61c9efb84b8653d344babe9e691",
+    "reason": "crates/native/src/client_stream/budget.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Wake datagram sends when stream data frees the global budget so none waits for its deadline; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_admit.rs": {
     "decision": "no-default",
-    "digest": "14b537b26513da33d739dd6b2cdc2e58c5b8060a258b533537f0b40b35c35693",
-    "reason": "Reject a nonempty write with zero attainable credit before scheduling a waiter. Preserve error priority, existing deadlines and FIFO policy for positive grants."
+    "digest": "67bbf8a4a91d9e42ec5ce6baaa8d96a61854d07152a80abd29bdb6bca58ec58a",
+    "reason": "crates/native/src/client_stream/write_admit.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
     "decision": "no-default",
@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "3028543d895f0c9624f15e7fd973c1ac82356a0e4416eb6c684ab4f56cd5eb22",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "e2a43a1dcdbdc1e8db0b02a6dcbc1732d36e6a9971ab3e2a13b0210be98f04d1",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -411,8 +411,8 @@
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "40d356dd4309b35b48ef3ae7adfc3229d265dc2dbdc1d167f0dcccb80ce2e263",
-    "reason": "crates/native/src/lib_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "02bddeeb1a1757d3200b95d3d41421d1a3366c96d24dd5b89a8ddbad6b65bbbd",
+    "reason": "crates/native/src/lib_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -421,8 +421,8 @@
   },
   "file/crates/native/src/client_stream/bridge_release_tests.rs": {
     "decision": "no-default",
-    "digest": "c63ab1ca83a48394f26a6425e528be0ad10b891e58f43675fdd2f5d8339fff66",
-    "reason": "crates/native/src/client_stream/bridge_release_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "f1ef830a3e246134e9624f17dd0c99097ef0f330c8c8fd931554c15ade311bfd",
+    "reason": "crates/native/src/client_stream/bridge_release_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/wasm/server/wasm-cert.ts": {
     "decision": "no-default",
@@ -431,8 +431,8 @@
   },
   "file/crates/native/src/client_stream/write_admit_tests.rs": {
     "decision": "no-default",
-    "digest": "bc0a0c35d56267cfd7085123a4581a4f75c7a461d32b2a629e09bf1557dd57b7",
-    "reason": "crates/native/src/client_stream/write_admit_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "09baa25a4aeebac98b1a35e54ca8f295363a903d9b6f60e50bc06cee639c58fd",
+    "reason": "crates/native/src/client_stream/write_admit_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
@@ -471,28 +471,28 @@
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
-    "digest": "0a1274e607ad78bcecdba2c27c584ba8c1524b608a37f428964598715fcc011d",
-    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
+    "digest": "ddd6bb27bea29ef396379f4cd76a343d6bc88b01ea40ce4103dc97ae16b99d19",
+    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/discard.rs": {
     "decision": "no-default",
-    "digest": "50eb0566f3fb210dd19db50709dcdc99bfd283b22a35c34ef9140ca0addfc7f3",
-    "reason": "crates/native/src/client_stream/discard.rs: wave 2 — aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "bf8c5d692e32ac7c40cd49e4c03c49efd2e9a769a634152709e732bd7d919c3c",
+    "reason": "crates/native/src/client_stream/discard.rs: wave 2 — aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault.rs": {
     "decision": "no-default",
-    "digest": "18135304f19950048d3f530c9cfb1342c061e4dbf45095b1a3a1cf149e3a581d",
-    "reason": "crates/native/src/stream_fault.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
+    "digest": "075630e67bfc0d0104f58cbc915568098d78d548357cb21f44a12dd778814958",
+    "reason": "crates/native/src/stream_fault.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session/stream_discard.rs": {
     "decision": "no-default",
-    "digest": "7eb9f9bdf5da177a52784b88740cfa195915813fa1c958943fa027b716d73a9c",
-    "reason": "crates/native/src/session/stream_discard.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Name the session registry's lookup results so callers bind fields, not tuple positions; Type stream discard failures so drains stop on a session close without matching text; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "5ef0cb6e6bb597e0a05a23005e8a476aa435f5f5ca47b225c7e3e8b057355680",
+    "reason": "crates/native/src/session/stream_discard.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Name the session registry's lookup results so callers bind fields, not tuple positions; Type stream discard failures so drains stop on a session close without matching text; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "380e7f499432a4541442e77fa2238295618b000ba6d68f9987d689d50edb1b80",
-    "reason": "crates/native/src/session_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "7f034b56e974c1e3199c0084941a5b367bb2f060e4484df33c5d43413ccccf40",
+    "reason": "crates/native/src/session_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -541,8 +541,8 @@
   },
   "file/crates/native/src/session.rs": {
     "decision": "no-default",
-    "digest": "0ceee280016a05a0ca678b817dfcb162e110d71387dbd20068364eef88794fb8",
-    "reason": "crates/native/src/session.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type stream discard failures so drains stop on a session close without matching text; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends"
+    "digest": "0bb7ccb8dffbcf33f9855ecde1c95f1c7cccc4a3bf58468b3fa8120542913ddc",
+    "reason": "crates/native/src/session.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; Type stream discard failures so drains stop on a session close without matching text; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session/streams.rs": {
     "decision": "no-default",
@@ -556,13 +556,13 @@
   },
   "file/crates/native/src/client_stream/guard.rs": {
     "decision": "no-default",
-    "digest": "0cf75e2890da7b85d7d5ddd699da3add3443096986ec9084b3478e6787dd7aa6",
-    "reason": "crates/native/src/client_stream/guard.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
+    "digest": "bb5a3931e7dbbbaa4db5c6bbf96e42863148bd23fcc3fb65418f4e2a537e48ba",
+    "reason": "crates/native/src/client_stream/guard.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session/datagrams_recv.rs": {
     "decision": "no-default",
-    "digest": "01461b651bba0d1092cf783d6b093a0234e376c991457822d652ae00f6ecf2ea",
-    "reason": "crates/native/src/session/datagrams_recv.rs: No shipped default value changes. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "9c3a8ffa844ac929a9796ec783c50ca3b158c9be60309d110e431b005c74755e",
+    "reason": "crates/native/src/session/datagrams_recv.rs: No shipped default value changes. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/connection/assembler.rs": {
     "decision": "no-default",
@@ -581,13 +581,13 @@
   },
   "file/crates/native/src/server_accept/stream_create.rs": {
     "decision": "no-default",
-    "digest": "2451c44002e40c53ddad3b72dda3f2b80c7bf6f003550d2ead9c25152f5e1fd2",
-    "reason": "crates/native/src/server_accept/stream_create.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "d54ae4f66c0b8f97788e96bea1456362eee2e667fd12729dc517935d1ba9e5c3",
+    "reason": "crates/native/src/server_accept/stream_create.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi.rs": {
     "decision": "no-default",
-    "digest": "19f27333b188318835002d895d1abd5757ac9a94202be8017e482871816024ac",
-    "reason": "crates/native/src/session_napi.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle. No shipped default is added or changed."
+    "digest": "c9b80e52e40dff9d0a17b1b1dd010ac900f967c5ad9518854f42199dd6638680",
+    "reason": "crates/native/src/session_napi.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/addon-types.ts": {
     "decision": "no-default",
@@ -651,13 +651,13 @@
   },
   "file/crates/native/src/session_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "447b66b82458eca1fa047922b2a21f854843b180e7192b35e4215469c85a5a4d",
-    "reason": "crates/native/src/session_napi_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "b6c71732d323e9050a0cf0a0d5754aff52cb73238adc354a914c06e951730330",
+    "reason": "crates/native/src/session_napi_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi_route_tests.rs": {
     "decision": "no-default",
-    "digest": "6c4d25bbe99c0df93fb66415154b6e945f8707f91faaa4123c3a74e01e3490cf",
-    "reason": "crates/native/src/session_napi_route_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed."
+    "digest": "9bcc2af6cc762dd61f050f266874452d12296a699ed8b3207ecefe61a68f1680",
+    "reason": "crates/native/src/session_napi_route_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_batch.rs": {
     "decision": "no-default",
@@ -671,8 +671,8 @@
   },
   "file/crates/native/src/egress_pacer_tests.rs": {
     "decision": "no-default",
-    "digest": "187b0a30862d6045cba54a707cc82ffe3c6cb6847a76e94719f454b3368cd654",
-    "reason": "crates/native/src/egress_pacer_tests.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
+    "digest": "f072b5ddafa17486df92524446ced52d3952afa5cf22702536dcbfb596925dad",
+    "reason": "crates/native/src/egress_pacer_tests.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/reports.rs": {
     "decision": "no-default",
@@ -701,8 +701,8 @@
   },
   "file/crates/native/src/egress_pacer/worker/exit.rs": {
     "decision": "no-default",
-    "digest": "5aa374dfa35596d7796fea7676e5b615bf7253e0694bece6e10eefff1740d580",
-    "reason": "crates/native/src/egress_pacer/worker/exit.rs: wave 2 — d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
+    "digest": "bd400af333c64418e7d018fdad85efc48b320c857413fcbce37b3c625bc330d1",
+    "reason": "crates/native/src/egress_pacer/worker/exit.rs: wave 2 — d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/vendor/wtransport-fork/wtransport-proto/src/frame.rs": {
     "decision": "no-default",
@@ -766,23 +766,23 @@
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
-    "digest": "4c1f6b18ea9a250ac4c53049bbf6a10a6fe9699bbdba8592bb843c938336caaf",
-    "reason": "crates/native/src/native_memory.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 6d5592a9 Return a Relief enum from allocator relief; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "797e7d06d5e55a283e40e98ca546e39a18d89777642f65bee91cbbc0f5ee420b",
+    "reason": "crates/native/src/native_memory.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 6d5592a9 Return a Relief enum from allocator relief; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_driver.rs": {
     "decision": "no-default",
-    "digest": "9f2848c320d135a9ad7bd094cabfda5d50e59b5371986764696bb99207de7144",
-    "reason": "Check the named pump lifecycle child actually ran and completed within its existing deadline. No pump behavior changes."
+    "digest": "3d14d850ff9a5eb9d27912e505e16ccec348619bb808f88fbb248b410e71db8c",
+    "reason": "crates/native/src/datagram_driver.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "0d8938ae65c17b34f6281e35d877fdbb9df0a04be31cd8197a8e9bc5cd3fdaa7",
-    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault.; review fixes — d66d5d9b Skip empty chunks in the any-split framing fault test. No shipped default is added or changed."
+    "digest": "67711d77910a85882d4c577b6ff211ad1815216b265ca8dceff80e29b9fe00eb",
+    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault.; review fixes — d66d5d9b Skip empty chunks in the any-split framing fault test. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "529a6a79d55fde09a76673ede4a1d282c30b56b2bf3b3333011170b9cdf26e98",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "d1f66f28862edc41965d1afb684a5c62ec8c74b0b0be7daf04d2747786111b6b",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -796,13 +796,13 @@
   },
   "file/crates/native/src/client/datagrams.rs": {
     "decision": "no-default",
-    "digest": "1478bd91500a62192827ed7dd11f93bddb988bc9801ed6d44abb2f61e21bfba2",
-    "reason": "crates/native/src/client/datagrams.rs: wave 2 — 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed."
+    "digest": "fbc83fe97d503730a07eb659ebdd0b852016835652ee0ed3aa89ec5dd534ca71",
+    "reason": "crates/native/src/client/datagrams.rs: wave 2 — 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/metrics.rs": {
     "decision": "no-default",
-    "digest": "3fb43e259f1cda17609717e49b9e0af10a52dd7b52fdef6d160fdbcb2b8de2c4",
-    "reason": "crates/native/src/client/metrics.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
+    "digest": "a8c2b3293bbfa8e1bd56fa573ce490b1f6bc3a352331139a7ea3fb3bc02fcb8a",
+    "reason": "crates/native/src/client/metrics.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/shared/metrics-types.ts": {
     "decision": "no-default",
@@ -811,13 +811,13 @@
   },
   "file/crates/native/src/client/client_tests.rs": {
     "decision": "no-default",
-    "digest": "2d1752ea0dee8adb702a9394393715aa8f027ee359c7cb66feea03dc77a9cb7d",
-    "reason": "crates/native/src/client/client_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; dc63705d Parse the platform root store in the preload; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed."
+    "digest": "3c75c973e9bbcba2e56b5d9393de129ac9763003782497de234f19af934a2016",
+    "reason": "crates/native/src/client/client_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; dc63705d Parse the platform root store in the preload; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_read.rs": {
     "decision": "no-default",
-    "digest": "780a95701f36f0b8bd81bed386ab26da9d11e7356c1ac96d347be11c7fc1dec7",
-    "reason": "crates/native/src/client/datagram_read.rs: No shipped default value changes. Commits: Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "534133a8b49e9efe0f948f64c3954558fa51bd85ce445a80a81024d84289d8f1",
+    "reason": "crates/native/src/client/datagram_read.rs: No shipped default value changes. Commits: Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/sink/wasm-sink-stream.ts": {
     "decision": "no-default",
@@ -951,8 +951,8 @@
   },
   "file/crates/native/src/client_stream/send_admission.rs": {
     "decision": "no-default",
-    "digest": "27bc585683b355c6b9aebbe94ba6737684c9046372f827064cbc29141e6c6ed3",
-    "reason": "Read issued ticket counts only in cfg(test) to distinguish the fast path from immediate dequeue."
+    "digest": "ae7b7769d1a5bec44fe1d59c067c9f2669df502141ec493d0a1bf5b0078b41ad",
+    "reason": "crates/native/src/client_stream/send_admission.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/tools/load/verify-warmup.ts": {
     "decision": "no-default",
@@ -976,8 +976,8 @@
   },
   "file/crates/native/src/async_ops.rs": {
     "decision": "no-default",
-    "digest": "e13e439e725de656a97df30ad0720c6e61b1282a59e0725c9a669cb50c8f7c8d",
-    "reason": "The try_update rename retains the saturating decrement when AsyncOpGuard drops and keeps AcqRel and Acquire."
+    "digest": "2183a480935b2a1f3f97e5c4f554afd0ace499b99f289d08ca2db05f39fbef62",
+    "reason": "crates/native/src/async_ops.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/async_ops_tests.rs": {
     "decision": "no-default",
@@ -991,8 +991,8 @@
   },
   "file/crates/native/src/client_pool_tests.rs": {
     "decision": "no-default",
-    "digest": "2af86d47a19d5e46e0404092fb3dfeab7ef8b826c10cf07c4aab26d9d632e05c",
-    "reason": "crates/native/src/client_pool_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed."
+    "digest": "24780fa820b73261241d2421c151e487dd2245ab7682c0be93c65e80f09dcfec",
+    "reason": "crates/native/src/client_pool_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/schedule_report.rs": {
     "decision": "no-default",
@@ -1046,8 +1046,8 @@
   },
   "file/crates/native/src/client_stream/send_budget.rs": {
     "decision": "no-default",
-    "digest": "6f6cdfc0c4d6fb464d48a4e2ebbc06f71da6552cca2eb9e80c252c334e20ff8d",
-    "reason": "Send budget reservations still reject overflow and amounts above the maximum with SeqCst ordering."
+    "digest": "c81db9e8558128dd6fbad5fbc710cdf62635ef618ca51bc6458cacab88bc12b8",
+    "reason": "crates/native/src/client_stream/send_budget.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/read_ownership.rs": {
     "decision": "no-default",
@@ -1096,38 +1096,38 @@
   },
   "file/crates/native/Cargo.toml": {
     "decision": "no-default",
-    "digest": "fe4bffae7ab5c6861cdf794ab10db337b117c810248f755a1d98f9d3e86176f7",
-    "reason": "crates/native/Cargo.toml: mimalloc is depended on only on targets where lib.rs selects it (ed5af9e1), and the unused webtransport_test_seams feature is gone; the allocator on every target is unchanged."
+    "digest": "85544b58dcc9ed84b585cda3e0e26a493eb1e206cea455906896efe396822a2f",
+    "reason": "crates/native/Cargo.toml: mimalloc is depended on only on targets where lib.rs selects it (ed5af9e1), and the unused webtransport_test_seams feature is gone; the allocator on every target is unchanged.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
   },
   "file/crates/native/src/client.rs": {
     "decision": "no-default",
-    "digest": "acdcc051e241153525c548e7e157f5918d583a1390600d9306a568fa783b2868",
-    "reason": "crates/native/src/client.rs: wave 2 — 49712996 Carry WtError through the client connect chain; c2a52329 Reply to client stream opens with WtError; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
+    "digest": "d71740b90c15e610cf0bea5ea27cfe1de0d10accd410226f9c2dcd48d2b357a6",
+    "reason": "crates/native/src/client.rs: wave 2 — 49712996 Carry WtError through the client connect chain; c2a52329 Reply to client stream opens with WtError; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/config.rs": {
     "decision": "no-default",
-    "digest": "f2cb0e00c81e7a35215506398ee6f08631527f33e7a28bf035b7d0b63c5261c3",
-    "reason": "crates/native/src/client/config.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed."
+    "digest": "f98d2911fa0a8a775bc0ea9b36bd1221ba89cc695d4826ad7a537a08dff0dfaf",
+    "reason": "crates/native/src/client/config.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect.rs": {
     "decision": "no-default",
-    "digest": "81ad860f97a1ab0f4090f96aa294ba8dc603ad864b31cefb2ef3b68a6338f38e",
-    "reason": "crates/native/src/client/connect.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. The native.clientKeepAlive idle/3 default moved out to client/options.rs; no default value remains or changes here."
+    "digest": "52e3553ecdf1cff606a57979dcab29d5b32d1b1341a4ad863365e2fd06d3b5c0",
+    "reason": "crates/native/src/client/connect.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. The native.clientKeepAlive idle/3 default moved out to client/options.rs; no default value remains or changes here.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt.rs": {
     "decision": "no-default",
-    "digest": "d552ae7d6449f697768761ec196cc8cf695a43024508c4f3469fa1812c042bd8",
-    "reason": "crates/native/src/client/connect_0rtt.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed."
+    "digest": "53d68769964019edaa3b6c555a39449d910b580dbbb5606301aa35e47b91b20b",
+    "reason": "crates/native/src/client/connect_0rtt.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "fc96233b7b39dff2ed687921570bc149608a058b8a77ec538f4a3a9e98bd8f0c",
-    "reason": "crates/native/src/client/connect_0rtt_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "570d9b6a4da8fb69ecb709d369380d9bb301757b952b781f0a5b52c3b330f78c",
+    "reason": "crates/native/src/client/connect_0rtt_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_napi.rs": {
     "decision": "no-default",
-    "digest": "f7d981fdba8e506c531f965089590b7811e39550ee4ba43e22d34af0d56e794d",
-    "reason": "crates/native/src/client/connect_napi.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread. No shipped default is added or changed."
+    "digest": "c0a28d6947c6a0284d4bcb1365cb4b13fc29abf6538aa2dfa159b644a0ec8f08",
+    "reason": "crates/native/src/client/connect_napi.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_line.rs": {
     "decision": "no-default",
@@ -1141,8 +1141,8 @@
   },
   "file/crates/native/src/client/registry.rs": {
     "decision": "no-default",
-    "digest": "8ad469f654182d41f4e96c3477624fa812a95a86736d37d4101547c9067def74",
-    "reason": "crates/native/src/client/registry.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed."
+    "digest": "76198ce31b60b15268641e458089ab210e371451a6eeed2731f624939d32c058",
+    "reason": "crates/native/src/client/registry.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/resolver.rs": {
     "decision": "no-default",
@@ -1151,23 +1151,23 @@
   },
   "file/crates/native/src/client/session_handle.rs": {
     "decision": "no-default",
-    "digest": "01c11016c4c5acf51b87ef9c81dfc8553d654b05704014b9bf299e5be485038d",
-    "reason": "crates/native/src/client/session_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends"
+    "digest": "6a56b93f40cfb36f91584155e07d7efb640169822ada9402aaa6ab545c5f2cd3",
+    "reason": "crates/native/src/client/session_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_ops.rs": {
     "decision": "no-default",
-    "digest": "f2385e8511a615f65cdfd46787bbb7517faf8a8562a7f74c0dc1452d37084192",
-    "reason": "crates/native/src/client/session_ops.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
+    "digest": "a7a7367cfec8b36a60609c9bddae8703917a5f4c25ffe0f84afeb1802720cca5",
+    "reason": "crates/native/src/client/session_ops.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_streams.rs": {
     "decision": "no-default",
-    "digest": "076af6d419970cc14199cc9c51b6018f83a84a6596d497769cbcc77a788f7475",
-    "reason": "crates/native/src/client/session_streams.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed."
+    "digest": "0cb6ccdf9003ef6c21a2ded88e2c9cc24ff4d833c5281eb274b2faf62d3ae6c3",
+    "reason": "crates/native/src/client/session_streams.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_task.rs": {
     "decision": "no-default",
-    "digest": "600424a9ae14f8f0418bcabebfd2ca0b839de4c3ad2d9ae9ad0c6b2c5773646c",
-    "reason": "crates/native/src/client/session_task.rs: No shipped default value changes. Commits: Name the client session task's inputs instead of passing tuples; Settle a client session or connect whose task panics so nothing waits for ever; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends"
+    "digest": "b706e3aa405332ca37a2c745d8287f83a4da30c4837caf3a21c5a24bc41f976c",
+    "reason": "crates/native/src/client/session_task.rs: No shipped default value changes. Commits: Name the client session task's inputs instead of passing tuples; Settle a client session or connect whose task panics so nothing waits for ever; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_transport.rs": {
     "decision": "no-default",
@@ -1176,13 +1176,13 @@
   },
   "file/crates/native/src/client/terminal.rs": {
     "decision": "no-default",
-    "digest": "33962e3905a6d6ec05259457d3d5923dd27d20d8c7289dbe1a7f26054efb4697",
-    "reason": "crates/native/src/client/terminal.rs: No shipped default value changes. Commits: Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "2f4aa8508468fbeef570259349f0b90564f58a235b5db6be52ab4e2edd8a2ff3",
+    "reason": "crates/native/src/client/terminal.rs: No shipped default value changes. Commits: Settle a client session or connect whose task panics so nothing waits for ever; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/terminal_tests.rs": {
     "decision": "no-default",
-    "digest": "82048de65f1f60fa513f4e4b52c0718d945fb1685688eb3c7584eb97ffcb7295",
-    "reason": "crates/native/src/client/terminal_tests.rs: Test-only change; no shipped default. Commits: Name the client session task's inputs instead of passing tuples; Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever"
+    "digest": "42ea37e120c211778b1ce8c253ef16b203acc9c44c91be889555fda10094a411",
+    "reason": "crates/native/src/client/terminal_tests.rs: Test-only change; no shipped default. Commits: Name the client session task's inputs instead of passing tuples; Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/tls.rs": {
     "decision": "no-default",
@@ -1191,8 +1191,8 @@
   },
   "file/crates/native/src/client_log.rs": {
     "decision": "no-default",
-    "digest": "0baa7cda281963a18cc14ad6c78306eda1b2ddd040845f3bfa00fdf824c450c6",
-    "reason": "crates/native/src/client_log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "5a60a784e68045e4bc9c146dcc54d725840faf656d8ad409f38bdaf8e25534f1",
+    "reason": "crates/native/src/client_log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_pool.rs": {
     "decision": "no-default",
@@ -1201,23 +1201,23 @@
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "051f12f97985c579309bc23558de60eb8d0e8796160153cc34b5ba772f8b92a5",
-    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
+    "digest": "a8d41cde6688b60c19eeb8a6a03faee861d5a0a0dbff3f1fddd33e233471bb37",
+    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
-    "digest": "d643e93a8501e0efc6052157067a8bf251c53b29eccd141c7d1a08096b6b2f27",
-    "reason": "crates/native/src/client_stream/bidi_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "3e7451265f645daf5a6bb11bb5037bc14fb15db499a113a46abb65667148859c",
+    "reason": "crates/native/src/client_stream/bidi_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_init.rs": {
     "decision": "no-default",
-    "digest": "cbc4ccecf9329a48486c8f1917efbe771930aba4f393a614133a4087ae6c4273",
-    "reason": "crates/native/src/client_stream/bidi_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "4b29987758bb8dac0c0e855bbddce46bd0c109c8fad1888fca716ac503e7cd79",
+    "reason": "crates/native/src/client_stream/bidi_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_lifecycle.rs": {
     "decision": "no-default",
-    "digest": "121c9c7d73a45872202d6a93b766fc7a575088f6cd801db895c9875d0dfa7e88",
-    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "d7dd45fbd02e78f94a3e9856558dce36e2d1e973e3cbefdf722cf2839f2f12b4",
+    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_read.rs": {
     "decision": "no-default",
@@ -1226,18 +1226,18 @@
   },
   "file/crates/native/src/client_stream/bidi_write.rs": {
     "decision": "no-default",
-    "digest": "7cba50de5511bed78f15b72fd060b394045642d404b6f625cb00367b359c39d4",
-    "reason": "crates/native/src/client_stream/bidi_write.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "54d5403ec35e7afae723b8504f10fbdde546a394f7c397b9b3e2cb5c63cce9f8",
+    "reason": "crates/native/src/client_stream/bidi_write.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridge_panic_tests.rs": {
     "decision": "no-default",
-    "digest": "a9373581213af25570a609267da2aaf6d31ca68bd406725e4962172aedd28656",
-    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic.; 7fb167a0 Build a write bridge before spawning it. No shipped default is added or changed."
+    "digest": "f56e0be8817ec1cbb4ad2d47cdf32fa34e7b4024d73360b9e5efabe6d6b52f49",
+    "reason": "crates/native/src/client_stream/bridge_panic_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic.; 7fb167a0 Build a write bridge before spawning it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write.rs": {
     "decision": "no-default",
-    "digest": "f1eb41fe4f88902beb34700162754c878dd97eaeefcdd89afbcd5757eee5eb8e",
-    "reason": "crates/native/src/client_stream/bridges_write.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic.; 7fb167a0 Build a write bridge before spawning it. No shipped default is added or changed."
+    "digest": "0f9a257089e92c4537a8a96f5b6a9d8b6b4fbb14cb6ace1842c0a97e5130060b",
+    "reason": "crates/native/src/client_stream/bridges_write.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic.; 7fb167a0 Build a write bridge before spawning it. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_write/spawn.rs": {
     "decision": "no-default",
@@ -1246,28 +1246,28 @@
   },
   "file/crates/native/src/client_stream/chunk.rs": {
     "decision": "no-default",
-    "digest": "cac134f9e7300689bcb1d68173eaa722831262bf48e572c19a878904e5add752",
-    "reason": "crates/native/src/client_stream/chunk.rs: No shipped default value changes. Commits: Fill engine buffers as uninitialized memory so a payload copy never claims bytes that are not there yet"
+    "digest": "47fc4a5f7fb8d627cda6c122d14fe4f0607c8d40b679043ed81fae620e308c55",
+    "reason": "crates/native/src/client_stream/chunk.rs: No shipped default value changes. Commits: Fill engine buffers as uninitialized memory so a payload copy never claims bytes that are not there yet; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/read_batch.rs": {
     "decision": "no-default",
-    "digest": "907a8a18909222b91b689c66d1c6d9215e3e7fa35d74cd0f030dd31a573eabde",
-    "reason": "crates/native/src/client_stream/read_batch.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "37065f4d935fa253f4fca4ba55a77346158230c2484880392539d17cdae3a6b2",
+    "reason": "crates/native/src/client_stream/read_batch.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/read_direct.rs": {
     "decision": "no-default",
-    "digest": "898672d774f962a7e37b0747dbda6cd6ccee2ad9e9ebae7c580c73ed9edd5412",
-    "reason": "crates/native/src/client_stream/read_direct.rs: No shipped default value changes. Commits: Borrow the stream budget for the oversized-chunk check; Keep a stream's receive budget in one slot instead of two locked options; End a direct read that waits for budget when its stream is stopped"
+    "digest": "bb9c940f3777e7f438c5a22aee90218dc9495426e971667b70256eb3166934a5",
+    "reason": "crates/native/src/client_stream/read_direct.rs: No shipped default value changes. Commits: Borrow the stream budget for the oversized-chunk check; Keep a stream's receive budget in one slot instead of two locked options; End a direct read that waits for budget when its stream is stopped; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/read_single.rs": {
     "decision": "no-default",
-    "digest": "b7710af35613516dbec9b7bfcd85aca3fce207783ec10f67ad140d69e863edb4",
-    "reason": "crates/native/src/client_stream/read_single.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "e1774b836d05dcc94ea1a2c16d446c93948537ebd0163267d2900d9f5035c54a",
+    "reason": "crates/native/src/client_stream/read_single.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/sink_bridge.rs": {
     "decision": "no-default",
-    "digest": "57e5866fade95850603953e18b5b6ee9e995ef4efd1db6c34d8b9f0382f111a1",
-    "reason": "crates/native/src/client_stream/sink_bridge.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
+    "digest": "943143d74a2ce64f47c7dcf413d16bac9feb5807f9e7cccd751d21a2c692af51",
+    "reason": "crates/native/src/client_stream/sink_bridge.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/sink_ref.rs": {
     "decision": "no-default",
@@ -1276,13 +1276,13 @@
   },
   "file/crates/native/src/client_stream/uni_recv_handle.rs": {
     "decision": "no-default",
-    "digest": "f6b754182b30b83c2f65c039d9294738274eabaf2130eb20694f65efad9f45e6",
-    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "06d8c6ab36922955bf780b2a17773a66c81ed9311d72bde22ec1e06ad7970cd7",
+    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_init.rs": {
     "decision": "no-default",
-    "digest": "b0e053fc481fd7cf9062edde5908bf4afe9a5a331dc47c082728e14e464ef841",
-    "reason": "crates/native/src/client_stream/uni_recv_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "64f892eca75dfc9fb5d9660bc13674e7f7644d0fc35f7a91a687cbefed3aa8d5",
+    "reason": "crates/native/src/client_stream/uni_recv_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_read.rs": {
     "decision": "no-default",
@@ -1291,13 +1291,13 @@
   },
   "file/crates/native/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
-    "digest": "fae6e53b1693a96bb9ad923db58adc8875927494692321066a70ec7c4a273f51",
-    "reason": "crates/native/src/client_stream/uni_send_handle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "0f78a6de5d740a678c30896e5a2cd965b116b6335363682564dc20d980787bee",
+    "reason": "crates/native/src/client_stream/uni_send_handle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_mirror.rs": {
     "decision": "no-default",
-    "digest": "b680dfa2166e2d2dde5c0cb88d72a7ca73fc8001c5ef933c120ac5239642ab9a",
-    "reason": "crates/native/src/datagram_mirror.rs: No shipped default value changes. Commits: Type datagram send refusals so the would-block signal is not a code compared as text; Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied"
+    "digest": "e48ff4a1087d54e2c6775506a4f18179950aca5304c337215075182e84aaa091",
+    "reason": "crates/native/src/datagram_mirror.rs: No shipped default value changes. Commits: Type datagram send refusals so the would-block signal is not a code compared as text; Fix intra-doc links in the native and WASM crates so rustdoc passes with warnings denied; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_reflector/queue.rs": {
     "decision": "no-default",
@@ -1306,8 +1306,8 @@
   },
   "file/crates/native/src/egress_pacer.rs": {
     "decision": "no-default",
-    "digest": "0c87335ea11b96eae26a8bf6440db7b95508531eecb6f624f74207df47fbfe39",
-    "reason": "crates/native/src/egress_pacer.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed."
+    "digest": "87a0e1fdbe6f9cd6dc94da98fb02b2068ff2ca14346f07420981bc63d5a345df",
+    "reason": "crates/native/src/egress_pacer.rs: wave 2 — bbff5ae6 Admit a paced submission by its prefix length; e432c3d4 Make PacerConfig's fields private to its constructor's module; d1429ee1 Hold the pacer worker's lifecycle in one Worker enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/error.rs": {
     "decision": "no-default",
@@ -1321,8 +1321,8 @@
   },
   "file/crates/native/src/lib.rs": {
     "decision": "no-default",
-    "digest": "c8c4b2a0f60659b8fe50a9813060e087aebf72d1aa66d83e3f743a0b63219422",
-    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "d26a095cf11d786f443a98db0d1efe2089e9154952508d0712abe03a895df292",
+    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/limits.rs": {
     "decision": "no-default",
@@ -1331,18 +1331,18 @@
   },
   "file/crates/native/src/napi_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "03cefd100c497a5c6020efb4bf2e3374d0ac2c4862e3cffcbe39f4a30920a7c7",
-    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
+    "digest": "42b6f57f6fdd26fac9289e91b07d30b8d336891a0332fee0a2f55c702865ba18",
+    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/panic_guard.rs": {
     "decision": "no-default",
-    "digest": "a63ace1cbd48a8fa41d61909f654f3e888b1ac15804f9638e8216dd063798220",
-    "reason": "crates/native/src/panic_guard.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream; Confine a connection's panic to its own session so one bad peer cannot end every session on the server"
+    "digest": "174a1962b38a66357d951ac6545d0992c50b8f91d130d093c1558ed104612659",
+    "reason": "crates/native/src/panic_guard.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream; Confine a connection's panic to its own session so one bad peer cannot end every session on the server; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/payload_buffer.rs": {
     "decision": "no-default",
-    "digest": "6bdc92e81533df11ec2859b713377912c891e33faa31538bbb5de872f10add6f",
-    "reason": "crates/native/src/payload_buffer.rs: No shipped default value changes. Commits: Fill engine buffers as uninitialized memory so a payload copy never claims bytes that are not there yet"
+    "digest": "08e1669579534a568458678125047f5dff248a67ee78b6ba22c24bcbeabdb189",
+    "reason": "crates/native/src/payload_buffer.rs: No shipped default value changes. Commits: Fill engine buffers as uninitialized memory so a payload copy never claims bytes that are not there yet; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/payload_buffer/accounting.rs": {
     "decision": "no-default",
@@ -1356,13 +1356,13 @@
   },
   "file/crates/native/src/quic_runtime.rs": {
     "decision": "no-default",
-    "digest": "68a4d2ca6e8313d77c1fcf3ebd9b69350c438146a104fdb1e2b5dfb0886bdbc0",
-    "reason": "crates/native/src/quic_runtime.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed."
+    "digest": "e98c8e34972ab064338be2a228cc5b5e15d060a6a6d670bd96c6f65d28b463c9",
+    "reason": "crates/native/src/quic_runtime.rs: wave 2 — 66cbafc5 Build the dedicated reader runtime on its own thread. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/read_group.rs": {
     "decision": "no-default",
-    "digest": "64497acf73f09d8d84f2a7ba291b88564e992daaf9a4df8603a2e2f21b84b41e",
-    "reason": "crates/native/src/read_group.rs: No shipped default value changes. Commits: Skip the read-group queue scan for keys with nothing queued"
+    "digest": "3351716d5e325de9c551beda2948a4b49e8f9cfa490dc32f9966949b890129bc",
+    "reason": "crates/native/src/read_group.rs: No shipped default value changes. Commits: Skip the read-group queue scan for keys with nothing queued; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/read_group/napi_handle.rs": {
     "decision": "no-default",
@@ -1376,18 +1376,18 @@
   },
   "file/crates/native/src/read_group/shared.rs": {
     "decision": "no-default",
-    "digest": "4764136c8e433968bb31de59fe71bbb79d094953b941527c3f004c64392491a4",
-    "reason": "crates/native/src/read_group/shared.rs: No shipped default value changes. Commits: Skip the read-group queue scan for keys with nothing queued; Move owned error reasons and peer data instead of cloning them; Name every variant in matches on our own enums instead of a wildcard"
+    "digest": "a2286f005f1918e18c764a857de9cc85cc2d38e241aa5fd66840cb13f74bf90a",
+    "reason": "crates/native/src/read_group/shared.rs: No shipped default value changes. Commits: Skip the read-group queue scan for keys with nothing queued; Move owned error reasons and peer data instead of cloning them; Name every variant in matches on our own enums instead of a wildcard; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/read_group_tests.rs": {
     "decision": "no-default",
-    "digest": "837718e77cc4b34132e9e7543a5b41e63bd4736a5cf7dc160044d41dfd645dc3",
-    "reason": "crates/native/src/read_group_tests.rs: wave 2 — 6f0ea0bd Purge a read group key by turning its queue once in place. No shipped default is added or changed."
+    "digest": "f631f9d42ad0b8c6bd2f3d1e3a1ed355ca91abafbc4bb3eb8e6d4ef339a2d2cc",
+    "reason": "crates/native/src/read_group_tests.rs: wave 2 — 6f0ea0bd Purge a read group key by turning its queue once in place. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/reuseport_steering.rs": {
     "decision": "no-default",
-    "digest": "f66fd88513f1f277acc9f5e7c1f784df0daaafc5f68071b98af5ae15787352c5",
-    "reason": "crates/native/src/reuseport_steering.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Check the pinned steering map's type and sizes so the kernel never reads past our key or value"
+    "digest": "504003c0f5704b9d526e35638c94d724a41992c36d774edd7de57dc241037264",
+    "reason": "crates/native/src/reuseport_steering.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; Check the pinned steering map's type and sizes so the kernel never reads past our key or value; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/reuseport_steering/imp.rs": {
     "decision": "no-default",
@@ -1401,53 +1401,53 @@
   },
   "file/crates/native/src/runtime_events.rs": {
     "decision": "no-default",
-    "digest": "e82a83986eec272d67cb46932020816daae9cd2a267a8d7e1c9f8224de832621",
-    "reason": "crates/native/src/runtime_events.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "4b4e53376d32ddffbe8874fd9100381d9baf319778cd06a67874691170885165",
+    "reason": "crates/native/src/runtime_events.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server.rs": {
     "decision": "no-default",
-    "digest": "238b164bda3116672e5c029b0b143fc0b59187e024de827f203d45844bf37acc",
-    "reason": "crates/native/src/server.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "81116ecec3a85ca22075a99603b27ea355937e206f3bc1825a8d29149ae51d96",
+    "reason": "crates/native/src/server.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
-    "digest": "a58c9db06090a667516044e2b7c64debcfbb7620fa9be9a44e53aee408f1f207",
-    "reason": "crates/native/src/server_accept.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "c1fe337749867ff5932f282e86cb7121ab1251141171de744eb6be92bf5b6f3d",
+    "reason": "crates/native/src/server_accept.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
-    "digest": "8ac0b48199b660078bce4c60a51e3ae50b8e695a51f573c3dc0d67610b167a93",
-    "reason": "crates/native/src/server_accept/datagram_loop.rs: No shipped default value changes. Commits: Pass one session context to the server's per-session loops instead of eight loose arguments; Wake datagram sends when stream data frees the global budget so none waits for its deadline; Confine a connection's panic to its own session so one bad peer cannot end every session on the server; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown"
+    "digest": "f5a0683b134600fc4ec8f95ee4f0afaefb0e0f31d4bac254fedaf06d3bebfd89",
+    "reason": "crates/native/src/server_accept/datagram_loop.rs: No shipped default value changes. Commits: Pass one session context to the server's per-session loops instead of eight loose arguments; Wake datagram sends when stream data frees the global budget so none waits for its deadline; Confine a connection's panic to its own session so one bad peer cannot end every session on the server; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/handshake_tests.rs": {
     "decision": "no-default",
-    "digest": "9fd26f8e5a4bd60584016f16db10ab05f25fc2531e3652af84252ea2bb65e0b7",
-    "reason": "crates/native/src/server_accept/handshake_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "c2cbaec77ff4d4a9c63cb6894ba9d2d61298f48b1a0f89a26de05613cf6ce745",
+    "reason": "crates/native/src/server_accept/handshake_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/session_counters.rs": {
     "decision": "no-default",
-    "digest": "503273f180f737a51d103436789e8102a4866c20b7085576279f4b70b45f646e",
-    "reason": "crates/native/src/server_accept/session_counters.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit"
+    "digest": "77a8d5ff008e89227bf92c98381203d98b0eeea2422cc8ec74eb1275a2056772",
+    "reason": "crates/native/src/server_accept/session_counters.rs: No shipped default value changes. Commits: Split seven native files that this branch grew past the 300-line limit; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/session_driver.rs": {
     "decision": "no-default",
-    "digest": "042e0cdf52a319aad23dcd8cbef0f4615353f050b46ac99476d4c55ab02cb1a1",
-    "reason": "crates/native/src/server_accept/session_driver.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "395f5832e1daa6bf34d8d88ccf56fb328865b7c1e4e2528bf4c4b30a837c6be7",
+    "reason": "crates/native/src/server_accept/session_driver.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/stream_accept.rs": {
     "decision": "no-default",
-    "digest": "812d183bbeee4196f9f379bb5cbca6a23933444a3d66e841df8bac784f89bbbd",
-    "reason": "crates/native/src/server_accept/stream_accept.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed."
+    "digest": "3bff0393999c05d30bdec149cf6a494b0cadfcfbded7c2c6617887309336759a",
+    "reason": "crates/native/src/server_accept/stream_accept.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "76b185f002d429cae2db5b22e2bf7f41463133f0e0504cc2fb136bfac078c939",
-    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed."
+    "digest": "e5c618fc255bf844f315628ca90770c2cbe7c660bafdc92702d99bb7d9d5700e",
+    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
-    "digest": "823cb3f0e84a56d99cb793dbcd1081bc8bae8c6738da1724af079a95cee09bd0",
-    "reason": "crates/native/src/server_napi/init.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "5b48352ec1b1f7d0c671946b0c6c5550d7862a9f32105073fc2fae829380a12a",
+    "reason": "crates/native/src/server_napi/init.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
@@ -1456,8 +1456,8 @@
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "426568b472b069165db3b7ca53bed5db265c16cebde547f5ecd563ab1263a47a",
-    "reason": "crates/native/src/server_napi_tests.rs: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed."
+    "digest": "d5ff21dad5bc321817e1a40460a0e651be5b27fdfc3cb19d637e26be5205283c",
+    "reason": "crates/native/src/server_napi_tests.rs: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
@@ -1466,18 +1466,18 @@
   },
   "file/crates/native/src/server_spawn_tests.rs": {
     "decision": "no-default",
-    "digest": "cb29cfcf3c9c74521f5eb48898323eecb0dcb7f1d9895dd505196b73c02c9763",
-    "reason": "crates/native/src/server_spawn_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "dee3a7938e9d0fe25b7139044e7b599f4d043a5705fdd39cc73b6a718dd4dc0c",
+    "reason": "crates/native/src/server_spawn_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls.rs": {
     "decision": "no-default",
-    "digest": "ab882436a8d2e1d23ac59e8c5d44eada16a6f1c451f8404915b9dbde6bbd6c04",
-    "reason": "crates/native/src/server_tls.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "0aa299f224bdbb74c721eda300edb436645d32bfe16e2e4cd3d589d53c3a6b6f",
+    "reason": "crates/native/src/server_tls.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — cda37902 Release the native SNI resolver lock before freeing a removed key; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls/parse_config.rs": {
     "decision": "no-default",
-    "digest": "6b54dd2f1c7f6d35686b6f0867d54a88fd156e67a3d2b9a044733dc93918db0e",
-    "reason": "crates/native/src/server_tls/parse_config.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "d9d1cc6cbe61be02800ae49b5b9d971517586db532e92e56bf73d43e443a8022",
+    "reason": "crates/native/src/server_tls/parse_config.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls/refusal.rs": {
     "decision": "no-default",
@@ -1491,13 +1491,13 @@
   },
   "file/crates/native/src/session/registry_lifecycle_tests.rs": {
     "decision": "no-default",
-    "digest": "6df77ef78868afcdd619c8685581c46dd136bfc90d616f5ad61149e61007dada",
-    "reason": "crates/native/src/session/registry_lifecycle_tests.rs: Test-only change; no shipped default. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions"
+    "digest": "4169cb6ae431c27b6f87727be7650f54146009952b8b39f5e5ace55d32906ca1",
+    "reason": "crates/native/src/session/registry_lifecycle_tests.rs: Test-only change; no shipped default. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "15909cd459178a1bdaaaab77f17ad4421f52905555b6ff13dde95e4e7185f898",
-    "reason": "crates/native/src/session_napi/ops.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "35fb3f65f1bb05f5daf774b1aa9242cfb15044c40a452caa8d1fa9312660123c",
+    "reason": "crates/native/src/session_napi/ops.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/closing.rs": {
     "decision": "no-default",
@@ -1506,8 +1506,8 @@
   },
   "file/crates/native/src/session_registry/datagram_capacity.rs": {
     "decision": "no-default",
-    "digest": "b09942fb2ddee83ee5cd8f657bac2b065273dae830da7c2e2f4e965f7dd66211",
-    "reason": "crates/native/src/session_registry/datagram_capacity.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "4bb863a18d1666363fe44768858c7d8e1244389e9c4d69b7a559efa23c3fbf70",
+    "reason": "crates/native/src/session_registry/datagram_capacity.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/socket_witness.rs": {
     "decision": "no-default",
@@ -1516,13 +1516,13 @@
   },
   "file/crates/native/src/spawn_tracked.rs": {
     "decision": "no-default",
-    "digest": "c7157eb51e15b2d221e315744205cffdf1dce6f12a7e148bd10264dac144a7a2",
-    "reason": "crates/native/src/spawn_tracked.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed."
+    "digest": "2d182bc2afcfc1ecd3305a4ac065b7a4c002f4d3576d94bdf65ae4c4ec2d99d8",
+    "reason": "crates/native/src/spawn_tracked.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "9b6d1667bf23a8059f8c4d01b45b96ecbfcb1b28387d8772838a30a03c57599e",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Accept a close that overtakes the connect in the per-connection panic test; Key the tracked-task exit stall to one owner so parallel tests cannot claim it"
+    "digest": "449a6e4e15496cefa3f92da425497aa7c87764ced34fd79e395dd93f78fbdfc8",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Accept a close that overtakes the connect in the per-connection panic test; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
@@ -1531,8 +1531,8 @@
   },
   "file/crates/native/src/stream_sink.rs": {
     "decision": "no-default",
-    "digest": "d20950058813fe6519b3e7bf4db446ed1e441b62d7ba5b32bd1a07984d96d163",
-    "reason": "crates/native/src/stream_sink.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed."
+    "digest": "caab85f1ea6d269611f67c47dcfc1f5480036e8c8237efe7f2bf2bb441c7a880",
+    "reason": "crates/native/src/stream_sink.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_sink/ring.rs": {
     "decision": "no-default",
@@ -1551,8 +1551,8 @@
   },
   "file/crates/native/src/udp_send_batch.rs": {
     "decision": "no-default",
-    "digest": "f38040fab2239bc4c1d889ecfa0434c6448677634ce4f72d5786f0cea9034f96",
-    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "b0e888262d355f4464cda1565ef6310f99c4106bcbc7f2e1db70f0ffb55040ba",
+    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/driver.rs": {
     "decision": "no-default",
@@ -1561,13 +1561,13 @@
   },
   "file/crates/native/src/udp_send_batch/flusher.rs": {
     "decision": "no-default",
-    "digest": "c84c1e6cbf920ca3ea7430280889b52fe87447ba22e936dd07b774f537bda445",
-    "reason": "crates/native/src/udp_send_batch/flusher.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "cd5389f8befecd1417bf660d188d10c9a8618435e3c39d9c31b9a801392a5607",
+    "reason": "crates/native/src/udp_send_batch/flusher.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/linux.rs": {
     "decision": "no-default",
-    "digest": "d6f263b4062d1e829720118de5fe4d90d5c17da6bdd4b7feb149d2318bbaf874",
-    "reason": "crates/native/src/udp_send_batch/linux.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed."
+    "digest": "11f80478beb4ebe3fa5000c3810c714d4badbafa366e31f17773e291482a0207",
+    "reason": "crates/native/src/udp_send_batch/linux.rs: wave 2 — 6ee34d82 Send a priority transmit from its borrowed payload. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/priority.rs": {
     "decision": "no-default",
@@ -1576,8 +1576,8 @@
   },
   "file/crates/native/src/udp_send_batch/socket.rs": {
     "decision": "no-default",
-    "digest": "2b9b78f7b448a6a0aa43ea828380687839a06d338e342ee079c85b4b959674e9",
-    "reason": "crates/native/src/udp_send_batch/socket.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Skip oversized datagrams in the batched sender and close its queue before joining the flusher"
+    "digest": "31d5b6f4a1459dc3f07d13690a1d1e960c39856070bd41c903ce731a301315c6",
+    "reason": "crates/native/src/udp_send_batch/socket.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Skip oversized datagrams in the batched sender and close its queue before joining the flusher; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/transmit.rs": {
     "decision": "no-default",
@@ -1586,8 +1586,8 @@
   },
   "file/crates/native/src/zero_rtt.rs": {
     "decision": "no-default",
-    "digest": "ec53961e0b724c7090475498c92440f589caeceb2e94ba33dd0debf76da45011",
-    "reason": "crates/native/src/zero_rtt.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex. No shipped default is added or changed."
+    "digest": "53cf54e0653f632bd5f12fc34a9c4ddaaf032da52b57e16725433b35c9e71270",
+    "reason": "crates/native/src/zero_rtt.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt/connect_tickets.rs": {
     "decision": "no-default",
@@ -1606,8 +1606,8 @@
   },
   "file/crates/native/src/zero_rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "07fd56983c0312184f72b9df83a949eec332c258c806fdb662c9d47d92722c3e",
-    "reason": "crates/native/src/zero_rtt_tests.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex; 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "3c111d839309d39a74b13c3a0fef87a3564e3baddeaea0507f1261c121f7f05c",
+    "reason": "crates/native/src/zero_rtt_tests.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex; 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
@@ -1956,23 +1956,23 @@
   },
   "file/crates/native/src/client_stream/bridge_fault_tests.rs": {
     "decision": "no-default",
-    "digest": "2a829a365969ff047a6d4aeb47a726ce74ac1916c76cb81671e838edc834283e",
-    "reason": "crates/native/src/client_stream/bridge_fault_tests.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "0389aa20614f6689df04fe0c5bfcb1128fab1fa4f137666eeaa81710e472fd22",
+    "reason": "crates/native/src/client_stream/bridge_fault_tests.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/idle_send.rs": {
     "decision": "no-default",
-    "digest": "9d73845fee40045d0d5355700c4d14b8f783e50782248fa0689c402eb4e9d70c",
-    "reason": "crates/native/src/client_stream/idle_send.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed."
+    "digest": "9f04f5f5604451650ef3ff64c00b398eafe14a69e2ae884aa2222d827af22011",
+    "reason": "crates/native/src/client_stream/idle_send.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/state.rs": {
     "decision": "no-default",
-    "digest": "0b55e9aaa164e570f6eb34c6d7bae94160f082564d839e4ba9e24a500a714373",
-    "reason": "crates/native/src/client_stream/state.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed."
+    "digest": "6439b2db1831dc5d28d83992847916bf76f386d5f7a9aeb92a70a373f5e3c27f",
+    "reason": "crates/native/src/client_stream/state.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_gate.rs": {
     "decision": "no-default",
-    "digest": "b88d34fc496903d175a857888fab64889a26c5cd94e116b12c58eccf887c317f",
-    "reason": "crates/native/src/client_stream/write_gate.rs: wave 2 — fc310866 Hold a write gate's FIN state as one FinState enum. No shipped default is added or changed."
+    "digest": "0be38cdda1d561dc97a663b7bfa6ac163374643cf384d4651e68040a2fdcba3d",
+    "reason": "crates/native/src/client_stream/write_gate.rs: wave 2 — fc310866 Hold a write gate's FIN state as one FinState enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_gate_tests.rs": {
     "decision": "no-default",
@@ -1981,13 +1981,13 @@
   },
   "file/crates/native/src/datagram_reflector.rs": {
     "decision": "no-default",
-    "digest": "f3c7125c22626132109e39e46f18107505cadf4a8c854bc9b048771ca9aa03db",
-    "reason": "crates/native/src/datagram_reflector.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed."
+    "digest": "e0f0843a6a6c216b8df301f685a241ff4503b5dc634e972e8673fc88a1bc60b1",
+    "reason": "crates/native/src/datagram_reflector.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/datagram_reflector_tests.rs": {
     "decision": "no-default",
-    "digest": "dbd619ef3de3ea755e12f60d94b8bd1c4ae65dbdf8ba13c4dcf0bd24ddb65dd6",
-    "reason": "crates/native/src/datagram_reflector_tests.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed."
+    "digest": "3ca8d6366037ca209fd59a4a08eba9e5c706622523c63f342cb2234e798a7fb3",
+    "reason": "crates/native/src/datagram_reflector_tests.rs: wave 2 — ebb1a842 Prune the full reflector registry only when a mark can have expired. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/egress_pacer/config.rs": {
     "decision": "no-default",
@@ -2006,8 +2006,8 @@
   },
   "file/crates/native/src/error/code.rs": {
     "decision": "no-default",
-    "digest": "ac06ed40ef48630a5eded4a992097bcbbec32d7e6e9288bfaaea93304f7d5476",
-    "reason": "crates/native/src/error/code.rs: wave 2 — 935d0442 Make every WtCode decision an exhaustive match. No shipped default is added or changed."
+    "digest": "d2fb3fe2f955af72d5e44f1bf3536c4b450eaddb362a7698fef90d76baa726f0",
+    "reason": "crates/native/src/error/code.rs: wave 2 — 935d0442 Make every WtCode decision an exhaustive match. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/quic_runtime_tests.rs": {
     "decision": "no-default",
@@ -2031,8 +2031,8 @@
   },
   "file/crates/native/src/send_path_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "17608da54130c5a580657cecae55c8b404a907565ca0eebe4745efbd01ee9512",
-    "reason": "crates/native/src/send_path_diagnostics.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison. No shipped default is added or changed."
+    "digest": "280a0191384cb10cecfa1fc19cb3a41843cfbadd1de475be7500728716c3170f",
+    "reason": "crates/native/src/send_path_diagnostics.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/send_path_diagnostics/component.rs": {
     "decision": "no-default",
@@ -2041,23 +2041,23 @@
   },
   "file/crates/native/src/send_path_diagnostics/registry.rs": {
     "decision": "no-default",
-    "digest": "bca6bc394c26154972ab96e4be69fabd9a7533d237dd3ebd6ba7907054991634",
-    "reason": "crates/native/src/send_path_diagnostics/registry.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed."
+    "digest": "67904b670348471e23c1bf1507a3c7bdd1a5330f9bc182ee7ddcfb11e695f0c5",
+    "reason": "crates/native/src/send_path_diagnostics/registry.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/send_path_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "2a2ea6a8a89eb5722c17f6aefe799282a15162968f555374717aec6c57e584e6",
-    "reason": "crates/native/src/send_path_diagnostics_tests.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed."
+    "digest": "22eff09c4be7136a4229576b24643bf7b34feb88741bb7fa56ef4a78b9391f30",
+    "reason": "crates/native/src/send_path_diagnostics_tests.rs: wave 2 — 0a24c785 Recover the send-path diagnostic locks from poison; efe30b38 Derive the diagnostics registry's closed state from finalized_ns. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server/tls_rotation.rs": {
     "decision": "no-default",
-    "digest": "c3c66c9e28328b493da052b625e0e5c66cdd01a44062a2dea4952036f4fd1cd6",
-    "reason": "crates/native/src/server/tls_rotation.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed."
+    "digest": "e1a66ef68cc576828de8e8d46f259b97c2e8f07cda3502dd0d4b9cbe32c6fd68",
+    "reason": "crates/native/src/server/tls_rotation.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/accept_loop.rs": {
     "decision": "no-default",
-    "digest": "9b3f9ff7ffb8c03823eb134ebabc3bd3fe9a331f5b727e34f13e52d948b12e5c",
-    "reason": "crates/native/src/server_accept/accept_loop.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "597b2cab61d22269a1d6e6a446e890cb9b286b8219b747840d410acc420181f4",
+    "reason": "crates/native/src/server_accept/accept_loop.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/accept_loop_tests.rs": {
     "decision": "no-default",
@@ -2071,8 +2071,8 @@
   },
   "file/crates/native/src/server_bridges_tests.rs": {
     "decision": "no-default",
-    "digest": "499c6e2c7650c3da086477ad5df4f148383b46293442bef531c9bc2b05c9473f",
-    "reason": "crates/native/src/server_bridges_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase.; review fixes — 8854db72 Register a server stream bridge before spawning it. No shipped default is added or changed."
+    "digest": "0ebaee376623cd0b1e940cecaec1432ab1863cc1b1d7123c03a3b34b8ef9f6d8",
+    "reason": "crates/native/src/server_bridges_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase.; review fixes — 8854db72 Register a server stream bridge before spawning it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn/topology.rs": {
     "decision": "no-default",
@@ -2091,8 +2091,8 @@
   },
   "file/crates/native/src/stream_sink/task.rs": {
     "decision": "no-default",
-    "digest": "49ab621351019489661f04fe642d95c2cdeece386fc923e531983d7d39831bf4",
-    "reason": "crates/native/src/stream_sink/task.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; 13b76197 Deliver every frame cut before a framing fault. No shipped default is added or changed."
+    "digest": "3880a34cd8b9268ca2c7d532d8b085447a9365248eaf3ecaccd095acad128989",
+    "reason": "crates/native/src/stream_sink/task.rs: wave 2 — e66fe4e1 Report an oversized ring payload as a PushOutcome; 13b76197 Deliver every frame cut before a framing fault. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/transport_memory.rs": {
     "decision": "no-default",
@@ -2101,8 +2101,8 @@
   },
   "file/crates/native/src/transport_memory_tests.rs": {
     "decision": "no-default",
-    "digest": "ad888948326fdc7bcec2db5da8556499f8e9d845e5738da2515f22ac12ebfe25",
-    "reason": "crates/native/src/transport_memory_tests.rs: wave 2 — 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed."
+    "digest": "8560d2427a0e897fdd9641e16e080196c1a6ae63ca98148625487329f8c990b3",
+    "reason": "crates/native/src/transport_memory_tests.rs: wave 2 — 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/config.rs": {
     "decision": "no-default",
@@ -2226,8 +2226,8 @@
   },
   "file/crates/native/src/client_stream/bridge_end.rs": {
     "decision": "no-default",
-    "digest": "978d9aa793e71d9f7255f7d05283cd881509704c85ed046a00a9e30c3fe5058e",
-    "reason": "crates/native/src/client_stream/bridge_end.rs: wave 2 review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed."
+    "digest": "1d5d4c0f1a08074a41da59689284c341aaaee16debe7d2d4cf2e900976b0a54f",
+    "reason": "crates/native/src/client_stream/bridge_end.rs: wave 2 review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/adversary/Cargo.toml": {
     "decision": "no-default",
@@ -2333,5 +2333,60 @@
     "decision": "no-default",
     "digest": "773e6b4c6a14ae228a6cfa70bb55aca75781b1062e15349dcdb7bbc9a72396cc",
     "reason": "crates/wasm/src/verify_tests.rs: phase 6 wasm edition 2024 — d22e318c Rename the wasm crate's gen bindings to generated. No shipped default is added or changed."
+  },
+  "file/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "d359353af6753cbd674cb81a9940d19410261df40e9ace65799dc2d00c805302",
+    "reason": "Cargo.toml: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/env_teardown.rs": {
+    "decision": "no-default",
+    "digest": "d291a0b2bbb58995397936a2c586885f3d2fa5e01e5c7c53d0269d1f22c6970f",
+    "reason": "crates/native/src/client/env_teardown.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/send_budget_tests.rs": {
+    "decision": "no-default",
+    "digest": "3489c4c9c322b77bab550f491b9aeba7fbd8787f92d081beb50cdbd020dbe6d6",
+    "reason": "crates/native/src/client_stream/send_budget_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/uni_recv_ops.rs": {
+    "decision": "no-default",
+    "digest": "d8325f8ef37c824859cda93d285337adcab6860cddda9c078e11953df6c643fc",
+    "reason": "crates/native/src/client_stream/uni_recv_ops.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/payload_buffer_tests.rs": {
+    "decision": "no-default",
+    "digest": "f7b7144a5d6714d0dbf19900247e4eb6cb2a260e52d2d98799a4659f7a19a9fe",
+    "reason": "crates/native/src/payload_buffer_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/quic_lb.rs": {
+    "decision": "no-default",
+    "digest": "b647bfa350489c2c909d833a5b6c338c0b93849b4895ca3015eed56b5ac483ad",
+    "reason": "crates/native/src/quic_lb.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/quic_lb_tests.rs": {
+    "decision": "no-default",
+    "digest": "8138527eff83d20575be2cb0552e5bee89614f0deb0339852dc19f944f61fcc4",
+    "reason": "crates/native/src/quic_lb_tests.rs: phase 6 native edition 2024 — b3ce16c8 Rename the native QUIC-LB tests' gen bindings to generator. No shipped default is added or changed."
+  },
+  "file/crates/native/src/registry_relief_tests.rs": {
+    "decision": "no-default",
+    "digest": "1d3f955ec7f7f2bec59bd452c5ee901dc8d10faf63462cd675c7656469081b5e",
+    "reason": "crates/native/src/registry_relief_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/reuseport_steering_tests.rs": {
+    "decision": "no-default",
+    "digest": "677f468d2508e665d5b204c32e3d0ee2295abe0fda1aa65e544de3539066812e",
+    "reason": "crates/native/src/reuseport_steering_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/stream_sink/geometry.rs": {
+    "decision": "no-default",
+    "digest": "2fd4c71d39e7f2d2f831a9306159346ee201a04996bbf578a8a43b57bb07dfa2",
+    "reason": "crates/native/src/stream_sink/geometry.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/crates/native/src/udp_send_batch/backpressure.rs": {
+    "decision": "no-default",
+    "digest": "913b8b7130fe1ce05887f47b0bc0c567fbdcc7d19836ce58413ef819200b2d11",
+    "reason": "crates/native/src/udp_send_batch/backpressure.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   }
 }
