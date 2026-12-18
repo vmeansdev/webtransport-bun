@@ -3488,7 +3488,7 @@
     ]
   },
   "crates/reference/tests/stdout_contract.rs": {
-    "sha256": "bb8226aa087e957aaf08c676aed4228bc8f3ef025c847014246ba17ae99fc24f",
+    "sha256": "f59c5a85896f102a68198db42ba57836621990d828633f921b40303d26b17cf7",
     "candidates": [
       "const RUN_LIMIT: Duration = Duration::from_secs(60);",
       "quic_port: 0,",

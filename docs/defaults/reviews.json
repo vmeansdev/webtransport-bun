@@ -2421,7 +2421,7 @@
   },
   "file/crates/reference/tests/stdout_contract.rs": {
     "decision": "no-default",
-    "digest": "cf6c6bf4c9f75d1b4a496b562a4822b1e6499c2cd0345dc958b311ae0b4f9cff",
-    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed."
+    "digest": "291183e6f47f38a732f29a8f8c07be85c1706e7d88e744cb75c064256ef9fd76",
+    "reason": "crates/reference/tests/stdout_contract.rs: phase 6 P4 review — 9b10ce2c adds the reference binaries' stdout contract test (argument and option refusals on stderr with empty stdout; smoke-client and load-client records against a live reference-server). Test code; no shipped default is added or changed. Then phase 6 review fix — Server::start now creates a ready dir unique to the run (pid, clock and a counter) with create_dir, so a stale ports file from an earlier run with the same pid is never read as current, and a ReadyDir guard removes it on drop even when start-up panics. Test-only; no shipped default is added or changed."
   }
 }

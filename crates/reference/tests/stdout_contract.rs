@@ -6,8 +6,9 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const RUN_LIMIT: Duration = Duration::from_secs(60);
 
@@ -116,19 +117,46 @@ fn g6_server_option_errors_reach_stderr_only() {
     assert!(run.stderr.contains("--port"), "{}", run.stderr);
 }
 
+/// A ready directory no earlier run can have written into: the name is unique
+/// to this run and `create_dir` refuses one that already exists, so a stale
+/// `ports` file is never read as this server's. Removed on drop, including
+/// when start-up panics.
+struct ReadyDir(PathBuf);
+
+impl ReadyDir {
+    fn create() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "wt-stdout-contract-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&dir).expect("fresh ready dir");
+        Self(dir)
+    }
+}
+
+impl Drop for ReadyDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A reference server on ephemeral ports, killed and cleaned up on drop.
 struct Server {
     child: Child,
-    dir: PathBuf,
+    dir: ReadyDir,
     quic_port: u16,
 }
 
 impl Server {
     fn start() -> Self {
-        let dir = std::env::temp_dir().join(format!("wt-stdout-contract-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("ready dir");
+        let dir = ReadyDir::create();
         let child = Command::new(env!("CARGO_BIN_EXE_reference-server"))
-            .env("WT_REFERENCE_READY_DIR", &dir)
+            .env("WT_REFERENCE_READY_DIR", &dir.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
@@ -144,7 +172,7 @@ impl Server {
     }
 
     fn wait_for_ports(&mut self) -> u16 {
-        let file = self.dir.join("ports");
+        let file = self.dir.0.join("ports");
         let deadline = Instant::now() + Duration::from_secs(10);
         while !file.exists() {
             let exited = self.child.try_wait().expect("poll reference-server");
@@ -174,7 +202,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
+        // `dir` is removed when the fields drop, after the server has exited.
     }
 }
 
