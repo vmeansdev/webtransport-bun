@@ -2789,7 +2789,7 @@
     ]
   },
   "crates/reference/src/gso_probe.rs": {
-    "sha256": "735a3046c6ffba82f826ebf80d64cecc0ec0916951feffac00c2c62ec2482a29"
+    "sha256": "54d92be3f06d131951c6cff984584607c9f23bf086dbbcc4f0ab82d186adff34"
   },
   "crates/reference/src/latency_probe.rs": {
     "sha256": "d11ea0f98c71667dd18cad37e7a225dc0d6adea83936163e2bcf6ac4880fec9a",
@@ -2884,7 +2884,7 @@
     ]
   },
   "crates/reference/src/load_client/deadline.rs": {
-    "sha256": "ed97b422d92ffa15a80bff110f25295eb38abd92f4de2e80d2d1ea5f91d23127",
+    "sha256": "67e62de5257e6d01c915dceeaabbbe593ae7335bc19b3c8f3da6718cab6af932",
     "candidates": [
       "state.lock().unwrap_or_else(PoisonError::into_inner)",
       "let reg = Registration(Default::default(), self.2.clone());"
@@ -3303,7 +3303,7 @@
     ]
   },
   "crates/reference/src/mmo_client/session.rs": {
-    "sha256": "81d7615027a4f3b908dd38a89a85f69b49a5237c3a9aa62aef5de6f393846b90",
+    "sha256": "0f970f423bb529502d50c1fc13b20a14019ebffd8b2dd64245617c2ccd96544e",
     "candidates": [
       "reconnect_pending: false,",
       "severed: false,",
@@ -3312,7 +3312,7 @@
     ]
   },
   "crates/reference/src/mmo_client/session_drive.rs": {
-    "sha256": "ca2513defe525f936e86dd71d13bc4bac97008e79551551570e3b76268f892a2"
+    "sha256": "77b102549034fb2399066e5c797441a468f5eff87ce09ed9b45571e80b67fd30"
   },
   "crates/reference/src/mmo_client/session_storm.rs": {
     "sha256": "0436a09c3621df8f91de1854430fcf8cf32412cdf6a4ba8883583c7ddd962802",

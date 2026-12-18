@@ -271,8 +271,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "61e0775abc37fe67aac2833c11cdf63995b703b271a18382937bcc8c93b7fe4a",
-    "reason": "crates/reference/src/load_client/deadline.rs: No shipped default value changes. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "2f644d44967f50b1ff225200af2f95f0c10801e8d4dfae4b223b29b95d39e59b",
+    "reason": "crates/reference/src/load_client/deadline.rs: No shipped default value changes. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -1681,8 +1681,8 @@
   },
   "file/crates/reference/src/mmo_client/session.rs": {
     "decision": "no-default",
-    "digest": "3e2b8b926650378f85b13ad5370eb69fc09162f9e39edf79e025d53b0c747d09",
-    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
+    "digest": "5803aa9592c7593f17926e3f9dc06a335fe17c271ffbe68008387d3b13554772",
+    "reason": "crates/reference/src/mmo_client/session.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed; phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
@@ -2266,8 +2266,8 @@
   },
   "file/crates/reference/src/mmo_client/session_drive.rs": {
     "decision": "no-default",
-    "digest": "9f9e0dd077323c5809f273ae82f81e01fa0de3af37d6bbe6dd4d9dbc2b8b037f",
-    "reason": "crates/reference/src/mmo_client/session_drive.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "093ba63331f54230728cdc48f6b2dad000dc1129d81a15ef08cd199e0dfdb0e8",
+    "reason": "crates/reference/src/mmo_client/session_drive.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/session_storm.rs": {
     "decision": "no-default",
@@ -2428,5 +2428,10 @@
     "decision": "no-default",
     "digest": "79600736232b59c6f9619f13d482e4ec62ada44ff9193f60888c718ef8dad75c",
     "reason": "crates/reference/src/lib.rs: phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed"
+  },
+  "file/crates/reference/src/gso_probe.rs": {
+    "decision": "no-default",
+    "digest": "20d8385394ad39cb2ab49c025980f5dace181bdc4600c25b4fd6b455bafd7935",
+    "reason": "crates/reference/src/gso_probe.rs: phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
   }
 }

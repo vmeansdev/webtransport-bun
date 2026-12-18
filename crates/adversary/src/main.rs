@@ -17,7 +17,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use quinn::crypto::rustls::QuicClientConfig;
+use quinn::crypto::rustls::{NoInitialCipherSuite, QuicClientConfig};
 use quinn::{ClientConfig, Endpoint};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -69,7 +69,14 @@ async fn main() {
 
     // Attacks 2-6 run over a single "victim" connection that completes the
     // QUIC/TLS handshake but then sends only hostile H3.
-    let connecting = match endpoint.connect_with(client_config(), addr, &server_name) {
+    let connecting = client_config()
+        .map_err(|e| e.to_string())
+        .and_then(|config| {
+            endpoint
+                .connect_with(config, addr, &server_name)
+                .map_err(|e| e.to_string())
+        });
+    let connecting = match connecting {
         Ok(connecting) => connecting,
         Err(e) => {
             eprintln!("adversary: invalid connect params: {e}");
@@ -110,18 +117,20 @@ fn parse_target(arg: Option<String>) -> Result<SocketAddr, String> {
 fn build_endpoint() -> Result<Endpoint, Box<dyn std::error::Error>> {
     let bind: SocketAddr = (Ipv4Addr::UNSPECIFIED, 0).into();
     let mut endpoint = Endpoint::client(bind)?;
-    endpoint.set_default_client_config(client_config());
+    endpoint.set_default_client_config(client_config()?);
     Ok(endpoint)
 }
 
-fn client_config() -> ClientConfig {
+/// A fresh config per connection, as before: sharing one would share its TLS
+/// resumption store, and the flood must not resume earlier sessions.
+fn client_config() -> Result<ClientConfig, NoInitialCipherSuite> {
     let mut crypto = rustls::ClientConfig::builder()
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
         .with_no_client_auth();
     crypto.alpn_protocols = vec![ALPN_H3.to_vec()];
-    let quic = QuicClientConfig::try_from(crypto).expect("adversary: quic client config");
-    ClientConfig::new(Arc::new(quic))
+    let quic = QuicClientConfig::try_from(crypto)?;
+    Ok(ClientConfig::new(Arc::new(quic)))
 }
 
 /// Accepts any server certificate. This client is only ever pointed at a

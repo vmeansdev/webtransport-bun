@@ -231,9 +231,9 @@ impl Driver {
                                     if !park.is_zero() {
                                         continue;
                                     }
-                                    let ((_, id), mut lane) = queue
-                                        .pop_first()
-                                        .expect("first_key_value matched Some above");
+                                    let Some(((_, id), mut lane)) = queue.pop_first() else {
+                                        continue;
+                                    };
                                     if lane.drive(&counters, Instant::now) {
                                         queue.insert((lane.eligible, id), lane);
                                     }

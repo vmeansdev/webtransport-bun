@@ -72,10 +72,9 @@ impl Session<'_> {
         // The registered window has offered everything it is due:
         // close it and go quiet until the phase moves on.
         let spent = {
-            let window = self
-                .active_send_window
-                .as_ref()
-                .expect("send window active");
+            let Some(window) = self.active_send_window.as_ref() else {
+                return Step::Continue;
+            };
             window.capacity.is_some_and(|cap| window.processed >= cap)
         };
         if spent {
@@ -107,10 +106,9 @@ impl Session<'_> {
         let actual_ns = monotonic_ns();
         let mut observation = observe_tick(scheduled, observed, actual_ns, options.send_interval);
         let active_kind = {
-            let window = self
-                .active_send_window
-                .as_mut()
-                .expect("send window active after resync");
+            let Some(window) = self.active_send_window.as_mut() else {
+                return;
+            };
             // The skip count stays inside the window's registered
             // capacity: ticks past the registered end belong to no
             // window and must not inflate this one's ledger.

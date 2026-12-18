@@ -129,9 +129,13 @@ pub(super) async fn hold_session(
         }
         flow!(st.storm_step(current).await);
 
-        if receive_only || st.active_send_window.is_none() {
-            flow!(st.quiet_step(phase).await);
-        }
+        let ticker = match st.active_send_window.as_mut() {
+            Some(window) if !receive_only => &mut window.ticker,
+            _ => {
+                flow!(st.quiet_step(phase).await);
+                continue;
+            }
+        };
 
         let step = tokio::select! {
             changed = phase.changed() => {
@@ -142,7 +146,7 @@ pub(super) async fn hold_session(
                     Step::Next
                 }
             }
-            scheduled = st.active_send_window.as_mut().expect("send window active").ticker.tick() => {
+            scheduled = ticker.tick() => {
                 st.on_tick(scheduled, phase)
             }
             received = st.conn.receive_datagram() => {

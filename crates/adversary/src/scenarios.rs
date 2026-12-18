@@ -27,7 +27,8 @@ pub(crate) async fn connection_flood(
         let ep = endpoint.clone();
         let name = name.to_string();
         tasks.push(tokio::spawn(async move {
-            if let Ok(connecting) = ep.connect_with(client_config(), addr, &name)
+            if let Ok(config) = client_config()
+                && let Ok(connecting) = ep.connect_with(config, addr, &name)
                 && let Ok(Ok(conn)) = timeout(Duration::from_secs(3), connecting).await
             {
                 conn.close(0u32.into(), b"flood");
@@ -188,7 +189,9 @@ pub(crate) async fn half_open_storm(
     count: usize,
 ) {
     for _ in 0..count {
-        if let Ok(connecting) = endpoint.connect_with(client_config(), addr, name) {
+        if let Ok(config) = client_config()
+            && let Ok(connecting) = endpoint.connect_with(config, addr, name)
+        {
             // Drop the Connecting future right away — abandons the handshake.
             drop(connecting);
         }
