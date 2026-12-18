@@ -18617,8 +18617,8 @@
   ],
   "5634": [
     "crates/native/src/client_stream/bridges_write/spawn.rs",
-    "        let _share = SendSlotShare(slot);\n        run_write_bridge(send_stream, write_rx, state).await;\n",
-    "        run_write_bridge(send_stream, write_rx, state).await;\n        release_send_slot(&slot);\n",
+    "        let _share = SendSlotShare(slot);\n        bridge.await;\n",
+    "        bridge.await;\n        release_send_slot(&slot);\n",
     "native",
     "client_stream::bridge_panic_tests::a_bidi_write_bridge_that_panics_on_a_finish_fails_the_waiter",
     "the stream slot comes back"
@@ -19942,5 +19942,13 @@
     "native",
     "server_napi::tests::a_diagnostics_control_refusal_carries_one_internal_code",
     "the refusal must carry exactly one code"
+  ],
+  "5803": [
+    "crates/native/src/client_stream/bridges_write.rs",
+    "    drive_write_bridge(WriteBridge {\n        send_stream,\n        write_rx,\n        state,\n        current: None,\n        ended: false,\n    })\n}",
+    "    async move {\n        drive_write_bridge(WriteBridge {\n            send_stream,\n            write_rx,\n            state,\n            current: None,\n            ended: false,\n        })\n        .await\n    }\n}",
+    "native",
+    "client_stream::bridge_panic_tests::a_write_bridge_dropped_before_its_first_poll_reports_the_session_closing",
+    "a write bridge dropped unpolled leaves its writer the session-closed code"
   ]
 }
