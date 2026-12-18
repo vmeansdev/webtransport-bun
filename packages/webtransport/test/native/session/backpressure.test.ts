@@ -32,6 +32,9 @@ async function expectPending(
 
 type ServerSessionForBackpressure = {
 	sendDatagram(data: Uint8Array): Promise<void>;
+	sendDatagramBatch(
+		datagrams: readonly Uint8Array[],
+	): Promise<{ sent: number; error?: { code?: string } }>;
 	incomingDatagrams(): AsyncIterable<Uint8Array>;
 	metricsSnapshot(): { queuedBytes: number };
 	close(info?: { code?: number; reason?: string }): void;
@@ -330,6 +333,69 @@ describe("backpressure (P0-C)", () => {
 			);
 			expect(echoed.done).toBe(false);
 			expect(Array.from(echoed.value)).toEqual(Array.from(outbound));
+		} finally {
+			client.close();
+			await server.close();
+		}
+	}, 15000);
+
+	it("server sendDatagramBatch is refused at the call when its bytes would pass the session cap behind a parked send", async () => {
+		const inbound = new Uint8Array(256).fill(0x71);
+		let serverSession!: ServerSessionForBackpressure;
+		let resolveSession!: (session: ServerSessionForBackpressure) => void;
+		const sessionReady = new Promise<ServerSessionForBackpressure>(
+			(resolve) => {
+				resolveSession = resolve;
+			},
+		);
+		const server = createServer({
+			port: 0,
+			tls: { certPem: "", keyPem: "" },
+			limits: {
+				maxDatagramSize: inbound.byteLength,
+				maxQueuedBytesGlobal: inbound.byteLength,
+				maxQueuedBytesPerSession: inbound.byteLength,
+				backpressureTimeoutMs: 1000,
+			},
+			onSession: async (s) => {
+				serverSession = s;
+				resolveSession(s);
+			},
+		});
+
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
+		try {
+			await sessionReady;
+			await client.sendDatagram(inbound);
+			await waitFor(
+				() => serverSession.metricsSnapshot().queuedBytes,
+				(queued) => queued === inbound.byteLength,
+			);
+			const parked = serverSession.sendDatagram(
+				new Uint8Array([0x72, 0x73, 0x74]),
+			);
+			expect(await expectPending(parked, 150)).toBe("pending");
+
+			// Each element fits on its own; together they pass the 256-byte cap
+			// on top of the 3 bytes already waiting. Only the charge taken at the
+			// call refuses them before they wait out the backpressure timeout.
+			const batch = serverSession.sendDatagramBatch([
+				new Uint8Array(100),
+				new Uint8Array(100),
+				new Uint8Array(100),
+			]);
+			expect(
+				await expectPending(batch, 500),
+				"a batch past the session cap must be refused at the call",
+			).toBe("settled");
+			const result = await batch;
+			expect(result.sent).toBe(0);
+			expect(result.error?.code).toBe(E_QUEUE_FULL);
 		} finally {
 			client.close();
 			await server.close();
