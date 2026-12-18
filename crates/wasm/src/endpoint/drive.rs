@@ -113,7 +113,7 @@ impl WtEndpoint {
         let unpause: Vec<u32> = self
             .stream_index
             .iter()
-            .filter(|(_, &(sh, _))| sh == h)
+            .filter(|&(_, &(sh, _))| sh == h)
             .map(|(&handle, _)| handle)
             .collect();
         for handle in unpause {

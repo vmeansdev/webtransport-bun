@@ -176,7 +176,7 @@ impl WtEndpoint {
         let session_streams: Vec<(u32, StreamId)> = self
             .stream_index
             .iter()
-            .filter(|(handle, &(sh, _))| {
+            .filter(|&(handle, &(sh, _))| {
                 sh == h && self.stream_sessions.get(handle) == Some(&session_id)
             })
             .map(|(handle, &(_, quic_sid))| (*handle, quic_sid))
