@@ -187,8 +187,10 @@ impl LiveServerCertResolver {
         &self,
         normalized: &SniName,
     ) -> std::result::Result<bool, String> {
-        let mut inner = self.write();
-        Ok(inner.certs_by_name.remove(normalized).is_some())
+        // The guard ends with this statement, so the removed key is freed
+        // after the lock is released.
+        let removed = self.write().certs_by_name.remove(normalized);
+        Ok(removed.is_some())
     }
 
     pub(crate) fn set_unknown_sni_policy(

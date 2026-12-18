@@ -1345,8 +1345,8 @@
   ],
   "1981": [
     "crates/native/src/server_tls.rs",
-    "Ok(inner.certs_by_name.remove(normalized).is_some())",
-    "let removed = inner.certs_by_name.remove(normalized).is_some();\n        inner.certs_by_name.clear();\n        Ok(removed)",
+    "let removed = self.write().certs_by_name.remove(normalized);",
+    "let removed = self.write().certs_by_name.remove(normalized);\n        self.write().certs_by_name.clear();",
     "native",
     "server_tls::tests::sni_rules_removals_match_the_shared_fixture",
     "remaining names after removing"
