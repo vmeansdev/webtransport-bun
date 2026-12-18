@@ -8624,12 +8624,12 @@
     "fractional service credit was lost"
   ],
   "3404": [
-    "crates/native/src/egress_pacer/reports.rs",
-    "let room = admit_count(pending, wanted, max_pending);",
-    "let room = admit_count(pending, wanted, max_pending); if pending==0 && wanted==10 { return (0..wanted).map(|index|index>=wanted-room).collect(); }",
+    "crates/native/src/egress_pacer/worker.rs",
+    "if index < admitted {",
+    "if index <= admitted {",
     "native",
-    "egress_pacer::tests::admission_answers_per_index_and_agrees_with_the_count",
-    "paced prefix at pending 0"
+    "egress_pacer::tests::a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all",
+    "paced prefix of ten with room for three"
   ],
   "3405": [
     "crates/native/src/egress_pacer/reports.rs",
@@ -19009,8 +19009,8 @@
   ],
   "5684": [
     "crates/native/src/egress_pacer/worker.rs",
-    ".filter_map(|(target, admit)| admit.then_some(target))",
-    ".filter_map(|(target, _admit)| Some(target))",
+    "accepted.truncate(admitted);",
+    "accepted.truncate(accepted.len());",
     "native",
     "egress_pacer::tests::the_jobs_target_ids_match_the_admitted_indices",
     "panicked"

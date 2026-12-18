@@ -40,16 +40,6 @@ pub(crate) fn admit_count(pending: u64, wanted: usize, max_pending: u64) -> usiz
     (wanted as u64).min(room) as usize
 }
 
-/// The same rule as [`admit_count`], answered **per index**.
-///
-/// Paced admission accepts the prefix that fits both bounds. Each
-/// remaining position is reported independently. Only the synchronous
-/// mirror can accept later targets after an earlier refusal.
-pub(crate) fn admit_per_index(pending: u64, wanted: usize, max_pending: u64) -> Vec<bool> {
-    let room = admit_count(pending, wanted, max_pending);
-    (0..wanted).map(|index| index < room).collect()
-}
-
 /// Fixed capacity of the deferred-report ring.
 ///
 /// Bounded by construction rather than by caller discipline: a caller that never

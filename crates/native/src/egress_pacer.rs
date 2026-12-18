@@ -212,9 +212,7 @@ use priority::{apply_priority, priority_achieved, priority_json, priority_reques
 use priority::{parse_priority, PriorityRequest};
 #[cfg(test)]
 use reports::MIRROR_REPORTS_CAP;
-pub(crate) use reports::{
-    admit_by_bytes, admit_count, admit_per_index, drain_reports, reports_dropped,
-};
+pub(crate) use reports::{admit_by_bytes, admit_count, drain_reports, reports_dropped};
 use reports::{record_report, reports as reports_ring, REPORTS_DROPPED};
 pub(crate) use worker::submit;
 #[cfg(test)]

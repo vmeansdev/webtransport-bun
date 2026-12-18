@@ -19,7 +19,7 @@ pub(crate) fn submit(
     let in_cap = crate::datagram_mirror::split_at_cap(offered);
     let pacer = pacer();
 
-    let (decisions, admitted, orphans) = {
+    let (admitted, orphans) = {
         let mut queue = match pacer.queue.lock() {
             Ok(queue) => queue,
             // A poisoned pacer must not take the broadcast down: refuse
@@ -43,14 +43,17 @@ pub(crate) fn submit(
             &targets[..by_count],
             QUEUED_BYTES_MAX,
         );
-        let decisions = admit_per_index(0, in_cap, room as u64);
-        let accepted: Vec<String> = targets
-            .into_iter()
-            .zip(&decisions)
-            .filter_map(|(target, admit)| admit.then_some(target))
-            .collect();
-        let admitted = accepted.len();
+        // Admission is always a prefix, so the count is the whole decision.
+        let mut admitted = room;
+        let mut orphans = Vec::new();
         if admitted > 0 {
+            let mut accepted = targets;
+            if accepted.len() > admitted {
+                // The refused tail's slots are not charged, so they must not
+                // stay allocated for the life of the job.
+                accepted.truncate(admitted);
+                accepted.shrink_to_fit();
+            }
             queue.pending_targets += admitted as u64;
             queue.pending_bytes += job_bytes;
             queue.jobs.push_back(Job {
@@ -60,9 +63,6 @@ pub(crate) fn submit(
                 bytes: job_bytes,
             });
         }
-        let mut decisions = decisions;
-        let mut admitted = admitted;
-        let mut orphans = Vec::new();
         if !queue.thread_running && admitted > 0 {
             match spawn_pacer_thread(*cfg) {
                 Ok(()) => {
@@ -84,12 +84,11 @@ pub(crate) fn submit(
                     orphans.extend(queue.jobs.drain(..));
                     queue.pending_targets = 0;
                     queue.pending_bytes = 0;
-                    decisions.iter_mut().for_each(|d| *d = false);
                     admitted = 0;
                 }
             }
         }
-        (decisions, admitted, orphans)
+        (admitted, orphans)
     };
     pacer.wake.notify_one();
     for job in orphans {
@@ -101,10 +100,9 @@ pub(crate) fn submit(
     ADMITTED.fetch_add(admitted as u64, Ordering::Relaxed);
     REFUSED.fetch_add((in_cap - admitted) as u64, Ordering::Relaxed);
     // `fan_out` only asks about in-cap indices and records the over-cap tail
-    // as TooManyTargets itself; the lookup is still bounds-checked so a raw
-    // caller past the cap can never reach a panic across N-API.
+    // as TooManyTargets itself; `admitted` never exceeds the cap.
     crate::datagram_mirror::fan_out(offered, |index| {
-        if decisions.get(index).copied().unwrap_or(false) {
+        if index < admitted {
             Ok(())
         } else {
             Err(WouldBlock)

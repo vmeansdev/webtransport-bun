@@ -86,32 +86,6 @@ fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
     assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
 }
 
-/// A paced call admits a prefix and reports each refused tail index.
-#[test]
-fn admission_answers_per_index_and_agrees_with_the_count() {
-    let decisions = admit_per_index(0, 5, 3);
-    assert_eq!(decisions, vec![true, true, true, false, false]);
-    assert_eq!(
-        decisions.len(),
-        5,
-        "every offered target gets a decision, refused ones included"
-    );
-
-    for (pending, bound, expected) in [(0, 4, 4usize), (15, 18_750, 10), (99_999, 8, 0)] {
-        let per_index = admit_per_index(pending, 10, bound);
-        assert_eq!(
-            per_index,
-            (0..10).map(|i| i < expected).collect::<Vec<_>>(),
-            "paced prefix at pending {pending}"
-        );
-        assert_eq!(admit_count(pending, 10, bound), expected);
-        assert_eq!(
-            per_index.iter().filter(|admit| **admit).count(),
-            admit_count(pending, 10, bound)
-        );
-    }
-}
-
 #[test]
 fn the_jobs_target_ids_match_the_admitted_indices() {
     let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
@@ -247,6 +221,13 @@ fn admission_refuses_only_the_tail_past_the_bound() {
     assert_eq!(admit_count(15_000, 10_000, 18_750), 3_750);
     assert_eq!(admit_count(18_750, 10_000, 18_750), 0);
     assert_eq!(admit_count(99_999, 10, 18_750), 0);
+    for (pending, bound, expected) in [(0, 4, 4), (15, 18_750, 10), (99_999, 8, 0)] {
+        assert_eq!(
+            admit_count(pending, 10, bound),
+            expected,
+            "pending {pending}"
+        );
+    }
 }
 
 /// Deterministic FIFO model with the real target admission rule and a
@@ -435,6 +416,39 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     let reported = drain_reports(owner, 16);
     assert_eq!(reported.len(), 1);
     assert_eq!(reported[0], ("orphan".into(), 3));
+}
+
+/// A paced call admits the prefix that fits and refuses every later in-cap
+/// index; a failed spawn refuses all of them.
+#[test]
+fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 105;
+    let targets: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+    // A simulated running worker, so the job stays queued for inspection.
+    pacer().queue.lock().unwrap().thread_running = true;
+    let outcome = submit(&cfg(12, 1), owner, targets.clone(), vec![1]);
+    let job = {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.thread_running = false;
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+        queue.jobs.pop_front()
+    };
+    assert_eq!(outcome.sent, 3, "paced prefix of ten with room for three");
+    assert_eq!(outcome.failed, (3..10).collect::<Vec<u32>>());
+    assert_eq!(outcome.codes, [3; 7]);
+    let job = job.expect("the admitted prefix is queued");
+    assert_eq!(job.targets, targets[..3]);
+    assert_eq!(job.targets.capacity(), 3, "the refused tail is not kept");
+
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let refused = submit(&cfg(12, 1), owner, targets, vec![1]);
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+    assert_eq!(refused.sent, 0, "a failed spawn refuses every index");
+    assert_eq!(refused.failed, (0..10).collect::<Vec<u32>>());
+    assert_eq!(refused.codes, [3; 10]);
+    assert_eq!(queue_totals(), (0, 0, 0));
 }
 
 #[test]
