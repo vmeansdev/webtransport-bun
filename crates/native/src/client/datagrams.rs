@@ -36,11 +36,18 @@ pub(crate) const CLIENT_DATAGRAM_RECV_CAPACITY: usize = 256;
 /// accounting gap (charging happens before send, so depth is an estimate).
 const CLIENT_DATAGRAM_RETAIN_MAX_DEPTH: usize = 64;
 
+static RETAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 /// `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN=0` restores copy-always delivery.
+/// `connect` resolves it on the JavaScript thread before any worker reads it.
 pub(super) fn client_datagram_retain_enabled() -> bool {
-    static RETAIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *RETAIN
         .get_or_init(|| std::env::var("WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN").as_deref() != Ok("0"))
+}
+
+#[cfg(test)]
+pub(super) fn retain_knob_resolved() -> bool {
+    RETAIN.get().is_some()
 }
 
 /// The server's transport-retention policy, applied at the client forwarder:

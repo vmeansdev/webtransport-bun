@@ -3,13 +3,25 @@
 use super::{
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
     parse_client_limits, parse_client_options, remove_client_registry_entry,
-    report_client_registry_recovery, run_connect, ClientSessionClosed, ClientSessionHandle,
-    ConnectResult, CLIENT_HANDLE_REGISTRY,
+    report_client_registry_recovery, run_connect, ClientLimits, ClientSessionClosed,
+    ClientSessionHandle, ConnectResult, CLIENT_HANDLE_REGISTRY,
 };
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsFunction, Result};
 use napi_derive::napi;
+
+/// The part of `connect` that runs on the JavaScript thread before the
+/// connect moves to the client runtime: it parses the options and resolves
+/// the process-wide knobs the session workers read. JavaScript's
+/// `process.env` writes call `setenv` without Rust's environment lock, so a
+/// knob first read on a worker could race one; read here, it cannot.
+pub(super) fn parse_connect_request(opts_json: &str) -> Result<(serde_json::Value, ClientLimits)> {
+    super::datagrams::client_datagram_retain_enabled();
+    let opts = parse_client_options(opts_json).map_err(napi::Error::from_reason)?;
+    let client_limits = parse_client_limits(&opts).map_err(napi::Error::from_reason)?;
+    Ok((opts, client_limits))
+}
 
 /// Connect to a WebTransport server. Calls callback(err, handleId) when done.
 /// On success, use takeClientSession(handleId) to get the handle.
@@ -84,8 +96,7 @@ fn connect_inner(
             },
         )?;
 
-    let opts = parse_client_options(&opts_json).map_err(napi::Error::from_reason)?;
-    let client_limits = parse_client_limits(&opts).map_err(napi::Error::from_reason)?;
+    let (opts, client_limits) = parse_connect_request(&opts_json)?;
     let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
     let log_channel = match log {
         Some(log_fn) => crate::client_log::open_client_log_channel(

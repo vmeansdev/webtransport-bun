@@ -801,6 +801,32 @@ fn pooled_connects_share_an_entry_only_with_the_same_congestion_controller() {
     assert_ne!(key(Some("throughput")), key(Some("low-latency")));
 }
 
+/// The retain knob is process-wide, so this runs alone in a child process:
+/// in the shared test process another test's datagram may have filled it.
+#[test]
+fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            std::time::Duration::from_secs(15),
+        )
+        .unwrap_or_else(|reason| panic!("{reason}"));
+        return;
+    }
+    assert!(
+        !super::datagrams::retain_knob_resolved(),
+        "the child resolved the knob before connect"
+    );
+    super::connect_napi::parse_connect_request("{}").expect("valid options");
+    assert!(
+        super::datagrams::retain_knob_resolved(),
+        "retain knob unresolved after connect"
+    );
+}
+
 #[test]
 fn parse_congestion_control_maps_supported_values() {
     let throughput = parse_congestion_control(&json!({ "congestionControl": "throughput" }))

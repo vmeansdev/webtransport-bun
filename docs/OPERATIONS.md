@@ -1152,7 +1152,7 @@ falls back to its default. The process is never aborted.
 | `WEBTRANSPORT_PACER_NICE`, `WEBTRANSPORT_PACER_SCHED` | unset | thread priority of the (experimental) egress pacer: a nice value, or `rr:<prio>` |
 | `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS` | off | `1` arms per-process incoming-datagram batch counters, readable only through `__TESTING__` (JavaScript side, read at module load) |
 | `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS` | off | `1` accumulates per-process stream-chunk crossing counters, readable only through `__TESTING__` (JavaScript side) |
-| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers |
+| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers; read once, at the process's first `connect` |
 | `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` disables explicit allocator relief in `releaseNativeMemory()`, including the purge-disabled RSS campaign and cycle controls |
 
 Two cases are refused at `createServer` rather than replaced by a default,
