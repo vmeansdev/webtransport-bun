@@ -2388,5 +2388,25 @@
     "decision": "no-default",
     "digest": "913b8b7130fe1ce05887f47b0bc0c567fbdcc7d19836ce58413ef819200b2d11",
     "reason": "crates/native/src/udp_send_batch/backpressure.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+  },
+  "file/tools/fuzz/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "583d8c268812e5c14dbac3247c54615f8370a55fc12d889cbcbeaf5339c114a6",
+    "reason": "tools/fuzz/Cargo.toml: phase 6 tool crates — c686425d adds quinn-proto (no features of its own, resolves to the patched copy) so endpoint_event_dispatch can name quinn_proto::Side; 96e8d880 moves the release fuzz crate to edition 2024. Fuzz-only crate, never shipped: no shipped default is added or changed."
+  },
+  "file/tools/fuzz/Cargo.lock": {
+    "decision": "no-default",
+    "digest": "30c9c113a07349ef81116201afbe3f511213b51ebb0283b840cd950aadf0d0fe",
+    "reason": "tools/fuzz/Cargo.lock: phase 6 tool crates — c686425d adds only the quinn-proto dependency edge to webtransport-release-fuzz; no package version, source or checksum changes, and the 96e8d880 edition switch leaves the lock byte-identical. No shipped default is added or changed."
+  },
+  "file/tools/bench/mirror-send/fanout/Cargo.toml": {
+    "decision": "no-default",
+    "digest": "9daccf084c7d7a2af7f13cd28d2db5becc721cadac5923840c1d8dc67ba300ae",
+    "reason": "tools/bench/mirror-send/fanout/Cargo.toml: phase 6 tool crates — 0371cbe0 moves the standalone fanout bench addon to edition 2024 (resolver 3 implied, Cargo.lock byte-identical). Bench-only addon, never shipped: no shipped default is added or changed."
+  },
+  "file/tools/bench/mirror-send/fanout/src/lib.rs": {
+    "decision": "no-default",
+    "digest": "ade274090a800fbeaba7d162f96bef8f52bc2e62ad7a42086df911522814fbf9",
+    "reason": "tools/bench/mirror-send/fanout/src/lib.rs: phase 6 tool crates — 9e34592b reformats under rustfmt style edition 2024 (import order, single-line if/else); formatting only, no constant or behaviour changes. No shipped default is added or changed."
   }
 }

@@ -6800,13 +6800,13 @@
     "sha256": "b4186da110a3d0c688ad9578b193adbcff948206e94304b2a92d03d965b2b642"
   },
   "tools/bench/mirror-send/fanout/Cargo.toml": {
-    "sha256": "fa25473c3031a479c8394211fb065922c1cc206b9a063e163bf8c666150ddcc5"
+    "sha256": "075df1eaaea00d81636541398e235c81dbb6611a40a5dba59ce6961e2d5ce0bd"
   },
   "tools/bench/mirror-send/fanout/build.rs": {
     "sha256": "aa7d2ac01ee024deb2df8891a498123bb7c15d9303fb767f6085a9aac92f0d4f"
   },
   "tools/bench/mirror-send/fanout/src/lib.rs": {
-    "sha256": "354431690c58aee119f1cfd0ebf3fc02e76ac628fff3362f0469b29718243d24",
+    "sha256": "24c2397a0e847f4ae01c69471092575f3c23764e6a8b4451c5005c690337e6bf",
     "candidates": [
       "let mut framed = Vec::with_capacity(payload.len() + 4);",
       "let mut members = Vec::with_capacity(n as usize);",
@@ -6943,10 +6943,10 @@
     ]
   },
   "tools/fuzz/Cargo.lock": {
-    "sha256": "c4592c2cff4216e03485c12d5ee722df87e079cd11bfcca174b0fa3cec41f265"
+    "sha256": "e717c4a047ce07225fcae375df0f83c032bfeffcb06be2e693a8fbc604c7fc43"
   },
   "tools/fuzz/Cargo.toml": {
-    "sha256": "0d822459d59dc5f9e297de3387dc8502d6190b14a1bf018ec14dfaaf36fc0fd3"
+    "sha256": "fb45b9ad559ee9c3cf222d0163b894233181f647c026956be14982ea6a900fc4"
   },
   "tools/interop/bun.lock": {
     "sha256": "b16566115026b3f21814b11ae0b57ba34ccff6c51d8d808db2e194c148cee1b9"
