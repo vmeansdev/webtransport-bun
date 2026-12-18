@@ -21,6 +21,8 @@ pub struct Limits {
     /// `max_queued_bytes_per_session` (the shipped behaviour).
     pub send_window: Option<u64>,
     pub backpressure_timeout_ms: u64,
+    /// This and the next two timeouts are the server's. A client reads the
+    /// same `limits` fields with its own defaults (`client::ClientTimeouts`).
     pub handshake_timeout_ms: u64,
     pub idle_timeout_ms: u64,
     /// Keep-alive ping interval. `None` disables keep-alive (the default).

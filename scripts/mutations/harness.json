@@ -19040,9 +19040,9 @@
     "assertion"
   ],
   "5688": [
-    "crates/native/src/client/config.rs",
-    "    opts.get(\"limits\").map_or_else(",
-    "    opts.get(\"no-limits\").map_or_else(",
+    "crates/native/src/client/options.rs",
+    "    let limits = opts.get(\"limits\").map_or_else(",
+    "    let limits = opts.get(\"no-limits\").map_or_else(",
     "native",
     "client::client_tests::client_limits_come_from_the_parsed_options_with_the_limits_errors",
     "assertion"

@@ -3,9 +3,8 @@
 use super::{
     build_wtransport_client_config, check_pooling_compatibility, connect_destination_ip,
     connect_url_and_resolver, map_connecting_error, parse_congestion_control,
-    parse_qpack_max_table_capacity, parse_server_certificate_hashes, run_connect_0rtt, CLIENT_POOL,
-    CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, DEFAULT_CLIENT_IDLE_TIMEOUT_MS,
-    DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    parse_qpack_max_table_capacity, parse_server_certificate_hashes, run_connect_0rtt,
+    ClientLimits, CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED,
 };
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use crate::error::{WtCode, WtError};
@@ -61,7 +60,7 @@ impl ConnectOptions {
 
 fn parse_connect_options(
     opts: serde_json::Value,
-    client_limits: crate::limits::Limits,
+    client: ClientLimits,
 ) -> ConnectResult<ConnectOptions> {
     let tls_opts = opts.get("tls");
     let insecure_skip_verify = tls_opts
@@ -97,20 +96,10 @@ fn parse_connect_options(
     let qpack_max_table_capacity =
         parse_qpack_max_table_capacity(&opts).map_err(WtError::from_wire)?;
 
-    let handshake_timeout_ms = opts
-        .get("limits")
-        .and_then(|l| l.get("handshakeTimeoutMs")?.as_u64())
-        .unwrap_or(DEFAULT_HANDSHAKE_TIMEOUT_MS);
-    let idle_timeout_ms = opts
-        .get("limits")
-        .and_then(|l| l.get("idleTimeoutMs")?.as_u64())
-        .unwrap_or(DEFAULT_CLIENT_IDLE_TIMEOUT_MS);
-    // Keep-alive interval defaults to idle/3 so a live-but-quiet connection
-    // survives (up to two lost pings) while a dead path still times out.
-    let keep_alive_interval_ms = opts
-        .get("limits")
-        .and_then(|l| l.get("keepAliveIntervalMs")?.as_u64())
-        .unwrap_or(idle_timeout_ms / 3);
+    let ClientLimits {
+        limits: client_limits,
+        timeouts,
+    } = client;
     let congestion_control = parse_congestion_control(&opts).map_err(WtError::from_wire)?;
     let ca_pem = ca_pem.map(String::from);
     let server_name = server_name.map(String::from);
@@ -125,9 +114,9 @@ fn parse_connect_options(
         require_unreliable,
         enable_0rtt,
         qpack_max_table_capacity,
-        handshake_timeout_ms,
-        idle_timeout_ms,
-        keep_alive_interval_ms,
+        handshake_timeout_ms: timeouts.handshake_ms,
+        idle_timeout_ms: timeouts.idle_ms,
+        keep_alive_interval_ms: timeouts.keep_alive_ms,
         congestion_control,
     })
 }
@@ -222,14 +211,14 @@ async fn connect_pooled(
     })
 }
 
-/// `opts` and `client_limits` were parsed and validated by the caller, which
+/// `opts` and `client` were parsed and validated by the caller, which
 /// throws on those synchronously; every other option error comes back here.
 pub(super) async fn run_connect(
     url: &str,
     opts: serde_json::Value,
-    client_limits: crate::limits::Limits,
+    client: ClientLimits,
 ) -> ConnectResult<RunConnectResult> {
-    let o = parse_connect_options(opts, client_limits)?;
+    let o = parse_connect_options(opts, client)?;
     super::tls::preload_platform_roots(o.insecure_skip_verify)
         .await
         .map_err(|e| WtError::foreign(e.to_string()))?;

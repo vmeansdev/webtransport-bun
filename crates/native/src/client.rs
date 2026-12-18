@@ -10,6 +10,7 @@ mod datagram_read;
 mod datagrams;
 mod env_teardown;
 mod metrics;
+mod options;
 mod qpack;
 mod registry;
 mod resolver;
@@ -59,7 +60,7 @@ pub(crate) use config::{congestion_controller_label, insecure_loopback_client_co
 use close_flush::note_closing_connection;
 use config::{
     build_quic_transport_config, build_wtransport_client_config, check_pooling_compatibility,
-    effective_max_datagram_size, parse_client_limits, parse_client_options,
+    effective_max_datagram_size,
 };
 use connect::run_connect;
 use connect_0rtt::run_connect_0rtt;
@@ -73,6 +74,7 @@ use datagrams::{
     try_reserve_client_queued_bytes, ClientDatagramSendState, FORWARDER_EXIT_WAIT,
 };
 use metrics::{AcceptBiReq, AcceptUniReq, ConnectResult, OpenBiReq, OpenUniReq};
+use options::{parse_client_limits, parse_client_options, ClientLimits};
 use registry::{
     connect_outcome, deliver_session_closed, handle_connect_callback_status, insert_registry_entry,
     remove_client_registry_entry, report_client_registry_recovery, CLIENT_HANDLE_REGISTRY,

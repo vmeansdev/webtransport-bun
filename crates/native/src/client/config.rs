@@ -4,23 +4,6 @@ use super::client_bind_config;
 use super::tls::{build_client_tls_config, build_root_cert_store};
 use std::sync::Arc;
 
-/// The connect options JSON, parsed once for every reader.
-pub(super) fn parse_client_options(
-    opts_json: &str,
-) -> std::result::Result<serde_json::Value, String> {
-    serde_json::from_str(opts_json)
-        .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))
-}
-
-pub(super) fn parse_client_limits(
-    opts: &serde_json::Value,
-) -> std::result::Result<crate::limits::Limits, String> {
-    opts.get("limits").map_or_else(
-        || Ok(crate::limits::Limits::default()),
-        crate::limits::Limits::from_value,
-    )
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CongestionControlMode {
     Default,

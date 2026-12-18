@@ -725,11 +725,13 @@ fn parse_client_options_rejects_invalid_json() {
 #[test]
 fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
     let limits = parse_client_limits(&json!({ "limits": { "maxDatagramSize": 900 } }))
-        .expect("valid limits");
+        .expect("valid limits")
+        .limits;
     assert_eq!(limits.max_datagram_size, 900);
     assert_eq!(
         parse_client_limits(&json!({}))
             .expect("defaults")
+            .limits
             .max_datagram_size,
         crate::limits::Limits::default().max_datagram_size
     );
@@ -740,6 +742,41 @@ fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
     let err = parse_client_limits(&json!({ "limits": { "maxDatagramSize": -1 } }))
         .expect_err("below the floor");
     assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
+}
+
+/// The connect timeouts keep today's client defaults: handshake 10 s, idle
+/// 30 s, keep-alive idle/3 when absent, and an explicit 0 keep-alive is 0.
+#[test]
+fn client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive() {
+    for (handshake, handshake_ms) in [(None, 10_000), (Some(2_500), 2_500)] {
+        for (idle, idle_ms) in [(None, 30_000), (Some(9_000), 9_000)] {
+            for (keep_alive, keep_alive_ms) in [(None, idle_ms / 3), (Some(0), 0), (Some(700), 700)]
+            {
+                let mut limits = serde_json::Map::new();
+                for (key, value) in [
+                    ("handshakeTimeoutMs", handshake),
+                    ("idleTimeoutMs", idle),
+                    ("keepAliveIntervalMs", keep_alive),
+                ] {
+                    if let Some(value) = value {
+                        limits.insert(key.to_string(), json!(value));
+                    }
+                }
+                let case = format!("{handshake:?}/{idle:?}/{keep_alive:?}");
+                let opts = if limits.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "limits": limits })
+                };
+                let t = parse_client_limits(&opts).expect("valid limits").timeouts;
+                assert_eq!(
+                    (t.handshake_ms, t.idle_ms, t.keep_alive_ms),
+                    (handshake_ms, idle_ms, keep_alive_ms),
+                    "{case}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -2356,7 +2393,8 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
         let opts =
             json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
         let url = format!("https://{addr}/");
-        let dial = super::run_connect(&url, opts, crate::limits::Limits::default());
+        let client = parse_client_limits(&opts).expect("valid limits");
+        let dial = super::run_connect(&url, opts, client);
         let (_peer, result) =
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await

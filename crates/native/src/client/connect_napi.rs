@@ -86,7 +86,7 @@ fn connect_inner(
 
     let opts = parse_client_options(&opts_json).map_err(napi::Error::from_reason)?;
     let client_limits = parse_client_limits(&opts).map_err(napi::Error::from_reason)?;
-    let bp_timeout_ms = client_limits.backpressure_timeout_ms;
+    let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
     let log_channel = match log {
         Some(log_fn) => crate::client_log::open_client_log_channel(
             CLIENT_RUNTIME.handle(),
@@ -119,7 +119,7 @@ fn connect_inner(
                         connected,
                         move |closed| deliver_session_closed(&on_closed_tsfn, closed),
                         bp_timeout_ms,
-                        client_limits,
+                        client_limits.limits,
                         log_channel,
                     );
                     let _ = registered.set(id.clone());

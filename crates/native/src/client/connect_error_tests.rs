@@ -34,7 +34,8 @@ fn transport_failure(code: quinn_proto::TransportErrorCode, reason: &str) -> Con
 }
 
 async fn connect_failure(url: &str, opts: serde_json::Value) -> String {
-    match run_connect(url, opts, crate::limits::Limits::default()).await {
+    let client = super::parse_client_limits(&opts).expect("valid limits");
+    match run_connect(url, opts, client).await {
         Ok(_) => panic!("connect to {url} must fail"),
         Err(error) => wire(error),
     }
@@ -47,7 +48,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
     let silent_url = format!("https://{}/", silent.local_addr().unwrap());
     let quick = |extra: serde_json::Value| {
         let mut opts =
-            json!({"tls": {"insecureSkipVerify": true}, "limits": {"handshakeTimeoutMs": 50}});
+            json!({"tls": {"insecureSkipVerify": true}, "limits": {"handshakeTimeoutMs": 100}});
         for (k, v) in extra.as_object().unwrap() {
             opts[k] = v.clone();
         }
