@@ -482,6 +482,42 @@ fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
 }
 
 #[test]
+fn a_purge_keeps_both_the_purged_and_the_kept_entries_in_queue_order() {
+    let mut queue = GroupQueue::default();
+    let tagged = [
+        (2, "a"),
+        (1, "b"),
+        (3, "c"),
+        (1, "d"),
+        (2, "e"),
+        (4, "f"),
+        (1, "g"),
+    ];
+    for (key, tag) in tagged {
+        queue.push_back(GroupEntry {
+            key,
+            payload: GroupPayload::Error(tag.into()),
+        });
+    }
+    let tags = |entries: &mut dyn Iterator<Item = &GroupEntry>| -> Vec<String> {
+        entries
+            .map(|e| match &e.payload {
+                GroupPayload::Error(tag) => tag.clone(),
+                _ => unreachable!("every entry is tagged"),
+            })
+            .collect()
+    };
+    let purged = queue.purge(1);
+    assert_eq!(tags(&mut purged.iter()), ["b", "d", "g"]);
+    assert_eq!(
+        tags(&mut queue.iter()),
+        ["a", "c", "e", "f"],
+        "the kept entries must stay in queue order"
+    );
+    assert_eq!(queue.counts(), HashMap::from([(2, 2), (3, 1), (4, 1)]));
+}
+
+#[test]
 fn the_queue_counts_entries_per_key_and_purges_only_a_key_that_has_some() {
     let mut queue = GroupQueue::default();
     for key in [1, 2, 1, 3] {

@@ -50,15 +50,19 @@ impl GroupQueue {
             return Vec::new();
         };
         let mut purged = Vec::with_capacity(count);
-        let mut kept = VecDeque::with_capacity(self.entries.len() - count);
-        for entry in self.entries.drain(..) {
+        // One turn of the queue in place: the key's entries leave, every
+        // other entry goes back to the end, so their order is kept without
+        // a second queue.
+        for _ in 0..self.entries.len() {
+            let Some(entry) = self.entries.pop_front() else {
+                break;
+            };
             if entry.key == key {
                 purged.push(entry);
             } else {
-                kept.push_back(entry);
+                self.entries.push_back(entry);
             }
         }
-        self.entries = kept;
         purged
     }
 
