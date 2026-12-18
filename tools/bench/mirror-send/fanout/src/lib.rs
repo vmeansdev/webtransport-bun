@@ -34,12 +34,12 @@
 
 use bytes::Bytes;
 use dashmap::DashMap;
-use napi::bindgen_prelude::{Buffer, Uint32Array, Uint8Array};
+use napi::bindgen_prelude::{Buffer, Uint8Array, Uint32Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 struct Target {
     out: AtomicU64,
@@ -190,11 +190,7 @@ pub fn mirror_ids(ids: Vec<String>, data: Uint8Array) -> MirrorResult {
             Some(t) => deliver(&t, &payload),
             None => false,
         };
-        if ok {
-            sent += 1
-        } else {
-            failed += 1
-        }
+        if ok { sent += 1 } else { failed += 1 }
     }
     MirrorResult {
         sent,
@@ -212,11 +208,7 @@ pub fn mirror_keys(keys: Uint32Array, data: Uint8Array) -> MirrorResult {
             Some(t) => deliver(&t, &payload),
             None => false,
         };
-        if ok {
-            sent += 1
-        } else {
-            failed += 1
-        }
+        if ok { sent += 1 } else { failed += 1 }
     }
     MirrorResult {
         sent,
