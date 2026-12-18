@@ -54,10 +54,12 @@ fn read_self() -> String {
     // list would be an invalid value.
     let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED as u32;
     let mut priority: libc::c_int = 0;
-    // SAFETY: both out-pointers are locals; `qos_class_t` is a 32-bit integer in C.
-    let rc = unsafe {
-        libc::pthread_get_qos_class_np(libc::pthread_self(), (&raw mut class).cast(), &mut priority)
-    };
+    // SAFETY: pthread_self has no preconditions and names the calling thread.
+    let this = unsafe { libc::pthread_self() };
+    // SAFETY: `this` is the live calling thread, both out-pointers are locals,
+    // and `qos_class_t` is a 32-bit integer in C.
+    let rc =
+        unsafe { libc::pthread_get_qos_class_np(this, (&raw mut class).cast(), &mut priority) };
     if rc != 0 {
         return format!("{{\"error\":{rc}}}");
     }

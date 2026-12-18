@@ -1686,8 +1686,8 @@
   },
   "file/crates/reference/src/mmo_client/thread_qos.rs": {
     "decision": "no-default",
-    "digest": "f1c7c9ce2b2035e8aa9a03ac9dc25c0f5fa2bbc0258234cd9e813cc00d3a8661",
-    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed"
+    "digest": "24df019ece20e8b89379b9d2362cee5132e306648eeb1cb4e9596defa0a3429f",
+    "reason": "crates/reference/src/mmo_client/thread_qos.rs: phase 6 P4 review — 11c72c65 replaces the lazily parsed requested() (which called process::exit from the first caller) with init(), called by main, and a plain OnceLock read; the unwrap_or_else candidate that held the exit is gone. Unset or empty still means no request. Adds a_refused_class_is_never_recorded. No shipped default is added or changed. Then phase 6 review fix — a_refused_class_is_never_recorded now checks the REQUESTED slot itself and records a valid class after the refusal, so a mutant that stores parse(..).ok().flatten() fails (probe 5804). Test-only; no shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed"
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",
@@ -2281,8 +2281,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic/linux_tests.rs": {
     "decision": "no-default",
-    "digest": "fee4dfb7e5c0242d8ae23b44ee604d14a9398affe2e911dc9fcdb08b40ddfdf0",
-    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "a2af095f456e0052f51f364a49378b48b65923cc5f1c52c6fb99d3b5659bf862",
+    "reason": "crates/reference/src/receiver_diagnostic/linux_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — every unsafe block holds one operation under its own SAFETY comment; no shipped default is added or changed"
   },
   "file/crates/reference/src/receiver_diagnostic_tests.rs": {
     "decision": "no-default",

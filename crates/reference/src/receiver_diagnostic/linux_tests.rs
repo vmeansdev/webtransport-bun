@@ -1,6 +1,16 @@
 use super::*;
 use std::os::fd::IntoRawFd;
 
+fn own_pid() -> libc::pid_t {
+    // SAFETY: getpid has no preconditions and cannot fail.
+    unsafe { libc::getpid() }
+}
+
+fn own_euid() -> libc::uid_t {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 // Count calls at the socket boundary while retaining the real kernel result.
 pub(super) struct CountedSocket {
     inner: UnixDatagram,
@@ -33,8 +43,8 @@ fn pair() -> (Channel, UnixDatagram) {
         child.into_raw_fd(),
         "a".repeat(64),
         false,
-        unsafe { libc::getpid() },
-        unsafe { libc::geteuid() },
+        own_pid(),
+        own_euid(),
     )
     .unwrap();
     (channel, parent)
@@ -74,43 +84,38 @@ fn descriptor_flags_peer_validation_and_drop() {
     // Rust creates close-on-exec sockets. Clear this bit to exercise its
     // installation by Channel rather than the standard library default.
     let fd = child.as_raw_fd();
+    // SAFETY: `fd` is the open socket `child` still owns; F_SETFD only
+    // changes its descriptor flags.
     assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFD, 0) }, 0);
     child.set_nonblocking(false).unwrap();
     let channel = Channel::with_peer(
         child.into_raw_fd(),
         "a".repeat(64),
         false,
-        unsafe { libc::getpid() },
-        unsafe { libc::geteuid() },
+        own_pid(),
+        own_euid(),
     )
     .unwrap();
     let fd = channel.socket.as_raw_fd();
+    // SAFETY: `fd` is the open socket `channel` owns; F_GETFD reads flags only.
     let descriptor = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    // SAFETY: `fd` is the open socket `channel` owns; F_GETFL reads flags only.
     let status = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     assert!(descriptor >= 0 && status >= 0);
     assert_ne!(descriptor & libc::FD_CLOEXEC, 0);
     assert_ne!(status & libc::O_NONBLOCK, 0);
     drop(channel);
     assert_peer_closed(&parent);
-    for (pid, uid) in [
-        (unsafe { libc::getpid() } + 1, unsafe { libc::geteuid() }),
-        (unsafe { libc::getpid() }, unsafe { libc::geteuid() } + 1),
-    ] {
+    for (pid, uid) in [(own_pid() + 1, own_euid()), (own_pid(), own_euid() + 1)] {
         let (child, _parent) = UnixDatagram::pair().unwrap();
         assert!(Channel::with_peer(child.into_raw_fd(), "a".repeat(64), false, pid, uid).is_err());
     }
     assert!(Channel::open(2, "a".repeat(64), false).is_err());
     assert!(Channel::open(i32::MAX, "a".repeat(64), false).is_err());
     let reject_socket = |fd| {
-        Channel::with_peer(
-            fd,
-            "a".repeat(64),
-            false,
-            unsafe { libc::getpid() },
-            unsafe { libc::geteuid() },
-        )
-        .err()
-        .expect("invalid socket accepted")
+        Channel::with_peer(fd, "a".repeat(64), false, own_pid(), own_euid())
+            .err()
+            .expect("invalid socket accepted")
     };
     let unconnected = UnixDatagram::unbound().unwrap();
     assert_eq!(

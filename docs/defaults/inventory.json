@@ -3339,7 +3339,7 @@
     "sha256": "4f11193e8b9032071092e30521384e9d718b79dea019d1a7b20a1d51074be14d"
   },
   "crates/reference/src/mmo_client/thread_qos.rs": {
-    "sha256": "7d323cd84b2e08b3888cb4fe1bce95f622e402a42f8481bc2daad46b9dc5ceb3",
+    "sha256": "471f923055a2a2e5bc8ba60a5e16bfeb47f577338af6e4d1fbf4607301a8f028",
     "candidates": [
       ".unwrap_or_else(|| \"null\".to_string());"
     ]
@@ -3470,7 +3470,7 @@
     ]
   },
   "crates/reference/src/receiver_diagnostic/linux_tests.rs": {
-    "sha256": "0ebbb3eaf7f81451cfdfeebbddc13da0b9a8a40528438768b7d2a0c32ac9d6f9"
+    "sha256": "81af8b46144aacfaefb26eb523c68fd9489851ad75031c56d33d896e7ae19b76"
   },
   "crates/reference/src/receiver_diagnostic_tests.rs": {
     "sha256": "17ab5429054f5db4dd721afae26fd630cf977082f58b00bbb8725ef503252fdb",
