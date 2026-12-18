@@ -2263,7 +2263,7 @@
     "sha256": "4161e9ae4666ab3d8d8ee5e102bda3cd0d1d21016f6ffcf90abff2975f7a8735"
   },
   "crates/native/src/stream_sink_tests.rs": {
-    "sha256": "568ed5cc53596f3d3e0b622012dc0492b6c7500ee353ed8456518088039eaafd",
+    "sha256": "0571d787da555f11f41aff0945a2946a73aa12637334c8062ad84c625ae331b2",
     "candidates": [
       "aux: 0,",
       "const CAP: u32 = 1024;",

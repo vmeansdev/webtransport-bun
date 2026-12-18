@@ -776,8 +776,8 @@
   },
   "file/crates/native/src/stream_sink_tests.rs": {
     "decision": "no-default",
-    "digest": "e758721093a65dcb63f833a53e5faed2ac7afece688d7c4b5d053e1b4901e1cc",
-    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault. No shipped default is added or changed."
+    "digest": "0d8938ae65c17b34f6281e35d877fdbb9df0a04be31cd8197a8e9bc5cd3fdaa7",
+    "reason": "crates/native/src/stream_sink_tests.rs: wave 2 — 86dc3393 Type the deframer's wire faults and delete the unused Deframer::push; e66fe4e1 Report an oversized ring payload as a PushOutcome; b575eef1 Validate sink framing once into a ValidFraming; aea40464 Check the terminal reserve against the private cost only; 13b76197 Deliver every frame cut before a framing fault.; review fixes — d66d5d9b Skip empty chunks in the any-split framing fault test. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
