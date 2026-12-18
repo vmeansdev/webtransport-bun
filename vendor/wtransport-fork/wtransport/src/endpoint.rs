@@ -129,6 +129,13 @@ impl<Side> Endpoint<Side> {
     pub fn open_connections(&self) -> usize {
         self.endpoint.open_connections()
     }
+
+    /// The underlying QUIC endpoint.
+    #[cfg(feature = "quinn")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "quinn")))]
+    pub fn quic_endpoint(&self) -> &quinn::Endpoint {
+        &self.endpoint
+    }
 }
 
 impl Endpoint<endpoint_side::Server> {
@@ -163,20 +170,26 @@ impl Endpoint<endpoint_side::Server> {
     }
 
     /// Get the next incoming connection attempt from a client.
+    ///
+    /// # Panics
+    ///
+    /// If the endpoint is closed or its driver is lost; see [`Self::try_accept`].
     pub async fn accept(&self) -> IncomingSession {
-        let quic_incoming = self
-            .endpoint
-            .accept()
-            .await
-            .expect("Endpoint cannot be closed");
+        self.try_accept().await.expect("Endpoint cannot be closed")
+    }
+
+    /// Get the next incoming connection attempt from a client, or `None` once the
+    /// endpoint can accept no more: it was closed, or its driver was lost.
+    pub async fn try_accept(&self) -> Option<IncomingSession> {
+        let quic_incoming = self.endpoint.accept().await?;
 
         debug!("New incoming QUIC connection");
 
-        IncomingSession {
+        Some(IncomingSession {
             quic_incoming,
             zero_rtt: self.side.zero_rtt.load(Ordering::Relaxed),
             qpack_max_table_capacity: self.side.qpack_max_table_capacity.load(Ordering::Relaxed),
-        }
+        })
     }
 
     /// Refuses every connection attempt still queued for [`Self::accept`], and returns

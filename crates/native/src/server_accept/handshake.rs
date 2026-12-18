@@ -1,17 +1,14 @@
-//! Server accept loop, handshake timeout/admission, rate limiting, and maxSessions gate.
+//! Server handshake timeout/admission, rate limiting, and maxSessions gate.
 
 use super::{session_counters, session_driver, HandshakeAdmission};
-use crate::close_info::{
-    LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE, SERVER_CLOSING_CLOSE_CODE,
-    SERVER_CLOSING_CLOSE_REASON,
-};
+use crate::close_info::{LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE};
 use crate::runtime_events::{emit_log, log_observed};
-use crate::{limits, panic_guard, rate_limit, server, server_metrics, spawn_tracked};
+use crate::{limits, panic_guard, rate_limit, server, server_metrics};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::watch;
-use wtransport::{Endpoint, VarInt};
+use wtransport::VarInt;
 
 #[derive(Clone)]
 pub(super) struct AcceptCtx {
@@ -28,7 +25,12 @@ pub(super) struct AcceptCtx {
 }
 
 impl AcceptCtx {
-    fn log(&self, level: &str, msg: std::fmt::Arguments<'_>, peer: Option<(IpAddr, u32)>) {
+    pub(super) fn log(
+        &self,
+        level: &str,
+        msg: std::fmt::Arguments<'_>,
+        peer: Option<(IpAddr, u32)>,
+    ) {
         let peer = peer
             .filter(|_| log_observed(&self.log_tx))
             .map(|(ip, port)| (ip.to_string(), port));
@@ -38,64 +40,6 @@ impl AcceptCtx {
         };
         emit_log(&self.log_tx, !self.debug_logs, level, msg, None, ip, port);
     }
-}
-
-pub(super) fn spawn_accept_loop(
-    server_ep: Endpoint<wtransport::endpoint::endpoint_side::Server>,
-    mut shutdown_rx: watch::Receiver<()>,
-    ctx: AcceptCtx,
-) {
-    let owner_server_id = ctx.owner_server_id;
-    let metrics = Arc::clone(&ctx.metrics);
-    spawn_tracked::spawn_tracked(
-        metrics,
-        owner_server_id,
-        spawn_tracked::TaskKind::Accept,
-        panic_guard::PanicScope::Server(owner_server_id),
-        async move {
-            loop {
-                let incoming = server_ep.accept();
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        // `close_all_for_owner` closes every session still
-                        // registered with 3993; the endpoint close below would
-                        // overwrite the close of one the application ended
-                        // just before, so let those get out first.
-                        crate::session_registry::wait_for_owner_closes(owner_server_id).await;
-                        server_ep.close(
-                            VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
-                            SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-                        );
-                        // Attempts that arrived after the loop stopped accepting
-                        // would otherwise be dropped unanswered.
-                        server_ep.refuse_queued().await;
-                        break;
-                    }
-                    incoming_session = incoming => {
-                        let handshake = server::HandshakeDeadline::start(ctx.limits.handshake_timeout_ms);
-                        if !ctx.metrics.try_acquire_handshake(ctx.limits.max_handshakes_in_flight) {
-                            incoming_session.refuse();
-                            ctx.metrics.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                            ctx.log("warn", format_args!("limit exceeded: maxHandshakesInFlight"), None);
-                            continue;
-                        }
-                        let admission = HandshakeAdmission::new(Arc::clone(&ctx.metrics));
-                        let task_ctx = ctx.clone();
-                        spawn_tracked::spawn_tracked(
-                            Arc::clone(&ctx.metrics),
-                            ctx.owner_server_id,
-                            spawn_tracked::TaskKind::Session,
-                            // Dropping the task gives back its slots and closes its connection.
-                            panic_guard::PanicScope::LogOnly,
-                            async move {
-                                handle_incoming_session(incoming_session, handshake, admission, task_ctx).await;
-                            },
-                        );
-                    }
-                }
-            }
-        },
-    );
 }
 
 /// An error and its sources as `outer <- inner <- ...`, written only when a
@@ -114,7 +58,7 @@ impl std::fmt::Display for ErrorChain<'_> {
     }
 }
 
-async fn handle_incoming_session(
+pub(super) async fn handle_incoming_session(
     incoming_session: wtransport::endpoint::IncomingSession,
     handshake: server::HandshakeDeadline,
     handshake_admission: HandshakeAdmission,

@@ -1,5 +1,6 @@
 //! Server endpoint construction and accept-loop bootstrap.
 
+mod accept_loop;
 mod datagram_loop;
 mod handshake;
 mod session_counters;
@@ -106,7 +107,7 @@ pub(crate) fn spawn_wtransport_server(
                         return;
                     }
                 };
-                handshake::spawn_accept_loop(
+                accept_loop::spawn_accept_loop(
                     server,
                     shutdown_rx.clone(),
                     handshake::AcceptCtx {

@@ -18520,7 +18520,7 @@
     "value_size: 16"
   ],
   "5622": [
-    "crates/native/src/server_accept/handshake.rs",
+    "crates/native/src/server_accept/accept_loop.rs",
     "panic_guard::PanicScope::LogOnly",
     "panic_guard::PanicScope::Server(ctx.owner_server_id)",
     "native",
