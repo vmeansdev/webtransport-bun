@@ -1960,13 +1960,110 @@ fn line_send_state(capacity: usize) -> (super::ClientDatagramSendState, mpsc::Re
     (state, rx)
 }
 
+fn join_uncharged(line: &Arc<super::ClientSendLine>) -> super::ClientLinePlace {
+    super::ClientSendLine::join_charged(line, 0, u64::MAX, false).expect("nothing charged")
+}
+
+#[test]
+fn waiting_client_sends_are_charged_up_to_the_budget_and_give_it_back_on_drop() {
+    let line = Arc::new(super::ClientSendLine::default());
+    let a = super::ClientSendLine::join_charged(&line, 60, 100, false).expect("within");
+    let b = super::ClientSendLine::join_charged(&line, 40, 100, false).expect("at the cap");
+    assert_eq!(line.bytes_waiting(), 100);
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, false).is_none(),
+        "one byte over the cap is refused before any copy"
+    );
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, true).is_none(),
+        "a batch is let past the cap only on an idle line"
+    );
+    // Part given back by a reservation, the rest by the drop, never twice.
+    a.uncharge(10);
+    assert_eq!(line.bytes_waiting(), 90);
+    a.uncharge(100);
+    assert_eq!(line.bytes_waiting(), 40);
+    drop(a);
+    assert_eq!(line.bytes_waiting(), 40);
+    drop(b);
+    assert_eq!(line.bytes_waiting(), 0);
+    assert!(line.is_empty());
+}
+
+#[test]
+fn a_batch_over_the_budget_goes_in_on_an_idle_line_and_then_holds_the_line() {
+    let line = Arc::new(super::ClientSendLine::default());
+    let big = super::ClientSendLine::join_charged(&line, 500, 100, true).expect("idle line");
+    assert_eq!(line.bytes_waiting(), 500);
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, false).is_none(),
+        "a single send waiting behind an oversized batch is refused"
+    );
+    assert!(super::ClientSendLine::join_charged(&line, 1, 100, true).is_none());
+    drop(big);
+    assert!(super::ClientSendLine::join_charged(&line, 1, 100, false).is_some());
+}
+
+#[test]
+fn a_batch_charges_only_the_prefix_one_call_carries() {
+    let cap = crate::datagram_batch::DATAGRAM_BATCH_MAX as usize;
+    assert_eq!(
+        crate::datagram_batch::batch_charge(std::iter::repeat_n(10, cap + 5)),
+        10 * cap as u64
+    );
+    assert_eq!(crate::datagram_batch::batch_charge([3, 4].into_iter()), 7);
+}
+
+#[tokio::test]
+async fn each_sent_element_moves_its_charge_to_the_queue_and_a_failure_returns_the_rest() {
+    let (state, mut rx) = line_send_state(8);
+    let place = super::ClientSendLine::join_charged(&state.line, 30, 100, true).expect("idle");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    state
+        .send_one(vec![0; 10], deadline, Some(&place))
+        .await
+        .expect("sent");
+    assert_eq!(state.line.bytes_waiting(), 20);
+    assert_eq!(
+        state.client_metrics.queued_bytes.load(Ordering::Relaxed),
+        10
+    );
+    // Element k fails (oversized): what it and the rest were charged returns
+    // with the place, and nothing is counted twice.
+    let err = state
+        .send_one(vec![0; 1300], deadline, Some(&place))
+        .await
+        .expect_err("oversized");
+    assert_eq!(err.reason, "E_QUEUE_FULL");
+    assert_eq!(state.line.bytes_waiting(), 20);
+    drop(place);
+    assert_eq!(state.line.bytes_waiting(), 0);
+    assert_eq!(rx.recv().await.map(|b| b.len()), Some(10));
+}
+
+#[tokio::test]
+async fn a_client_send_that_times_out_in_line_returns_its_charge() {
+    let (state, _rx) = line_send_state(1);
+    let ahead = join_uncharged(&state.line);
+    let place = super::ClientSendLine::join_charged(&state.line, 5, 100, false).expect("within");
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
+    let err = state
+        .send_one(vec![1; 5], deadline, Some(&place))
+        .await
+        .expect_err("the place ahead never leaves");
+    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    drop(place);
+    assert_eq!(state.line.bytes_waiting(), 0);
+    drop(ahead);
+}
+
 #[tokio::test]
 async fn the_client_send_line_serves_places_in_join_order() {
     let line = Arc::new(super::ClientSendLine::default());
     assert!(line.is_empty());
-    let first = super::ClientSendLine::join(&line);
-    let second = super::ClientSendLine::join(&line);
-    let third = super::ClientSendLine::join(&line);
+    let first = join_uncharged(&line);
+    let second = join_uncharged(&line);
+    let third = join_uncharged(&line);
     let soon = tokio::time::Instant::now() + Duration::from_millis(30);
     assert!(!second.wait_turn(soon).await);
     let later = tokio::time::Instant::now() + Duration::from_millis(500);
@@ -1988,7 +2085,7 @@ async fn the_client_send_line_serves_places_in_join_order() {
 #[tokio::test]
 async fn a_client_send_made_while_one_waits_goes_behind_it() {
     let (state, _rx) = line_send_state(4);
-    let place = super::ClientSendLine::join(&state.line);
+    let place = join_uncharged(&state.line);
     assert_eq!(
         state.try_send_one(b"x"),
         Err(crate::session::SendRefusal::WouldBlock)
@@ -2004,7 +2101,7 @@ async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
     assert_eq!(state.try_send_one(&[0]), Ok(()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let places: Vec<_> = (1u8..=5)
-        .map(|tag| (tag, super::ClientSendLine::join(&state.line)))
+        .map(|tag| (tag, join_uncharged(&state.line)))
         .collect();
     let mut sends = Vec::new();
     for (tag, place) in places.into_iter().rev() {
@@ -2030,8 +2127,8 @@ async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
 #[tokio::test]
 async fn a_parked_client_send_times_out_while_waiting_for_its_turn() {
     let (state, _rx) = line_send_state(1);
-    let ahead = super::ClientSendLine::join(&state.line);
-    let place = super::ClientSendLine::join(&state.line);
+    let ahead = join_uncharged(&state.line);
+    let place = join_uncharged(&state.line);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
     let err = state
         .send_one(vec![1], deadline, Some(&place))

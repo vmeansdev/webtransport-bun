@@ -114,6 +114,10 @@ impl ClientDatagramSendState {
         if !try_reserve_client_queued_bytes(&self.client_metrics, self.datagram_budget_bytes, sz) {
             return Err(napi::Error::from_reason("E_QUEUE_FULL"));
         }
+        // The queued-byte reservation now counts these bytes.
+        if let Some(place) = place {
+            place.uncharge(sz);
+        }
         match tokio::time::timeout_at(deadline, self.tx.send(bytes)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(_send_err)) => {
