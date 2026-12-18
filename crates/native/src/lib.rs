@@ -137,6 +137,7 @@ pub mod server_tls;
 pub mod session;
 pub mod session_napi;
 pub mod session_registry;
+pub mod socket_witness;
 pub mod spawn_tracked;
 pub(crate) mod stream_fault;
 pub mod stream_sink;

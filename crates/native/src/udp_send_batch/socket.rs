@@ -10,6 +10,9 @@ pub(crate) struct BatchedUdpSocket {
     pub(super) backpressure: Arc<Backpressure>,
     pub(super) budget: Arc<OutputBudget>,
     pub(super) flusher: Option<std::thread::JoinHandle<()>>,
+    /// Last field, so it drops after every descriptor this socket holds; the
+    /// flusher thread holds a clone that drops after its own socket handle.
+    pub(super) release: Arc<()>,
 }
 
 impl std::fmt::Debug for BatchedUdpSocket {
@@ -47,9 +50,14 @@ impl BatchedUdpSocket {
             ..Backpressure::default()
         });
         let flusher_backpressure = Arc::clone(&backpressure);
+        let release = Arc::new(());
+        let flusher_release = Arc::clone(&release);
         let flusher = std::thread::Builder::new()
             .name("wt-udp-send-batch".to_string())
             .spawn(move || {
+                // Declared first, so it drops after `flusher_socket`, which
+                // the loop consumes.
+                let _release = flusher_release;
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     #[cfg(test)]
                     if PANIC_ON_START.swap(false, Ordering::SeqCst) {
@@ -68,6 +76,7 @@ impl BatchedUdpSocket {
             backpressure,
             budget: OutputBudget::new(batch),
             flusher: Some(flusher),
+            release,
         })
     }
 }

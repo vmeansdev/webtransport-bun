@@ -143,6 +143,8 @@ pub struct ServerMetrics {
     /// Where the first abandoned-stream warning goes; set once at server start.
     // Weak, so this never keeps the log channel open past the server's close.
     abandoned_stream_log: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::LogEvent>>,
+    /// The UDP socket the endpoint wrapped, which `close()` waits for.
+    pub(crate) udp_socket: Arc<crate::socket_witness::SocketWitness>,
     /// Sessions the QUIC idle timeout ended — the peer stopped speaking and
     /// never came back.
     pub sessions_closed_by_idle: AtomicU64,

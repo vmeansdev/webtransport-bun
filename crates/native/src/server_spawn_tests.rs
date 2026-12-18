@@ -61,7 +61,9 @@ fn spawn_server_instance_binds_ephemeral_port_and_shuts_down() {
             grace_period: Duration::from_millis(500),
             abort_period: Duration::from_millis(200),
             poll_interval: Duration::from_millis(10),
+            socket_release: Duration::from_secs(1),
         },
+        &None,
     ));
     assert!(drain.is_none(), "unexpected drain diagnostic: {drain:?}");
 }

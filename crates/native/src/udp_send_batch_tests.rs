@@ -447,6 +447,7 @@ where
         backpressure,
         budget: OutputBudget::new(2),
         flusher: Some(flusher),
+        release: Arc::default(),
     });
     drop(guard);
     (runtime, socket)
@@ -748,7 +749,7 @@ fn batch_zero_runtime_returns_the_stock_quinn_socket_and_poller() {
     let guard = runtime.enter();
     let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let socket = wtransport::quinn::Runtime::wrap_udp_socket(
-        &BatchedRuntime::new(wtransport::quinn::TokioRuntime),
+        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::default()),
         raw,
     )
     .unwrap();
@@ -1731,4 +1732,51 @@ fn dropping_an_idle_socket_does_not_wait_out_the_flusher_poll() {
     let took = started.elapsed();
     assert!(took < Duration::from_millis(30), "drop took {took:?}");
     drop(runtime);
+}
+
+#[test]
+fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let witness = Arc::<crate::socket_witness::SocketWitness>::default();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = raw.local_addr().unwrap();
+    let socket = wtransport::quinn::Runtime::wrap_udp_socket(
+        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::clone(&witness)),
+        raw,
+    )
+    .unwrap();
+    assert!(!witness.released());
+    drop(socket);
+    assert!(witness.released());
+    std::net::UdpSocket::bind(addr).expect("the port is free once released");
+    drop(guard);
+}
+
+#[test]
+fn a_batched_socket_reads_released_only_once_every_descriptor_is_closed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let witness = crate::socket_witness::SocketWitness::default();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    raw.set_nonblocking(true).unwrap();
+    let addr = raw.local_addr().unwrap();
+    let inner = wtransport::quinn::Runtime::wrap_udp_socket(
+        &wtransport::quinn::TokioRuntime,
+        raw.try_clone().unwrap(),
+    )
+    .unwrap();
+    witness.record_socket(&inner);
+    let socket = super::wrap(inner, raw, &witness).unwrap();
+    assert!(!witness.released());
+    drop(socket);
+    assert!(witness.released());
+    std::net::UdpSocket::bind(addr).expect("no descriptor of the batched socket is left");
+    drop(guard);
 }

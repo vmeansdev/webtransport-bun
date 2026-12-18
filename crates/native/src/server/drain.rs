@@ -53,6 +53,8 @@ pub(crate) struct CloseDrainTiming {
     pub(crate) grace_period: Duration,
     pub(crate) abort_period: Duration,
     pub(crate) poll_interval: Duration,
+    /// After a clean drain, how long close waits for the UDP socket at most.
+    pub(crate) socket_release: Duration,
 }
 
 impl CloseDrainTiming {
@@ -61,9 +63,13 @@ impl CloseDrainTiming {
             grace_period: Duration::from_secs(5),
             abort_period: Duration::from_secs(5),
             poll_interval: Duration::from_millis(50),
+            socket_release: Duration::from_secs(1),
         }
     }
 }
+
+pub(crate) const SOCKET_HELD_LOG: &str =
+    "server close: the UDP socket was still held after the drain; close resolved without it";
 
 /// Whether nothing this server owns can still run.
 ///
@@ -86,10 +92,17 @@ pub(crate) fn server_runtime_is_idle(
         && pending_async_ops == 0
 }
 
+/// Waits for this server's tasks, sessions and N-API promises to finish,
+/// aborting them after the grace period. After a drain that needed no abort it
+/// also waits for the endpoint's UDP socket to close, so the port can be bound
+/// again at once; that wait ends at the phase deadline or `socket_release`
+/// after the drain went idle, whichever is first, and its expiry is not an
+/// error. `log` hears, once, that it expired.
 pub(crate) async fn wait_for_server_drain(
     metrics: &ServerMetrics,
     server_id: u64,
     timing: CloseDrainTiming,
+    log: &Option<tokio::sync::mpsc::Sender<crate::LogEvent>>,
 ) -> Option<String> {
     let mut aborted_tasks = 0usize;
     let mut abort_attempted = false;
@@ -111,6 +124,9 @@ pub(crate) async fn wait_for_server_drain(
             )
         {
             crate::async_ops::forget_owner(server_id);
+            if !abort_attempted {
+                wait_for_socket_release(metrics, timing, phase_deadline, log).await;
+            }
             return None;
         }
 
@@ -142,6 +158,31 @@ pub(crate) async fn wait_for_server_drain(
                     crate::async_ops::owner_breakdown(server_id),
                 ));
             }
+        }
+        tokio::time::sleep(timing.poll_interval).await;
+    }
+}
+
+async fn wait_for_socket_release(
+    metrics: &ServerMetrics,
+    timing: CloseDrainTiming,
+    phase_deadline: tokio::time::Instant,
+    log: &Option<tokio::sync::mpsc::Sender<crate::LogEvent>>,
+) {
+    let limit = phase_deadline.min(tokio::time::Instant::now() + timing.socket_release);
+    while !metrics.udp_socket.released() {
+        if tokio::time::Instant::now() >= limit {
+            // The text names no peer, so it is never redacted.
+            crate::emit_log(
+                log,
+                false,
+                "debug",
+                format_args!("{SOCKET_HELD_LOG}"),
+                None,
+                None,
+                None,
+            );
+            return;
         }
         tokio::time::sleep(timing.poll_interval).await;
     }

@@ -138,6 +138,7 @@ fn build_server_endpoint(
         enable_0rtt,
         qpack_max_table_capacity,
         bind,
+        metrics,
         ..
     } = spawn;
     let (owner_server_id, port, congestion_control, enable_0rtt, qpack_max_table_capacity) = (
@@ -228,7 +229,7 @@ fn build_server_endpoint(
 
     let split_runtime = match quic_runtime::server_recv_runtime_mode() {
         quic_runtime::RecvRuntimeMode::Dedicated => Some(
-            quic_runtime::SplitRuntime::new(owner_server_id)
+            quic_runtime::SplitRuntime::new(owner_server_id, Arc::clone(&metrics.udp_socket))
                 .map_err(|e| format!("failed to create the dedicated QUIC receive runtime: {e}"))?,
         ),
         quic_runtime::RecvRuntimeMode::Shared => None,
@@ -237,6 +238,7 @@ fn build_server_endpoint(
         Some(rt) => Arc::clone(rt) as Arc<dyn wtransport::quinn::Runtime>,
         None => Arc::new(udp_send_batch::BatchedRuntime::new(
             wtransport::quinn::TokioRuntime,
+            Arc::clone(&metrics.udp_socket),
         )),
     };
     let server = Endpoint::server_with_runtime(config, quinn_runtime)

@@ -654,7 +654,9 @@ async fn wait_for_server_drain_aborts_tracked_tasks() {
             grace_period: Duration::ZERO,
             abort_period: Duration::ZERO,
             poll_interval: Duration::from_millis(1),
+            socket_release: Duration::from_secs(1),
         },
+        &None,
     )
     .await
     .expect("stale gauge after abort must time out");
@@ -681,6 +683,124 @@ fn close_drain_timing_production_values_are_stable() {
     assert_eq!(timing.grace_period, Duration::from_secs(5));
     assert_eq!(timing.abort_period, Duration::from_secs(5));
     assert_eq!(timing.poll_interval, Duration::from_millis(50));
+    assert_eq!(timing.socket_release, Duration::from_secs(1));
+}
+
+fn hold_socket(metrics: &ServerMetrics) -> Arc<()> {
+    let token = Arc::new(());
+    metrics.udp_socket.record_token(&token);
+    token
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once() {
+    let metrics = ServerMetrics::default();
+    let _held = hold_socket(&metrics);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let started = tokio::time::Instant::now();
+    let result = wait_for_server_drain(
+        &metrics,
+        u64::MAX - 40,
+        CloseDrainTiming::production(),
+        &Some(tx),
+    )
+    .await;
+    assert_eq!(result, None, "a held socket is not an error");
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_secs(1) && waited < Duration::from_millis(1100),
+        "{waited:?}"
+    );
+    let note: crate::LogEvent = rx.try_recv().expect("one note");
+    assert_eq!(
+        (note.level.as_str(), note.msg.as_str()),
+        ("debug", crate::server::SOCKET_HELD_LOG)
+    );
+    assert!(rx.try_recv().is_err(), "noted once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clean_close_returns_at_the_poll_after_the_socket_goes() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let held = hold_socket(&metrics);
+    let started = tokio::time::Instant::now();
+    let drain = tokio::spawn({
+        let metrics = Arc::clone(&metrics);
+        async move {
+            wait_for_server_drain(
+                &metrics,
+                u64::MAX - 41,
+                CloseDrainTiming::production(),
+                &None,
+            )
+            .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(!drain.is_finished(), "waits while the socket is held");
+    drop(held);
+    assert_eq!(drain.await.expect("join"), None);
+    assert!(
+        started.elapsed() <= Duration::from_millis(200),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_socket_wait_never_outlasts_the_current_phase_deadline() {
+    let metrics = ServerMetrics::default();
+    let _held = hold_socket(&metrics);
+    let started = tokio::time::Instant::now();
+    let timing = CloseDrainTiming {
+        grace_period: Duration::from_millis(300),
+        ..CloseDrainTiming::production()
+    };
+    assert_eq!(
+        wait_for_server_drain(&metrics, u64::MAX - 42, timing, &None).await,
+        None
+    );
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(300) && waited < Duration::from_millis(400),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait() {
+    use crate::spawn_tracked::{spawn_tracked, TaskKind};
+    let server_id = u64::MAX - 43;
+    let metrics = Arc::new(ServerMetrics::default());
+    let _held = hold_socket(&metrics);
+    spawn_tracked(
+        Arc::clone(&metrics),
+        server_id,
+        TaskKind::Session,
+        crate::panic_guard::PanicScope::Server(server_id),
+        async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        },
+    );
+    let started = std::time::Instant::now();
+    let result = wait_for_server_drain(
+        &metrics,
+        server_id,
+        CloseDrainTiming {
+            grace_period: Duration::ZERO,
+            abort_period: Duration::from_secs(5),
+            poll_interval: Duration::from_millis(1),
+            socket_release: Duration::from_secs(1),
+        },
+        &None,
+    )
+    .await;
+    assert_eq!(result, None);
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -695,7 +815,9 @@ async fn wait_for_server_drain_returns_immediately_when_already_idle() {
             grace_period: Duration::from_secs(5),
             abort_period: Duration::from_secs(5),
             poll_interval: Duration::from_millis(50),
+            socket_release: Duration::from_secs(1),
         },
+        &None,
     )
     .await;
     assert_eq!(started.elapsed(), Duration::ZERO);
@@ -721,7 +843,9 @@ async fn wait_for_server_drain_clears_when_gauges_drop_during_grace() {
             grace_period: Duration::from_millis(200),
             abort_period: Duration::from_millis(200),
             poll_interval: Duration::from_millis(5),
+            socket_release: Duration::from_secs(1),
         },
+        &None,
     )
     .await;
     assert_eq!(started.elapsed(), Duration::from_millis(15));
@@ -746,7 +870,9 @@ async fn stale_gauges_without_tracked_tasks_time_out_after_abort_phase() {
                 grace_period: Duration::ZERO,
                 abort_period: Duration::ZERO,
                 poll_interval: Duration::from_millis(1),
+                socket_release: Duration::from_secs(1),
             },
+            &None,
         ),
     )
     .await
@@ -791,7 +917,7 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
     let started = tokio::time::Instant::now();
     let error = tokio::time::timeout(
         Duration::from_secs(11),
-        wait_for_server_drain(&metrics, owner, timing),
+        wait_for_server_drain(&metrics, owner, timing, &None),
     )
     .await
     .expect("drain must finish within both phases")
@@ -809,7 +935,7 @@ async fn drain_waits_for_accept_exit_after_abort_handle_removal() {
     assert_eq!(
         tokio::time::timeout(
             Duration::from_millis(1),
-            wait_for_server_drain(&metrics, owner, timing)
+            wait_for_server_drain(&metrics, owner, timing, &None)
         )
         .await,
         Ok(None)
@@ -828,7 +954,7 @@ async fn drain_reports_pending_operations_by_lane_until_last_guard_drops() {
     let drain = || {
         tokio::time::timeout(
             Duration::from_secs(11),
-            wait_for_server_drain(&metrics, owner, CloseDrainTiming::production()),
+            wait_for_server_drain(&metrics, owner, CloseDrainTiming::production(), &None),
         )
     };
     let error = drain()

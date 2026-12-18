@@ -20,7 +20,7 @@ impl ServerHandle {
     /// shutdown sender and the event senders are each set in one step, and a
     /// server that refused to close could never be stopped.
     pub(super) async fn close_impl(&self) -> Result<()> {
-        panic_guard::catch_panic(|| {
+        let close_log = panic_guard::catch_panic(|| {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(tx) = state.shutdown_tx.take() {
                 let _ = tx.send(());
@@ -36,12 +36,19 @@ impl ServerHandle {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .take();
-            self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take();
-            Ok(())
+            // Kept until the drain ends so its one socket note can be heard;
+            // the channel still closes before this close resolves.
+            Ok(self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take())
         })?;
         let metrics = Arc::clone(&self.metrics);
-        let close_err =
-            wait_for_server_drain(&metrics, self.server_id, CloseDrainTiming::production()).await;
+        let close_err = wait_for_server_drain(
+            &metrics,
+            self.server_id,
+            CloseDrainTiming::production(),
+            &close_log,
+        )
+        .await;
+        drop(close_log);
         // Sessions that were still draining re-created bucket entries for this
         // server after the first cleanup; nothing can add more once drained.
         crate::rate_limit::cleanup_server_entries(self.server_id);

@@ -82,6 +82,7 @@ pub(crate) struct SplitRuntime {
     shutdown: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     spawns: AtomicUsize,
     inner: TokioRuntime,
+    socket: Arc<crate::socket_witness::SocketWitness>,
 }
 
 impl std::fmt::Debug for SplitRuntime {
@@ -97,7 +98,10 @@ impl SplitRuntime {
     /// `block_on` until [`Drop`] fires the shutdown signal, so the runtime is
     /// created and destroyed on that thread and never dropped from async
     /// context.
-    pub(crate) fn new(server_id: u64) -> io::Result<Arc<Self>> {
+    pub(crate) fn new(
+        server_id: u64,
+        socket: Arc<crate::socket_witness::SocketWitness>,
+    ) -> io::Result<Arc<Self>> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .thread_name(format!("wt-quic-recv-{server_id}"))
@@ -115,6 +119,7 @@ impl SplitRuntime {
             shutdown: std::sync::Mutex::new(Some(shutdown_tx)),
             spawns: AtomicUsize::new(0),
             inner: TokioRuntime,
+            socket,
         }))
     }
 
@@ -161,8 +166,9 @@ impl Runtime for SplitRuntime {
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
+        self.socket.record_socket(&inner);
         match flusher_socket {
-            Some(raw) => crate::udp_send_batch::wrap(inner, raw),
+            Some(raw) => crate::udp_send_batch::wrap(inner, raw, &self.socket),
             None => Ok(inner),
         }
     }
@@ -194,7 +200,7 @@ mod tests {
 
     #[test]
     fn first_spawn_runs_on_the_reader_thread_and_later_spawns_on_the_shared_runtime() {
-        let split = SplitRuntime::new(7).expect("reader runtime");
+        let split = SplitRuntime::new(7, Arc::default()).expect("reader runtime");
         let (tx1, rx1) = std::sync::mpsc::channel::<String>();
         let (tx2, rx2) = std::sync::mpsc::channel::<String>();
         let name = || std::thread::current().name().unwrap_or("").to_string();
@@ -220,7 +226,7 @@ mod tests {
 
     #[test]
     fn dropping_the_runtime_stops_the_reader_thread() {
-        let split = SplitRuntime::new(9).expect("reader runtime");
+        let split = SplitRuntime::new(9, Arc::default()).expect("reader runtime");
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (exit_tx, exit_rx) = std::sync::mpsc::channel();
         split.reader.spawn(async move {

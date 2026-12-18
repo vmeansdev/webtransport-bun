@@ -305,8 +305,13 @@ Streams are exposed as Node streams implemented in JS:
 ## Shutdown ordering (must be deterministic)
 1. Server close:
    - stop accept loop
-   - close UDP socket
    - close all sessions
+   - close UDP socket: once the server is idle, `close()` waits for every
+     holder of the socket (the endpoint driver and, with send batching, the
+     flusher thread) to let go, for at most 1 s and never past the current
+     drain phase, so the port can be bound again as soon as `close()`
+     resolves. A wait that runs out is logged at debug level; it is not an
+     error. After the abort phase `close()` does not wait for the socket.
 2. Session close:
    - stop read/write tasks
    - resolve/reject pending datagram send Promises

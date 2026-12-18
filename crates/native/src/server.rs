@@ -209,7 +209,7 @@ mod drain;
 mod tls_rotation;
 
 #[cfg(test)]
-pub(crate) use drain::server_runtime_is_idle;
+pub(crate) use drain::{server_runtime_is_idle, SOCKET_HELD_LOG};
 pub(crate) use drain::{
     wait_for_server_drain, CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut,
 };
