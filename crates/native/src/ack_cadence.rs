@@ -25,7 +25,7 @@ use wtransport::config::QuicTransportConfig;
 use wtransport::quinn::{AckFrequencyConfig, VarInt};
 
 const RELAXED_MAX_ACK_DELAY: Duration = Duration::from_millis(100);
-const RELAXED_ACK_ELICITING_THRESHOLD: u64 = 10;
+const RELAXED_ACK_ELICITING_THRESHOLD: u32 = 10;
 
 /// Server-side ACK cadence mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub(crate) fn apply(transport: &mut QuicTransportConfig, mode: AckCadenceMode) {
     }
     let mut ack_frequency_config = AckFrequencyConfig::default();
     ack_frequency_config
-        .ack_eliciting_threshold(VarInt::from_u64(RELAXED_ACK_ELICITING_THRESHOLD).unwrap())
+        .ack_eliciting_threshold(VarInt::from_u32(RELAXED_ACK_ELICITING_THRESHOLD))
         .max_ack_delay(Some(RELAXED_MAX_ACK_DELAY));
     transport.ack_frequency_config(Some(ack_frequency_config));
 }
