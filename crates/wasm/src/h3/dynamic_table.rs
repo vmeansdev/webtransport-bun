@@ -114,11 +114,10 @@ impl DynamicTable {
         ack_floor: Option<u64>,
     ) -> Result<(), QpackError> {
         while !self.entries.is_empty() && self.size.saturating_add(additional) > self.capacity {
-            if let (Some(oldest), Some(floor)) = (self.oldest_absolute(), ack_floor) {
-                if oldest > floor {
+            if let (Some(oldest), Some(floor)) = (self.oldest_absolute(), ack_floor)
+                && oldest > floor {
                     return Err(QpackError::Invalid);
                 }
-            }
             if let Some(e) = self.entries.pop_front() {
                 self.size = self
                     .size

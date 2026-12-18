@@ -111,12 +111,11 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if let Some(st) = s.in_streams.remove(&id) {
-            if let Some(hd) = st.handle {
+        if let Some(st) = s.in_streams.remove(&id)
+            && let Some(hd) = st.handle {
                 self.paused.remove(&hd);
                 self.mark_stream_half_done(hd, HALF_RECV);
             }
-        }
     }
 
     /// Record that one half of a WT stream is done; when both halves are done
@@ -261,11 +260,10 @@ impl WtEndpoint {
             .sessions
             .get_mut(&h)
             .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
-        if closing {
-            if let Some(conn) = self.conns.get_mut(&h) {
+        if closing
+            && let Some(conn) = self.conns.get_mut(&h) {
                 let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
             }
-        }
     }
 
     fn reset_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: VarInt) {
@@ -287,13 +285,12 @@ impl WtEndpoint {
 
     /// Resume a paused WT stream and immediately drain what buffered.
     pub fn stream_resume(&mut self, stream: u32) {
-        if self.paused.remove(&stream) {
-            if let Some(&(h, _)) = self.stream_index.get(&stream) {
+        if self.paused.remove(&stream)
+            && let Some(&(h, _)) = self.stream_index.get(&stream) {
                 let now = Instant::now();
                 self.note_now(now);
                 self.read_streams(h, now);
                 self.reap_locally_closed(now);
             }
-        }
     }
 }

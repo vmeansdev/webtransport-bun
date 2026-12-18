@@ -105,8 +105,8 @@ impl WtEndpoint {
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
                 return InStreamRoute::None;
             };
-            if self.is_server {
-                if let Err(err) =
+            if self.is_server
+                && let Err(err) =
                     self.rate_limiter
                         .check_connection(now, conn_id, RateLimitDimension::StreamOpen)
                 {
@@ -118,7 +118,6 @@ impl WtEndpoint {
                         code: remap_wt_app_error(0),
                     };
                 }
-            }
             let reservation = match self
                 .governor
                 .reserve_stream(conn_id, session_id, stream_kind)

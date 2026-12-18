@@ -409,13 +409,11 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
             && client_a_established
             && client_b_established
             && !opened
-        {
-            if let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b) {
+            && let (Some(conn_a), Some(conn_b)) = (conn_a, conn_b) {
                 assert!(server.open_stream(conn_a, 0, StreamKind::Bidi) >= 0);
                 assert!(server.open_stream(conn_b, 0, StreamKind::Bidi) >= 0);
                 opened = true;
             }
-        }
         if stream_a.is_some() && stream_b.is_some() {
             break;
         }
@@ -454,13 +452,12 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
                     client_b.recv(now, src, &p);
                 }
             }
-            if let Some(encoded) = server.poll_event_encoded() {
-                if let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
+            if let Some(encoded) = server.poll_event_encoded()
+                && let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
                 {
                     assert_eq!(data, b"aaaa");
                     break 'token_a (conn, token);
                 }
-            }
             if !moved {
                 let now = Instant::now();
                 server.handle_timeout(now);

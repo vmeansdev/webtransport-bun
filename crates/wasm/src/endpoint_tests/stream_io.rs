@@ -36,12 +36,11 @@ fn wt_bidi_stream_echo() {
             assert!(s > 0);
             client_stream = Some(s as u32);
         }
-        if let Some(s) = client_stream {
-            if !sent {
+        if let Some(s) = client_stream
+            && !sent {
                 client.stream_write(s, b"hello-bidi");
                 sent = true;
             }
-        }
         if echo.len() >= b"hello-bidi".len() {
             break;
         }

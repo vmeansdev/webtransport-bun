@@ -119,8 +119,8 @@ impl WtEndpoint {
                                 now + std::time::Duration::from_millis(self.handshake_timeout_ms),
                             );
                             self.sessions.insert(handle, wt_session);
-                            if self.is_server {
-                                if let Err(err) =
+                            if self.is_server
+                                && let Err(err) =
                                     self.rate_limiter.attach_connection(id, source, now)
                                 {
                                     let detail = err.to_string();
@@ -134,7 +134,6 @@ impl WtEndpoint {
                                     );
                                     return;
                                 }
-                            }
                             self.handshake_reservations.insert(handle, handshake);
                             affected = Some(handle);
                         }

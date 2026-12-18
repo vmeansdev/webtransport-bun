@@ -79,11 +79,10 @@ impl WtEndpoint {
                     // Whatever followed the 200 in the same flight (a close
                     // capsule, say) belongs to the session now.
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        if let Some(pending) = s.pending_client_connects.remove(&stream_id) {
-                            if !pending.rx.is_empty() {
+                        if let Some(pending) = s.pending_client_connects.remove(&stream_id)
+                            && !pending.rx.is_empty() {
                                 s.extra_rx.insert(stream_id, pending.rx);
                             }
-                        }
                         s.extra_sessions.insert(stream_id);
                     }
                     // Before the capsules that trailed the 2xx are processed.

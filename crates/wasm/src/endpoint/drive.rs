@@ -231,8 +231,8 @@ impl WtEndpoint {
             s.qpack_encoder_send = encoder;
             s.qpack_decoder_send = decoder;
         }
-        if !self.is_server {
-            if let Some(bidi) = self
+        if !self.is_server
+            && let Some(bidi) = self
                 .conns
                 .get_mut(&h)
                 .and_then(|c| c.streams().open(Dir::Bi))
@@ -244,6 +244,5 @@ impl WtEndpoint {
                 let encoded = s.encode_connect_request(bidi);
                 self.write_encoded_headers(h, bidi, encoded);
             }
-        }
     }
 }

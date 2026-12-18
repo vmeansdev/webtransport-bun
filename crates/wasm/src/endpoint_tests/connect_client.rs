@@ -619,8 +619,7 @@ fn check_pending_connect_fin(with_response: bool) {
                 detail,
                 ..
             } = ev
-            {
-                if session_id == secondary {
+                && session_id == secondary {
                     assert_eq!(conn, cid);
                     assert_eq!(established, with_response);
                     assert!(!closed);
@@ -631,7 +630,6 @@ fn check_pending_connect_fin(with_response: bool) {
                     }
                     closed = true;
                 }
-            }
         }
         while server.poll_event().is_some() {}
         if closed || with_response {

@@ -535,12 +535,11 @@ fn unassociated_wt_stream_is_rejected_with_buffered_stream_rejected() {
         let b = relay_server_to_client(&mut server, &mut client);
         while client.poll_event().is_some() {}
         while server.poll_event().is_some() {}
-        if let Some(conn) = client.conns.get_mut(&ch) {
-            if let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload") {
+        if let Some(conn) = client.conns.get_mut(&ch)
+            && let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload") {
                 stop_code = Some(code.into_inner());
                 break;
             }
-        }
         if !a && !b {
             let now = Instant::now();
             server.handle_timeout(now);

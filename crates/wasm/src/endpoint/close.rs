@@ -95,15 +95,14 @@ impl WtEndpoint {
         detail: String,
     ) {
         let known = self.handle_to_id.contains_key(&h) || self.conns.contains_key(&h);
-        if known && self.locally_closed.insert(h) {
-            if let Some(&id) = self.handle_to_id.get(&h) {
+        if known && self.locally_closed.insert(h)
+            && let Some(&id) = self.handle_to_id.get(&h) {
                 self.push_event(WtEvent::ConnectionClosed {
                     conn: id,
                     code,
                     detail,
                 });
             }
-        }
         if let Some(c) = self.conns.get_mut(&h) {
             c.close(
                 self.last_now,
