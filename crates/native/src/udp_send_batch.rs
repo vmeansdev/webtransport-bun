@@ -245,6 +245,7 @@ mod driver;
 mod flusher;
 #[cfg(target_os = "linux")]
 mod linux;
+mod priority;
 mod socket;
 mod transmit;
 
@@ -254,17 +255,18 @@ use driver::StoredError;
 use driver::{drive_send_batch, SendBatchOutcome};
 #[cfg(all(test, not(target_os = "linux")))]
 use flusher::flush;
+use flusher::flusher_loop;
 #[cfg(target_os = "linux")]
 use flusher::send_one_fallback;
-#[cfg(not(target_os = "linux"))]
-use flusher::try_send_priority;
-#[cfg(any(target_os = "linux", test))]
-use flusher::{classify_priority_send, PrioritySend};
-use flusher::{dispatch_priority_or_ring, flusher_loop, RingEnqueue};
 #[cfg(test)]
 use flusher::{drive_fallback, run_flusher};
 #[cfg(target_os = "linux")]
 use linux::{flush, try_send_priority, wait_writable};
+#[cfg(not(target_os = "linux"))]
+use priority::try_send_priority;
+#[cfg(any(target_os = "linux", test))]
+use priority::{classify_priority_send, PrioritySend};
+use priority::{dispatch_priority_or_ring, RingEnqueue};
 pub(crate) use socket::BatchedUdpSocket;
 pub(crate) use transmit::{wrap, BatchedRuntime, OwnedTransmit};
 use transmit::{OutputBudget, QueuedTransmit};

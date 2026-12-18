@@ -10,6 +10,7 @@ mod datagram_read;
 mod datagrams;
 mod env_teardown;
 mod metrics;
+mod qpack;
 mod registry;
 mod resolver;
 mod session_handle;
@@ -34,13 +35,14 @@ pub(crate) use close_flush::ClientEndpoint;
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
     apply_congestion_controller, build_client_tls_parts, effective_keep_alive_ms,
-    parse_congestion_control, parse_qpack_max_table_capacity, CongestionControlMode,
+    parse_congestion_control, CongestionControlMode,
 };
 pub use connect::{ConnectedSession, RunConnectResult};
 pub use connect_napi::{connect, take_client_session};
 pub(crate) use datagram_read::ClientDatagramReadState;
 pub(crate) use datagrams::CLIENT_DATAGRAM_RECV_CAPACITY;
 pub use metrics::{ClientMetrics, ClientSessionClosed};
+pub(crate) use qpack::parse_qpack_max_table_capacity;
 pub(crate) use registry::map_connecting_error;
 pub use session_handle::ClientSessionHandle;
 pub(crate) use tls_pinning::parse_server_certificate_hashes;

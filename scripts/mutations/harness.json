@@ -576,7 +576,7 @@
     "missing accessor must be unreadable"
   ],
   "1880": [
-    "crates/native/src/session_registry.rs",
+    "crates/native/src/session_registry/datagram_capacity.rs",
     "if !first && Instant::now() >= deadline {",
     "if !first && Instant::now() > deadline {",
     "native",
@@ -584,7 +584,7 @@
     "parked release at 100ms must respect the absolute deadline"
   ],
   "1881": [
-    "crates/native/src/session_registry.rs",
+    "crates/native/src/session_registry/datagram_capacity.rs",
     "if !first && Instant::now() >= deadline {",
     "if Instant::now() >= deadline {",
     "native",

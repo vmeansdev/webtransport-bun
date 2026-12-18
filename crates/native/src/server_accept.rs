@@ -2,12 +2,13 @@
 
 mod datagram_loop;
 mod handshake;
+mod session_counters;
 mod session_driver;
 mod stream_accept;
 mod stream_create;
 
 #[cfg(test)]
-pub(crate) use session_driver::SessionCounters;
+pub(crate) use session_counters::SessionCounters;
 #[cfg(test)]
 pub(crate) use stream_accept::{run_bounded_discard, DISCARD_DRAIN_CONCURRENCY};
 

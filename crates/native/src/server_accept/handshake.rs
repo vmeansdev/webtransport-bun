@@ -1,6 +1,6 @@
 //! Server accept loop, handshake timeout/admission, rate limiting, and maxSessions gate.
 
-use super::{session_driver, HandshakeAdmission};
+use super::{session_counters, session_driver, HandshakeAdmission};
 use crate::close_info::{
     LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE, SERVER_CLOSING_CLOSE_CODE,
     SERVER_CLOSING_CLOSE_REASON,
@@ -202,7 +202,7 @@ async fn handle_incoming_session(
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
     }
-    let (mut counters, previous) = session_driver::SessionCounters::take(
+    let (mut counters, previous) = session_counters::SessionCounters::take(
         ctx.owner_server_id,
         peer_ip_addr,
         Arc::clone(&ctx.metrics),
