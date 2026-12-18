@@ -76,7 +76,10 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
         })
         .to_string();
     }
-    let zero_rtt = parse_zero_rtt(&parsed);
+    let zero_rtt = match parse_zero_rtt(&parsed) {
+        Ok(mode) => mode,
+        Err(err) => return serde_json::json!({ "error": err }).to_string(),
+    };
     let congestion = match parse_congestion_control(&parsed) {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),

@@ -834,35 +834,44 @@ fn update_tls_unknown_removal_echoes_the_normalized_name_like_native() {
 fn ticket_storage_and_post_handshake_flush_require_opt_in() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let endpoint = |server, enabled, shared| {
+    let endpoint = |server, zero_rtt| {
         WtEndpoint::with_options(
             if server { Side::Server } else { Side::Client },
             if server { saddr } else { caddr },
             if server { caddr } else { saddr },
             EndpointOptions {
-                zero_rtt: ZeroRttMode::from_flags(enabled, shared),
+                zero_rtt,
                 ..EndpointOptions::default()
             },
         )
         .unwrap()
     };
-    let shared = endpoint(false, true, true).ticket_store.unwrap();
+    let shared = endpoint(false, ZeroRttMode::SharedProcess)
+        .ticket_store
+        .unwrap();
     for server in [false, true] {
-        assert!(endpoint(server, false, false).ticket_store.is_none());
-        let private = endpoint(server, true, false)
+        assert!(endpoint(server, ZeroRttMode::Off).ticket_store.is_none());
+        let private = endpoint(server, ZeroRttMode::Private)
             .ticket_store
             .expect("private 0-RTT must build its own ticket store");
-        let other = endpoint(server, true, false).ticket_store.unwrap();
+        let other = endpoint(server, ZeroRttMode::Private).ticket_store.unwrap();
         assert!(!std::sync::Arc::ptr_eq(&private, &other));
         assert!(!std::sync::Arc::ptr_eq(&private, &shared));
         assert!(std::sync::Arc::ptr_eq(
-            &endpoint(server, true, true).ticket_store.unwrap(),
+            &endpoint(server, ZeroRttMode::SharedProcess)
+                .ticket_store
+                .unwrap(),
             &shared
         ));
     }
     for enabled in [false, true] {
-        let mut client = endpoint(false, enabled, false);
-        let mut server = endpoint(true, enabled, false);
+        let mode = if enabled {
+            ZeroRttMode::Private
+        } else {
+            ZeroRttMode::Off
+        };
+        let mut client = endpoint(false, mode);
+        let mut server = endpoint(true, mode);
         let id = client.connect("localhost") as u32;
         let h = client.id_to_handle[&id];
         let mut connected = false;

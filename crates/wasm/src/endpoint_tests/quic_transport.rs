@@ -145,7 +145,7 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
         ..WasmLimits::default()
     };
     let rates = WasmRateLimits::default();
-    let accept_any = |enable_0rtt, share| {
+    let accept_any = |zero_rtt| {
         WtEndpoint::with_options(
             Side::Client,
             caddr,
@@ -153,33 +153,39 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
             EndpointOptions {
                 limits: limits.clone(),
                 rate_limits: rates.clone(),
-                zero_rtt: ZeroRttMode::from_flags(enable_0rtt, share),
+                zero_rtt,
                 ..EndpointOptions::default()
             },
         )
     };
-    let pinned = |enable_0rtt, share| {
+    let pinned = |zero_rtt| {
         WtEndpoint::new_client_pinned_with_options(
             saddr,
             vec![[7u8; 32]],
             EndpointOptions {
                 limits: limits.clone(),
                 rate_limits: rates.clone(),
-                zero_rtt: ZeroRttMode::from_flags(enable_0rtt, share),
+                zero_rtt,
                 ..EndpointOptions::default()
             },
         )
     };
     type Build<'a> = Box<dyn Fn() -> Result<WtEndpoint, String> + 'a>;
     let clients: [(&str, Build); 5] = [
-        ("accept-any", Box::new(|| accept_any(false, false))),
-        ("accept-any 0-RTT", Box::new(|| accept_any(true, false))),
+        ("accept-any", Box::new(|| accept_any(ZeroRttMode::Off))),
+        (
+            "accept-any 0-RTT",
+            Box::new(|| accept_any(ZeroRttMode::Private)),
+        ),
         (
             "accept-any shared 0-RTT",
-            Box::new(|| accept_any(true, true)),
+            Box::new(|| accept_any(ZeroRttMode::SharedProcess)),
         ),
-        ("pinned", Box::new(|| pinned(false, false))),
-        ("pinned shared 0-RTT", Box::new(|| pinned(true, true))),
+        ("pinned", Box::new(|| pinned(ZeroRttMode::Off))),
+        (
+            "pinned shared 0-RTT",
+            Box::new(|| pinned(ZeroRttMode::SharedProcess)),
+        ),
     ];
     for (name, build) in &clients {
         for sessions in [1u64, 2] {

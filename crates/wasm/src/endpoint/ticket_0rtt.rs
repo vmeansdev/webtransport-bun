@@ -62,14 +62,23 @@ pub enum ZeroRttMode {
     SharedProcess,
 }
 
+/// Why `shareProcess0RttTicketStore` without `enable0Rtt` is refused: it only
+/// chooses where 0-RTT tickets live, so it would change nothing. The same text
+/// as the JavaScript facade's refusal.
+pub const SHARE_WITHOUT_0RTT: &str = "shareProcess0RttTicketStore requires enable0Rtt: true";
+
 impl ZeroRttMode {
     /// The mode the JavaScript `enable0Rtt` and `shareProcess0RttTicketStore`
-    /// flags name. Sharing without 0-RTT has nothing to share, so it is `Off`.
-    pub fn from_flags(enable_0rtt: bool, share_process_ticket_store: bool) -> Self {
+    /// flags name, refusing the pair that would be a silent no-op.
+    pub fn from_flags(
+        enable_0rtt: bool,
+        share_process_ticket_store: bool,
+    ) -> Result<Self, &'static str> {
         match (enable_0rtt, share_process_ticket_store) {
-            (false, _) => Self::Off,
-            (true, false) => Self::Private,
-            (true, true) => Self::SharedProcess,
+            (false, false) => Ok(Self::Off),
+            (false, true) => Err(SHARE_WITHOUT_0RTT),
+            (true, false) => Ok(Self::Private),
+            (true, true) => Ok(Self::SharedProcess),
         }
     }
 }

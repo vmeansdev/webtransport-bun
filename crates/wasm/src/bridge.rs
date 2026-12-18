@@ -155,10 +155,12 @@ fn apply_optional_wt_max_sessions(ep: &mut WtEndpoint, parsed: &serde_json::Valu
 
 /// Optional `enable0Rtt` (QUIC TLS 1.3 early data) and opt-in
 /// `shareProcess0RttTicketStore` (loopback). Both default false: no 0-RTT,
-/// and a per-endpoint store when it is on.
-fn parse_zero_rtt(parsed: &serde_json::Value) -> ZeroRttMode {
+/// and a per-endpoint store when it is on. Sharing without 0-RTT is refused
+/// with the facade's `E_INVALID_ARGUMENT` text.
+fn parse_zero_rtt(parsed: &serde_json::Value) -> Result<ZeroRttMode, String> {
     let flag = |key| parsed.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
     ZeroRttMode::from_flags(flag("enable0Rtt"), flag("shareProcess0RttTicketStore"))
+        .map_err(|msg| format!("E_INVALID_ARGUMENT: {msg}"))
 }
 
 fn parse_congestion_control(
