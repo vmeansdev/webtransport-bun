@@ -236,3 +236,29 @@ async fn bridges_aborted_at_server_close_report_the_session_closing_not_a_panic(
         "an abort is not a contained panic"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_bridge_dropped_before_its_first_poll_reports_the_session_closing() {
+    let lb = loopback_pair_with(None).await;
+    let send = lb
+        .server
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    let (_tx, rx) = mpsc::channel(4);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    let mark = report_mark();
+    // What an abort does to a task that has not run yet.
+    drop(run_write_bridge(send, rx, Arc::clone(&state)));
+    assert_eq!(
+        state.fault(),
+        Some(StreamFault::Code("E_SESSION_CLOSED")),
+        "a write bridge dropped unpolled leaves its writer the session-closed code"
+    );
+    assert!(
+        !reported_since(mark, panic_owner(&*state)),
+        "an abort is not a contained panic"
+    );
+}

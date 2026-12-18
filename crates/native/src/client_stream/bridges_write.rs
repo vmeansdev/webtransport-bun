@@ -103,18 +103,24 @@ impl Drop for WriteBridge {
 /// the half is then over (the next write fails with the peer's code), so it
 /// answers with RESET_STREAM carrying that code and exits, which gives back
 /// the slot share the bridge holds without waiting for another write.
-pub(super) async fn run_write_bridge(
+///
+/// The bridge is built here, before the returned future is spawned, so its
+/// drop guard also covers a task aborted before its first poll.
+pub(super) fn run_write_bridge(
     send_stream: wtransport::SendStream,
     write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
-) {
-    let mut bridge = WriteBridge {
+) -> impl std::future::Future<Output = ()> {
+    drive_write_bridge(WriteBridge {
         send_stream,
         write_rx,
         state,
         current: None,
         ended: false,
-    };
+    })
+}
+
+async fn drive_write_bridge(mut bridge: WriteBridge) {
     let WriteBridge {
         send_stream,
         write_rx,

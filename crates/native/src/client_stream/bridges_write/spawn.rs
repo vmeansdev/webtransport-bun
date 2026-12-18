@@ -20,9 +20,10 @@ pub(in crate::client_stream) fn spawn_bidi_write_bridge_on(
     write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
+    let bridge = run_write_bridge(send_stream, write_rx, state);
     runtime.spawn_bridge(async move {
         let _share = SendSlotShare(slot);
-        run_write_bridge(send_stream, write_rx, state).await;
+        bridge.await;
     });
 }
 
@@ -44,11 +45,12 @@ pub(crate) fn spawn_uni_send_bridge_on(
     let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     let state = WriteState::new(runtime);
     let bridge_state = Arc::clone(&state);
+    let bridge = run_write_bridge(send_stream, write_rx, bridge_state);
     runtime.spawn_bridge(async move {
         let _guard = guard;
         // Each StreamCmd::Data carries its own reservation via SendChunk.
         drop(budget);
-        run_write_bridge(send_stream, write_rx, bridge_state).await;
+        bridge.await;
     });
 
     (write_tx, Some(state))
