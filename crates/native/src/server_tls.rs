@@ -36,14 +36,14 @@ pub(crate) struct ResolverConfig {
 pub(crate) struct ResolverPatch {
     pub(crate) default_cert: Option<Arc<CertifiedKey>>,
     pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
-    pub(crate) replace_sni: Option<HashMap<String, Arc<CertifiedKey>>>,
-    pub(crate) remove_sni: Vec<String>,
-    pub(crate) upsert_sni: HashMap<String, Arc<CertifiedKey>>,
+    pub(crate) replace_sni: Option<HashMap<SniName, Arc<CertifiedKey>>>,
+    pub(crate) remove_sni: Vec<SniName>,
+    pub(crate) upsert_sni: HashMap<SniName, Arc<CertifiedKey>>,
 }
 
 pub(super) type ParsedResolverConfig = (
     Arc<CertifiedKey>,
-    HashMap<String, Arc<CertifiedKey>>,
+    HashMap<SniName, Arc<CertifiedKey>>,
     UnknownSniPolicy,
 );
 
@@ -63,7 +63,7 @@ pub(crate) struct ResolverMetricsSnapshot {
 #[derive(Clone)]
 pub(super) struct ResolverSnapshot {
     pub(super) default_cert: Arc<CertifiedKey>,
-    pub(super) certs_by_name: HashMap<String, Arc<CertifiedKey>>,
+    pub(super) certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
     pub(super) unknown_sni_policy: UnknownSniPolicy,
 }
 
@@ -90,7 +90,7 @@ pub(crate) struct LiveServerCertResolver {
 impl LiveServerCertResolver {
     pub(crate) fn new(
         default_cert: Arc<CertifiedKey>,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
+        certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
         unknown_sni_policy: UnknownSniPolicy,
     ) -> Self {
         Self {
@@ -162,7 +162,7 @@ impl LiveServerCertResolver {
 
     pub(crate) fn replace_sni_certs(
         &self,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
+        certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
     ) -> std::result::Result<(), String> {
         let mut inner = self.write();
         inner.certs_by_name = certs_by_name;
@@ -171,27 +171,24 @@ impl LiveServerCertResolver {
 
     pub(crate) fn upsert_sni_cert(
         &self,
-        server_name: &str,
+        name: SniName,
         certified_key: Arc<CertifiedKey>,
-    ) -> std::result::Result<String, TlsRefusal> {
-        let normalized =
-            normalize_server_name(server_name).map_err(TlsRefusal::invalid_argument)?;
+    ) -> std::result::Result<(), TlsRefusal> {
         let mut inner = self.write();
-        if !inner.certs_by_name.contains_key(&normalized)
-            && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
+        if !inner.certs_by_name.contains_key(&name) && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
         {
             return Err(sni_cap_refusal());
         }
-        inner
-            .certs_by_name
-            .insert(normalized.clone(), certified_key);
-        Ok(normalized)
+        inner.certs_by_name.insert(name, certified_key);
+        Ok(())
     }
 
-    pub(crate) fn remove_sni_cert(&self, server_name: &str) -> std::result::Result<bool, String> {
-        let normalized = normalize_server_name(server_name)?;
+    pub(crate) fn remove_sni_cert(
+        &self,
+        normalized: &SniName,
+    ) -> std::result::Result<bool, String> {
         let mut inner = self.write();
-        Ok(inner.certs_by_name.remove(&normalized).is_some())
+        Ok(inner.certs_by_name.remove(normalized).is_some())
     }
 
     pub(crate) fn set_unknown_sni_policy(
@@ -205,7 +202,11 @@ impl LiveServerCertResolver {
 
     pub(crate) fn tls_snapshot(&self) -> std::result::Result<ResolverTlsSnapshot, String> {
         let inner = self.read();
-        let mut sni_server_names = inner.certs_by_name.keys().cloned().collect::<Vec<_>>();
+        let mut sni_server_names = inner
+            .certs_by_name
+            .keys()
+            .map(|name| name.as_str().to_owned())
+            .collect::<Vec<_>>();
         sni_server_names.sort();
         Ok(ResolverTlsSnapshot {
             sni_server_names,
@@ -233,7 +234,7 @@ mod refusal;
 pub(crate) use parse_config::build_live_resolver_from_pem;
 pub(crate) use parse_config::{
     build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
-    normalize_server_name, parse_certified_key, sni_cap_refusal,
+    normalize_server_name, parse_certified_key, sni_cap_refusal, SniName,
 };
 #[cfg(test)]
 use parse_config::{parse_private_key, parse_resolver_config, wildcard_lookup_key};

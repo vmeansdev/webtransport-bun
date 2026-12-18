@@ -128,12 +128,14 @@ pub(crate) fn upsert_sni_cert_state(
 ) -> Result<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
-    normalize_name_for_rotation(server_name)?;
+    // The name is checked before the certificate, so a request bad in both
+    // reports the name.
+    let name = normalize_name_for_rotation(server_name)?;
     let certified_key = crate::server_tls::parse_certified_key(cert_pem, key_pem)
         .map_err(map_tls_material_rotation_error)?;
     state
         .tls_resolver
-        .upsert_sni_cert(server_name, certified_key)
+        .upsert_sni_cert(name, certified_key)
         .map_err(map_tls_rotation_error)?;
     Ok(())
 }

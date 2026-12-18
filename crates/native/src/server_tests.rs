@@ -417,6 +417,24 @@ fn rotation_material_errors_match_create_server_classification() {
     assert_eq!(rotate.reason.split_once(':').unwrap().0, refusal.code);
 }
 
+/// An upsert stores the name it validated, so the canonical form removes it,
+/// and a request bad in both name and certificate reports the name.
+#[test]
+fn sni_upsert_stores_the_validated_name_and_checks_it_first() {
+    let (cert_pem, key_pem) = self_signed_pem();
+    let state = open_state(true);
+    upsert_sni_cert_state(&state, " Example.COM.", &cert_pem, &key_pem).expect("upsert");
+    assert_eq!(sni_names(&state), ["example.com"]);
+    remove_sni_cert_state(&state, "example.com").expect("remove by the canonical name");
+    assert!(sni_names(&state).is_empty());
+    let both_bad = upsert_sni_cert_state(&state, "*", "not-a-cert", "not-a-key").unwrap_err();
+    assert!(
+        both_bad.reason.starts_with("E_INVALID_ARGUMENT:"),
+        "the certificate was checked before the name: {}",
+        both_bad.reason
+    );
+}
+
 #[test]
 fn rotation_reports_malformed_requests_as_invalid_argument() {
     let (cert_pem, key_pem) = self_signed_pem();

@@ -1,7 +1,8 @@
 use super::{
     build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
     normalize_server_name, parse_certified_key, parse_private_key, parse_resolver_config,
-    wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+    wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig, SniName,
+    UnknownSniPolicy,
 };
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::CertificateDer;
@@ -152,8 +153,8 @@ fn tls_snapshot_lists_sorted_names_and_policy() {
     let key_pem = identity.private_key().to_secret_pem();
     let default_cert = parse_certified_key(&cert_pem, &key_pem).expect("default cert");
     let mut certs_by_name = HashMap::new();
-    certs_by_name.insert("z.example".to_string(), Arc::clone(&default_cert));
-    certs_by_name.insert("a.example".to_string(), Arc::clone(&default_cert));
+    certs_by_name.insert(sni("z.example"), Arc::clone(&default_cert));
+    certs_by_name.insert(sni("a.example"), Arc::clone(&default_cert));
     let resolver =
         LiveServerCertResolver::new(default_cert, certs_by_name, UnknownSniPolicy::Default);
     let snapshot = resolver.tls_snapshot().expect("tls snapshot");
@@ -164,14 +165,22 @@ fn tls_snapshot_lists_sorted_names_and_policy() {
     assert_eq!(snapshot.unknown_sni_policy, UnknownSniPolicy::Default);
 }
 
+fn sni(name: &str) -> SniName {
+    normalize_server_name(name).expect("valid server name")
+}
+
+fn normalized(name: &str) -> Result<String, String> {
+    normalize_server_name(name).map(|name| name.as_str().to_owned())
+}
+
 #[test]
 fn normalize_server_name_accepts_valid_wildcard() {
     assert_eq!(
-        normalize_server_name("*.Example.COM.").expect("normalized wildcard"),
+        normalized("*.Example.COM.").expect("normalized wildcard"),
         "*.example.com"
     );
     assert_eq!(
-        normalize_server_name("*.bücher.example").expect("normalized wildcard idna"),
+        normalized("*.bücher.example").expect("normalized wildcard idna"),
         "*.xn--bcher-kva.example"
     );
 }
@@ -179,7 +188,7 @@ fn normalize_server_name_accepts_valid_wildcard() {
 #[test]
 fn normalize_server_name_applies_idna_to_unicode_hostnames() {
     assert_eq!(
-        normalize_server_name("BÜCHER.example").expect("normalized exact idna"),
+        normalized("BÜCHER.example").expect("normalized exact idna"),
         "xn--bcher-kva.example"
     );
 }
@@ -195,11 +204,15 @@ fn normalize_server_name_rejects_invalid_wildcard_shapes() {
 #[test]
 fn wildcard_lookup_key_is_single_label_only() {
     assert_eq!(
-        wildcard_lookup_key("api.example.com").as_deref(),
+        wildcard_lookup_key("api.example.com")
+            .as_ref()
+            .map(SniName::as_str),
         Some("*.example.com")
     );
     assert_eq!(
-        wildcard_lookup_key("api.dev.example.com").as_deref(),
+        wildcard_lookup_key("api.dev.example.com")
+            .as_ref()
+            .map(SniName::as_str),
         Some("*.dev.example.com")
     );
     assert_eq!(wildcard_lookup_key("example.com"), None);
@@ -262,7 +275,7 @@ fn config_for(names: &[String], policy: UnknownSniPolicy) -> (ResolverConfig, Ve
 fn sni_rules_normalize_rows_match_the_shared_fixture() {
     for row in rules()["normalize"].as_array().expect("rows") {
         let input = row["input"].as_str().expect("input");
-        let got = normalize_server_name(input);
+        let got = normalized(input);
         match (row.get("normalized"), row.get("refusal")) {
             (Some(want), None) => {
                 assert_eq!(got, Ok(want.as_str().unwrap().to_string()), "{input:?}")
@@ -284,7 +297,10 @@ fn sni_rules_batches_match_the_shared_fixture() {
         match (row.get("normalized"), row.get("refusal")) {
             (Some(want), None) => {
                 let (_, certs, _) = got.unwrap_or_else(|e| panic!("{names:?}: {e}"));
-                let mut keys = certs.keys().cloned().collect::<Vec<_>>();
+                let mut keys = certs
+                    .keys()
+                    .map(|name| name.as_str().to_owned())
+                    .collect::<Vec<_>>();
                 keys.sort();
                 assert_eq!(keys, strings(want), "{names:?}");
             }
@@ -333,7 +349,7 @@ fn sni_rules_removals_match_the_shared_fixture() {
             before,
             "canonical entries before removal of {remove:?}"
         );
-        let got = resolver.remove_sni_cert(remove);
+        let got = normalize_server_name(remove).and_then(|name| resolver.remove_sni_cert(&name));
         match (row.get("removed"), row.get("refusal")) {
             (Some(want), None) => {
                 let removed = want.as_bool().unwrap();
@@ -559,7 +575,7 @@ fn a_poisoned_resolver_still_serves_and_rotates() {
         assert_eq!(snapshot.sni_server_names, expected);
     };
     names(&["a.example"]);
-    assert_eq!(resolver.remove_sni_cert("a.example"), Ok(true));
+    assert_eq!(resolver.remove_sni_cert(&sni("a.example")), Ok(true));
     names(&[]);
     let replacement = resolver.default_cert_for_test();
     resolver.replace_default(replacement).expect("rotate");

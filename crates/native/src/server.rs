@@ -170,7 +170,7 @@ pub(crate) fn map_certificate_rotation_error(detail: impl std::fmt::Display) -> 
     napi::Error::from_reason(format!("E_TLS: certificate rotation failed: {}", detail))
 }
 
-pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
+pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<crate::server_tls::SniName> {
     crate::server_tls::normalize_server_name(server_name)
         .map_err(|detail| map_tls_rotation_error(TlsRefusal::invalid_argument(detail)))
 }
@@ -180,7 +180,8 @@ pub(super) fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
 /// key material is `E_TLS`, as it is for `createServer`.
 pub(super) fn build_sni_certs(
     sni_certs: &[crate::server_tls::SniCertConfig],
-) -> Result<std::collections::HashMap<String, Arc<rustls::sign::CertifiedKey>>> {
+) -> Result<std::collections::HashMap<crate::server_tls::SniName, Arc<rustls::sign::CertifiedKey>>>
+{
     if sni_certs.len() > crate::server_tls::MAX_SNI_ENTRIES {
         return Err(map_tls_rotation_error(crate::server_tls::sni_cap_refusal()));
     }
