@@ -74,40 +74,72 @@ enum PriorityMark {
 
 struct PriorityRegistry {
     peers: HashMap<SocketAddr, Instant>,
+    /// At or before every live mark, so a full registry can skip the scan
+    /// while no mark can have expired. Removals leave it lower than needed.
+    oldest_mark: Option<Instant>,
     capacity: usize,
     ttl: Duration,
     expired: u64,
+    #[cfg(test)]
+    prunes: u64,
 }
 
 impl PriorityRegistry {
     fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
             peers: HashMap::with_capacity(capacity.min(1024)),
+            oldest_mark: None,
             capacity,
             ttl,
             expired: 0,
+            #[cfg(test)]
+            prunes: 0,
         }
     }
 
     fn prune_expired(&mut self, now: Instant) {
+        #[cfg(test)]
+        {
+            self.prunes += 1;
+        }
         let before = self.peers.len();
-        self.peers
-            .retain(|_, marked_at| now.duration_since(*marked_at) <= self.ttl);
+        let mut oldest = None::<Instant>;
+        self.peers.retain(|_, marked_at| {
+            let keep = now.duration_since(*marked_at) <= self.ttl;
+            if keep {
+                oldest = Some(oldest.map_or(*marked_at, |t| t.min(*marked_at)));
+            }
+            keep
+        });
+        self.oldest_mark = oldest;
         self.expired += (before - self.peers.len()) as u64;
+    }
+
+    fn can_have_expired(&self, now: Instant) -> bool {
+        self.oldest_mark
+            .is_some_and(|oldest| now.duration_since(oldest) > self.ttl)
+    }
+
+    /// Callers read the clock before taking the lock, so `now` can be
+    /// earlier than a mark already stored.
+    fn note_mark(&mut self, now: Instant) {
+        self.oldest_mark = Some(self.oldest_mark.map_or(now, |t| t.min(now)));
     }
 
     fn mark_at(&mut self, peer: SocketAddr, now: Instant) -> PriorityMark {
         if let Some(marked_at) = self.peers.get_mut(&peer) {
             *marked_at = now;
+            self.note_mark(now);
             return PriorityMark::Refreshed;
         }
-        if self.peers.len() >= self.capacity {
+        if self.peers.len() >= self.capacity && self.can_have_expired(now) {
             self.prune_expired(now);
         }
         if self.peers.len() >= self.capacity {
             return PriorityMark::Refused;
         }
         self.peers.insert(peer, now);
+        self.note_mark(now);
         PriorityMark::Inserted
     }
 

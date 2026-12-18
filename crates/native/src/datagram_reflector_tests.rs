@@ -508,6 +508,30 @@ fn full_registry_reclaims_only_expired_hints_when_admitting_a_new_peer() {
 }
 
 #[test]
+fn full_registry_scans_only_once_a_mark_can_have_expired() {
+    let now = Instant::now();
+    let ttl = Duration::from_millis(10);
+    let mut registry = PriorityRegistry::new(2, ttl);
+    let peer = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    assert_eq!(registry.mark_at(peer(5001), now), PriorityMark::Inserted);
+    // A clock read before the lock can be earlier than the stored marks.
+    let early = now - Duration::from_millis(5);
+    assert_eq!(registry.mark_at(peer(5002), early), PriorityMark::Inserted);
+    for port in 6000..7000 {
+        assert_eq!(registry.mark_at(peer(port), now), PriorityMark::Refused);
+    }
+    assert_eq!(registry.prunes, 0, "fresh marks must not be scanned");
+    // Only the early mark has expired here.
+    assert_eq!(
+        registry.mark_at(peer(5003), early + ttl + Duration::from_millis(1)),
+        PriorityMark::Inserted
+    );
+    assert_eq!((registry.prunes, registry.expired), (1, 1));
+    assert!(!registry.take_at(peer(5002), now));
+    assert_eq!(registry.oldest_mark, Some(now));
+}
+
+#[test]
 fn configured_bypass_controls_mark_and_cancel_independently() {
     let peer: SocketAddr = "127.0.0.1:39141".parse().unwrap();
     let enabled = configured_ring_bypass_mode() == ReflectRingBypassMode::On;
