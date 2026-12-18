@@ -2129,6 +2129,29 @@ async fn each_sent_element_moves_its_charge_to_the_queue_and_a_failure_returns_t
     assert_eq!(rx.recv().await.map(|b| b.len()), Some(10));
 }
 
+/// The sender's tail closes the channel before draining it, so a send that
+/// races the session end is refused and leaves nothing counted.
+#[tokio::test]
+async fn the_sender_tail_refuses_late_sends_and_releases_every_byte() {
+    let (state, mut rx) = line_send_state(8);
+    let queued = || state.client_metrics.queued_bytes.load(Ordering::Relaxed);
+    assert_eq!(state.try_send_one(b"early"), Ok(()));
+    assert_eq!(queued(), 5);
+    super::datagrams::close_and_release(&mut rx, &state.client_metrics);
+    assert_eq!(queued(), 0, "the drain left bytes counted");
+    assert_eq!(
+        state.try_send_one(b"late"),
+        Err(crate::session::SendRefusal::SessionClosed),
+        "a send after the tail was queued"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    state
+        .send_one(b"waiting".to_vec(), deadline, None)
+        .await
+        .expect_err("a waiting send after the tail");
+    assert_eq!(queued(), 0, "a late send kept its bytes counted");
+}
+
 #[tokio::test]
 async fn a_client_send_that_times_out_in_line_returns_its_charge() {
     let (state, _rx) = line_send_state(1);

@@ -221,6 +221,14 @@ pub(super) async fn run_client_datagram_sender(
             Err(SendDatagramError::NotConnected | SendDatagramError::UnsupportedByPeer) => break,
         }
     }
+    close_and_release(&mut queued, &metrics);
+}
+
+/// Closes the channel before draining it. A send racing the session end
+/// either lands before the close, and is drained here, or gets `Closed` and
+/// gives its own reservation back, so no bytes stay counted.
+pub(super) fn close_and_release(queued: &mut mpsc::Receiver<Vec<u8>>, metrics: &ClientMetrics) {
+    queued.close();
     while let Ok(bytes) = queued.try_recv() {
         metrics
             .queued_bytes
