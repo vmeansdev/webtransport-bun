@@ -34,9 +34,9 @@ impl std::fmt::Display for FrameFault {
     }
 }
 
-/// Declarative length-prefix framing (RFC §3 `StreamSinkFraming`). Validated
-/// once at open; the deframer then cuts MESSAGE records out of the raw chunk
-/// stream.
+/// Declarative length-prefix framing (RFC §3 `StreamSinkFraming`), as the
+/// caller supplied it. `validate` turns it into a `ValidFraming`, the only
+/// form the deframer takes.
 #[derive(Debug, Clone)]
 pub struct FramingConfig {
     pub header_bytes: usize,
@@ -48,7 +48,7 @@ pub struct FramingConfig {
 }
 
 impl FramingConfig {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(self) -> Result<ValidFraming, String> {
         if !(1..=64).contains(&self.header_bytes) {
             return Err("E_SINK_BAD_OPTIONS: framing headerBytes must be 1..=64".to_string());
         }
@@ -67,15 +67,28 @@ impl FramingConfig {
                 "E_SINK_BAD_OPTIONS: framing maxFrameBytes is smaller than the header".to_string(),
             );
         }
-        Ok(())
+        Ok(ValidFraming(self))
+    }
+}
+
+/// A `FramingConfig` that passed `validate`: the length field lies inside a
+/// 1..=64 byte header and the frame cap holds at least a header. Only
+/// `validate` can build one, so the slicing in `frame_len` needs no recheck.
+#[derive(Debug, Clone)]
+pub struct ValidFraming(FramingConfig);
+
+impl ValidFraming {
+    pub fn max_frame_bytes(&self) -> usize {
+        self.0.max_frame_bytes
     }
 
     /// Total frame length claimed by a complete header, or the wire fault
     /// that disqualifies it.
     pub(super) fn frame_len(&self, header: &[u8]) -> Result<usize, FrameFault> {
-        let raw = &header[self.length_offset..self.length_offset + self.length_width];
+        let config = &self.0;
+        let raw = &header[config.length_offset..config.length_offset + config.length_width];
         let mut value: u64 = 0;
-        if self.little_endian {
+        if config.little_endian {
             for (i, b) in raw.iter().enumerate() {
                 value |= (*b as u64) << (8 * i);
             }
@@ -86,12 +99,12 @@ impl FramingConfig {
         }
         // All arithmetic stays in u64: `value` is peer-controlled and a
         // usize sum can wrap (to a tiny or zero total) before the cap check.
-        let header = self.header_bytes as u64;
-        let total: u64 = if self.length_includes_header {
+        let header = config.header_bytes as u64;
+        let total: u64 = if config.length_includes_header {
             if value < header {
                 return Err(FrameFault::ShorterThanHeader {
                     claimed: value,
-                    header: self.header_bytes,
+                    header: config.header_bytes,
                 });
             }
             value
@@ -100,15 +113,15 @@ impl FramingConfig {
                 .checked_add(value)
                 .ok_or(FrameFault::Overflow { claimed: value })?
         };
-        if total > self.max_frame_bytes as u64 {
+        if total > config.max_frame_bytes as u64 {
             return Err(FrameFault::TooLarge {
                 total,
-                max: self.max_frame_bytes,
+                max: config.max_frame_bytes,
             });
         }
         // Never hand the frame loops a total that cannot advance them.
         match usize::try_from(total) {
-            Ok(total) if total >= self.header_bytes => Ok(total),
+            Ok(total) if total >= config.header_bytes => Ok(total),
             _ => Err(FrameFault::Invalid { total }),
         }
     }
@@ -117,17 +130,16 @@ impl FramingConfig {
 /// Incremental deframer. Whole frames inside a pushed chunk are sliced out of
 /// that chunk; only frames split across chunk boundaries stage bytes.
 pub struct Deframer {
-    config: FramingConfig,
+    framing: ValidFraming,
     staging: Vec<u8>,
 }
 
 impl Deframer {
-    pub fn new(config: FramingConfig) -> Result<Self, String> {
-        config.validate()?;
-        Ok(Self {
-            config,
+    pub fn new(framing: ValidFraming) -> Self {
+        Self {
+            framing,
             staging: Vec::new(),
-        })
+        }
     }
 
     pub fn pending_bytes(&self) -> usize {
@@ -145,23 +157,22 @@ impl Deframer {
         chunk: &bytes::Bytes,
         out: &mut Vec<bytes::Bytes>,
     ) -> Result<(), FrameFault> {
+        let header_bytes = self.framing.0.header_bytes;
         let mut cursor = 0usize;
         // Complete the staged partial frame first.
         while !self.staging.is_empty() {
             let rest = &chunk[cursor..];
-            if self.staging.len() < self.config.header_bytes {
-                let want = self.config.header_bytes - self.staging.len();
+            if self.staging.len() < header_bytes {
+                let want = header_bytes - self.staging.len();
                 let take = want.min(rest.len());
                 self.staging.extend_from_slice(&rest[..take]);
                 cursor += take;
-                if self.staging.len() < self.config.header_bytes {
+                if self.staging.len() < header_bytes {
                     return Ok(());
                 }
                 continue;
             }
-            let total = self
-                .config
-                .frame_len(&self.staging[..self.config.header_bytes])?;
+            let total = self.framing.frame_len(&self.staging[..header_bytes])?;
             let want = total.saturating_sub(self.staging.len());
             let take = want.min(rest.len());
             self.staging.extend_from_slice(&rest[..take]);
@@ -174,10 +185,10 @@ impl Deframer {
         // Whole frames slice the refcounted chunk without copying.
         loop {
             let rest = &chunk[cursor..];
-            if rest.len() < self.config.header_bytes {
+            if rest.len() < header_bytes {
                 break;
             }
-            let total = self.config.frame_len(&rest[..self.config.header_bytes])?;
+            let total = self.framing.frame_len(&rest[..header_bytes])?;
             if rest.len() < total {
                 break;
             }

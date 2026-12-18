@@ -211,7 +211,7 @@ mod ring_push;
 mod source;
 mod task;
 
-pub use framing::{Deframer, FrameFault, FramingConfig};
+pub use framing::{Deframer, FrameFault, FramingConfig, ValidFraming};
 pub use options::{
     resolve_sink_options, NativeStreamSinkOptions, ResolvedSinkOptions, StreamSinkFramingOptions,
     StreamSinkOpenInfo, StreamSinkStatsSnapshot,

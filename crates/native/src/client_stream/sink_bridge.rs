@@ -27,14 +27,11 @@ pub(super) fn open_read_sink_common(
     if ctx.deferred_terminal.get().is_some() {
         return Either::B("E_SINK_READ_ACTIVE".to_string());
     }
-    let resolved = match resolve_sink_options(&options) {
+    let mut resolved = match resolve_sink_options(&options) {
         Ok(resolved) => resolved,
         Err(code) => return Either::B(code),
     };
-    let framing = match resolved.framing.clone().map(Deframer::new).transpose() {
-        Ok(framing) => framing,
-        Err(code) => return Either::B(code),
-    };
+    let framing = resolved.framing.take().map(Deframer::new);
     let Some(slot) = try_acquire_sink_slot() else {
         return Either::B("E_SINK_LIMIT".to_string());
     };

@@ -534,7 +534,7 @@ fn deframer_cuts_frames_at_every_split_point() {
         frames.push(frame);
     }
     for split in 0..=wire.len() {
-        let mut owned = Deframer::new(config.clone()).unwrap();
+        let mut owned = Deframer::new(config.clone().validate().unwrap());
         let mut output = Vec::new();
         for part in [&wire[..split], &wire[split..]] {
             owned
@@ -557,7 +557,7 @@ fn deframer_variants_and_faults() {
         length_includes_header: true,
         max_frame_bytes: 64,
     };
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     let mut frame = 12u32.to_be_bytes().to_vec();
     frame.extend(patterned(9, 8));
     let mut out = Vec::new();
@@ -567,7 +567,7 @@ fn deframer_variants_and_faults() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].len(), 12);
     // Claimed length below header size is a wire fault.
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     assert_eq!(
         deframer.push_bytes(
             &bytes::Bytes::copy_from_slice(&2u32.to_be_bytes()),
@@ -579,7 +579,7 @@ fn deframer_variants_and_faults() {
         })
     );
     // Oversized frame is a wire fault.
-    let mut deframer = Deframer::new(config).unwrap();
+    let mut deframer = Deframer::new(config.validate().unwrap());
     assert_eq!(
         deframer.push_bytes(
             &bytes::Bytes::copy_from_slice(&65u32.to_be_bytes()),
@@ -588,23 +588,25 @@ fn deframer_variants_and_faults() {
         Err(FrameFault::TooLarge { total: 65, max: 64 })
     );
     // Invalid configs are rejected up front.
-    assert!(Deframer::new(FramingConfig {
+    assert!(FramingConfig {
         header_bytes: 0,
         length_offset: 0,
         length_width: 1,
         little_endian: true,
         length_includes_header: false,
         max_frame_bytes: 16,
-    })
+    }
+    .validate()
     .is_err());
-    assert!(Deframer::new(FramingConfig {
+    assert!(FramingConfig {
         header_bytes: 4,
         length_offset: 3,
         length_width: 2,
         little_endian: true,
         length_includes_header: false,
         max_frame_bytes: 16,
-    })
+    }
+    .validate()
     .is_err());
 }
 
@@ -630,7 +632,7 @@ fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
 /// Run a header through the whole-chunk and the staged path, require the
 /// same frame fault from both, and return it.
 fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     let mut out = Vec::new();
     let fault = deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
@@ -641,7 +643,7 @@ fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
     );
     assert!(out.is_empty());
     // Same header arriving split across the staging path.
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header[..3]), &mut out)
         .unwrap();
@@ -676,13 +678,14 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
             );
         }
         // Exactly at the cap is accepted.
+        let framing = config.clone().validate().unwrap();
         let ok = config.max_frame_bytes as u64 - header;
         assert_eq!(
-            config.frame_len(&encode_len(ok, little_endian)),
+            framing.frame_len(&encode_len(ok, little_endian)),
             Ok(config.max_frame_bytes)
         );
         // Zero-length payload is legitimate and advances by the header.
-        assert_eq!(config.frame_len(&encode_len(0, little_endian)), Ok(8));
+        assert_eq!(framing.frame_len(&encode_len(0, little_endian)), Ok(8));
     }
 }
 
@@ -712,8 +715,12 @@ fn frame_len_rejects_wrapping_lengths_that_include_the_header() {
                 }
             );
         }
-        assert_eq!(config.frame_len(&encode_len(8, little_endian)), Ok(8));
-        assert_eq!(config.frame_len(&encode_len(1024, little_endian)), Ok(1024));
+        let framing = config.validate().unwrap();
+        assert_eq!(framing.frame_len(&encode_len(8, little_endian)), Ok(8));
+        assert_eq!(
+            framing.frame_len(&encode_len(1024, little_endian)),
+            Ok(1024)
+        );
     }
 }
 
@@ -724,7 +731,7 @@ fn zero_payload_frames_advance_without_looping() {
     for _ in 0..5 {
         wire.extend_from_slice(&0u64.to_be_bytes());
     }
-    let mut deframer = Deframer::new(config).unwrap();
+    let mut deframer = Deframer::new(config.validate().unwrap());
     let mut out = Vec::new();
     deframer
         .push_bytes(&bytes::Bytes::from(wire), &mut out)
@@ -822,7 +829,7 @@ fn spawn_task_harness(
     let exited = std::sync::Arc::new(SinkStop::new());
     let config = SinkTaskConfig {
         clock: SinkClock::Monotonic,
-        framing: config_framing.map(|f| Deframer::new(f).unwrap()),
+        framing: config_framing.map(|f| Deframer::new(f.validate().unwrap())),
         backpressure_timeout,
         idle_timeout,
         base_offset: 0,
