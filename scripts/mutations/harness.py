@@ -79,7 +79,7 @@ def probe(number, work, output, revision, env, run):
     if original.count(before) != 1 or before == after:
         raise ValueError(f"{number}: missing or ambiguous mutation")
     rust = path.endswith(".rs")
-    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
+    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["adversary", "--bin", "adversary"] if suite == "adversary" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
     if suite in ("early-data", "wtransport-lib", "wtransport-drain", "wtransport-qpack", "wtransport-refuse"):
         target = {"early-data": ["--test", "zero_rtt"], "wtransport-lib": ["--lib"],

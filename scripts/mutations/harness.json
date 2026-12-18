@@ -11842,7 +11842,7 @@
   "4070": [
     "crates/wasm/src/endpoint/stream_read.rs",
     "self.read_one(h, cid, now);",
-    "let actual = if self.sessions[&h].self_bidi.contains_key(&cid) { self.sessions[&h].connect_stream.unwrap_or(cid) } else { cid }; self.read_one(h, actual, now);",
+    "let actual = if self.sessions[&h].self_bidi.contains_key(&cid) { self.sessions[&h].primary.stream().unwrap_or(cid) } else { cid }; self.read_one(h, actual, now);",
     "wasm",
     "endpoint::tests::stream_io::read_streams_skips_self_opened_connect_streams",
     "duplicate CONNECT read"
@@ -19189,7 +19189,7 @@
     "",
     "native",
     "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
-    "panicked at crates/native/src/server_tests.rs:710"
+    "panicked at crates/native/src/server_tests.rs:728"
   ],
   "5707": [
     "crates/native/src/server/drain.rs",
@@ -19197,7 +19197,7 @@
     "            if true {\n                wait_for_socket_release",
     "native",
     "server::tests::after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait",
-    "panicked at crates/native/src/server_tests.rs:799"
+    "panicked at crates/native/src/server_tests.rs:817"
   ],
   "5708": [
     "crates/native/src/server/drain.rs",
@@ -19205,7 +19205,7 @@
     "    let limit = tokio::time::Instant::now() + timing.socket_release;",
     "native",
     "server::tests::the_socket_wait_never_outlasts_the_current_phase_deadline",
-    "panicked at crates/native/src/server_tests.rs:764"
+    "panicked at crates/native/src/server_tests.rs:782"
   ],
   "5709": [
     "crates/native/src/server/drain.rs",
@@ -19214,5 +19214,709 @@
     "native",
     "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
     "left:"
+  ],
+  "5710": [
+    "crates/native/src/error/code.rs",
+    "        WtCode::ELimitExceeded,\n        WtCode::ERateLimited,\n",
+    "        WtCode::ERateLimited,\n        WtCode::ERateLimited,\n",
+    "native",
+    "error::tests::all_lists_every_code_once_at_its_ordinal",
+    "ALL[10] is ERateLimited"
+  ],
+  "5711": [
+    "crates/native/src/error/code.rs",
+    "            Self::EInternal => true,\n            Self::EInvalidArgument\n            | Self::EUnsupportedArgument\n            | Self::ETls\n            | Self::EHandshakeTimeout\n            | Self::ESessionClosed\n",
+    "            Self::EInternal | Self::ESessionClosed => true,\n            Self::EInvalidArgument\n            | Self::EUnsupportedArgument\n            | Self::ETls\n            | Self::EHandshakeTimeout\n",
+    "native",
+    "error::tests::only_the_internal_code_is_codeless",
+    "ESessionClosed"
+  ],
+  "5712": [
+    "crates/native/src/error.rs",
+    "        C::ConnectionClosed(_) | C::LocalH3Error(_) | C::QuicProto(_) | C::CidsExhausted => {\n            WtCode::EInternal\n        }",
+    "        C::ConnectionClosed(_) | C::LocalH3Error(_) | C::QuicProto(_) => WtCode::EInternal,\n        C::CidsExhausted => WtCode::ESessionClosed,",
+    "native",
+    "error::tests::unexpected_connection_failure_is_one_clean_internal_error",
+    "E_INTERNAL: codeless: CIDs exhausted"
+  ],
+  "5713": [
+    "crates/native/src/client/registry.rs",
+    "            WtCode::ERateLimited,\n",
+    "            WtCode::EInternal,\n",
+    "native",
+    "client::connect_error_tests::every_handshake_failure_keeps_its_wire_message",
+    "session rejected"
+  ],
+  "5714": [
+    "crates/native/src/client/connect.rs",
+    "    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?",
+    "    .map_err(|_| WtError::new(WtCode::EInternal, \"E_HANDSHAKE_TIMEOUT\".to_string()))?",
+    "native",
+    "client::connect_error_tests::every_connect_failure_keeps_its_wire_message",
+    "handshake timeout"
+  ],
+  "5715": [
+    "crates/native/src/error.rs",
+    "        Some(Self::new(code, rest.to_string()))",
+    "        Some(Self::with_code(code, rest.to_string()))",
+    "native",
+    "client::connect_error_tests::every_connect_failure_keeps_its_wire_message",
+    "congestion"
+  ],
+  "5716": [
+    "crates/native/src/client/session_streams.rs",
+    "                        StreamKind::Bidi,\n                    ));\n                    if resp_tx\n                        .send(Err(WtError::bare(WtCode::ELimitExceeded)))",
+    "                        StreamKind::Bidi,\n                    ));\n                    if resp_tx\n                        .send(Err(WtError::new(WtCode::ELimitExceeded, \"limit\".to_string())))",
+    "native",
+    "client::open_reply_tests::refused_opens_keep_their_messages",
+    "E_LIMIT_EXCEEDED: limit"
+  ],
+  "5717": [
+    "crates/native/src/client/session_streams.rs",
+    "                        StreamKind::Uni,\n                    ));\n                    if resp_tx\n                        .send(Err(WtError::bare(WtCode::ELimitExceeded)))",
+    "                        StreamKind::Uni,\n                    ));\n                    if resp_tx\n                        .send(Err(WtError::new(WtCode::ELimitExceeded, \"limit\".to_string())))",
+    "native",
+    "client::open_reply_tests::refused_opens_keep_their_messages",
+    "E_LIMIT_EXCEEDED: limit"
+  ],
+  "5718": [
+    "crates/native/src/client/options.rs",
+    "field(\"idleTimeoutMs\").unwrap_or(DEFAULT_CLIENT_IDLE_TIMEOUT_MS)",
+    "field(\"idleTimeoutMs\").unwrap_or(crate::limits::Limits::default().idle_timeout_ms)",
+    "native",
+    "client::client_tests::client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive",
+    "None/None/None"
+  ],
+  "5719": [
+    "crates/native/src/client/options.rs",
+    "field(\"keepAliveIntervalMs\").unwrap_or(idle_ms / 3)",
+    "field(\"keepAliveIntervalMs\").filter(|ms| *ms > 0).unwrap_or(idle_ms / 3)",
+    "native",
+    "client::client_tests::client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive",
+    "None/None/Some(0)"
+  ],
+  "5720": [
+    "crates/native/src/client/connect.rs",
+    "        congestion: o.congestion_control,",
+    "        congestion: crate::client::CongestionControlMode::Default,",
+    "native",
+    "client::client_tests::pooled_connects_share_an_entry_only_with_the_same_congestion_controller",
+    "throughput shared"
+  ],
+  "5721": [
+    "crates/native/src/client/connect_napi.rs",
+    "    super::datagrams::client_datagram_retain_enabled();\n",
+    "",
+    "native",
+    "client::client_tests::connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread",
+    "retain knob unresolved after connect"
+  ],
+  "5722": [
+    "crates/native/src/client/tls.rs",
+    "    preload_roots(&PLATFORM_STORE, parse_platform_root_store).await\n",
+    "    preload_roots(&PLATFORM_ROOTS, load_platform_roots).await\n",
+    "native",
+    "client::client_tests::the_platform_preload_leaves_the_parsed_store_ready",
+    "platform store unparsed after the preload"
+  ],
+  "5723": [
+    "crates/native/src/zero_rtt/shared_cache.rs",
+    "    let mut cache = lock();\n    if let Some(entry) = cache.get(key) {\n        return Ok(entry.parts());\n    }\n    cache.insert(",
+    "    let mut cache = lock();\n    cache.insert(",
+    "native",
+    "zero_rtt::tests::racing_misses_build_outside_the_lock_and_share_one_store",
+    "racing misses got different stores"
+  ],
+  "5724": [
+    "crates/native/src/client/datagrams.rs",
+    "    queued.close();\n",
+    "",
+    "native",
+    "client::client_tests::the_sender_tail_refuses_late_sends_and_releases_every_byte",
+    "a send after the tail was queued"
+  ],
+  "5725": [
+    "crates/native/src/server/tls_rotation.rs",
+    "    let name = normalize_name_for_rotation(server_name)?;\n    let certified_key = crate::server_tls::parse_certified_key(cert_pem, key_pem)\n        .map_err(map_tls_material_rotation_error)?;\n",
+    "    let certified_key = crate::server_tls::parse_certified_key(cert_pem, key_pem)\n        .map_err(map_tls_material_rotation_error)?;\n    let name = normalize_name_for_rotation(server_name)?;\n",
+    "native",
+    "server::tests::sni_upsert_stores_the_validated_name_and_checks_it_first",
+    "the certificate was checked before the name"
+  ],
+  "5726": [
+    "crates/native/src/zero_rtt/vault.rs",
+    "format!(\"E_INVALID_ARGUMENT: invalid vault serverName: {}\", s)",
+    "format!(\"E_INTERNAL: invalid vault serverName: {}\", s)",
+    "native",
+    "zero_rtt::tests::vault_server_name_validation",
+    "a caller's invalid serverName is a malformed argument"
+  ],
+  "5727": [
+    "crates/native/src/stream_sink/framing.rs",
+    "                return Err(FrameFault::ShorterThanHeader {\n                    claimed: value,\n                    header: config.header_bytes,\n                });",
+    "                return Err(FrameFault::Invalid { total: value });",
+    "native",
+    "stream_sink::tests::frame_len_rejects_wrapping_lengths_that_include_the_header",
+    "shorter-than-header fault misreported"
+  ],
+  "5728": [
+    "crates/native/src/stream_sink/task.rs",
+    "PushOutcome::Oversized { .. } => return PushLoopEnd::Oversized,",
+    "PushOutcome::Oversized { .. } => return PushLoopEnd::Wrote,",
+    "native",
+    "stream_sink::tests::task_oversized_record_ends_with_an_internal_terminal",
+    "an oversized record must end the task with E_SINK_INTERNAL"
+  ],
+  "5729": [
+    "crates/native/src/stream_sink/framing.rs",
+    "if self.length_offset.saturating_add(self.length_width) > self.header_bytes {",
+    "if self.length_offset.saturating_add(self.length_width) > self.header_bytes + 1 {",
+    "native",
+    "stream_sink::options::invalid_framing_is_refused_at_resolve",
+    "a length field past the header must be refused at open"
+  ],
+  "5730": [
+    "crates/native/src/stream_sink/ring_push.rs",
+    "        debug_assert!(\n            cost <= RESERVED_TAIL_BYTES,\n            \"terminal cost {cost} exceeds the {RESERVED_TAIL_BYTES} byte reserve\"\n        );",
+    "        debug_assert!(self.fill() + cost <= self.data_capacity);",
+    "native",
+    "stream_sink::tests::impossible_head_word_reads_as_a_full_ring",
+    "self.fill() + cost <= self.data_capacity"
+  ],
+  "5731": [
+    "crates/native/src/stream_sink/task.rs",
+    "let fault = deframer.push_bytes(&bytes, &mut frames).is_err();",
+    "let fault = deframer.push_bytes(&bytes, &mut frames).is_err();\n                    if fault {\n                        frames.clear();\n                    }",
+    "native",
+    "stream_sink::tests::task_delivers_every_complete_frame_before_a_fault_at_any_split",
+    "good frames before a fault must be delivered"
+  ],
+  "5732": [
+    "crates/native/src/egress_pacer/worker.rs",
+    "if index < admitted {",
+    "if index <= admitted {",
+    "native",
+    "egress_pacer::tests::a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all",
+    "paced prefix of ten with room for three"
+  ],
+  "5733": [
+    "crates/native/src/egress_pacer/config.rs",
+    "queue_ms: queue_ms.unwrap_or(QUEUE_MS_DEFAULT).max(1),",
+    "queue_ms: queue_ms.unwrap_or(QUEUE_MS_DEFAULT),",
+    "native",
+    "egress_pacer::tests::the_option_reconciles_against_the_one_process_configuration",
+    "a zero window clamps to one millisecond"
+  ],
+  "5734": [
+    "crates/native/src/egress_pacer/worker.rs",
+    "if queue.worker == Worker::Stopped && admitted > 0 {",
+    "if admitted > 0 {",
+    "native",
+    "egress_pacer::tests::a_submission_starts_a_worker_only_from_stopped",
+    "a running worker takes the job without a second spawn"
+  ],
+  "5735": [
+    "crates/native/src/send_path_diagnostics/component.rs",
+    ".unwrap_or_else(PoisonError::into_inner)\n            .push(PhaseCut {",
+    ".expect(\"diagnostic cuts\")\n            .push(PhaseCut {",
+    "native",
+    "send_path_diagnostics::tests::poisoned_diagnostic_locks_are_recovered_instead_of_panicking",
+    "diagnostic cuts"
+  ],
+  "5736": [
+    "crates/native/src/send_path_diagnostics/component.rs",
+    ".unwrap_or_else(PoisonError::into_inner)\n                .clone(),",
+    ".expect(\"diagnostic cuts\")\n                .clone(),",
+    "native",
+    "send_path_diagnostics::tests::poisoned_diagnostic_locks_are_recovered_instead_of_panicking",
+    "diagnostic cuts"
+  ],
+  "5737": [
+    "crates/native/src/send_path_diagnostics/registry.rs",
+    "registry().lock().unwrap_or_else(PoisonError::into_inner);\n    if registry",
+    "registry().lock().expect(\"diagnostic registry\");\n    if registry",
+    "native",
+    "send_path_diagnostics::tests::poisoned_diagnostic_locks_are_recovered_instead_of_panicking",
+    "diagnostic registry"
+  ],
+  "5738": [
+    "crates/native/src/send_path_diagnostics/registry.rs",
+    "registry().lock().unwrap_or_else(PoisonError::into_inner);\n    if phase",
+    "registry().lock().expect(\"diagnostic registry\");\n    if phase",
+    "native",
+    "send_path_diagnostics::tests::poisoned_diagnostic_locks_are_recovered_instead_of_panicking",
+    "diagnostic registry"
+  ],
+  "5739": [
+    "crates/native/src/send_path_diagnostics/registry.rs",
+    "        drop(cuts);\n        self.phase = next;",
+    "        drop(cuts);\n        self.phase = next;\n        self.finalized_ns = Some(0);",
+    "native",
+    "send_path_diagnostics::tests::diagnostic_registry_controls_order_capacity_and_terminal_state",
+    "native diagnostic phase is out of order"
+  ],
+  "5740": [
+    "crates/native/src/native_memory.rs",
+    "        return Relief::Disabled;",
+    "        return Relief::Applied;",
+    "native",
+    "native_memory::tests::relief_respects_the_disable_control",
+    "allocator relief disabled"
+  ],
+  "5741": [
+    "crates/native/src/transport_memory.rs",
+    "VarInt::from_u64(value.max(1)).unwrap_or(VarInt::MAX)",
+    "VarInt::from_u64(value.max(1)).unwrap_or(VarInt::from_u32(u32::MAX))",
+    "native",
+    "transport_memory::tests::saturates_windows_at_quic_varint_limit",
+    "left: 4294967295"
+  ],
+  "5742": [
+    "crates/native/src/udp_send_batch/linux.rs",
+    "        iov_len: transmit.contents.len(),\n    };\n    let mut ctrl",
+    "        iov_len: transmit.contents.len() - 1,\n    };\n    let mut ctrl",
+    "native",
+    "udp_send_batch::linux::tests::priority_send_preserves_kernel_failure_and_one_datagram_success",
+    "PrioritySend::Sent"
+  ],
+  "5743": [
+    "crates/native/src/datagram_reflector.rs",
+    "        if self.peers.len() >= self.capacity && self.can_have_expired(now) {",
+    "        if self.peers.len() >= self.capacity {",
+    "native",
+    "datagram_reflector::tests::full_registry_scans_only_once_a_mark_can_have_expired",
+    "fresh marks must not be scanned"
+  ],
+  "5744": [
+    "crates/native/src/datagram_reflector.rs",
+    "        self.oldest_mark = Some(self.oldest_mark.map_or(now, |t| t.min(now)));",
+    "        self.oldest_mark = Some(self.oldest_mark.unwrap_or(now));",
+    "native",
+    "datagram_reflector::tests::full_registry_scans_only_once_a_mark_can_have_expired",
+    "left: Refused"
+  ],
+  "5745": [
+    "crates/native/src/udp_send_batch/driver.rs",
+    "            Err(error) if is_transient(&error) => {\n                TRANSIENT_DROPPED",
+    "            Err(error) if false && is_transient(&error) => {\n                TRANSIENT_DROPPED",
+    "native",
+    "udp_send_batch::tests::a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest",
+    "left: Error"
+  ],
+  "5746": [
+    "crates/native/src/udp_send_batch/flusher.rs",
+    "            Err(error) if is_transient(&error) => {",
+    "            Err(error) if false && is_transient(&error) => {",
+    "native",
+    "udp_send_batch::tests::a_transient_error_in_the_fallback_drops_one_segment_and_sends_the_rest",
+    "a transient refusal is not a socket failure"
+  ],
+  "5747": [
+    "crates/native/src/udp_send_batch/priority.rs",
+    "        Err(error) if is_transient(&error) => {",
+    "        Err(error) if false && is_transient(&error) => {",
+    "native",
+    "udp_send_batch::tests::a_transient_priority_send_is_a_drop_not_a_send_or_a_failure",
+    "PrioritySend::TransientDropped"
+  ],
+  "5748": [
+    "crates/native/src/udp_send_batch/priority.rs",
+    "            PrioritySend::TransientDropped => return Ok(()),",
+    "            PrioritySend::TransientDropped => {}",
+    "native",
+    "udp_send_batch::tests::a_transient_priority_send_is_a_drop_not_a_send_or_a_failure",
+    "a dropped datagram is not sent again through the ring"
+  ],
+  "5749": [
+    "crates/native/src/udp_send_batch.rs",
+    "        || matches!(\n            error.kind(),\n            io::ErrorKind::ConnectionRefused",
+    "        || error.kind() == io::ErrorKind::PermissionDenied\n        || matches!(\n            error.kind(),\n            io::ErrorKind::ConnectionRefused",
+    "native",
+    "udp_send_batch::tests::a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest",
+    "EPERM must still latch"
+  ],
+  "5750": [
+    "crates/native/src/udp_send_batch/driver.rs",
+    "                TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);",
+    "                TRANSIENT_DROPPED.fetch_add(0, Ordering::Relaxed);",
+    "native",
+    "udp_send_batch::tests::a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest",
+    "transient drop counted"
+  ],
+  "5751": [
+    "crates/native/src/quic_runtime.rs",
+    "        let thread_name = name.clone();\n        spawn_reader_thread(name, move || {\n",
+    "        let thread_name = name.clone();\n        let prebuilt = tokio::runtime::Builder::new_current_thread().build()?;\n        spawn_reader_thread(name, move || {\n            drop(prebuilt);\n",
+    "native",
+    "quic_runtime::tests::a_failed_reader_spawn_in_async_context_returns_its_error",
+    "Cannot drop a runtime"
+  ],
+  "5752": [
+    "crates/native/src/server_accept/accept_loop.rs",
+    "        let incoming = server_ep.try_accept();",
+    "        let incoming = async { Some(server_ep.accept().await) };",
+    "native",
+    "server_accept::accept_loop::tests::a_lost_endpoint_ends_the_accept_loop_and_closes_its_sessions",
+    "the accept loop must end without panicking"
+  ],
+  "5753": [
+    "crates/native/src/server_accept/handshake.rs",
+    "        renders_text(&self.log_tx, self.log_text, LogLevel::Info)\n            || renders_text(&self.log_tx, self.log_text, LogLevel::Error)",
+    "        self.log_tx.is_some() || renders_text(&self.log_tx, self.log_text, LogLevel::Error)",
+    "native",
+    "server_accept::handshake::tests::log_fields_are_built_exactly_where_a_line_shows_them",
+    "authority redacted false"
+  ],
+  "5754": [
+    "crates/native/src/server_accept/handshake.rs",
+    "            .filter(|_| renders_text(&self.log_tx, self.log_text, level))",
+    "            .filter(|_| self.log_tx.is_some())",
+    "native",
+    "server_accept::handshake::tests::log_fields_are_built_exactly_where_a_line_shows_them",
+    "[error] m-none-error\n"
+  ],
+  "5755": [
+    "crates/native/src/runtime_events/log.rs",
+    "    (tx.is_some() && text == LogText::Verbatim)\n        || (level.reaches_stderr() && stderr_warnings_enabled())",
+    "    tx.is_some() || (level.reaches_stderr() && stderr_warnings_enabled())",
+    "native",
+    "server_accept::handshake::tests::log_fields_are_built_exactly_where_a_line_shows_them",
+    "redacted error stderr=false"
+  ],
+  "5756": [
+    "crates/native/src/runtime_events/log.rs",
+    "        let due = first || stamp.saturating_sub(last) >= SUMMARY_INTERVAL_NS;",
+    "        let due = true;",
+    "native",
+    "runtime_events::log::tests::a_drop_storm_prints_the_first_drop_and_one_summary_per_second",
+    "Summary(1)"
+  ],
+  "5757": [
+    "crates/native/src/runtime_events/log.rs",
+    "DropLine::Summary(self.unprinted.swap(0, Ordering::Relaxed) + 1)",
+    "DropLine::Summary(self.unprinted.load(Ordering::Relaxed) + 1)",
+    "native",
+    "runtime_events::log::tests::a_drop_storm_prints_the_first_drop_and_one_summary_per_second",
+    "16666"
+  ],
+  "5758": [
+    "crates/native/src/server_accept.rs",
+    "                reuseport_steering::install(&socket, steering)?;",
+    "                let _ = steering;",
+    "native",
+    "server_spawn::tests::a_reuse_port_group_installs_its_steering_at_bind",
+    "must fail the bind"
+  ],
+  "5759": [
+    "crates/native/src/server_spawn/topology.rs",
+    "            (true, true) => Ok(Self::ZeroRttEarlySession),",
+    "            (true, true) => Ok(Self::ZeroRtt),",
+    "native",
+    "server_spawn::topology::tests::early_data_maps_both_options_to_one_mode",
+    "allowEarlySession=true"
+  ],
+  "5760": [
+    "crates/native/src/session_registry.rs",
+    "            Some(true) => Self::AfterRefusal,",
+    "            Some(true) => Self::First,",
+    "native",
+    "session::tests::stream_open_retries_count_only_the_first_local_cap_refusal",
+    "bidi refusal accounting"
+  ],
+  "5761": [
+    "crates/native/src/session_napi.rs",
+    "            .unwrap_or_else(|| session_registry::ZeroRttState::new(false));",
+    "            .unwrap_or_else(|| session_registry::ZeroRttState::new(true));",
+    "native",
+    "session::tests::session_handle_exposes_constructor_identity",
+    "has_0rtt"
+  ],
+  "5762": [
+    "crates/native/src/server/drain.rs",
+    "                crate::server_bridges::abort_owner(server_id);\n",
+    "",
+    "native",
+    "server_bridges::tests::only_the_close_abort_phase_aborts_a_parked_bridge",
+    "a parked bridge outlived the close abort phase"
+  ],
+  "5763": [
+    "crates/native/src/server_bridges.rs",
+    "                entry.remove();",
+    "                drop(entry);",
+    "native",
+    "server_bridges::tests::a_finished_bridge_leaves_the_registry",
+    "a finished bridge stayed registered"
+  ],
+  "5764": [
+    "crates/native/src/server_accept/stream_accept.rs",
+    "                            Some(budget),\n                            owner_server_id,\n                        );\n                        let send_handle = uni_accept_tx",
+    "                            Some(budget),\n                            0,\n                        );\n                        let send_handle = uni_accept_tx",
+    "native",
+    "session::tests::an_accepted_stream_bridge_is_aborted_with_its_server",
+    "the read bridge belongs to its server"
+  ],
+  "5765": [
+    "crates/native/src/client_stream.rs",
+    "            Self::Server { owner } => crate::server_bridges::spawn(&RUNTIME, owner, bridge),",
+    "            Self::Server { .. } => drop(RUNTIME.spawn(bridge)),",
+    "native",
+    "session::tests::an_accepted_stream_bridge_is_aborted_with_its_server",
+    "the read bridge belongs to its server"
+  ],
+  "5766": [
+    "crates/native/src/session_registry/send_line.rs",
+    "                if current == 0 {\n                    return Some(bytes);\n                }\n",
+    "",
+    "native",
+    "session_registry::tests::a_server_batch_is_charged_at_entry_and_refused_past_the_cap_unless_nothing_waits",
+    "an idle session admits an oversized batch"
+  ],
+  "5767": [
+    "crates/native/src/session_registry/send_line.rs",
+    "                current.checked_add(bytes).filter(|next| *next <= cap)",
+    "                current.checked_add(bytes)",
+    "native",
+    "session_registry::tests::a_server_batch_is_charged_at_entry_and_refused_past_the_cap_unless_nothing_waits",
+    "nothing more while an oversized batch waits"
+  ],
+  "5768": [
+    "crates/native/src/session_registry/datagram_capacity.rs",
+    "                place.uncharge(reserved);",
+    "                place.uncharge(u64::MAX);",
+    "native",
+    "session_registry::tests::each_reserved_batch_element_gives_back_only_its_own_charge",
+    "a reserved element moves its own bytes to the queue"
+  ],
+  "5769": [
+    "crates/native/src/session_registry/send_line.rs",
+    "        let given = held.min(bytes);",
+    "        let given = held;",
+    "native",
+    "session_registry::tests::a_server_batch_is_charged_at_entry_and_refused_past_the_cap_unless_nothing_waits",
+    "an element gives back only its share"
+  ],
+  "5770": [
+    "crates/native/src/server_spawn/topology.rs",
+    "            (false, true) => Err(EARLY_SESSION_WITHOUT_0RTT),",
+    "            (false, true) => Ok(Self::Off),",
+    "native",
+    "server_napi::init::opts::the_addon_refuses_an_early_session_without_0rtt_as_the_facade_does",
+    "was accepted"
+  ],
+  "5771": [
+    "crates/native/src/client_stream/discard.rs",
+    "        .replace(error_slot);",
+    "        .as_mut()\n        .map(|_| error_slot);",
+    "native",
+    "client_stream::bridge_fault_tests::a_bridged_bidi_read_reports_the_peer_reset_the_bridge_recorded",
+    "a bridged read must not take a reset for the end of the data"
+  ],
+  "5772": [
+    "crates/native/src/client_stream/discard.rs",
+    "        .replace(error_slot);",
+    "        .as_mut()\n        .map(|_| error_slot);",
+    "native",
+    "client_stream::client_stream_tests::bridge_distinguishes_session_gone_from_same_number_application_reset",
+    "bridge terminal error"
+  ],
+  "5773": [
+    "crates/native/src/client_stream/discard.rs",
+    "        .take();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
+    "        .is_none();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
+    "native",
+    "client_stream::bridge_fault_tests::a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_once",
+    "timed out: the queued chunks give their reservations back"
+  ],
+  "5774": [
+    "crates/native/src/client_stream/bidi_lifecycle.rs",
+    "        write.take();\n        #[cfg(test)]",
+    "        write.take();\n        drop(write);\n        let write = ();\n        #[cfg(test)]",
+    "native",
+    "client_stream::bridge_fault_tests::a_first_write_racing_dispose_starts_no_bridge_on_the_disposed_handle",
+    "a write raced into a disposed handle"
+  ],
+  "5775": [
+    "crates/native/src/read_group/queue.rs",
+    "                self.entries.push_back(entry);\n            }\n        }\n        purged",
+    "                self.entries.push_front(entry);\n            }\n        }\n        purged",
+    "native",
+    "read_group::tests::a_purge_keeps_both_the_purged_and_the_kept_entries_in_queue_order",
+    "assertion `left == right` failed"
+  ],
+  "5776": [
+    "crates/native/src/client_stream/write_gate.rs",
+    "            Self::Idle | Self::Writing => {\n                *self = Self::Writing;\n                true\n            }\n            Self::WritingFinWanted | Self::FinWanted | Self::FinQueued => false,",
+    "            Self::Idle | Self::Writing | Self::FinWanted => {\n                *self = Self::Writing;\n                true\n            }\n            Self::WritingFinWanted | Self::FinQueued => false,",
+    "native",
+    "client_stream::write_gate::tests::every_state_and_event_moves_as_the_three_flags_did",
+    "answer differs: FinWanted on BeginWrite"
+  ],
+  "5777": [
+    "crates/native/src/stream_fault.rs",
+    "    application_error::unmap(raw)\n        .unwrap_or_else(",
+    "    None\n        .unwrap_or_else(",
+    "native",
+    "stream_fault::tests::peer_app_code_unmaps_the_wt_application_range",
+    "assertion `left == right` failed"
+  ],
+  "5778": [
+    "crates/native/src/ack_cadence.rs",
+    "const RELAXED_ACK_ELICITING_THRESHOLD: u32 = 10;",
+    "const RELAXED_ACK_ELICITING_THRESHOLD: u32 = 9;",
+    "native",
+    "ack_cadence::tests::relaxed_mode_sets_ack_frequency_config",
+    "ack_eliciting_threshold: 9"
+  ],
+  "5779": [
+    "crates/adversary/src/scenarios.rs",
+    "                panicked += 1;",
+    "                panicked += 0;",
+    "adversary",
+    "scenarios::tests::a_panicking_flood_task_is_counted",
+    "panicked flood tasks"
+  ],
+  "5780": [
+    "crates/adversary/src/main.rs",
+    "    arg.parse()\n",
+    "    arg.parse().or_else(|_| \"127.0.0.1:4433\".parse())\n",
+    "adversary",
+    "tests::the_target_is_an_ip_and_port_or_a_message",
+    "refused"
+  ],
+  "5781": [
+    "crates/reference/src/mmo_client/args.rs",
+    "    o.driving_sessions = validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;",
+    "    validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;\n    o.driving_sessions = o.sessions;",
+    "mmo-client",
+    "tests::parsing_keeps_the_validated_active_sessions_endpoints_and_barrier",
+    "the validated active session count"
+  ],
+  "5782": [
+    "crates/reference/src/load_client/config.rs",
+    "            Self::Uniform => period_ns * index as u64 / sessions as u64,",
+    "            Self::Uniform => 0,",
+    "load-client",
+    "tests::uniform_arrivals_spread_over_one_period_and_tick_arrivals_share_its_start",
+    "assertion `left == right` failed"
+  ],
+  "5783": [
+    "crates/wasm/src/server_tls.rs",
+    "fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {\n        let mut guard = self.state();",
+    "fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {\n        let mut guard = self.inner.lock().ok()?;",
+    "wasm",
+    "server_tls::tests::a_poisoned_resolver_still_resolves_counts_and_edits",
+    "TLS failure without exactly one unknown-SNI rejection"
+  ],
+  "5784": [
+    "crates/wasm/src/endpoint/stream_dispatch_wt.rs",
+    "                .any(|connect| u64::from(connect) == sid)",
+    "                .all(|connect| u64::from(connect) == sid)",
+    "wasm",
+    "endpoint::tests::stream_io::a_wt_stream_naming_the_second_of_two_live_sessions_opens_on_it",
+    "a stream naming a live non-primary session must open on it"
+  ],
+  "5785": [
+    "crates/wasm/src/flow_control.rs",
+    "            StreamKind::Uni => (self.uni_limit, self.uni_opened),",
+    "            StreamKind::Uni => (self.bidi_limit, self.bidi_opened),",
+    "wasm",
+    "flow_control::tests::each_stream_kind_counts_against_its_own_cap",
+    "the uni cap of 1 is spent"
+  ],
+  "5786": [
+    "crates/wasm/src/endpoint/events.rs",
+    "    scratch.reserve(conn.current_mtu() as usize);",
+    "    *scratch = Vec::with_capacity(conn.current_mtu() as usize);",
+    "wasm",
+    "endpoint::tests::quic_transport::polling_transmits_reuses_the_endpoint_scratch",
+    "a poll replaced the transmit scratch"
+  ],
+  "5787": [
+    "crates/wasm/src/bridge/session_io.rs",
+    "    out[len_at] = len as u8;",
+    "    out.push(len as u8);",
+    "wasm",
+    "bridge::tests::transmit_records_carry_the_destination_text_before_the_packet",
+    "transmit records differ from the wire layout"
+  ],
+  "5788": [
+    "crates/wasm/src/governor.rs",
+    "Self::Limited(StreamOpen) => \"E_RATE_LIMITED: streamOpens rate limit reached\",",
+    "Self::Limited(StreamOpen) => \"E_RATE_LIMITED: datagramsIngress rate limit reached\",",
+    "wasm",
+    "governor::tests::every_rate_limit_refusal_keeps_its_text",
+    "text changed"
+  ],
+  "5790": [
+    "crates/wasm/src/h3/qpack_streams.rs",
+    "        let name = referenced_name(&decoder.table, static_table, idx)?;\n        let Some((huffman, start, end)) = qpack_string_span(&buf[n..], MAX_QPACK_STRING_LEN)?\n        else {\n            return Ok(None);\n        };",
+    "        let Some((huffman, start, end)) = qpack_string_span(&buf[n..], MAX_QPACK_STRING_LEN)?\n        else {\n            return Ok(None);\n        };\n        let name = referenced_name(&decoder.table, static_table, idx)?;",
+    "wasm",
+    "h3::tests::an_invalid_name_reference_errors_before_its_value_completes",
+    "must fail before the value completes"
+  ],
+  "5791": [
+    "crates/wasm/src/endpoint/ticket_0rtt.rs",
+    "        ZeroRttMode::Private => Some(Arc::new(InMemoryTicketStore::new(256))),",
+    "        ZeroRttMode::Private => None,",
+    "wasm",
+    "endpoint::tests::tls_zero_rtt::ticket_storage_and_post_handshake_flush_require_opt_in",
+    "private 0-RTT must build its own ticket store"
+  ],
+  "5792": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "                if s.peer_settings.is_some() {",
+    "                if false {",
+    "wasm",
+    "endpoint::tests::session_lifecycle::flow_limits::second_settings_closes_once_without_replacing_credit_for_any_split",
+    "a second SETTINGS must not replace the first"
+  ],
+  "5793": [
+    "crates/wasm/src/endpoint/protocol_io.rs",
+    "        if self.locally_closed.contains(&h) {\n            s.control_rx.clear();",
+    "        if false {\n            s.control_rx.clear();",
+    "wasm",
+    "endpoint::tests::session_lifecycle::flow_limits::invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame",
+    "a valid SETTINGS after a malformed one must not be applied"
+  ],
+  "5794": [
+    "crates/wasm/src/governor/budget_tokens.rs",
+    "            GovernorInner::release_kind(&mut inner.borrow_mut(), &kind);\n        }\n    }\n}",
+    "            let _ = (inner, kind);\n        }\n    }\n}",
+    "wasm",
+    "governor::tests::exact_limit_and_limit_plus_one_reservations_are_enforced_and_released",
+    "dropped reservations must return the budget to zero"
+  ],
+  "5795": [
+    "crates/wasm/src/governor/rate_limiter.rs",
+    "        rate_limits.validate()?;\n",
+    "",
+    "wasm",
+    "endpoint::tests::endpoint_basics::invalid_limits_and_rate_limits_refuse_endpoint_construction",
+    "invalid rate limits must refuse construction"
+  ],
+  "5796": [
+    "crates/wasm/src/verify/pinned_cache.rs",
+    "if !self.entries.contains_key(&key) && self.entries.len() >= self.cap {",
+    "if false {",
+    "wasm",
+    "verify::pinned_cache::tests::the_cache_keeps_only_the_most_recent_pin_sets",
+    "65 pin sets must leave the cap"
+  ],
+  "5797": [
+    "crates/wasm/src/verify/pinned_cache.rs",
+    "            *used = tick;\n            &*value",
+    "            let _ = (used, tick);\n            &*value",
+    "wasm",
+    "verify::pinned_cache::tests::a_hit_refreshes_its_pin_set_and_keeps_the_first_config",
+    "a recently used pin set must survive eviction"
+  ],
+  "5798": [
+    "crates/wasm/src/endpoint/ticket_0rtt.rs",
+    "            (false, true) => Err(SHARE_WITHOUT_0RTT),",
+    "            (false, true) => Ok(Self::Off),",
+    "wasm",
+    "bridge::tests::sharing_the_ticket_store_without_0rtt_is_refused_by_every_constructor",
+    "must refuse sharing without 0-RTT"
   ]
 }
