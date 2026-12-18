@@ -11,7 +11,8 @@ TARGETS = {
     252: (NATIVE + "native_memory.rs", None, 'std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1")'),
     389: (OPTIONS, "if !reuse_port {", "!reuse_port"),
     390: (OPTIONS, "if quic_lb.is_none() {", "quic_lb.is_none()"),
-    393: (NATIVE + "server_spawn.rs", "#[cfg(not(unix))]\n    if reuse_port {", "reuse_port"),
+    393: (NATIVE + "server_spawn.rs", "#[cfg(not(unix))]\n    if sharing == SocketSharing::ReusePort {",
+          "sharing == SocketSharing::ReusePort"),
     535: (NATIVE + "udp_send_batch/linux.rs", None, "pfd.revents & libc::POLLOUT != 0"),
 }
 
