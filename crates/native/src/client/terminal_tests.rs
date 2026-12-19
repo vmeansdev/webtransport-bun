@@ -63,7 +63,7 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         let mut s = session("terminal-panic").await;
         let owner = panic_owner(&*s.handle.transport);
         PANIC_POINTS.lock().unwrap().push((owner, stage));
-        let close = s.handle.close_tx.as_ref().expect("close signal");
+        let close = &s.handle.close_tx;
         close.send((7, "done".into())).expect("session running");
 
         let closed = bounded(stage, s.closes.recv())
@@ -80,7 +80,7 @@ async fn a_client_session_that_panics_still_ends_once_and_completely() {
         )
         .await;
         assert!(s.handle.transport.conn().is_none(), "{stage}: released");
-        let open = s.handle.stream_open_bi_tx.as_ref().expect("open loop");
+        let open = &s.handle.stream_open_bi_tx;
         bounded("the request loops end", open.closed()).await;
         bounded("the server sees the end", s.server.closed()).await;
         assert!(

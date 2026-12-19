@@ -105,7 +105,7 @@ impl ClientSessionHandle {
             return None;
         }
         Some(ClientDatagramSendState {
-            tx: self.dgram_send_tx.clone()?,
+            tx: self.dgram_send_tx.clone(),
             closed: Arc::clone(&self.closed),
             client_metrics: Arc::clone(&self.client_metrics),
             datagram_budget_bytes: self.datagram_budget_bytes,
@@ -184,11 +184,9 @@ impl ClientSessionHandle {
     }
 
     pub(super) async fn create_bidi_stream_inner(&self) -> Result<ClientBidiStreamHandle> {
-        let Some(ref tx) = self.stream_open_bi_tx else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
         let (resp_tx, resp_rx) = oneshot::channel();
-        tx.send(resp_tx)
+        self.stream_open_bi_tx
+            .send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
         let handle = resp_rx
@@ -200,11 +198,9 @@ impl ClientSessionHandle {
     }
 
     pub(super) async fn create_uni_stream_inner(&self) -> Result<ClientUniSendHandle> {
-        let Some(ref tx) = self.stream_open_uni_tx else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
         let (resp_tx, resp_rx) = oneshot::channel();
-        tx.send(resp_tx)
+        self.stream_open_uni_tx
+            .send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
         let handle = resp_rx
@@ -216,11 +212,9 @@ impl ClientSessionHandle {
     }
 
     pub(super) async fn accept_bidi_stream_inner(&self) -> Result<Option<ClientBidiStreamHandle>> {
-        let Some(ref tx) = self.stream_accept_bi_tx else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
         let (resp_tx, resp_rx) = oneshot::channel();
-        tx.send(resp_tx)
+        self.stream_accept_bi_tx
+            .send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
         match resp_rx
@@ -237,11 +231,9 @@ impl ClientSessionHandle {
     }
 
     pub(super) async fn accept_uni_stream_inner(&self) -> Result<Option<ClientUniRecvHandle>> {
-        let Some(ref tx) = self.stream_accept_uni_tx else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-        };
         let (resp_tx, resp_rx) = oneshot::channel();
-        tx.send(resp_tx)
+        self.stream_accept_uni_tx
+            .send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
         match resp_rx
@@ -268,9 +260,7 @@ impl ClientSessionHandle {
 
     pub(super) fn initiate_close(&self, code: u32, reason: String) {
         mark_client_closed_and_notify(&self.closed, &self.datagram_lifecycle_notify);
-        if let Some(ref tx) = self.close_tx
-            && tx.send((code, reason.clone())).is_err()
-        {
+        if self.close_tx.send((code, reason.clone())).is_err() {
             crate::report_channel_closed("client close signal");
         }
         if let Some((conn, endpoint)) = self.transport.get() {
