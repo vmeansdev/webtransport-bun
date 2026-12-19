@@ -83,12 +83,19 @@ impl Config {
 
 // Framing/state is independent of the socket transport for exact byte tests.
 #[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum State {
+    NotReady,
+    /// READY was sent; this many PHASE frames have followed it.
+    Phases(usize),
+    Ended,
+}
+
+#[cfg(any(target_os = "linux", test))]
 struct Protocol {
     token: String,
-    ready: bool,
-    ended: bool,
+    state: State,
     storm: bool,
-    phase: usize,
     last_ns: u64,
     frames: usize,
     bytes: usize,
@@ -99,10 +106,8 @@ impl Protocol {
     fn new(token: String, storm: bool) -> Self {
         Self {
             token,
-            ready: false,
-            ended: false,
+            state: State::NotReady,
             storm,
-            phase: 0,
             last_ns: 0,
             frames: 0,
             bytes: 0,
@@ -122,7 +127,7 @@ impl Protocol {
     }
 
     fn ready(&mut self, addresses: &[SocketAddr], pid: u32, ns: u64) -> io::Result<Vec<u8>> {
-        if self.ready
+        if self.state != State::NotReady
             || !valid_token(&self.token)
             || pid == 0
             || ns == 0
@@ -143,7 +148,7 @@ impl Protocol {
             frame.push_str(&format!("{index}\t{address}\n"));
         }
         let result = self.bounded(frame, MAX_READY)?;
-        self.ready = true;
+        self.state = State::Phases(0);
         self.last_ns = ns;
         Ok(result)
     }
@@ -165,9 +170,10 @@ impl Protocol {
     }
 
     fn phase(&mut self, name: &str, before: u64, after: u64) -> io::Result<Vec<u8>> {
-        if !self.ready
-            || self.ended
-            || self.phases().get(self.phase) != Some(&name)
+        let State::Phases(sent) = self.state else {
+            return Err(invalid("phase order/clock regression"));
+        };
+        if self.phases().get(sent) != Some(&name)
             || before == 0
             || before < self.last_ns
             || after < before
@@ -178,29 +184,28 @@ impl Protocol {
             format!(
                 "G6RD1\tPHASE\t{}\t{}\t{name}\t{before}\t{after}\n",
                 self.token,
-                self.phase + 1
+                sent + 1
             ),
             512,
         )?;
-        self.phase += 1;
+        self.state = State::Phases(sent + 1);
         self.last_ns = after;
         Ok(result)
     }
 
     fn end(&mut self, ns: u64) -> io::Result<Vec<u8>> {
-        if !self.ready
-            || self.ended
-            || self.phase != self.phases().len()
-            || ns == 0
-            || ns < self.last_ns
-        {
+        if self.state != State::Phases(self.phases().len()) || ns == 0 || ns < self.last_ns {
             return Err(invalid("premature/duplicate END or clock regression"));
         }
         let result = self.bounded(
-            format!("G6RD1\tEND\t{}\t{}\t{ns}\n", self.token, self.phase + 1),
+            format!(
+                "G6RD1\tEND\t{}\t{}\t{ns}\n",
+                self.token,
+                self.phases().len() + 1
+            ),
             512,
         )?;
-        self.ended = true;
+        self.state = State::Ended;
         Ok(result)
     }
 }
