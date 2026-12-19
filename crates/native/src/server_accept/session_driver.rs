@@ -18,15 +18,26 @@ pub(super) struct SessionEnd {
     events: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     /// JavaScript was told about this session.
     announced: bool,
-    settled: bool,
-    finished: bool,
+    state: EndState,
+}
+
+/// How far a session's end has gone. Settled without Finished is a task
+/// aborted or panicking while it sent the `Closed` event.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EndState {
+    Open,
+    /// Counters folded and released.
+    Settled,
+    /// Settled, and the `Closed` event sent.
+    Finished,
 }
 
 impl SessionEnd {
     fn settle(&mut self, code: Option<u32>) {
-        if std::mem::replace(&mut self.settled, true) {
+        if self.state != EndState::Open {
             return;
         }
+        self.state = EndState::Settled;
         let metrics = &self.counters.metrics;
         // The last read of this connection's evictions: the server total keeps
         // them once the session leaves the registry.
@@ -54,13 +65,13 @@ impl SessionEnd {
                 );
             }
         }
-        self.finished = true;
+        self.state = EndState::Finished;
     }
 }
 
 impl Drop for SessionEnd {
     fn drop(&mut self) {
-        if self.finished {
+        if self.state == EndState::Finished {
             return;
         }
         if !std::thread::panicking() {
@@ -137,8 +148,7 @@ pub(super) async fn drive_accepted_session(
         session_metrics: Arc::clone(&session_metrics),
         events: stx,
         announced: false,
-        settled: false,
-        finished: false,
+        state: EndState::Open,
     };
 
     // Registered after `server.close()` swept the registry: close it as the
