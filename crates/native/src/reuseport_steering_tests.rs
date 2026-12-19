@@ -77,6 +77,10 @@ fn install_refuses_off_linux() {
 /// refuses a duplicate slot, and verify a wrong-type pin is refused.
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test creates and pins a real sockarray through raw bpf(2) calls"
+)]
 fn live_sockarray_insert_and_noexist_refusal() {
     if std::env::var("WEBTRANSPORT_TEST_BPF").as_deref() != Ok("1") {
         eprintln!("skipping live BPF test (set WEBTRANSPORT_TEST_BPF=1 on a rig with CAP_BPF)");

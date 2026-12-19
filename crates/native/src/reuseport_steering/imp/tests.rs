@@ -1,3 +1,7 @@
+#![expect(
+    unsafe_code,
+    reason = "tests call the module bpf(2) helper directly with their own attribute structs"
+)]
 use super::*;
 
 #[test]

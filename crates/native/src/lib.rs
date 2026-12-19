@@ -52,6 +52,10 @@ pub(crate) mod alloc_counter {
 
     pub(crate) struct CountingAllocator;
 
+    #[expect(
+        unsafe_code,
+        reason = "a counting GlobalAlloc must be an unsafe impl; each method forwards to NativeAllocator in one documented block"
+    )]
     // SAFETY: every method forwards its arguments unchanged to NativeAllocator.
     // The counters are const thread-locals, which never allocate.
     unsafe impl GlobalAlloc for CountingAllocator {

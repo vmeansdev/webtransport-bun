@@ -1,4 +1,8 @@
 //! External memory accounting guard for PayloadBuffer.
+#![expect(
+    unsafe_code,
+    reason = "N-API buffer creation, external-memory accounting and finalizers are raw napi_sys calls; each block is one documented operation"
+)]
 
 use super::*;
 

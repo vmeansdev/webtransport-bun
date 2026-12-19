@@ -71,6 +71,10 @@ fn release_with(before_collect: impl FnOnce()) -> Relief {
     Relief::Applied
 }
 
+#[expect(
+    unsafe_code,
+    reason = "malloc_trim and mi_collect are C allocator calls with no safe binding; one documented block each"
+)]
 fn apply_relief() {
     #[cfg(all(
         target_os = "linux",

@@ -35,6 +35,10 @@ impl SinkRing {
         }
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "the record header is copied into validated shared memory in one documented block"
+    )]
     fn write_header(&self, pos: u32, rec_len: u32, fields: RecordFields, payload_len: u32) {
         let RecordFields {
             kind,
@@ -74,6 +78,10 @@ impl SinkRing {
     /// Write one record at the tail, applying the WRAP / pad-to-end geometry
     /// rules, and publish TAIL. `cost` must be `cost_at(tail, rec_len)` and
     /// already admitted against the relevant budget.
+    #[expect(
+        unsafe_code,
+        reason = "the payload is copied into validated shared memory in one documented block"
+    )]
     fn commit(&mut self, rec_len: u32, cost: u32, fields: RecordFields, payload: &[u8]) {
         let tail = self.tail();
         let mut pos = tail & self.mask();

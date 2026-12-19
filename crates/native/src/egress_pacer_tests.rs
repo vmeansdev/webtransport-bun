@@ -1074,6 +1074,10 @@ fn diagnostic_priority_warns_only_for_malformed_configuration() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test reads the thread scheduling state back through raw libc calls"
+)]
 fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     // Limit scheduling changes and the achieved snapshot to this child.
     if std::env::var(CHILD).as_deref() != Ok("readback") {
@@ -1109,6 +1113,10 @@ thread_local! {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "the test seam falls through to the raw libc call"
+)]
 pub(super) fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
     if let Some((status, priority)) = PARAM_RESULT.take() {
         param.sched_priority = priority;

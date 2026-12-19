@@ -1,3 +1,4 @@
+#![expect(unsafe_code, reason = "raw sendmsg/sendmmsg control messages")]
 use super::*;
 use std::os::fd::AsRawFd;
 

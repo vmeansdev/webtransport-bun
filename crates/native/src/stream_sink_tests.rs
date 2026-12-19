@@ -1,3 +1,7 @@
+#![expect(
+    unsafe_code,
+    reason = "tests play the JS consumer over the shared-memory ring through raw pointers and init rings over their own buffers; each block is one documented operation"
+)]
 use super::*;
 
 /// Aligned test buffer standing in for a SAB backing store.

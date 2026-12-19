@@ -1,4 +1,8 @@
 //! N-API buffer transfer and ToNapiValue for PayloadBuffer.
+#![expect(
+    unsafe_code,
+    reason = "ToNapiValue is an unsafe trait method that hands the payload to the N-API helpers; each block is one documented call"
+)]
 
 use super::*;
 

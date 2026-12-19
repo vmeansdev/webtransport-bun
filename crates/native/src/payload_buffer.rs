@@ -194,6 +194,10 @@ impl TypeName for PayloadBuffer {
 ///
 /// # Safety
 /// `env` must be live and on its own JS thread.
+#[expect(
+    unsafe_code,
+    reason = "napi_adjust_external_memory has no safe binding; one documented call"
+)]
 unsafe fn adjust_external_memory(env: sys::napi_env, delta: i64) {
     let mut adjusted = 0i64;
     // SAFETY: live `env` by contract; the out-pointer is local.

@@ -1,5 +1,9 @@
 //! Linux bpf(2) plumbing behind `install`: pin lookup, sockarray shape
 //! check, slot insert and `sk_reuseport` program attach.
+#![expect(
+    unsafe_code,
+    reason = "bpf(2) has no std or libc-safe wrapper: syscalls, raw fds and their OwnedFd adoption; each block is one documented operation"
+)]
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 

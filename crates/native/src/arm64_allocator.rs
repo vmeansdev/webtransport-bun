@@ -1,6 +1,10 @@
 //! Keep large endpoint buffers out of glibc's per-thread arenas. A freed
 //! 1472 * 64 * 32 byte receive batch can otherwise stay resident across
 //! endpoint lifetimes. Do not change malloc settings in the embedding process.
+#![expect(
+    unsafe_code,
+    reason = "the process global allocator: mmap/munmap for the receive batch and the GlobalAlloc impl; each block is one documented operation"
+)]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ptr;
 

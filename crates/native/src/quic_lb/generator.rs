@@ -91,6 +91,10 @@ impl QuicLbCidGenerator {
 }
 
 impl ConnectionIdGenerator for QuicLbCidGenerator {
+    #[expect(
+        clippy::expect_used,
+        reason = "quinn's generate_cid cannot fail, and a CID from a failed CSPRNG breaks QUIC-LB 5.4; quinn's own generators panic here too"
+    )]
     fn generate_cid(&mut self) -> ConnectionId {
         let mut cid = vec![0u8; self.config.cid_len()];
         let server_id_end = 1 + self.config.server_id.len();

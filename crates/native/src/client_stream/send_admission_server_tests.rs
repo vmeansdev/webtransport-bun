@@ -373,6 +373,10 @@ fn wake_front_skips_dead_and_ineligible_sessions_and_wakes_the_first_eligible() 
         // Its place is never let go, so only its metrics going removes it.
         let place = join(&dead, server);
         attempt(&place, &global);
+        #[expect(
+            clippy::mem_forget,
+            reason = "the dead session must keep its place forever so only its metrics going removes it"
+        )]
         std::mem::forget(place);
     }
     [&pa, &pb, &pc].into_iter().for_each(drain);

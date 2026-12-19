@@ -12,6 +12,10 @@ use napi::{Env, JsTypedArray, Result, TypedArrayType};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+#[expect(
+    unsafe_code,
+    reason = "SinkRing::init over the pinned SharedArrayBuffer is the one unsafe step, documented at the call"
+)]
 pub(super) fn open_read_sink_common(
     env: Env,
     sab: JsTypedArray,
@@ -219,6 +223,10 @@ pub(super) fn release_after_exit(
 
 /// The JS function a threadsafe function needs as its target; the native-side
 /// callback does the work, so this does nothing (returns undefined).
+#[expect(
+    unsafe_code,
+    reason = "a threadsafe function needs a raw N-API callback as its JS target; it touches nothing"
+)]
 unsafe extern "C" fn sink_release_noop(
     _env: napi::sys::napi_env,
     _info: napi::sys::napi_callback_info,

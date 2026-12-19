@@ -126,6 +126,10 @@ pub(super) fn errno() -> i32 {
 
 /// Zero the calling thread's errno, so a call that may legally return `-1`
 /// can be told apart from one that failed.
+#[expect(
+    unsafe_code,
+    reason = "errno is only writable through the libc thread-local slot"
+)]
 #[cfg(target_os = "linux")]
 pub(super) fn clear_errno() {
     // SAFETY: `__errno_location` only returns the address of this thread's
@@ -135,6 +139,10 @@ pub(super) fn clear_errno() {
     unsafe { *slot = 0 };
 }
 
+#[expect(
+    unsafe_code,
+    reason = "sched_getparam has no safe binding; the wrapper keeps the call site safe"
+)]
 #[cfg(all(target_os = "linux", not(test)))]
 fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
     // SAFETY: `param` is valid writable storage for the kernel's answer.
@@ -147,6 +155,10 @@ fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
 ///
 /// Every call below targets the calling thread (`0`) and reads or writes only
 /// its scheduling attributes; `sched_param` is a plain POD the kernel fills in.
+#[expect(
+    unsafe_code,
+    reason = "the scheduler and nice syscalls have no safe binding; one documented call per block"
+)]
 #[cfg(target_os = "linux")]
 pub(super) fn apply_priority(request: &PriorityRequest) -> PriorityAchieved {
     let mut achieved = PriorityAchieved {

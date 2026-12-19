@@ -29,15 +29,16 @@ pub struct ServerHandle {
     state: Mutex<ServerRuntimeState>,
 }
 
+// The constructor has an impl of its own because napi emits each method twice
+// and only one copy lints: an `expect` on the method itself stays unfulfilled
+// on the other copy, while one on the impl is fulfilled by the copy that lints.
 #[napi]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the JS ServerHandle constructor, whose arguments napi passes positionally"
+)]
 impl ServerHandle {
     #[napi(constructor)]
-    // `expect` would fail: the napi macro emits this function twice and only
-    // one copy carries the lint.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "mirrors the JS ServerHandle constructor, whose arguments napi passes positionally"
-    )]
     pub fn new(
         env: Env,
         port: u32,
@@ -63,7 +64,10 @@ impl ServerHandle {
             log_fn,
         )
     }
+}
 
+#[napi]
+impl ServerHandle {
     #[napi(getter)]
     pub fn port(&self) -> u32 {
         panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)
@@ -73,48 +77,6 @@ impl ServerHandle {
     pub fn server_udp_send_buffer_bytes(&self) -> u32 {
         panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))
             .unwrap_or(0)
-    }
-
-    // Exception (A5): the four rotation calls below parse PEM (up to
-    // MAX_SNI_ENTRIES SNI entries) inside `with_state`, on the N-API runtime
-    // and under the server state lock. Spec 3.12 Rev2 kept rotation as it is;
-    // it runs at operator rate, handshakes resolve through the resolver's own
-    // lock, and MAX_SNI_ENTRIES bounds one parse. Expires on a measured stall
-    // of per-datagram N-API work during rotation, or a rotation API that takes
-    // more than MAX_SNI_ENTRIES.
-    #[napi]
-    pub async fn update_cert(&self, cert_pem: String, key_pem: String) -> Result<()> {
-        self.with_state(|s| rotate_default_cert(s, &cert_pem, &key_pem))
-    }
-
-    #[napi]
-    pub async fn update_tls(&self, tls_config_json: String) -> Result<()> {
-        self.with_state(|s| rotate_tls_config(s, &tls_config_json))
-    }
-
-    #[napi]
-    pub async fn replace_sni_certs(&self, sni_json: String) -> Result<()> {
-        self.with_state(|s| replace_sni_certs_state(s, &sni_json))
-    }
-
-    #[napi]
-    pub async fn upsert_sni_cert(
-        &self,
-        server_name: String,
-        cert_pem: String,
-        key_pem: String,
-    ) -> Result<()> {
-        self.with_state(|s| upsert_sni_cert_state(s, &server_name, &cert_pem, &key_pem))
-    }
-
-    #[napi]
-    pub async fn remove_sni_cert(&self, server_name: String) -> Result<()> {
-        self.with_state(|s| remove_sni_cert_state(s, &server_name))
-    }
-
-    #[napi]
-    pub async fn set_unknown_sni_policy(&self, policy: String) -> Result<()> {
-        self.with_state(|s| set_unknown_sni_policy_state(s, &policy))
     }
 
     #[napi]
@@ -258,6 +220,55 @@ impl ServerHandle {
     #[napi]
     pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
         self.metrics_snapshot_impl()
+    }
+}
+
+#[napi]
+#[expect(
+    clippy::unused_async,
+    reason = "each method is a JS Promise API; napi only returns a Promise from an async fn"
+)]
+impl ServerHandle {
+    // Exception (A5): the four rotation calls below parse PEM (up to
+    // MAX_SNI_ENTRIES SNI entries) inside `with_state`, on the N-API runtime
+    // and under the server state lock. Spec 3.12 Rev2 kept rotation as it is;
+    // it runs at operator rate, handshakes resolve through the resolver's own
+    // lock, and MAX_SNI_ENTRIES bounds one parse. Expires on a measured stall
+    // of per-datagram N-API work during rotation, or a rotation API that takes
+    // more than MAX_SNI_ENTRIES.
+    #[napi]
+    pub async fn update_cert(&self, cert_pem: String, key_pem: String) -> Result<()> {
+        self.with_state(|s| rotate_default_cert(s, &cert_pem, &key_pem))
+    }
+
+    #[napi]
+    pub async fn update_tls(&self, tls_config_json: String) -> Result<()> {
+        self.with_state(|s| rotate_tls_config(s, &tls_config_json))
+    }
+
+    #[napi]
+    pub async fn replace_sni_certs(&self, sni_json: String) -> Result<()> {
+        self.with_state(|s| replace_sni_certs_state(s, &sni_json))
+    }
+
+    #[napi]
+    pub async fn upsert_sni_cert(
+        &self,
+        server_name: String,
+        cert_pem: String,
+        key_pem: String,
+    ) -> Result<()> {
+        self.with_state(|s| upsert_sni_cert_state(s, &server_name, &cert_pem, &key_pem))
+    }
+
+    #[napi]
+    pub async fn remove_sni_cert(&self, server_name: String) -> Result<()> {
+        self.with_state(|s| remove_sni_cert_state(s, &server_name))
+    }
+
+    #[napi]
+    pub async fn set_unknown_sni_policy(&self, policy: String) -> Result<()> {
+        self.with_state(|s| set_unknown_sni_policy_state(s, &policy))
     }
 }
 

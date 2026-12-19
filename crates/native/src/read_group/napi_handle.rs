@@ -1,4 +1,8 @@
 //! N-API StreamReadGroup handle and GroupBatch serialization.
+#![expect(
+    unsafe_code,
+    reason = "ToNapiValue for GroupBatch builds the JS array through raw napi_sys calls; each block is one documented call"
+)]
 
 use super::*;
 

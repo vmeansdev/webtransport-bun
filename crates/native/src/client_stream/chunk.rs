@@ -270,6 +270,7 @@ impl napi::bindgen_prelude::TypeName for CoalescedChunks {
     }
 }
 
+#[expect(unsafe_code, reason = "ToNapiValue is an unsafe trait method")]
 impl napi::bindgen_prelude::ToNapiValue for CoalescedChunks {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         use crate::payload_buffer::{

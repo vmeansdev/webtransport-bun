@@ -28,6 +28,10 @@ pub(crate) fn ring_base(view: &mut [u8]) -> *mut u8 {
     view.as_mut_ptr()
 }
 
+#[expect(
+    unsafe_code,
+    reason = "the ring owns a raw pointer into shared memory; Send is asserted by hand as documented"
+)]
 // SAFETY: the producer task is the only party touching producer-owned state;
 // all cross-thread words are atomics with explicit ordering.
 unsafe impl Send for SinkRing {}
@@ -41,6 +45,10 @@ impl SinkRing {
     /// `base..base+len` must be valid for reads and writes for the lifetime
     /// of the returned ring and of every consumer attached to the same
     /// buffer, and no other producer may exist for it.
+    #[expect(
+        unsafe_code,
+        reason = "the caller vouches for the shared-memory span; init zeroes the header in one documented block"
+    )]
     pub unsafe fn init(
         base: *mut u8,
         len: usize,
@@ -72,6 +80,10 @@ impl SinkRing {
         Ok(ring)
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "header words are atomics overlaid on validated shared memory"
+    )]
     pub(super) fn config_u32(&self, offset: usize) -> &AtomicU32 {
         // SAFETY: init validated the bounds; the offsets are module constants
         // inside the header lines.
@@ -81,6 +93,10 @@ impl SinkRing {
         unsafe { &*word }
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "header words are atomics overlaid on validated shared memory"
+    )]
     pub(super) fn config_u64(&self, offset: usize) -> &AtomicU64 {
         // SAFETY: as for `config_u32`.
         let word = unsafe { self.base.add(offset) }.cast::<AtomicU64>();

@@ -94,6 +94,10 @@ fn drain_refill_and_stale_full_mark_leave_current_waiters_armed() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test needs a raw Waker whose clone hook drains the ring"
+)]
 fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refill() {
     struct DrainOnClone {
         backpressure: Arc<Backpressure>,
@@ -602,6 +606,10 @@ fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test needs a raw Waker that observes where it is dropped"
+)]
 fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
     struct Probe {
         control: Arc<Backpressure>,

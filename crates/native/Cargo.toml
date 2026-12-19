@@ -60,3 +60,6 @@ napi-build = "2"
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+
+[lints]
+workspace = true

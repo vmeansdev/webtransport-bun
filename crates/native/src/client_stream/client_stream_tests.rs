@@ -139,6 +139,10 @@ fn the_terminal_latch_keeps_the_first_code_forever() {
 // Coalescing must not reorder, pad, or drop bytes, and every chunk's
 // reservation must survive until the payload has been materialized.
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test reads the MaybeUninit destination copy_to has filled"
+)]
 fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
     let stream_queued = Arc::new(AtomicU64::new(0));
     let b = budget(&stream_queued);

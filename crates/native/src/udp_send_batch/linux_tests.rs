@@ -1,3 +1,7 @@
+#![expect(
+    unsafe_code,
+    reason = "tests decode the control buffers the encoder built and inject errno through the libc slot; each block is one documented operation"
+)]
 use super::*;
 
 // Walk a checked slice of the fixture's own storage. Never follow pointers or
