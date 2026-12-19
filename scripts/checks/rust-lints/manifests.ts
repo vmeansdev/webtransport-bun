@@ -10,25 +10,45 @@ import {
 	UPDATE_COMMAND,
 } from "./context.ts";
 
-// The guide's floor. Removing one of these from the shared table needs a
-// change to this checker, not only to a manifest and its snapshot.
-export const GUIDE_FLOOR: Record<string, string[]> = {
-	rust: ["unsafe_code", "unsafe_op_in_unsafe_fn", "unused_must_use"],
+// Every lint the shared table adopts. Dropping one needs a change to this
+// checker, where review sees it, not only to a manifest and its snapshot.
+const GUIDE_FLOOR: Record<string, string[]> = {
+	rust: [
+		"unsafe_code",
+		"unsafe_op_in_unsafe_fn",
+		"unused_must_use",
+		"unreachable_pub",
+	],
 	clippy: [
+		"all",
 		"allow_attributes",
 		"allow_attributes_without_reason",
 		"undocumented_unsafe_blocks",
+		"multiple_unsafe_ops_per_block",
 		"unwrap_used",
 		"expect_used",
 		"panic",
 		"todo",
 		"unimplemented",
 		"dbg_macro",
+		"print_stdout",
+		"print_stderr",
 		"await_holding_lock",
+		"await_holding_refcell_ref",
 		"let_underscore_future",
+		"unused_async",
 		"or_fun_call",
 		"large_futures",
+		"large_enum_variant",
+		"large_stack_frames",
+		"mem_forget",
+		"exit",
 	],
+};
+// Floor lints a standalone crate may leave out. policy.json gives the
+// reason; an exception listed only there is not honored.
+const FLOOR_EXCEPTIONS: Record<string, string[]> = {
+	"crates/wasm/Cargo.toml": ["rust.unreachable_pub"],
 };
 const RANK: Record<string, number> = { allow: 0, warn: 1, deny: 2, forbid: 3 };
 const DENY = 2;
@@ -86,6 +106,11 @@ function checkFloor(shared: LintTable): void {
 				);
 }
 
+function isFloor(key: string): boolean {
+	const [tool = "", name = ""] = key.split(".");
+	return (GUIDE_FLOOR[tool] ?? []).includes(name);
+}
+
 function checkOptIn(rel: string, shared: LintTable, policy: Policy): void {
 	const toml = parse(rel);
 	const lints = obj(toml.lints);
@@ -105,9 +130,18 @@ function checkOptIn(rel: string, shared: LintTable, policy: Policy): void {
 		return;
 	}
 	const exceptions = policy.parityExceptions[rel] ?? {};
+	const reviewed = (key: string) =>
+		key in exceptions &&
+		(!isFloor(key) || (FLOOR_EXCEPTIONS[rel] ?? []).includes(key));
+	for (const key of Object.keys(exceptions))
+		if (!reviewed(key))
+			report(
+				POLICY_PATH,
+				`parityExceptions lets ${rel} drop ${key}, a floor lint; only the exceptions in scripts/checks/rust-lints/manifests.ts are honored`,
+			);
 	for (const [tool, table] of Object.entries(shared))
 		for (const [name, entry] of Object.entries(table)) {
-			if (`${tool}.${name}` in exceptions) continue;
+			if (reviewed(`${tool}.${name}`)) continue;
 			const own = level(obj(lints[tool])?.[name]);
 			if ((RANK[own ?? ""] ?? -1) < (RANK[level(entry) ?? ""] ?? 0))
 				report(

@@ -146,6 +146,57 @@ describe("rust lint policy gate", () => {
 		);
 	}, 25_000);
 
+	it("keeps every adopted lint in the floor after a snapshot update", () => {
+		// The lints the reviewed table adopts today. Each must stay even when
+		// the manifest and its snapshot both drop it.
+		const adopted = JSON.parse(
+			readFileSync(join(PROJECT_ROOT, "docs/rust-lints/policy.json"), "utf8"),
+		).manifests["Cargo.toml"]["workspace.lints"] as Record<
+			string,
+			Record<string, unknown>
+		>;
+		const root = copyRepo();
+		const path = join(root, "Cargo.toml");
+		let toml = readFileSync(path, "utf8");
+		const names: [string, string][] = Object.entries(adopted).flatMap(
+			([tool, lints]) =>
+				Object.keys(lints).map((n): [string, string] => [tool, n]),
+		);
+		expect(names.length, "adopted lints").toBeGreaterThanOrEqual(27);
+		for (const [, name] of names) {
+			const line = new RegExp(`^${name} = .*\\n`, "m");
+			expect(line.test(toml), `Cargo.toml sets ${name}`).toBe(true);
+			toml = toml.replace(line, "");
+		}
+		writeFileSync(path, toml);
+		expect(runGate(root, "--update").status, "snapshot update").toBe(0);
+		const res = runGate(root);
+		for (const [tool, name] of names)
+			expect(res.stderr).toContain(
+				`Cargo.toml: [workspace.lints.${tool}] must set ${name}; it is part of the guide's floor`,
+			);
+		expect(res.status, "gate exit status").toBe(1);
+	}, 25_000);
+
+	it("honors a floor parity exception only when the gate lists it", () => {
+		const root = copyRepo();
+		edit(root, "crates/wasm/Cargo.toml", 'panic = "deny"\n', "");
+		edit(
+			root,
+			"docs/rust-lints/policy.json",
+			'"crates/wasm/Cargo.toml": {\n\t\t\t"rust.unreachable_pub"',
+			'"crates/wasm/Cargo.toml": {\n\t\t\t"clippy.panic": "not reviewed in the gate",\n\t\t\t"rust.unreachable_pub"',
+		);
+		expectRejected(
+			root,
+			"docs/rust-lints/policy.json: parityExceptions lets crates/wasm/Cargo.toml drop clippy.panic, a floor lint",
+		);
+		expectRejected(
+			root,
+			'crates/wasm/Cargo.toml: [lints.clippy] panic is missing; parity with [workspace.lints] needs "deny" or stronger',
+		);
+	}, 25_000);
+
 	it("rejects a standalone crate table below parity", () => {
 		const root = copyRepo();
 		edit(root, "crates/wasm/Cargo.toml", 'panic = "deny"\n', "");
