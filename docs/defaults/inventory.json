@@ -2405,23 +2405,14 @@
     ]
   },
   "crates/native/src/udp_send_batch.rs": {
-    "sha256": "f2cf25c19d7776a14d34c62b34a3f3b78383255150eee4b6a099c83620de9578",
+    "sha256": "275a4f699000f88b290235011401739c75e7ebeb7b22c2df179c366513716b62",
     "candidates": [
       "const MIN_BATCH: usize = 2;",
       "const MAX_BATCH: usize = 1024;",
       "const DEFAULT_WAIT_US: u64 = 0;",
       "const MAX_WAIT_US: u64 = 5000;",
       "const MAX_TRANSMIT_BYTES: usize = 10 * u16::MAX as usize;",
-      "const CONTROL_POLL: Duration = Duration::from_millis(100);",
-      "const EIO_RAW_OS_ERROR: i32 = 5;",
-      "const EMSGSIZE_RAW_OS_ERROR: i32 = libc::EMSGSIZE;",
-      "const EMSGSIZE_RAW_OS_ERROR: i32 = 10040; // WSAEMSGSIZE",
-      "const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;",
-      "const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS",
-      "const EPERM_RAW_OS_ERROR: i32 = libc::EPERM;",
-      "const EPERM_RAW_OS_ERROR: i32 = 10013; // WSAEACCES",
-      "const EINVAL_RAW_OS_ERROR: i32 = libc::EINVAL;",
-      "const EINVAL_RAW_OS_ERROR: i32 = 10022; // WSAEINVAL"
+      "const CONTROL_POLL: Duration = Duration::from_millis(100);"
     ]
   },
   "crates/native/src/udp_send_batch/backpressure.rs": {
@@ -2480,6 +2471,20 @@
   },
   "crates/native/src/udp_send_batch/priority.rs": {
     "sha256": "30b28f3d1a8a35c61d24cba2d75e4f9953c724ccc20d8879845dca3782239ca4"
+  },
+  "crates/native/src/udp_send_batch/send_errors.rs": {
+    "sha256": "33c61690722cd5a2ae33d6533b053ef08116172fde7312099dd41e711f672977",
+    "candidates": [
+      "pub(super) const EIO_RAW_OS_ERROR: i32 = 5;",
+      "pub(super) const EMSGSIZE_RAW_OS_ERROR: i32 = libc::EMSGSIZE;",
+      "pub(super) const EMSGSIZE_RAW_OS_ERROR: i32 = 10040; // WSAEMSGSIZE",
+      "pub(super) const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;",
+      "pub(super) const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS",
+      "const EPERM_RAW_OS_ERROR: i32 = libc::EPERM;",
+      "const EPERM_RAW_OS_ERROR: i32 = 10013; // WSAEACCES",
+      "const EINVAL_RAW_OS_ERROR: i32 = libc::EINVAL;",
+      "const EINVAL_RAW_OS_ERROR: i32 = 10022; // WSAEINVAL"
+    ]
   },
   "crates/native/src/udp_send_batch/socket.rs": {
     "sha256": "0b6906db73866f0b5196ea10ef0fb0906fb258b14ab91a4b01a16f4a6b4d18ee",

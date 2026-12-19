@@ -1551,8 +1551,8 @@
   },
   "file/crates/native/src/udp_send_batch.rs": {
     "decision": "no-default",
-    "digest": "6c7f1aab273b13bdd46c27047743620b945b9a76d76b0dc904c3920e80b73361",
-    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Drop a datagram refused with EPERM or EINVAL instead of ending the batched UDP socket. Adds the EPERM and EINVAL errno constants to the transient set; no shipped default is added or changed."
+    "digest": "b1363e2510d54127da0da0e5f6bc140a2927135713a5abdd045975a0b2088fcf",
+    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Drop a datagram refused with EPERM or EINVAL instead of ending the batched UDP socket. Adds the EPERM and EINVAL errno constants to the transient set; no shipped default is added or changed.; 3abca910 moves the errno constants and the transient/oversized classifiers unchanged into udp_send_batch/send_errors.rs for the structure cap."
   },
   "file/crates/native/src/udp_send_batch/driver.rs": {
     "decision": "no-default",
@@ -2523,5 +2523,10 @@
     "decision": "registered",
     "digest": "819f848480b1bfd12d026d46d8aae02a14c9450de01fb865bfc26a8b9e12ffd0",
     "reason": "Phase 8 core decision 01331c2e: new derived bound on untaken event batches per JS callback, ceil(capacity / max batch), 8/4/2 at the shipped channel sizes."
+  },
+  "file/crates/native/src/udp_send_batch/send_errors.rs": {
+    "decision": "no-default",
+    "digest": "f5ae38f59e33fbec03ec0ca41c6b338569630842a817cee676f28b6ac8135442",
+    "reason": "crates/native/src/udp_send_batch/send_errors.rs: phase 8 core and IO — 3abca910 new module holding the batched sender's errno constants (EIO, EMSGSIZE, ENOBUFS, EPERM, EINVAL) and the is_oversized/is_transient classifiers moved out of udp_send_batch.rs; protocol errno values, not tunable defaults."
   }
 }
