@@ -232,7 +232,20 @@ impl WtEndpoint {
                     self.set_last_error("E_LIMIT_EXCEEDED: maxDatagramSize exceeded");
                     false
                 }
-                Err(_) => {
+                // Native reports a peer that never negotiated QUIC datagrams as
+                // a closed session; a local config without them is the same
+                // dead end, and neither frees up by waiting.
+                Err(SendDatagramError::UnsupportedByPeer) => {
+                    self.set_last_error("E_SESSION_CLOSED: peer does not support datagrams");
+                    false
+                }
+                Err(SendDatagramError::Disabled) => {
+                    self.set_last_error("E_SESSION_CLOSED: datagrams are disabled locally");
+                    false
+                }
+                // Unreachable while `drop` is true (quinn drops the oldest), and
+                // a full queue if it ever were not.
+                Err(SendDatagramError::Blocked(_)) => {
                     self.set_last_error("E_QUEUE_FULL: datagram send queue blocked");
                     false
                 }
