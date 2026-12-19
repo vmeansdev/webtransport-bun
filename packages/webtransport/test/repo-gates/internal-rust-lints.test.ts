@@ -370,7 +370,19 @@ describe("rust lint policy gate", () => {
 				renamed,
 				"package.json: script native:dev passes a cargo feature to a production build",
 			);
-		}, 40_000);
+			// Named as a production build, though the command matches no build tool.
+			const named = copyRepo();
+			edit(
+				named,
+				"package.json",
+				'"build:wasm:dist": "crates/wasm/build-wasm.sh dist",',
+				'"build:wasm:dist": "wasm-pack build crates/wasm -- --features dev-insecure",',
+			);
+			expectRejected(
+				named,
+				"package.json: script build:wasm:dist passes a cargo feature to a production build",
+			);
+		}, 60_000);
 
 		it("rejects an unreviewed test-only feature name", () => {
 			const root = copyRepo();
@@ -592,6 +604,20 @@ describe("CI lint steps in the test workflow", () => {
 			`${CI_JOB} the \`${CI_STEPS[0]?.run}\` step must run unconditionally and fail the job`,
 		);
 	}, 40_000);
+
+	it("rejects a test job that cannot fail the run", () => {
+		const root = copyRepo();
+		edit(
+			root,
+			TEST_YML,
+			"\n  test:\n",
+			"\n  test:\n    continue-on-error: true\n",
+		);
+		expectRejected(
+			root,
+			`${CI_JOB} must exist and run unconditionally; it runs the Rust lint gate and clippy`,
+		);
+	}, 25_000);
 
 	it("rejects a lint step that cannot fail the job", () => {
 		for (const { run } of CI_STEPS) {
