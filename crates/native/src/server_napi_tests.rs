@@ -162,9 +162,10 @@ fn server_opts_congestion_control_rejects_unknown_value() {
 
     let err = parse_congestion_control(&json!({ "congestionControl": "warp-speed" }))
         .expect_err("unknown mode must be rejected");
-    assert!(
-        err.starts_with("E_INTERNAL: congestionControl"),
-        "wrong internal validation error: {err}"
+    assert_eq!(
+        err.to_string(),
+        "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"warp-speed\"",
+        "an unknown congestionControl is a malformed argument"
     );
 }
 

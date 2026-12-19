@@ -95,7 +95,7 @@ fn parse_connect_options(
         limits: client_limits,
         timeouts,
     } = client;
-    let congestion_control = parse_congestion_control(&opts).map_err(WtError::from_wire)?;
+    let congestion_control = parse_congestion_control(&opts)?;
     let server_name = server_name.map(String::from);
     Ok(ConnectOptions {
         client_limits,

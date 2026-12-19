@@ -77,7 +77,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
             "congestion",
             "https://127.0.0.1:1/",
             json!({"congestionControl": "bogus"}),
-            "E_INTERNAL: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"bogus\"",
+            "E_INVALID_ARGUMENT: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"bogus\"",
         ),
         (
             "certificate hashes",
@@ -198,7 +198,7 @@ fn local_io_failures_keep_their_wire_message() {
 fn wire_text_from_connect_helpers_round_trips() {
     for text in [
         "E_INVALID_ARGUMENT: invalid URL: relative URL without a base",
-        "E_INTERNAL: congestionControl must be \"default\", \"throughput\", or \"low-latency\", got \"x\"",
+        "E_INTERNAL: reading the platform root certificates failed: task 7 panicked",
         "E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
         "E_INTERNAL: codeless: already marked",
         "E_HANDSHAKE_TIMEOUT",

@@ -23,8 +23,7 @@ pub(super) fn parse_server_opts(
 ) -> Result<ServerOpts> {
     let server_opts: serde_json::Value =
         serde_json::from_str(server_opts_json).unwrap_or(serde_json::Value::Null);
-    let congestion_control =
-        crate::client::parse_congestion_control(&server_opts).map_err(napi::Error::from_reason)?;
+    let congestion_control = crate::client::parse_congestion_control(&server_opts)?;
     let enable_0rtt = server_opts
         .get("enable0Rtt")
         .and_then(|v| v.as_bool())
