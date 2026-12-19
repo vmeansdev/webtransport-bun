@@ -101,17 +101,53 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertVerifier {
     }
 }
 
-/// The trust inputs of a client options object: `tls.insecureSkipVerify`,
-/// a non-empty `tls.caPem` and `serverCertificateHashes`. Connect and the
-/// 0-RTT vault both read them here, so the identity a connect stores tickets
-/// under is the one export and import look up.
-pub(crate) struct ClientTrust {
-    pub(crate) insecure_skip_verify: bool,
-    pub(crate) ca_pem: Option<String>,
-    pub(crate) pinned_hashes: Vec<[u8; 32]>,
+/// The one trust model a client options object selects from
+/// `tls.insecureSkipVerify`, a non-empty `tls.caPem` and
+/// `serverCertificateHashes`. Connect and the 0-RTT vault both read it here,
+/// so the identity a connect stores tickets under is the one export and
+/// import look up.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ClientTrust {
+    /// The platform roots.
+    Platform,
+    /// `tls.insecureSkipVerify`: any certificate (development only).
+    Insecure,
+    /// `tls.caPem`: the platform roots plus these.
+    CaRoots(String),
+    /// `serverCertificateHashes`: exactly these SHA-256 digests.
+    Pinned(Vec<[u8; 32]>),
 }
 
+impl ClientTrust {
+    pub(crate) fn insecure_skip_verify(&self) -> bool {
+        matches!(self, Self::Insecure)
+    }
+
+    pub(crate) fn ca_pem(&self) -> Option<&str> {
+        match self {
+            Self::CaRoots(pem) => Some(pem),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn pinned_hashes(&self) -> &[[u8; 32]] {
+        match self {
+            Self::Pinned(pins) => pins,
+            _ => &[],
+        }
+    }
+}
+
+/// Two trust inputs together are a malformed request, refused in the
+/// facade's order and words: honouring one would silently drop the other
+/// (skipping verification drops a CA or a pin, a CA chain drops a pin).
 pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust, WtError> {
+    let exclusive = |pair: &str| {
+        WtError::new(
+            WtCode::EInvalidArgument,
+            format!("{pair} are mutually exclusive"),
+        )
+    };
     let tls_opts = opts.get("tls");
     let insecure_skip_verify = tls_opts
         .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
@@ -120,12 +156,20 @@ pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust
         .and_then(|t| t.get("caPem")?.as_str())
         .filter(|s| !s.is_empty())
         .map(String::from);
+    if insecure_skip_verify && ca_pem.is_some() {
+        return Err(exclusive("tls.caPem and tls.insecureSkipVerify"));
+    }
     let pinned_hashes = parse_server_certificate_hashes(opts)?;
-    Ok(ClientTrust {
-        insecure_skip_verify,
-        ca_pem,
-        pinned_hashes,
-    })
+    match (insecure_skip_verify, ca_pem, pinned_hashes.is_empty()) {
+        (_, Some(_), false) => Err(exclusive("serverCertificateHashes and tls.caPem")),
+        (true, _, false) => Err(exclusive(
+            "serverCertificateHashes and tls.insecureSkipVerify",
+        )),
+        (false, None, false) => Ok(ClientTrust::Pinned(pinned_hashes)),
+        (true, _, true) => Ok(ClientTrust::Insecure),
+        (false, Some(pem), true) => Ok(ClientTrust::CaRoots(pem)),
+        (false, None, true) => Ok(ClientTrust::Platform),
+    }
 }
 
 /// An algorithm other than SHA-256 is one the client cannot pin with

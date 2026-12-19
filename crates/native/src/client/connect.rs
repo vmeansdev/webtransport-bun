@@ -28,10 +28,8 @@ type ConnectResult<T> = std::result::Result<T, WtError>;
 
 struct ConnectOptions {
     client_limits: crate::limits::Limits,
-    insecure_skip_verify: bool,
-    ca_pem: Option<String>,
+    trust: super::ClientTrust,
     server_name: Option<String>,
-    pinned_hashes: Vec<[u8; 32]>,
     allow_pooling: bool,
     require_unreliable: bool,
     enable_0rtt: bool,
@@ -45,9 +43,9 @@ struct ConnectOptions {
 impl ConnectOptions {
     fn transport(&self) -> super::config::ClientTransportOptions<'_> {
         super::config::ClientTransportOptions {
-            insecure_skip_verify: self.insecure_skip_verify,
-            ca_pem: self.ca_pem.as_deref(),
-            pinned_hashes: &self.pinned_hashes,
+            insecure_skip_verify: self.trust.insecure_skip_verify(),
+            ca_pem: self.trust.ca_pem(),
+            pinned_hashes: self.trust.pinned_hashes(),
             congestion_control: self.congestion_control,
             idle_timeout_ms: self.idle_timeout_ms,
             keep_alive_interval_ms: self.keep_alive_interval_ms,
@@ -61,11 +59,7 @@ fn parse_connect_options(
     opts: serde_json::Value,
     client: ClientLimits,
 ) -> ConnectResult<ConnectOptions> {
-    let super::ClientTrust {
-        insecure_skip_verify,
-        ca_pem,
-        pinned_hashes,
-    } = super::parse_client_trust(&opts)?;
+    let trust = super::parse_client_trust(&opts)?;
     let server_name = opts
         .get("tls")
         .and_then(|t| t.get("serverName")?.as_str())
@@ -84,8 +78,12 @@ fn parse_connect_options(
         .get("enable0Rtt")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    check_pooling_compatibility(allow_pooling, !pinned_hashes.is_empty(), enable_0rtt)
-        .map_err(|text| WtError::from_wire(text.to_string()))?;
+    check_pooling_compatibility(
+        allow_pooling,
+        !trust.pinned_hashes().is_empty(),
+        enable_0rtt,
+    )
+    .map_err(|text| WtError::from_wire(text.to_string()))?;
 
     // QPACK dynamic-table capacity to advertise (0 = static-only, the default).
     let qpack_max_table_capacity =
@@ -99,10 +97,8 @@ fn parse_connect_options(
     let server_name = server_name.map(String::from);
     Ok(ConnectOptions {
         client_limits,
-        insecure_skip_verify,
-        ca_pem,
+        trust,
         server_name,
-        pinned_hashes,
         allow_pooling,
         require_unreliable,
         enable_0rtt,
@@ -122,9 +118,9 @@ fn pool_key(parsed: &url::Url, o: &ConnectOptions) -> PoolKey {
         host: parsed.host_str().unwrap_or("").to_string(),
         port: parsed.port().unwrap_or(443),
         sni: o.server_name.clone(),
-        insecure_skip_verify: o.insecure_skip_verify,
-        has_pinned_hashes: !o.pinned_hashes.is_empty(),
-        ca_pem_fingerprint: client_pool::ca_pem_fingerprint(o.ca_pem.as_deref()),
+        insecure_skip_verify: o.trust.insecure_skip_verify(),
+        has_pinned_hashes: !o.trust.pinned_hashes().is_empty(),
+        ca_pem_fingerprint: client_pool::ca_pem_fingerprint(o.trust.ca_pem()),
         require_unreliable: o.require_unreliable,
         congestion: o.congestion_control,
         shape: client_pool::EndpointShape::new(
@@ -198,7 +194,7 @@ pub(super) async fn run_connect(
     client: ClientLimits,
 ) -> ConnectResult<RunConnectResult> {
     let o = parse_connect_options(opts, client)?;
-    super::tls::preload_platform_roots(o.insecure_skip_verify)
+    super::tls::preload_platform_roots(o.trust.insecure_skip_verify())
         .await
         .map_err(|e| WtError::foreign(e.to_string()))?;
     let server_name = o.server_name.as_deref();
