@@ -433,10 +433,10 @@
     ]
   },
   "crates/native/src/client_stream.rs": {
-    "sha256": "692aecc85bd89d77d34aa198fe117b703cee3f3cdcbe927ad105511546b48e84"
+    "sha256": "dd44ae2fa9ea15cc3d6e5503e9cf5965efca5c3888b4606ee19065643ca91659"
   },
   "crates/native/src/client_stream/bidi_handle.rs": {
-    "sha256": "042de8bc73bf6d4d0596ffe1423b2ffe698de1e007f876a0ab0823b36a507808"
+    "sha256": "a24d33436ad4cd6e53983f983c96321930e0d47995f25914d45b9c331e4a730b"
   },
   "crates/native/src/client_stream/bidi_init.rs": {
     "sha256": "7153f9481c8fd7578ae135815c091df36dd4c12bf9cc3c604401dd5ca30c2649",
@@ -459,7 +459,7 @@
     "sha256": "2fec34c2f2dedc9e9f67594428bcc12f880af3359c7916f810ccd23c2785b53a"
   },
   "crates/native/src/client_stream/bidi_write.rs": {
-    "sha256": "750f8278567d38070b9162dad96f63975e265112eca186aa2b49238323a3a839"
+    "sha256": "a4d4401e5cab6a2c6eefa7e35a09a500051e9770413646fbbec8bc8c04ec877c"
   },
   "crates/native/src/client_stream/bridge_end.rs": {
     "sha256": "937dc97fcc9c17d7a79e77e0c625655ab3bbcbb80dbe5738024ffcf248badc3b",
@@ -769,7 +769,7 @@
     "sha256": "ec660f8fd4321d9447f4b5e5c7e299eed2e2959d1642591d7203ea6e8ecfa3b9"
   },
   "crates/native/src/client_stream/uni_send_handle.rs": {
-    "sha256": "a6a20dc0d39b598ef7b4acee0006caf38b36ce136a1c66b35c614ce678129f81",
+    "sha256": "4324daf1eccba477972b5f3933f4c44e218518ff8d001e090f5b055b83332a87",
     "candidates": [
       ".unwrap_or_else(|| WriteState::new(BridgeRuntime::Server { owner: 0 })),"
     ]
@@ -807,6 +807,9 @@
       "let (done, outcome) = std::sync::mpsc::channel();",
       "rx: mpsc::channel(1).1,"
     ]
+  },
+  "crates/native/src/client_stream/write_chunk.rs": {
+    "sha256": "1bc552cc4bd5fa09fe25858ed153ed7d794ea60a6037ecfafffb3cf9b99f3447"
   },
   "crates/native/src/client_stream/write_error.rs": {
     "sha256": "1697d0ecead5c9b0f5575ade1f526d286547567e7827b98e6101dde021e0b455",
@@ -1191,7 +1194,7 @@
     ]
   },
   "crates/native/src/napi_diagnostics.rs": {
-    "sha256": "9aa3817245c8f5ef7c42e1756f1bc701949b19cdd2fa3718b4e376b5b992d0ad",
+    "sha256": "bc680d2f53ceab30f2225c9d9d575f5c9afd2c2d6dba3bd39e4d6f0eb39f3b40",
     "candidates": [
       ".unwrap_or_else(|_| \"webtransport-native (panic recovered)\".to_string())",
       "panic_guard::catch_panic(|| Ok(RUNTIME.metrics().num_workers() as u32)).unwrap_or(0)",
@@ -1245,7 +1248,7 @@
     "sha256": "c74b9e1c47767f9dc85d9bf262f99fbd091d4206a01f08a2a3e6cb9cfeffdf90"
   },
   "crates/native/src/promise_napi.rs": {
-    "sha256": "66c1e2f935fe3076fbbc54cb0fa4dcf2849c30869f8bb385fc67a166f8049ea7"
+    "sha256": "a4198474c9dc9e96c1a3dab2dc01ff0f5af7859347ff5b177d18debf343f3288"
   },
   "crates/native/src/quic_lb.rs": {
     "sha256": "adfd04666165d7c514dcaba1571a1d05cb1d1547168973188977211a4fdeba9a",
@@ -1661,7 +1664,7 @@
     ]
   },
   "crates/native/src/server_napi.rs": {
-    "sha256": "62dc184e479a7356e40540b5c6385ec099d8278aae4218f207258c591db8837a",
+    "sha256": "00ef9c4fe40c8dd196590231e5d5cab8cfe0f83e40ec8980c9d7ab0b43efcdd8",
     "candidates": [
       "panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)",
       "panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))",
@@ -1678,9 +1681,11 @@
     ]
   },
   "crates/native/src/server_napi/init.rs": {
-    "sha256": "ff23e9b98483c6f673bdcf9fe64b4d38a809d4592e9109994f6a6f53f97ca73a",
+    "sha256": "743e4ad490890f442b16a77d5090a8d52176b750591dff7dbad3d3b9566e5221",
     "candidates": [
-      "let metrics = Arc::new(ServerMetrics::default());"
+      "closing: Default::default(),",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "closing: Default::default(),"
     ]
   },
   "crates/native/src/server_napi/init/opts.rs": {
@@ -1693,10 +1698,10 @@
     ]
   },
   "crates/native/src/server_napi/ops.rs": {
-    "sha256": "c428dbda14dbb419ca8baa13ef5fcfb27795f9e3d28ceac70f2d8385ab63422b"
+    "sha256": "173b0124f103e259a7eef2a0983e32ea0e591edcc0da68a685363962dd66a65e"
   },
   "crates/native/src/server_napi/teardown.rs": {
-    "sha256": "e415645cac8cb1c98b56c1704d0e1dc6c3ebca615575925697fcec9bb95b98fb",
+    "sha256": "19cdaddb0026f0bcd1469d58fc4cc73027e95785bd88a13eda08a234a0ce561e",
     "candidates": [
       "let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());",
       ".unwrap_or_else(|e| e.into_inner())",
@@ -1704,7 +1709,7 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "0df7ad5f43b838ae2c17091231b7ae0644525edba9d3ee460ceb601691da6c64",
+    "sha256": "3d951dbc77ae157dbd00111adf905fe688c2734e8493bb3369ab74e65b6f9c72",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -1721,13 +1726,16 @@
       "let callback = Arc::new(Callback::default());",
       "port: 9,",
       "explicit_default_cert: true,",
+      "closing: Default::default(),",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let other_env = noted_server(u64::MAX - 34, 0x5e4e_0003, Arc::default());",
       "let closed = noted_server(u64::MAX - 35, env_key, Arc::default());",
       "let finalized = noted_server(u64::MAX - 36, env_key, Arc::default());",
       "let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);",
       "let metrics = Arc::new(ServerMetrics::default());",
-      "server.shutdown_rx.has_changed().unwrap_or(true),"
+      "server.shutdown_rx.has_changed().unwrap_or(true),",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);"
     ]
   },
   "crates/native/src/server_spawn.rs": {
@@ -5242,7 +5250,7 @@
     "sha256": "1312678349407b9850de5cee13869861ff158f4bb5a8094a69fc1fd5e8d3ead1"
   },
   "packages/webtransport/src/native/addon-types.ts": {
-    "sha256": "1b52c656de894819deabc757a50d34d4892dedf1fafb73def9dac74a9b5439b5"
+    "sha256": "fd0ad4ac35f4be2e8208ddacf158ff6fbb6632fd866686a68c22fad4ed526d20"
   },
   "packages/webtransport/src/native/addon.ts": {
     "sha256": "4fd6e1c37638a90234281b7e8448c73778c7b4a3d9fec1cbe2b4886a8bfb634a",
