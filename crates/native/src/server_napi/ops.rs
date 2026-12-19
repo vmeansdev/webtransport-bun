@@ -32,22 +32,31 @@ impl ServerHandle {
 
     /// The promise settles through a callback the environment's teardown
     /// finalizes, so a close still draining when its worker is terminated
-    /// settles nothing rather than touching a freed function.
+    /// settles nothing rather than touching a freed function. A failure
+    /// rejects the promise, as it did when close was an `async fn`; only an
+    /// environment that cannot make a promise at all makes close() throw, and
+    /// the close it asked for still runs.
     pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
-        let drain = self.begin_closing()?;
-        match crate::promise_napi::promise(env, "E_INTERNAL: server close ended unsettled") {
-            Ok((promise, settle)) => {
+        let begun = self.begin_closing();
+        let (promise, settle) =
+            match crate::promise_napi::promise(env, "E_INTERNAL: server close ended unsettled") {
+                Ok(made) => made,
+                Err(err) => {
+                    if let Ok(drain) = begun {
+                        self.core.runtime.spawn(drain);
+                    }
+                    return Err(err);
+                }
+            };
+        match begun {
+            Ok(drain) => {
                 self.core.runtime.spawn(async move {
                     settle.settle(drain.await.map_or(Ok(()), Err));
                 });
-                Ok(promise)
             }
-            Err(err) => {
-                // The close has begun: its drain runs even if JS cannot be told.
-                self.core.runtime.spawn(drain);
-                Err(err)
-            }
+            Err(err) => settle.settle(Err(err.reason)),
         }
+        Ok(promise)
     }
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {

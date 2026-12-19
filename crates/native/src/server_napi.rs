@@ -232,7 +232,7 @@ impl ServerHandle {
 #[napi]
 #[expect(
     clippy::unused_async,
-    reason = "each method is a JS Promise API; napi only returns a Promise from an async fn"
+    reason = "each rotation is a JS Promise API that napi-rs returns only from an async fn; close() settles its own promise through promise_napi instead"
 )]
 impl ServerHandle {
     // Exception (A5): the four rotation calls below parse PEM (up to
