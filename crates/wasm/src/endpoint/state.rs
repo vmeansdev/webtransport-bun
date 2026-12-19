@@ -172,11 +172,7 @@ impl Session {
     /// (datagrams, streams, drain): established and not yet closed. A closed
     /// primary or a CONNECT still awaiting its answer does not resolve.
     pub(super) fn resolve_wt_session(&self, session_id: u64) -> Option<StreamId> {
-        self.primary
-            .live_stream()
-            .into_iter()
-            .chain(self.extra_sessions.iter().copied())
-            .find(|sid| u64::from(*sid) == session_id)
+        live_wt_session(&self.primary, &self.extra_sessions, session_id)
     }
 
     /// Resolve a session id that may still be closed or aborted: a live
@@ -193,6 +189,20 @@ impl Session {
         self.live_connect_streams()
             .find(|sid| u64::from(*sid) / 4 == qsid)
     }
+}
+
+/// [`Session::resolve_wt_session`] over the two fields it reads, for a caller
+/// that holds another field of the session mutably.
+pub(super) fn live_wt_session(
+    primary: &Primary,
+    extra_sessions: &HashSet<StreamId>,
+    session_id: u64,
+) -> Option<StreamId> {
+    primary
+        .live_stream()
+        .into_iter()
+        .chain(extra_sessions.iter().copied())
+        .find(|sid| u64::from(*sid) == session_id)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

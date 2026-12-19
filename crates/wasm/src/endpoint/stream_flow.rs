@@ -78,24 +78,24 @@ impl WtEndpoint {
         use crate::capsule::{FlowCapsule, flow_capsule_data_frame};
         let mut grants: Vec<(StreamId, FlowCapsule, u64)> = Vec::new();
         if let Some(s) = self.sessions.get_mut(&h) {
-            let live: Vec<StreamId> = s
-                .recv_flow
-                .keys()
-                .copied()
-                .filter(|sid| {
-                    s.resolve_wt_session(u64::from(*sid)).is_some()
-                        && !s.pending_out.contains_key(sid)
-                })
-                .collect();
-            for sid in live {
-                let Some(rec) = s.recv_flow.get_mut(&sid) else {
+            let Session {
+                recv_flow,
+                primary,
+                extra_sessions,
+                pending_out,
+                ..
+            } = s;
+            for (sid, rec) in recv_flow.iter_mut() {
+                if live_wt_session(primary, extra_sessions, u64::from(*sid)).is_none()
+                    || pending_out.contains_key(sid)
+                {
                     continue;
-                };
+                }
                 if let Some(limit) = rec.flow.take_due_grant(StreamKind::Bidi) {
-                    grants.push((sid, FlowCapsule::MaxStreamsBidi, limit));
+                    grants.push((*sid, FlowCapsule::MaxStreamsBidi, limit));
                 }
                 if let Some(limit) = rec.flow.take_due_grant(StreamKind::Uni) {
-                    grants.push((sid, FlowCapsule::MaxStreamsUni, limit));
+                    grants.push((*sid, FlowCapsule::MaxStreamsUni, limit));
                 }
             }
         }
