@@ -2415,6 +2415,32 @@ async fn pending_sink_exit_times_out_before_observing_the_sticky_signal() {
     assert!(wait_sink_exit(sink, 0.0).await);
 }
 
+/// A direct addon caller may pass `Infinity`. The cast saturates to
+/// `u64::MAX` ms, about 1.8e16 s, which an `Instant` holds on every platform
+/// (i64 seconds on Unix, a `Duration` on Windows), so the wait runs until the
+/// sink exits.
+#[tokio::test]
+async fn an_unbounded_sink_exit_wait_ends_at_the_exit() {
+    let sink = Arc::new(sink_ref::ActiveSink {
+        stop: Arc::new(crate::stream_sink::SinkStop::new()),
+        exited: Arc::new(crate::stream_sink::SinkStop::new()),
+        counters: Arc::default(),
+        buffer_ref: Arc::default(),
+    });
+    let waiter = tokio::spawn(wait_sink_exit(sink.clone(), f64::INFINITY));
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(
+        !waiter.is_finished(),
+        "an unbounded wait ended before the exit"
+    );
+    sink.exited.fire();
+    let exited = tokio::time::timeout(std::time::Duration::from_secs(5), waiter)
+        .await
+        .expect("the wait ends at the exit")
+        .expect("an Infinity timeout panicked the wait");
+    assert!(exited);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batch_eof_starts_the_idle_send_watch_for_a_lazy_bidi() {
     let lb = loopback_pair().await;
