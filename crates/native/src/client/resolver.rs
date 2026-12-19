@@ -43,15 +43,6 @@ pub(super) enum StaticSocketResolver {
     Host(String),
 }
 
-impl StaticSocketResolver {
-    fn fixed_ip(&self) -> Option<std::net::IpAddr> {
-        match self {
-            Self::Fixed(addr) => Some(addr.ip()),
-            Self::Host(_) => None,
-        }
-    }
-}
-
 impl wtransport::config::DnsResolver for StaticSocketResolver {
     fn resolve(&self, _host: &str) -> std::pin::Pin<Box<dyn wtransport::config::DnsLookupFuture>> {
         let this = self.clone();
@@ -74,13 +65,27 @@ pub(super) fn url_host_ip(url: &url::Url) -> Option<std::net::IpAddr> {
     }
 }
 
-/// Build (connect_url, optional custom resolver). When serverName is provided, the
-/// connect URL carries it for TLS SNI and the resolver keeps the dial on the
-/// original URL host (an IP, or a name resolved by the OS).
+/// Where a connect goes, from one parse of its URL.
+#[derive(Debug)]
+pub(super) struct ConnectTarget {
+    /// The URL as given.
+    pub(super) url: url::Url,
+    /// The URL wtransport connects to: `url` with the serverName as host.
+    pub(super) connect_url: String,
+    /// Keeps the dial on the URL host when the connect URL names the SNI.
+    pub(super) resolver: Option<StaticSocketResolver>,
+    /// The destination IP when the URL host is one; `None` for a name
+    /// wtransport or the resolver looks up.
+    pub(super) destination_ip: Option<std::net::IpAddr>,
+}
+
+/// Build the connect target. When serverName is provided, the connect URL
+/// carries it for TLS SNI and the resolver keeps the dial on the original URL
+/// host (an IP, or a name resolved by the OS).
 pub(super) fn connect_url_and_resolver(
     url: &str,
     server_name: Option<&str>,
-) -> std::result::Result<(String, Option<StaticSocketResolver>), String> {
+) -> std::result::Result<ConnectTarget, String> {
     let parsed =
         url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
     let port = parsed.port().unwrap_or(443);
@@ -114,7 +119,15 @@ pub(super) fn connect_url_and_resolver(
         _ => (url.to_string(), None),
     };
 
-    Ok((connect_url, resolver))
+    // The resolver is `Fixed` exactly when the URL host is an IP, and then
+    // dials that IP, so the URL host names the destination in every form.
+    let destination_ip = url_host_ip(&parsed);
+    Ok(ConnectTarget {
+        url: parsed,
+        connect_url,
+        resolver,
+        destination_ip,
+    })
 }
 
 /// The address family a client endpoint binds in.
@@ -136,23 +149,5 @@ pub(super) fn client_bind_config(
     match destination {
         Some(std::net::IpAddr::V4(_)) => wtransport::config::IpBindConfig::InAddrAnyV4,
         _ => wtransport::config::IpBindConfig::InAddrAnyDual,
-    }
-}
-
-/// The destination IP a connect will actually send to, when this addon can name it.
-///
-/// `Some` exactly when the caller gave an IP host (the `StaticSocketResolver` branch of
-/// `connect_url_and_resolver`, or a URL whose host parses as an IP); `None` when the host
-/// is a name wtransport resolves itself.
-pub(super) fn connect_destination_ip(
-    connect_url: &str,
-    custom_resolver: Option<&StaticSocketResolver>,
-) -> Option<std::net::IpAddr> {
-    match custom_resolver {
-        Some(resolver) => resolver.fixed_ip(),
-        None => url::Url::parse(connect_url)
-            .ok()
-            .as_ref()
-            .and_then(url_host_ip),
     }
 }

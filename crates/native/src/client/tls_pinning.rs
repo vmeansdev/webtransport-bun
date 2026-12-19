@@ -100,7 +100,36 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCertVerifier {
     }
 }
 
-pub(crate) fn parse_server_certificate_hashes(
+/// The trust inputs of a client options object: `tls.insecureSkipVerify`,
+/// a non-empty `tls.caPem` and `serverCertificateHashes`. Connect and the
+/// 0-RTT vault both read them here, so the identity a connect stores tickets
+/// under is the one export and import look up.
+pub(crate) struct ClientTrust {
+    pub(crate) insecure_skip_verify: bool,
+    pub(crate) ca_pem: Option<String>,
+    pub(crate) pinned_hashes: Vec<[u8; 32]>,
+}
+
+pub(crate) fn parse_client_trust(
+    opts: &serde_json::Value,
+) -> std::result::Result<ClientTrust, String> {
+    let tls_opts = opts.get("tls");
+    let insecure_skip_verify = tls_opts
+        .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
+        .unwrap_or(false);
+    let ca_pem = tls_opts
+        .and_then(|t| t.get("caPem")?.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let pinned_hashes = parse_server_certificate_hashes(opts)?;
+    Ok(ClientTrust {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+    })
+}
+
+fn parse_server_certificate_hashes(
     opts: &serde_json::Value,
 ) -> std::result::Result<Vec<[u8; 32]>, String> {
     let mut out = Vec::new();

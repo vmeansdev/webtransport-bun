@@ -2,9 +2,9 @@
 
 use super::{
     CLIENT_POOL, CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, ClientLimits,
-    build_wtransport_client_config, check_pooling_compatibility, connect_destination_ip,
-    connect_url_and_resolver, map_connecting_error, parse_congestion_control,
-    parse_qpack_max_table_capacity, parse_server_certificate_hashes, run_connect_0rtt,
+    build_wtransport_client_config, check_pooling_compatibility, connect_url_and_resolver,
+    map_connecting_error, parse_congestion_control, parse_qpack_max_table_capacity,
+    run_connect_0rtt,
 };
 use crate::client_pool::{self, PoolKey, PoolReleaseGuard};
 use crate::error::{WtCode, WtError};
@@ -61,19 +61,15 @@ fn parse_connect_options(
     opts: serde_json::Value,
     client: ClientLimits,
 ) -> ConnectResult<ConnectOptions> {
-    let tls_opts = opts.get("tls");
-    let insecure_skip_verify = tls_opts
-        .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
-        .unwrap_or(false);
-
-    let ca_pem = tls_opts
-        .and_then(|t| t.get("caPem")?.as_str())
-        .filter(|s| !s.is_empty());
-
-    let server_name = tls_opts
+    let super::ClientTrust {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+    } = super::parse_client_trust(&opts).map_err(WtError::from_wire)?;
+    let server_name = opts
+        .get("tls")
         .and_then(|t| t.get("serverName")?.as_str())
         .filter(|s| !s.is_empty());
-    let pinned_hashes = parse_server_certificate_hashes(&opts).map_err(WtError::from_wire)?;
 
     let allow_pooling = opts
         .get("allowPooling")
@@ -100,7 +96,6 @@ fn parse_connect_options(
         timeouts,
     } = client;
     let congestion_control = parse_congestion_control(&opts).map_err(WtError::from_wire)?;
-    let ca_pem = ca_pem.map(String::from);
     let server_name = server_name.map(String::from);
     Ok(ConnectOptions {
         client_limits,
@@ -121,10 +116,8 @@ fn parse_connect_options(
 
 /// The pool entry a connect may share: every option applied at endpoint
 /// creation, with the congestion controller as parsed.
-fn pool_key(url: &str, o: &ConnectOptions) -> ConnectResult<PoolKey> {
-    let parsed = url::Url::parse(url)
-        .map_err(|e| WtError::new(WtCode::EInvalidArgument, format!("invalid URL: {e}")))?;
-    Ok(PoolKey {
+fn pool_key(parsed: &url::Url, o: &ConnectOptions) -> PoolKey {
+    PoolKey {
         scheme: parsed.scheme().to_string(),
         host: parsed.host_str().unwrap_or("").to_string(),
         port: parsed.port().unwrap_or(443),
@@ -140,7 +133,7 @@ fn pool_key(url: &str, o: &ConnectOptions) -> ConnectResult<PoolKey> {
             o.qpack_max_table_capacity,
             &o.client_limits,
         ),
-    })
+    }
 }
 
 /// [`pool_key`] for a connect's options JSON, for tests.
@@ -148,49 +141,25 @@ fn pool_key(url: &str, o: &ConnectOptions) -> ConnectResult<PoolKey> {
 pub(super) fn pool_key_for(url: &str, opts: serde_json::Value) -> PoolKey {
     let client = super::parse_client_limits(&opts).expect("valid limits");
     let o = parse_connect_options(opts, client).expect("valid options");
-    pool_key(url, &o).expect("valid URL")
+    pool_key(&url::Url::parse(url).expect("valid URL"), &o)
 }
 
 async fn connect_pooled(
-    url: &str,
     id: String,
     o: &ConnectOptions,
-    connect_url: &str,
-    custom_resolver: Option<super::resolver::StaticSocketResolver>,
-    destination_ip: Option<std::net::IpAddr>,
+    target: super::resolver::ConnectTarget,
 ) -> ConnectResult<RunConnectResult> {
-    let pool_key = pool_key(url, o)?;
-    let ConnectOptions {
-        client_limits,
-        insecure_skip_verify,
-        pinned_hashes,
-        qpack_max_table_capacity,
-        handshake_timeout_ms,
-        idle_timeout_ms,
-        keep_alive_interval_ms,
-        congestion_control,
+    let pool_key = pool_key(&target.url, o);
+    let super::resolver::ConnectTarget {
+        connect_url,
+        resolver: custom_resolver,
+        destination_ip,
         ..
-    } = o;
-    let insecure_skip_verify = *insecure_skip_verify;
-    let (qpack_max_table_capacity, handshake_timeout_ms) =
-        (*qpack_max_table_capacity, *handshake_timeout_ms);
-    let (idle_timeout_ms, keep_alive_interval_ms) = (*idle_timeout_ms, *keep_alive_interval_ms);
-    let congestion_control = *congestion_control;
-    let ca_pem = o.ca_pem.as_deref();
-    let ca_pem_owned = ca_pem.map(String::from);
-    let pinned_hashes_clone = pinned_hashes.clone();
-    let client_limits_for_endpoint = client_limits.clone();
+    } = target;
+    // The pool calls this at most once, synchronously and before its first
+    // await, so it can borrow the options instead of cloning them.
+    let options = o.transport();
     let create_endpoint = move || {
-        let options = super::config::ClientTransportOptions {
-            insecure_skip_verify,
-            ca_pem: ca_pem_owned.as_deref(),
-            pinned_hashes: &pinned_hashes_clone,
-            congestion_control,
-            idle_timeout_ms,
-            keep_alive_interval_ms,
-            qpack_max_table_capacity,
-            limits: &client_limits_for_endpoint,
-        };
         let mut config = build_wtransport_client_config(&options, destination_ip)?;
         if let Some(resolver) = custom_resolver {
             config.set_dns_resolver(resolver);
@@ -199,7 +168,12 @@ async fn connect_pooled(
     };
 
     let (conn, release_guard, _was_hit) = CLIENT_POOL
-        .acquire_connect(pool_key, connect_url, handshake_timeout_ms, create_endpoint)
+        .acquire_connect(
+            pool_key,
+            &connect_url,
+            o.handshake_timeout_ms,
+            create_endpoint,
+        )
         .await?;
 
     let addr = conn.remote_address();
@@ -229,9 +203,7 @@ pub(super) async fn run_connect(
         .map_err(|e| WtError::foreign(e.to_string()))?;
     let server_name = o.server_name.as_deref();
 
-    let (connect_url, custom_resolver) =
-        connect_url_and_resolver(url, server_name).map_err(WtError::from_wire)?;
-    let destination_ip = connect_destination_ip(&connect_url, custom_resolver.as_ref());
+    let target = connect_url_and_resolver(url, server_name).map_err(WtError::from_wire)?;
 
     let id = format!(
         "client-{:016x}",
@@ -239,14 +211,21 @@ pub(super) async fn run_connect(
     );
 
     if o.allow_pooling {
-        return connect_pooled(url, id, &o, &connect_url, custom_resolver, destination_ip).await;
+        return connect_pooled(id, &o, target).await;
     }
+    let super::resolver::ConnectTarget {
+        connect_url,
+        resolver: custom_resolver,
+        destination_ip,
+        ..
+    } = target;
 
     if o.enable_0rtt {
         return run_connect_0rtt(
             id,
             &connect_url,
             custom_resolver,
+            destination_ip,
             &o.transport(),
             o.handshake_timeout_ms,
         )

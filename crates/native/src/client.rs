@@ -52,7 +52,7 @@ pub use metrics::{ClientMetrics, ClientSessionClosed};
 pub(crate) use qpack::parse_qpack_max_table_capacity;
 pub(crate) use registry::map_connecting_error;
 pub use session_handle::ClientSessionHandle;
-pub(crate) use tls_pinning::parse_server_certificate_hashes;
+pub(crate) use tls_pinning::{ClientTrust, parse_client_trust};
 
 #[cfg(test)]
 pub(crate) use config::{congestion_controller_label, insecure_loopback_client_config};
@@ -81,8 +81,7 @@ use registry::{
     remove_client_registry_entry, report_client_registry_recovery,
 };
 use resolver::{
-    DEFAULT_HANDSHAKE_TIMEOUT_MS, accept_admitted, client_bind_config, connect_destination_ip,
-    connect_url_and_resolver,
+    DEFAULT_HANDSHAKE_TIMEOUT_MS, accept_admitted, client_bind_config, connect_url_and_resolver,
 };
 use session_transport::{SessionTransport, until_ended};
 

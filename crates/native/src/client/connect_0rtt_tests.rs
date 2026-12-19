@@ -35,6 +35,7 @@ async fn connect(port: u16) -> RunConnectResult {
         "early".into(),
         &format!("https://{SNI}:{port}/"),
         Some(dial),
+        None,
         &options,
         10_000,
     )

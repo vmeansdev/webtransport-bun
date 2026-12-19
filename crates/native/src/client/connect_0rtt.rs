@@ -2,8 +2,7 @@
 
 use super::resolver::StaticSocketResolver;
 use super::{
-    RunConnectResult, build_quic_transport_config, client_bind_config, connect_destination_ip,
-    map_connecting_error,
+    RunConnectResult, build_quic_transport_config, client_bind_config, map_connecting_error,
 };
 use crate::CLIENT_RUNTIME;
 use crate::error::{WtCode, WtError};
@@ -25,6 +24,7 @@ pub(super) async fn run_connect_0rtt(
     id: String,
     connect_url: &str,
     custom_resolver: Option<StaticSocketResolver>,
+    destination_ip: Option<std::net::IpAddr>,
     options: &super::config::ClientTransportOptions<'_>,
     handshake_timeout_ms: u64,
 ) -> std::result::Result<RunConnectResult, WtError> {
@@ -50,7 +50,6 @@ pub(super) async fn run_connect_0rtt(
         keep_alive_interval_ms,
         limits,
     );
-    let destination_ip = connect_destination_ip(connect_url, custom_resolver.as_ref());
     let mut config = wtransport::ClientConfig::builder()
         .with_bind_config(client_bind_config(destination_ip))
         .with_custom_tls_and_transport(tls_config, transport_config)

@@ -5,12 +5,11 @@ use super::{
     ClientSessionHandle, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
-    config::ClientTransportOptions, congestion_controller_label, connect_destination_ip,
-    handle_connect_callback_status, insert_registry_entry, mark_client_closed_and_notify,
-    parse_client_limits, parse_client_options, parse_congestion_control,
-    parse_qpack_max_table_capacity, platform_root_certs, remove_registry_entry,
-    run_client_datagram_forwarder, settle_client_receive_accounting_after_close,
-    try_reserve_client_queued_bytes,
+    config::ClientTransportOptions, congestion_controller_label, handle_connect_callback_status,
+    insert_registry_entry, mark_client_closed_and_notify, parse_client_limits,
+    parse_client_options, parse_congestion_control, parse_qpack_max_table_capacity,
+    platform_root_certs, remove_registry_entry, run_client_datagram_forwarder,
+    settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -397,30 +396,39 @@ fn an_unparsable_connect_url_is_a_malformed_request_not_a_tls_failure() {
 fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from_a_name() {
     // The SNI-override shape every cohort connect takes: an IP host plus a
     // serverName, which becomes a StaticSocketResolver aimed at that IP while the
-    // connect URL carries the name. The destination must come from the resolver.
-    let (connect_url, resolver) =
-        super::connect_url_and_resolver("https://127.0.0.1:4433/", Some("wt-compare.local"))
-            .expect("resolver form");
+    // connect URL carries the name. The destination is the IP the resolver dials.
+    let super::resolver::ConnectTarget {
+        connect_url,
+        resolver,
+        destination_ip: connect_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://127.0.0.1:4433/", Some("wt-compare.local"))
+        .expect("resolver form");
     assert_eq!(connect_url, "https://wt-compare.local:4433/");
+    assert!(matches!(
+        resolver,
+        Some(super::StaticSocketResolver::Fixed(addr)) if addr == "127.0.0.1:4433".parse().expect("addr")
+    ));
     assert_eq!(
-        connect_destination_ip(&connect_url, resolver.as_ref()),
+        connect_url_ip,
         Some("127.0.0.1".parse::<std::net::IpAddr>().expect("v4"))
     );
     // A bare IP host with no override is still nameable.
-    let (plain_url, no_resolver) =
-        super::connect_url_and_resolver("https://127.0.0.1:4433/", None).expect("plain form");
+    let super::resolver::ConnectTarget {
+        destination_ip: plain_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://127.0.0.1:4433/", None).expect("plain form");
     assert_eq!(
-        connect_destination_ip(&plain_url, no_resolver.as_ref()),
+        plain_url_ip,
         Some("127.0.0.1".parse::<std::net::IpAddr>().expect("v4"))
     );
     // A hostname wtransport resolves itself is not nameable here, and keeps the
     // dual-stack bind rather than guessing a family.
-    let (named_url, named_resolver) =
-        super::connect_url_and_resolver("https://example.invalid:4433/", None).expect("named form");
-    assert_eq!(
-        connect_destination_ip(&named_url, named_resolver.as_ref()),
-        None
-    );
+    let super::resolver::ConnectTarget {
+        destination_ip: named_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://example.invalid:4433/", None).expect("named form");
+    assert_eq!(named_url_ip, None);
 }
 
 #[test]
@@ -553,24 +561,28 @@ fn client_quic_concurrency_follows_the_stream_caps() {
 #[test]
 fn a_server_name_override_keeps_dialing_the_url_host() {
     // Bracketed IPv6: `host_str()` is "[::1]", which is not an IpAddr.
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://[::1]:4433/wt?x=1", Some("wt.test"))
-            .expect("v6 form");
+    let super::resolver::ConnectTarget {
+        connect_url: url,
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/wt?x=1", Some("wt.test"))
+        .expect("v6 form");
     assert_eq!(url, "https://wt.test:4433/wt?x=1");
-    assert_eq!(
-        connect_destination_ip(&url, resolver.as_ref()),
-        Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-    );
+    assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
     // A hostname: dial the URL host, never the SNI name.
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://localhost:4433/", Some("wt.test"))
-            .expect("named form");
+    let super::resolver::ConnectTarget {
+        connect_url: url,
+        resolver,
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://localhost:4433/", Some("wt.test"))
+        .expect("named form");
     assert_eq!(url, "https://wt.test:4433/");
     assert!(matches!(
         resolver,
         Some(super::StaticSocketResolver::Host(ref h)) if h == "localhost:4433"
     ));
-    assert_eq!(connect_destination_ip(&url, resolver.as_ref()), None);
+    assert_eq!(url_ip, None);
 }
 
 #[test]
@@ -627,28 +639,29 @@ fn a_server_name_that_would_change_the_dial_target_is_an_invalid_argument() {
         "a-b.c",
         "xn--bcher-kva.example",
     ] {
-        let (url, resolver) =
-            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
+        let super::resolver::ConnectTarget {
+            connect_url: url,
+            destination_ip: url_ip,
+            ..
+        } = super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
         assert_eq!(url, format!("https://{}:4433/", name.to_ascii_lowercase()));
-        assert_eq!(
-            connect_destination_ip(&url, resolver.as_ref()),
-            Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-        );
+        assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
     }
     // A Unicode name is sent as its A-label, as before.
-    let (url, _) = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
+    let super::resolver::ConnectTarget {
+        connect_url: url, ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
         .expect("an IDN name");
     assert_eq!(url, "https://xn--bcher-kva.example:4433/");
 }
 
 #[test]
 fn a_bracketed_ipv6_url_host_is_nameable_without_an_override() {
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");
-    assert_eq!(
-        connect_destination_ip(&url, resolver.as_ref()),
-        Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-    );
+    let super::resolver::ConnectTarget {
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");
+    assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
 }
 
 #[tokio::test]

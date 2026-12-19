@@ -19,15 +19,11 @@ pub(super) fn identity_from_opts_json(
 ) -> std::result::Result<ParsedIdentity, String> {
     let opts: serde_json::Value = serde_json::from_str(opts_json)
         .map_err(|e| format!("E_INTERNAL: invalid client options JSON: {}", e))?;
-    let tls_opts = opts.get("tls");
-    let insecure_skip_verify = tls_opts
-        .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
-        .unwrap_or(false);
-    let ca_pem = tls_opts
-        .and_then(|t| t.get("caPem")?.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let pinned_hashes = crate::client::parse_server_certificate_hashes(&opts)?;
+    let crate::client::ClientTrust {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+    } = crate::client::parse_client_trust(&opts)?;
     let key = TlsIdentityKey::new(insecure_skip_verify, ca_pem.as_deref(), &pinned_hashes);
     Ok((key, ca_pem, pinned_hashes))
 }
