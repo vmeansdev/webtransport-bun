@@ -20457,8 +20457,8 @@
   ],
   "5868": [
     "crates/native/src/event_batcher.rs",
-    "                sink.room(backlog_limit).await;\n                sink.deliver(std::mem::take(&mut batch));\n                batch = Vec::with_capacity(max_batch);",
-    "                sink.deliver(std::mem::take(&mut batch));\n                batch = Vec::with_capacity(max_batch);",
+    "            sink.room(backlog_limit).await;\n            sink.deliver(std::mem::take(&mut batch));\n            batch = Vec::with_capacity(max_batch);",
+    "            sink.deliver(std::mem::take(&mut batch));\n            batch = Vec::with_capacity(max_batch);",
     "native",
     "event_batcher::tests::a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order",
     "a stalled loop gets no more"
@@ -20614,5 +20614,53 @@
     "g6-server",
     "tests::a_panicked_session_task_is_reported_in_the_summary",
     "summary reports session tasks"
+  ],
+  "5888": [
+    "crates/native/src/event_batcher.rs",
+    "                            None => {\n                                sink.room(backlog_limit).await;\n                                sink.deliver(std::mem::take(&mut batch));",
+    "                            None => {\n                                sink.deliver(std::mem::take(&mut batch));",
+    "native",
+    "event_batcher::tests::the_final_batch_waits_for_room_in_a_full_backlog",
+    "the final batch went past a full backlog"
+  ],
+  "5889": [
+    "crates/native/src/client_stream/bidi_lifecycle.rs",
+    "        let budget = installed_budget(&self.budget)?;\n        if let Err(state) = self.read_ownership.begin_bridge() {\n            drop(permit);\n            return bridge_claim_refused(state);\n        }\n",
+    "        if let Err(state) = self.read_ownership.begin_bridge() {\n            drop(permit);\n            return bridge_claim_refused(state);\n        }\n        let budget = installed_budget(&self.budget)?;\n",
+    "native",
+    "client_stream::client_stream_tests::a_bridge_that_fails_to_start_never_leaves_the_stream_marked_bridged",
+    "a failure before the claim left the stream claimed"
+  ],
+  "5890": [
+    "crates/native/src/client_stream/uni_recv_init.rs",
+    "            .inspect_err(|_| self.read_ownership.mark_consumed())",
+    "            .inspect_err(|_| ())",
+    "native",
+    "client_stream::client_stream_tests::a_bridge_that_fails_to_start_never_leaves_the_stream_marked_bridged",
+    "a failed install left the stream bridged with no bridge"
+  ],
+  "5891": [
+    "crates/wasm/src/endpoint/close.rs",
+    "        let Some(&h) = self.id_to_handle.get(&conn_id) else {\n            return;\n        };\n        if let Some(c) = self.conns.get_mut(&h) {",
+    "        let Some(&h) = self.id_to_handle.get(&conn_id) else {\n            self.push_event(WtEvent::ConnectionClosed {\n                conn: conn_id,\n                code,\n                detail,\n            });\n            return;\n        };\n        if let Some(c) = self.conns.get_mut(&h) {",
+    "wasm",
+    "endpoint::tests::close_past_event_cap::a_repeated_close_past_the_cap_queues_nothing_more",
+    "a session and a connection close once each"
+  ],
+  "5892": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "    let sessions = acceptor.await?;\n    close();\n",
+    "    close();\n    let sessions = acceptor.await?;\n",
+    "g6-server",
+    "tests::a_connection_accepted_as_the_acceptor_stops_is_closed_and_joined",
+    "the late connection was closed and its task joined, not aborted"
+  ],
+  "5893": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "    close();\n    let deadline = Instant::now() + grace;\n",
+    "    let deadline = Instant::now() + grace;\n    close();\n",
+    "g6-server",
+    "tests::the_close_grace_starts_at_the_close",
+    "a session that ends within the grace after the close is joined"
   ]
 }
