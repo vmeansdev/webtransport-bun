@@ -47,7 +47,15 @@ impl Channel {
         }
         // SAFETY: CLI explicitly transfers this open, non-stdio descriptor.
         let socket = unsafe { UnixDatagram::from_raw_fd(fd) };
-        fn option<T: Copy>(fd: i32, name: i32, mut value: T) -> io::Result<T> {
+        /// # Safety
+        /// Every bit pattern of the type is a valid value, so getsockopt may
+        /// fill it with whatever the kernel writes.
+        unsafe trait PlainOption: Copy {}
+        // SAFETY: integers have no invalid bit patterns.
+        unsafe impl PlainOption for i32 {}
+        // SAFETY: ucred is three integers with no padding.
+        unsafe impl PlainOption for libc::ucred {}
+        fn option<T: PlainOption>(fd: i32, name: i32, mut value: T) -> io::Result<T> {
             let mut size = std::mem::size_of::<T>() as libc::socklen_t;
             // SAFETY: value/size are valid writable buffers of the declared size.
             let result = unsafe {
