@@ -19958,5 +19958,141 @@
     "mmo-client",
     "thread_qos::tests::a_refused_class_is_never_recorded",
     "a refused class filled the slot"
+  ],
+  "5805": [
+    "scripts/checks/rust-lints/sources.ts",
+    "if (name === \"allow\" || name === \"warn\") {",
+    "if (false) {",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects #\\[allow\\] and #\\[warn\\]",
+    "#[allow(clippy::unwrap_used)] lowers a lint level"
+  ],
+  "5806": [
+    "scripts/checks/rust-lints/sources.ts",
+    "if (!meta.args.some((a) => REASON.test(a)) || lints.length === 0)",
+    "if (lints.length === 0)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects #\\[expect\\] without a reason",
+    "needs at least one lint and a non-empty reason"
+  ],
+  "5807": [
+    "scripts/checks/rust-lints/sources.ts",
+    "if (!(key in policy.ignoredTests))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "outside the reviewed allowlist",
+    "is not in the reviewed ignoredTests allowlist"
+  ],
+  "5808": [
+    "scripts/checks/rust-lints/sources.ts",
+    "if (!exists(file) || !forbids.has(file))",
+    "if (!exists(file))",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "pinned #!\\[forbid\\(unsafe_code\\)\\]",
+    "lost #![forbid(unsafe_code)]"
+  ],
+  "5809": [
+    "scripts/checks/rust-lints/rust-attrs.ts",
+    "\tif (c === \"/\" && src[i + 1] === \"/\") {",
+    "\tif (false) {",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "ignores attribute text in comments",
+    "#[allow(dead_code)] lowers a lint level"
+  ],
+  "5810": [
+    "scripts/checks/rust-lints/rust-attrs.ts",
+    "\tif (meta.path !== \"cfg_attr\" || !meta.args) return [meta];",
+    "\tif (meta.path !== \"cfg_attr\" || !meta.args || meta.path) return [meta];",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects #\\[allow\\] and #\\[warn\\]",
+    "#[warn(dead_code)] lowers a lint level"
+  ],
+  "5811": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "if ((RANK[level(entry) ?? \"\"] ?? -1) < DENY)",
+    "if ((RANK[level(entry) ?? \"\"] ?? -1) < 1)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a weakened shared lint table",
+    "the shared table only denies or forbids"
+  ],
+  "5812": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "if (canonical(lintView(rel)) !== canonical(pinned))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a weakened shared lint table",
+    "lint table differs from the reviewed snapshot"
+  ],
+  "5813": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "if (!(name in (shared[tool] ?? {})))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "keeps the guide floor",
+    "must set expect_used; it is part of the guide's floor"
+  ],
+  "5814": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "if (lints?.workspace !== true || Object.keys(lints).length !== 1)",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "opts out of the shared table",
+    "must opt into the shared lint table"
+  ],
+  "5815": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "if ((RANK[own ?? \"\"] ?? -1) < (RANK[level(entry) ?? \"\"] ?? 0))",
+    "if (own === undefined && false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "standalone crate table below parity",
+    "panic is missing; parity with [workspace.lints]"
+  ],
+  "5816": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "(name === \"clippy.toml\" || name === \".clippy.toml\") &&",
+    "name === \".clippy.toml\" &&",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a nested clippy.toml",
+    "only the root clippy.toml may configure clippy"
+  ],
+  "5817": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "if (feature !== name && (enables ?? []).includes(name))",
+    "if (feature !== name && feature !== \"default\" && (enables ?? []).includes(name))",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "wasm default features",
+    "enables the test-only feature dev-insecure by default"
+  ],
+  "5818": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "if (insecure && lines[i - 1]?.trim() !== PKG_BRANCH)",
+    "if (insecure && !lines[i - 1]?.trim())",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "production wasm build",
+    "outside the pkg (test) build"
+  ],
+  "5819": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "\t\t\tif (!held)",
+    "\t\t\tif (!held && !src)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "shipped-build compile_error guard",
+    "wt_ship_production))] compile_error! guard"
+  ],
+  "5820": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "\tif (leak(read(NATIVE_BUILD)))",
+    "\tif (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "addon release build",
+    "the addon release build must not pass cargo features"
+  ],
+  "5821": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "if (SUSPECT.test(name) && !(name in reviewed))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "unreviewed test-only feature name",
+    "feature test-hooks looks test-only"
   ]
 }
