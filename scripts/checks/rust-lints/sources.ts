@@ -27,7 +27,7 @@ function checkMeta(
 	if (name === "allow" || name === "warn") {
 		report(
 			where,
-			`#[${name}(${meta.args?.join(", ") ?? ""})] lowers a lint level; fix the code or use #[expect(lint, reason = "...")] with a ledger row`,
+			`#[${name}(${meta.args?.join(", ") ?? ""})] lowers a lint level; fix the code or use #[expect(lint, reason = "...")]`,
 		);
 	} else if (name === "expect" && meta.args) {
 		stats.expects++;

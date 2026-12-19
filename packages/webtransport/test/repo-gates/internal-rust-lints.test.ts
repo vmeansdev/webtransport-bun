@@ -229,7 +229,7 @@ describe("rust lint policy gate", () => {
 		append(root, NATIVE_LIB, "\n#[allow(clippy::unwrap_used)]\nfn a() {}\n");
 		expectRejected(
 			root,
-			'#[allow(clippy::unwrap_used)] lowers a lint level; fix the code or use #[expect(lint, reason = "...")] with a ledger row',
+			'#[allow(clippy::unwrap_used)] lowers a lint level; fix the code or use #[expect(lint, reason = "...")]',
 		);
 		const nested = copyRepo();
 		append(

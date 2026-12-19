@@ -44,7 +44,7 @@ On macOS, the mutation runner passes `-C strip=none` to the final disposable add
 The shared `[workspace.lints]` table and the standalone crates' tables deny the guide's lints; `scripts/check-rust-lints.ts` pins them to `docs/rust-lints/policy.json`. When clippy or rustc rejects code, in this order:
 
 1. Fix the code.
-2. If the lint must stay (an FFI `unsafe` module, an infallible trait method), add the narrowest `#[expect(lint, reason = "...")]` and a ledger row. An unfulfilled expectation fails the build, so it cannot go stale.
+2. If the lint must stay (an FFI `unsafe` module, an infallible trait method), add the narrowest `#[expect(lint, reason = "...")]`. The attribute is the record: `scripts/check-rust-lints.ts` rejects one without a non-empty reason, and clippy `-D warnings` fails an unfulfilled expectation, so it cannot go stale. The compliance owner tracks these sites in the release evidence; contributors only write the attribute.
 3. Never use `#[allow]` or `#[warn]`, never lower or drop a table entry, and never `#[ignore]` a test without a reviewed `ignoredTests` entry. A real policy change edits the manifest and runs `bun scripts/check-rust-lints.ts --update` in the same reviewed diff.
 
 Run `bun run check:rust` before reporting Rust work done: it runs fmt, strict clippy for the workspace and the WASM crate (default, all features, wasm32), the lint policy gate and the fast repository gates.
