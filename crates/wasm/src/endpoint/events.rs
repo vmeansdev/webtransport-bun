@@ -67,6 +67,14 @@ impl WtEndpoint {
     // on a WASM server-mode benchmark with more than about 16 connections, or a
     // profile attributing poll time to these scans.
     pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
+        self.poll_transmits_into(now, |packet, destination| {
+            out.push((packet.to_vec(), destination));
+        });
+    }
+
+    /// [`Self::poll_transmits`], handing each packet to `sink` straight from
+    /// the endpoint's scratch buffer instead of owning a copy of it.
+    pub fn poll_transmits_into(&mut self, now: Instant, mut sink: impl FnMut(&[u8], SocketAddr)) {
         self.note_now(now);
         // While NST flush is pending, drive connections so crypto tickets are
         // emitted even when the UDP loop is quiet after SessionEstablished.
@@ -90,14 +98,16 @@ impl WtEndpoint {
         // Reap before collecting `endpoint_tx`: the reaper flushes each closed
         // connection's CONNECTION_CLOSE into it.
         self.reap_locally_closed(now);
-        out.append(&mut self.endpoint_tx);
+        for (packet, destination) in self.endpoint_tx.drain(..) {
+            sink(&packet, destination);
+        }
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
             // A stream finished or stopped by a public call returned its credit
             // since the last `drive`; send the grant with this flight.
             self.emit_flow_grants(h);
             if let Some(conn) = self.conns.get_mut(&h) {
-                drain_conn_transmits(conn, now, &mut self.transmit_scratch, out);
+                drain_conn_transmits(conn, now, &mut self.transmit_scratch, &mut sink);
             }
         }
     }
@@ -260,12 +270,12 @@ impl WtEndpoint {
     }
 }
 
-/// Poll `conn`'s transmits into `out` through the endpoint's `scratch`.
+/// Hand `conn`'s transmits to `sink` from the endpoint's `scratch`.
 pub(super) fn drain_conn_transmits(
     conn: &mut Connection,
     now: Instant,
     scratch: &mut Vec<u8>,
-    out: &mut Vec<(Vec<u8>, SocketAddr)>,
+    sink: &mut impl FnMut(&[u8], SocketAddr),
 ) {
     scratch.reserve(conn.current_mtu() as usize);
     loop {
@@ -273,10 +283,16 @@ pub(super) fn drain_conn_transmits(
         // be empty at every poll_transmit call.
         scratch.clear();
         match conn.poll_transmit(now, 1, scratch) {
-            // Sized to the packet rather than the MTU: most transmits (ACKs,
-            // probes) are a fraction of it.
-            Some(t) => out.push((scratch.as_slice().to_vec(), t.destination)),
+            Some(t) => sink(scratch, t.destination),
             None => break,
         }
     }
+}
+
+/// A sink that keeps each packet in `tx`, sized to the packet rather than the
+/// MTU: most transmits (ACKs, probes) are a fraction of it.
+pub(super) fn owned_into(
+    tx: &mut Vec<(Vec<u8>, SocketAddr)>,
+) -> impl FnMut(&[u8], SocketAddr) + '_ {
+    move |packet, destination| tx.push((packet.to_vec(), destination))
 }

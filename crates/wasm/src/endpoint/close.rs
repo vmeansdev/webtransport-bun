@@ -71,7 +71,12 @@ impl WtEndpoint {
     /// on the close path, where the connection is about to be dropped).
     pub(super) fn flush_conn_transmits(&mut self, h: ConnectionHandle, now: Instant) {
         if let Some(conn) = self.conns.get_mut(&h) {
-            drain_conn_transmits(conn, now, &mut self.transmit_scratch, &mut self.endpoint_tx);
+            drain_conn_transmits(
+                conn,
+                now,
+                &mut self.transmit_scratch,
+                &mut owned_into(&mut self.endpoint_tx),
+            );
         }
     }
 

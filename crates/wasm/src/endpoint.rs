@@ -66,7 +66,7 @@ pub use build::EndpointOptions;
 use build::Role;
 use build_transport::*;
 use classify::*;
-use events::drain_conn_transmits;
+use events::{drain_conn_transmits, owned_into};
 use frame_buf::FrameBuf;
 use predicates::*;
 use primary::*;

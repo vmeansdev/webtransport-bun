@@ -52,11 +52,9 @@ pub fn wt_recv_packet(eid: u32, data: &[u8], source: &str) {
 pub fn wt_poll_transmits(eid: u32) -> Vec<u8> {
     with_endpoint_mut(eid, |endpoint| {
         let mut out = Vec::new();
-        let mut packets = Vec::new();
-        endpoint.poll_transmits(Instant::now(), &mut packets);
-        for (packet, destination) in packets {
-            push_transmit_record(&mut out, &packet, destination);
-        }
+        endpoint.poll_transmits_into(Instant::now(), |packet, destination| {
+            push_transmit_record(&mut out, packet, destination);
+        });
         out
     })
     .ok()
