@@ -1,5 +1,6 @@
 use std::future::Future;
-use tokio::task::{JoinError, JoinSet};
+use std::time::Duration;
+use tokio::task::{JoinError, JoinHandle, JoinSet};
 use tokio::time::Instant;
 
 /// How the per-connection tasks ended, as reported in the summary.
@@ -69,6 +70,22 @@ impl SessionTasks {
         }
         self.report
     }
+}
+
+/// Waits for the acceptor to stop, so every connection it let in is there to
+/// close, runs `close`, and then joins the session tasks within `grace` from
+/// the close. Shutdown takes at least `grace`, as the close grace always did.
+pub(super) async fn close_and_join(
+    acceptor: JoinHandle<SessionTasks>,
+    close: impl FnOnce(),
+    grace: Duration,
+) -> Result<SessionTaskReport, JoinError> {
+    let sessions = acceptor.await?;
+    close();
+    let deadline = Instant::now() + grace;
+    let report = sessions.join_until(deadline).await;
+    tokio::time::sleep_until(deadline).await;
+    Ok(report)
 }
 
 /// Joins a session's helper tasks and re-raises the first panic, so the

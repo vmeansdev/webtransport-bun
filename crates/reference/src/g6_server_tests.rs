@@ -684,3 +684,74 @@ async fn finished_session_tasks_are_reaped_on_each_spawn() {
         "reaped sessions still count as joined"
     );
 }
+
+/// A connection the acceptor let in just before it stopped: registered for
+/// the close, and ending only once closed.
+fn late_session(
+    registry: &std::sync::Arc<std::sync::Mutex<Vec<tokio::sync::oneshot::Sender<()>>>>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+    registry.lock().unwrap().push(closed_tx);
+    async move {
+        let _ = closed_rx.await;
+    }
+}
+
+#[tokio::test]
+async fn a_connection_accepted_as_the_acceptor_stops_is_closed_and_joined() {
+    let registry = std::sync::Arc::default();
+    let acceptor = tokio::spawn({
+        let registry = std::sync::Arc::clone(&registry);
+        async move {
+            // As long as the acceptor's last 250 ms accept timeout.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let mut sessions = SessionTasks::new();
+            sessions.spawn(late_session(&registry));
+            sessions
+        }
+    });
+    let ended = close_and_join(
+        acceptor,
+        || {
+            for closed in registry.lock().unwrap().drain(..) {
+                let _ = closed.send(());
+            }
+        },
+        Duration::from_millis(100),
+    )
+    .await
+    .expect("acceptor joined");
+    assert_eq!(
+        ended,
+        report(1, 0, 0),
+        "the late connection was closed and its task joined, not aborted"
+    );
+}
+
+#[tokio::test]
+async fn the_close_grace_starts_at_the_close() {
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut sessions = SessionTasks::new();
+    // Ends 50 ms after its connection is closed, well within the grace.
+    sessions.spawn(async move {
+        let _ = closed_rx.await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    });
+    let acceptor = tokio::spawn(async move { sessions });
+    let ended = close_and_join(
+        acceptor,
+        || {
+            // A close that takes longer than the grace itself.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = closed_tx.send(());
+        },
+        Duration::from_millis(100),
+    )
+    .await
+    .expect("acceptor joined");
+    assert_eq!(
+        ended,
+        report(1, 0, 0),
+        "a session that ends within the grace after the close is joined"
+    );
+}

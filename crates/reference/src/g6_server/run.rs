@@ -56,26 +56,31 @@ pub(super) async fn run(options: Options) -> Result<(), Box<dyn std::error::Erro
         let _ = std::fs::write(path, "stop\n");
     }
     let emitted = emitter.await;
-    let connections = shared
-        .connections
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    for handle in &connections {
-        handle.connection.close(0u32.into(), b"g6-server-stop");
-    }
-    // Instrument revision: the per-connection tasks are joined within the
-    // existing 100 ms close grace, which stays a floor, and anything still
-    // running then is aborted, so shutdown stays bounded. The measured window
-    // has ended by now; see docs/TEST_CONTRACTS.md.
-    let close_deadline = tokio::time::Instant::now() + Duration::from_millis(100);
-    // The acceptor sees the flag within one 250 ms accept timeout. Joining
-    // both tasks reports a panic instead of a summary built without them.
-    let accepted = acceptor.await;
     emitted.map_err(|e| format!("g6-server: emitter task failed: {e}"))?;
-    let sessions = accepted.map_err(|e| format!("g6-server: acceptor task failed: {e}"))?;
-    let session_tasks = sessions.join_until(close_deadline).await;
-    tokio::time::sleep_until(close_deadline).await;
+    let mut connections = Vec::new();
+    // Instrument revision: the acceptor sees the flag within one 250 ms
+    // accept timeout and is joined first, so a connection it let in late is
+    // closed too; the per-connection tasks then get the existing 100 ms close
+    // grace from the close, and anything still running is aborted, so
+    // shutdown stays bounded. The measured window has ended by now; see
+    // docs/TEST_CONTRACTS.md. Joining the acceptor reports a panic instead of
+    // a summary built without it.
+    let session_tasks = close_and_join(
+        acceptor,
+        || {
+            connections = shared
+                .connections
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            for handle in &connections {
+                handle.connection.close(0u32.into(), b"g6-server-stop");
+            }
+        },
+        Duration::from_millis(100),
+    )
+    .await
+    .map_err(|e| format!("g6-server: acceptor task failed: {e}"))?;
 
     let counters = shared
         .counters

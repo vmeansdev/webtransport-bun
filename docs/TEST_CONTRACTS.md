@@ -224,8 +224,9 @@ These checks exercise implementation details outside the public API.
   from the public server's concurrent session cap.
 - The reference G6 server owns every per-connection task, and the two stream
   rejectors each one starts, in join sets held by the acceptor. Finished tasks
-  are reaped as new ones are spawned. At shutdown it joins them within the
-  100 ms close grace and aborts any still running, then reports joined,
+  are reaped as new ones are spawned. At shutdown it waits for the acceptor
+  to stop, closes every connection, joins the tasks within the 100 ms close
+  grace counted from that close and aborts any still running, then reports joined,
   panicked and aborted counts as `server.sessionTasks` in the summary. A
   rejector panic counts against its session. This revises only the
   instrument's shutdown, after the measured window; the summary keeps schema
