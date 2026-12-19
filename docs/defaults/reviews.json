@@ -26,8 +26,8 @@
   },
   "file/crates/native/src/server/drain.rs": {
     "decision": "registered",
-    "digest": "f084bb3283e777cd1cbe42197f49097ae28d81c25b4586f5425b09a8192dbb24",
-    "reason": "crates/native/src/server/drain.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. native.closeSocketRelease keeps its 1 s value; no other default changes."
+    "digest": "93857650544946561849696dd82d1295b42283dbe359e51d4e8e2533b22c3a1c",
+    "reason": "crates/native/src/server/drain.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. native.closeSocketRelease keeps its 1 s value; no other default changes; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: comment names a session operation's promise instead of spawn_future. No shipped default is added or changed"
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
@@ -591,8 +591,8 @@
   },
   "file/packages/webtransport/src/native/addon-types.ts": {
     "decision": "no-default",
-    "digest": "71e0249f5f087e71e5c83f6bf14b990c5186b3c75d950ace2563e2c9be14caa3",
-    "reason": "Expose the internal retry accounting bit only to the native adapter; phase 8e server environment teardown — types the optional nativeUnclosedServers diagnostic. No shipped default is added or changed; phase 8g close review fixes — types the optional nativePromiseProbe diagnostic. No shipped default is added or changed."
+    "digest": "1e0db14f3a6ea7597e0777fd0a5b3b08c5208e525f51926c99a03880f7e96880",
+    "reason": "Expose the internal retry accounting bit only to the native adapter; phase 8e server environment teardown — types the optional nativeUnclosedServers diagnostic. No shipped default is added or changed; phase 8g close review fixes — types the optional nativePromiseProbe diagnostic. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: nativePromiseProbe takes the mode as a string and may resolve to a string. No shipped default is added or changed"
   },
   "file/packages/webtransport/src/native/session/server-session-streams.ts": {
     "decision": "no-default",
@@ -651,13 +651,13 @@
   },
   "file/crates/native/src/session_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "b6c71732d323e9050a0cf0a0d5754aff52cb73238adc354a914c06e951730330",
-    "reason": "crates/native/src/session_napi_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "c637350f9f20f195be72e9725161c12597b03b22db546345412ff1caf5e64fc9",
+    "reason": "crates/native/src/session_napi_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: lexical and route contracts pin env.spawn_settled and refuse spawn_future. No shipped default is added or changed"
   },
   "file/crates/native/src/session_napi_route_tests.rs": {
     "decision": "no-default",
-    "digest": "9bcc2af6cc762dd61f050f266874452d12296a699ed8b3207ecefe61a68f1680",
-    "reason": "crates/native/src/session_napi_route_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "fbd2c899912f7673d66ee5b432ea6dd05fa18b607f8e6493bfed8e53675b9d60",
+    "reason": "crates/native/src/session_napi_route_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: route contract pins env.spawn_settled. No shipped default is added or changed"
   },
   "file/crates/native/src/datagram_batch.rs": {
     "decision": "no-default",
@@ -976,8 +976,8 @@
   },
   "file/crates/native/src/async_ops.rs": {
     "decision": "no-default",
-    "digest": "2183a480935b2a1f3f97e5c4f554afd0ace499b99f289d08ca2db05f39fbef62",
-    "reason": "crates/native/src/async_ops.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "36469beb9e023161c3d8f158118cb1485da0a51f823bf71787bbc0de97663076",
+    "reason": "crates/native/src/async_ops.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: module doc names the promise_napi settle instead of spawn_future. No shipped default is added or changed"
   },
   "file/crates/native/src/async_ops_tests.rs": {
     "decision": "no-default",
@@ -1156,8 +1156,8 @@
   },
   "file/crates/native/src/client/session_ops.rs": {
     "decision": "no-default",
-    "digest": "ae7d5a6bc592e8c6af666af1d8a6dbbb5eb082f329ca25e9d67998600ed4465d",
-    "reason": "crates/native/src/client/session_ops.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed."
+    "digest": "982f55a2ac3111bef35bc2f1455013f5aec05e5b2b094d44bd8bcc5bcefb35c0",
+    "reason": "crates/native/src/client/session_ops.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: datagram and drain promises settle through env.spawn_settled; UNSETTLED is the E_INTERNAL rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client/session_streams.rs": {
     "decision": "no-default",
@@ -1331,8 +1331,8 @@
   },
   "file/crates/native/src/napi_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "33a5950354e5367e1c2bb7f96b6aa3905668dea25ad12b7c0721c79b7b41a2ad",
-    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — adds the nativeUnclosedServers diagnostic. No shipped default is added or changed; phase 8g close review fixes — adds the nativePromiseProbe diagnostic. No shipped default is added or changed."
+    "digest": "fa17d9dafa227d1d520417e0cc0d659ae47e7a9d903fed9fbc5844904d8798bd",
+    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — adds the nativeUnclosedServers diagnostic. No shipped default is added or changed; phase 8g close review fixes — adds the nativePromiseProbe diagnostic. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: promise probe gains value and value-panics modes; the added UNSETTLED const is the probe's E_INTERNAL rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/panic_guard.rs": {
     "decision": "no-default",
@@ -1451,8 +1451,8 @@
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "2b47457bd352e5ddae14103893f7cc49277d0f5c29df02a683e5feb1ae5df061",
-    "reason": "crates/native/src/server_napi/ops.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running; phase 8e server environment teardown — close() forgets the teardown entry and runs ServerCore's close steps. No shipped default is added or changed.; phase 8e review fixes — close forgets the server and takes its first step before it returns; the drain owns the core and uses CloseDrainTiming::production() as before. No shipped default is added or changed; phase 8g close review fixes — close marks the server closing, forgets it when the drain ends and rejects instead of throwing once it has a promise. No shipped default is added or changed."
+    "digest": "337a50abfd29bb3b22f1dbf7e163700aa9d0fdcd063f562a51e74854ee81bd79",
+    "reason": "crates/native/src/server_napi/ops.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running; phase 8e server environment teardown — close() forgets the teardown entry and runs ServerCore's close steps. No shipped default is added or changed.; phase 8e review fixes — close forgets the server and takes its first step before it returns; the drain owns the core and uses CloseDrainTiming::production() as before. No shipped default is added or changed; phase 8g close review fixes — close marks the server closing, forgets it when the drain ends and rejects instead of throwing once it has a promise. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: close settles a napi::Error built from the same reason. No shipped default is added or changed"
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
@@ -1496,8 +1496,8 @@
   },
   "file/crates/native/src/session_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "35fb3f65f1bb05f5daf774b1aa9242cfb15044c40a452caa8d1fa9312660123c",
-    "reason": "crates/native/src/session_napi/ops.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "0b5b6e689fdc74b0269eb506c2ee996df32e795a8006537654c819123469c329",
+    "reason": "crates/native/src/session_napi/ops.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: spawn_counted settles through env.spawn_settled; the added UNSETTLED const is the E_INTERNAL rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/session_registry/closing.rs": {
     "decision": "no-default",
@@ -2581,8 +2581,8 @@
   },
   "file/crates/native/src/promise_napi.rs": {
     "decision": "no-default",
-    "digest": "1f86fddabadb3c17570b2edaa2ee520d0cb476e77298f5b889be41085444c669",
-    "reason": "crates/native/src/promise_napi.rs: phase 8e review fixes — new promise settled through a finalized threadsafe function, so a close settling after its environment's teardown settles nothing. No shipped default is added or changed; phase 8g close review fixes — rejects through JsError (code GenericFailure) and rejects instead of failing when the settling function cannot be made. No shipped default is added or changed."
+    "digest": "330344c3d4367e2256f394a9e06a2413a3983d20e9024b5969afd822e36d11df",
+    "reason": "crates/native/src/promise_napi.rs: phase 8e review fixes — new promise settled through a finalized threadsafe function, so a close settling after its environment's teardown settles nothing. No shipped default is added or changed; phase 8g close review fixes — rejects through JsError (code GenericFailure) and rejects instead of failing when the settling function cannot be made. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: Settle<T> converts on the JS thread, SpawnSettled runs on the N-API runtime, a closing settle is not released twice. No shipped default is added or changed"
   },
   "file/crates/native/src/tsfn_slot.rs": {
     "decision": "no-default",
