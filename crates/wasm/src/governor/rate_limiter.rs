@@ -84,13 +84,20 @@ impl PeerRateLimiter {
             self.decrement_owner(previous, now);
         }
         let peer = PeerKey::from_socket_addr(source);
-        let bucket = self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?;
-        bucket.owner_count = bucket.owner_count.saturating_add(1);
-        bucket.last_touched = now;
+        // Both buckets must exist before either is owned: a refusal from the
+        // second would otherwise leave the first pinned with no connection
+        // recorded to release it.
+        self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?;
         // The aggregate bucket is pinned by live connections too, so an active
         // prefix cannot idle out and hand an attacker a fresh full bucket.
         self.ensure_prefix_bucket(now, peer.aggregate(), RateLimitDimension::Handshake)?;
-        if let Some(bucket) = self.prefix_buckets.get_mut(&peer.aggregate()) {
+        for bucket in [
+            self.buckets.get_mut(&peer),
+            self.prefix_buckets.get_mut(&peer.aggregate()),
+        ]
+        .into_iter()
+        .flatten()
+        {
             bucket.owner_count = bucket.owner_count.saturating_add(1);
             bucket.last_touched = now;
         }

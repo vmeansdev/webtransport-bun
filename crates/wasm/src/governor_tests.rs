@@ -4,8 +4,8 @@ use std::time::Duration;
 use web_time::Instant;
 
 use super::{
-    Governor, PeerKey, PeerRateLimiter, RateLimitDimension, RateLimitError, StreamKind, WasmLimits,
-    WasmRateLimits,
+    Governor, PeerBucket, PeerKey, PeerRateLimiter, RateLimitDimension, RateLimitError, StreamKind,
+    WasmLimits, WasmRateLimits,
 };
 
 #[test]
@@ -1396,6 +1396,33 @@ fn full_bucket_table_sweeps_all_idle_buckets_in_one_pass() {
         limiter.eviction_visits,
         2 * cap as usize,
         "one pass per table"
+    );
+}
+
+/// A connection refused because the prefix table is full of owned prefixes
+/// is never recorded, so nothing would release a per-IP bucket it pinned.
+#[test]
+fn an_attach_refused_for_prefix_capacity_pins_no_peer_bucket() {
+    let now = Instant::now();
+    let mut limiter = lru_limiter();
+    let cap = limiter.max_buckets as u32;
+    for i in 0..cap {
+        let mut owned = PeerBucket::new_aggregate(now, &WasmRateLimits::default());
+        owned.owner_count = 1;
+        let prefix = PeerKey::from_socket_addr(distinct_source(i)).aggregate();
+        limiter.prefix_buckets.insert(prefix, owned);
+    }
+    let source = distinct_source(cap);
+    assert_eq!(
+        limiter.attach_connection(1, source, now),
+        Err(RateLimitError::PrefixBucketCapacity)
+    );
+    assert!(!limiter.connection_owners.contains_key(&1));
+    let peer = PeerKey::from_socket_addr(source);
+    assert_eq!(
+        limiter.buckets.get(&peer).map(|b| b.owner_count),
+        Some(0),
+        "the refused attach left its peer bucket pinned"
     );
 }
 
