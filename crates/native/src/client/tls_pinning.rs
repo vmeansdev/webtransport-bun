@@ -174,7 +174,9 @@ pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust
 
 /// An algorithm other than SHA-256 is one the client cannot pin with
 /// (`E_UNSUPPORTED_ARGUMENT`); an entry of the wrong shape or length is
-/// malformed (`E_INVALID_ARGUMENT`), as the facade's validator words them.
+/// malformed (`E_INVALID_ARGUMENT`). The codes and the order of the checks
+/// match the facade's validator; the messages name the JSON byte array the
+/// addon receives instead of the facade's BufferSource.
 fn parse_server_certificate_hashes(opts: &serde_json::Value) -> Result<Vec<[u8; 32]>, WtError> {
     let malformed = |detail: &str| {
         WtError::new(
