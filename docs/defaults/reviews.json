@@ -1761,8 +1761,8 @@
   },
   "file/crates/wasm/src/endpoint/events.rs": {
     "decision": "no-default",
-    "digest": "9b6d09d7a641beefbc1ba1ad66fa8a89e7417dfe336585ccdd15586d262f2c63",
-    "reason": "crates/wasm/src/endpoint/events.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed.; phase 8 WASM decisions — 834d6a83 Queue SessionClosed and ConnectionClosed past the 65,536-event item cap so a close is never lost; MAX_PENDING_EVENTS keeps its value and still caps every other event."
+    "digest": "0bd4e3d77311451790ef09c19e71bbacc3a9045fc0aee8925c8dee468d7645f4",
+    "reason": "crates/wasm/src/endpoint/events.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed.; phase 8 WASM decisions — 834d6a83 Queue SessionClosed and ConnectionClosed past the 65,536-event item cap so a close is never lost; MAX_PENDING_EVENTS keeps its value and still caps every other event.; 75271498 moves that close classification into WtEvent::is_close for the structure cap, unchanged."
   },
   "file/crates/wasm/src/endpoint/frame_buf.rs": {
     "decision": "no-default",
@@ -2543,5 +2543,10 @@
     "decision": "no-default",
     "digest": "f1007272ad7aeaa394435c73db54da9986fcd41d8a1f5606193ece0938cc51b6",
     "reason": "crates/wasm/src/endpoint_tests/datagram_unsupported.rs: phase 8 WASM decisions — f53d405a new tests that a datagram send on a connection without QUIC datagrams reports E_SESSION_CLOSED. Test code only; no shipped default is added or changed."
+  },
+  "file/crates/wasm/src/event.rs": {
+    "decision": "no-default",
+    "digest": "2c44774685fc3aa5eda523bd77eb486358b49d144b1dfb11b48f6e6e497bae28",
+    "reason": "crates/wasm/src/event.rs: phase 8 WASM decisions — 75271498 adds WtEvent::is_close, the close classification the event item cap exempts. No shipped default is added or changed."
   }
 }

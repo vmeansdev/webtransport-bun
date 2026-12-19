@@ -3787,7 +3787,7 @@
     "sha256": "eb5fc02fcd919bf020c24f6487fb6735ebceaf76d5ad9f2464d4a1669b0f384e"
   },
   "crates/wasm/src/endpoint/events.rs": {
-    "sha256": "daa4d9e1eda16ae9f162808c382b6c8446bed2a62c8608867f11f3ab8af72036"
+    "sha256": "fe610bc3f5add5d1df8d030b69cdcbfa8032ca9d58e88cb071243f162769e99b"
   },
   "crates/wasm/src/endpoint/frame_buf.rs": {
     "sha256": "bcba9641f30515fb42306afaa94cf7fb74aafb0104e6344ae4086e1371f55abe"
@@ -4447,7 +4447,7 @@
     ]
   },
   "crates/wasm/src/event.rs": {
-    "sha256": "f05541b28aff2a715443d2eb481010e19ff960285aa328f6bec8a733a32765a1",
+    "sha256": "f06580116c9cf5c6462a7454a2b88d4952b29a0b1732704bcb2e37f66b85083f",
     "candidates": [
       "pub const CONNECTED: u8 = 1;",
       "pub const SESSION_ESTABLISHED: u8 = 2;",
