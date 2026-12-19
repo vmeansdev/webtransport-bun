@@ -2322,10 +2322,10 @@
     "effective": "1000000000",
     "kind": "tunable",
     "origin": "dc216acd31679611fc03b8d6438fe89d309ec3cf",
-    "motivation": "Stop a connect storm from blocking a worker on one stderr write per dropped log event.",
-    "justification": "native.SUMMARY_INTERVAL_NS — after the first dropped log event prints its line, later drops are counted and at most one summary line prints per second (4.34). Drops after the last summary are reported only with the next drop, because there is no flush timer. The exact rate remains uncalibrated.",
+    "motivation": "Stop a connect or handshake-failure storm from blocking a worker on one stderr write per event.",
+    "justification": "native.SUMMARY_INTERVAL_NS — after the first dropped log event prints its line, later drops are counted and at most one summary line prints per second (4.34). Since phase 8 the same interval throttles the bare `[error]` stderr line that every native error-level event writes, so a handshake-failure storm prints the first line and then one counted summary per second. Occurrences after the last summary are reported only with the next one, because there is no flush timer. The exact rate remains uncalibrated.",
     "tradeoff": "A shorter interval writes more stderr lines during a storm; a longer one delays how soon an operator sees the drop count.",
-    "trigger": "Recheck after changes to native.SUMMARY_INTERVAL_NS, the log event queue capacity, the stderr report path or the drop accounting.",
+    "trigger": "Recheck after changes to native.SUMMARY_INTERVAL_NS, the log event queue capacity, the stderr report path, the drop accounting or the set of error-level events.",
     "workload": "Source audit plus an injected-clock test of 10 000 drops",
     "environment": "macOS arm64 local only; no Linux or Windows qualification",
     "network": "No measured topology",
@@ -2338,5 +2338,33 @@
       ]
     ],
     "class": "performance"
+  },
+  {
+    "id": "native.tsfn_backlog_limit",
+    "scope": "native",
+    "units": "batches",
+    "effective": "ceil(channel capacity / max batch): 8 server session, 4 server log, 2 client log",
+    "kind": "derived",
+    "origin": "01331c2e34e78c7d810555091db3108b63d4c5c0",
+    "motivation": "Bound the napi queue behind each event callback while the JavaScript event loop is stalled.",
+    "justification": "native.tsfn_backlog_limit — the event batcher stops draining its bounded channel while this many batches handed to a JavaScript callback are still untaken, so a stalled loop holds at most one channel of full batches beyond the channel itself. It is derived from the existing channel capacities (512 server, 64 client) and batch sizes (64 sessions, 128 server log, 32 client log) rather than tuned. Nothing is dropped or reordered by the pause; producers meet the full channel they already handle. The exact bound remains uncalibrated.",
+    "tradeoff": "A smaller limit makes session events wait sooner behind a slow loop; a larger one lets more events sit in napi's queue unaccounted.",
+    "trigger": "Recheck after changes to native.tsfn_backlog_limit, an event channel capacity or batch size, the napi threadsafe-function queue policy or the producers' full-channel handling.",
+    "workload": "Source audit plus a stalled-consumer unit test (100 events, capacity 8, batch 2)",
+    "environment": "macOS arm64 local only; no Linux or Windows qualification",
+    "network": "No measured topology",
+    "confidence": "uncalibrated",
+    "evidence": "crates/native/src/event_batcher.rs",
+    "anchors": [
+      [
+        "crates/native/src/event_batcher.rs",
+        "    capacity.div_ceil(max_batch.max(1)).max(1)"
+      ],
+      [
+        "crates/native/src/event_batcher.rs",
+        "    let backlog_limit = tsfn_backlog_limit(capacity, max_batch);"
+      ]
+    ],
+    "class": "resource"
   }
 ]

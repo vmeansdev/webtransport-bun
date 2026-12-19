@@ -224,7 +224,7 @@
     ]
   },
   "crates/native/src/client/connect_napi.rs": {
-    "sha256": "b79f31c1ec9ed17538b73174c4354980af576a8de8e04baa842f6c75d56d39ac",
+    "sha256": "2881f277e8ce26ad301150ead470bdaa8547860b09957ca00462aab6d74656ef",
     "candidates": [
       ".unwrap_or(false),"
     ]
@@ -376,7 +376,7 @@
     "sha256": "1b705f6637bd7faf4cc32d0406c909e24945c0495a19b805341a36d51fb70f30"
   },
   "crates/native/src/client_log.rs": {
-    "sha256": "cca7b309ee23616e81853019e140148e36bacc282df4628f3289b53aa5026516",
+    "sha256": "c8a1e40895e46885d46d6900af483c7a700bb56ae27a99f3a5e57123803fbd29",
     "candidates": [
       "pub(crate) const CLIENT_LOG_CAPACITY: usize = 64;",
       "pub(crate) const CLIENT_LOG_MAX_BATCH: usize = 32;",
@@ -1054,16 +1054,22 @@
     "sha256": "282345bacb41fd5610e99cb3c8c6f21aeb5c72f22fd1edb9811f855fe62d1d78"
   },
   "crates/native/src/event_batcher.rs": {
-    "sha256": "5508f9a90b6ac3d130f72421ccefc7c08151eae11828a883d2652a762a595443",
+    "sha256": "a6d471612ad26626304271dfd78c6b3d34cf471dce58e7f23835c7970f92b5ff",
     "candidates": [
       "let mut batch = Vec::with_capacity(max_batch);",
       "batch = Vec::with_capacity(max_batch);"
     ]
   },
   "crates/native/src/event_batcher_tests.rs": {
-    "sha256": "b7a25937e4b73c8843938653de2da80d0de22e64d57b0da0e7c82a6bfb71b386",
+    "sha256": "b4eaed540e0c21ea68017c5b1662fa1f20bce2522f1675b6a879f5e0cffe36a6",
     "candidates": [
-      "let delivered: Delivered = Arc::default();"
+      "let delivered: Delivered = Arc::default();",
+      ".unwrap_or_else(|_| panic!(\"timed out waiting for {what}\"));",
+      "const CAPACITY: usize = 8;",
+      "const MAX_BATCH: usize = 2;",
+      "const EVENTS: u32 = 100;",
+      "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
+      "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();"
     ]
   },
   "crates/native/src/histogram.rs": {
@@ -1080,7 +1086,7 @@
     ]
   },
   "crates/native/src/lib.rs": {
-    "sha256": "a0aa85c0a4aae7b4b6262d7fc48c2c74e2357962de8ab1a76e13c89f0970b0ef",
+    "sha256": "808d5c2407c089d2b666e70ac3db6cf213d599f9f5602cc19af0041be05ea1ec",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "\"webtransport-native: warning: {message}; ignoring it and using the default ({default})\"",
@@ -1092,7 +1098,7 @@
     ]
   },
   "crates/native/src/lib_tests.rs": {
-    "sha256": "66fc9e496b2b8bf5c8518702afd1c4df1b9d3e62aa60f0bf47e6e8912f0538b9",
+    "sha256": "f3b90b06edc36fcba55f256b2823bf05fd2c1b5ce0bac342abb7e77e06f05af6",
     "candidates": [
       "const KEY: &str = \"WEBTRANSPORT_NATIVE_SERVER_WORKERS\";",
       ".unwrap_or_else(|reason| panic!(\"{reason}\"));",
@@ -1411,17 +1417,17 @@
     ]
   },
   "crates/native/src/runtime_events/log.rs": {
-    "sha256": "b661b11b499d1a0e62b2bcdaf0456baa3cf2afc848ed1f4b84b7a3e376701f06",
+    "sha256": "00a6855066d8547d569d07f3b116d4275d77676ee8f6bad3e25d1b0aee95bb89",
     "candidates": [
       ".unwrap_or_default(),",
       ".map(|ip| format!(\" peer={ip}:{}\", peer_port.unwrap_or(0)))",
       ".unwrap_or_default()",
-      "let now_ns = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);",
+      "u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX)",
       "const SUMMARY_INTERVAL_NS: u64 = 1_000_000_000;"
     ]
   },
   "crates/native/src/runtime_events/log_tests.rs": {
-    "sha256": "09b33127ede069d45537b44fdeb0bccb1961d09cdc0a0b1b18f717b0a03b4ab7"
+    "sha256": "ab5a287942f0b95267a3ac03f6efb40a40b5649cbd1e10f15cf70e4e3c6222ea"
   },
   "crates/native/src/send_path_diagnostics.rs": {
     "sha256": "6dd2b25bc17a17b12926f85c481b949c76f6b5a8c1122796ea178a08cd70a929",
@@ -1634,7 +1640,7 @@
     ]
   },
   "crates/native/src/server_napi.rs": {
-    "sha256": "1657a4f0ca2c1cfadca979a72aaa0242e70c286fcfec8b1ce60361db8576ec1f",
+    "sha256": "c3d2c1fa2b221cbc080c40b231a94be6d18a44104d32a302ca4a364f56b31aef",
     "candidates": [
       "panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)",
       "panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))",
@@ -1651,7 +1657,7 @@
     ]
   },
   "crates/native/src/server_napi/init.rs": {
-    "sha256": "55b16193b091bc871813c190e18ca87014f1e3a9853d6ded14c6240f6e49d518",
+    "sha256": "e6cda2aae0e72e89c0dfa8be902b0dd8caf8baf7536a73d8ca5b41a09d71db8d",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());"
     ]
@@ -2399,7 +2405,7 @@
     ]
   },
   "crates/native/src/udp_send_batch.rs": {
-    "sha256": "26978b1592bfc7add9486924aa8e2ad030f0edcd9c8d96930bc449d7efc596c3",
+    "sha256": "f2cf25c19d7776a14d34c62b34a3f3b78383255150eee4b6a099c83620de9578",
     "candidates": [
       "const MIN_BATCH: usize = 2;",
       "const MAX_BATCH: usize = 1024;",
@@ -2411,7 +2417,11 @@
       "const EMSGSIZE_RAW_OS_ERROR: i32 = libc::EMSGSIZE;",
       "const EMSGSIZE_RAW_OS_ERROR: i32 = 10040; // WSAEMSGSIZE",
       "const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;",
-      "const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS"
+      "const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS",
+      "const EPERM_RAW_OS_ERROR: i32 = libc::EPERM;",
+      "const EPERM_RAW_OS_ERROR: i32 = 10013; // WSAEACCES",
+      "const EINVAL_RAW_OS_ERROR: i32 = libc::EINVAL;",
+      "const EINVAL_RAW_OS_ERROR: i32 = 10022; // WSAEINVAL"
     ]
   },
   "crates/native/src/udp_send_batch/backpressure.rs": {
@@ -2429,7 +2439,7 @@
     ]
   },
   "crates/native/src/udp_send_batch/driver.rs": {
-    "sha256": "620dc0964272712fb5cc1abb13893348471d3cdb1bc9b78f2caf68f19ddcbdc2",
+    "sha256": "a6e00893f9e639b114d9c82a2f9d2acbd934acacf1076f186fe5b626b87c6e88",
     "candidates": [
       ".unwrap_or_else(|| io::Error::new(self.kind, \"UDP batch output terminated\"))"
     ]
@@ -2491,7 +2501,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "140e49990b107aa0b59944cf29988e5f1ef202cd02174173fafb1465a2e784b0",
+    "sha256": "c177842a3bda2c29dbd5945d9f31404de415845d0e6a0897ef9ef4cfde870829",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",
@@ -2526,6 +2536,7 @@
       "..Default::default()",
       "let backpressure = Backpressure::default();",
       "run_flusher(rx, 2, Duration::ZERO, &Backpressure::default(), |batch| {",
+      ".unwrap_or_else(|error| panic!(\"errno {errno} ended the socket: {error}\"));",
       "flush(&sender, &state, &pending, &Backpressure::default()).expect(\"the socket stays usable\");",
       "let witness = Arc::<crate::socket_witness::SocketWitness>::default();",
       "let witness = crate::socket_witness::SocketWitness::default();"
@@ -5501,7 +5512,7 @@
     "sha256": "de519090a1eb07059a732c3db56507ffa772d9d83c3aff5b10f1fd9f9a8851dc"
   },
   "packages/webtransport/src/native/server/server-internals.ts": {
-    "sha256": "e06f2dd22ac793be1de47ba7e7ee7470f94fc8056e9af8a0d6a71b87c1eefb4b",
+    "sha256": "b49ad0b74053bafae83c4b234649bc7a2149efc18f2aafbe6b07f317348781d3",
     "candidates": [
       "export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [",
       "const REGISTRY = new WeakMap<object, ServerInternals>();",
@@ -6741,7 +6752,7 @@
       "candidate: externalCandidate ?? head,",
       "const shuffleSeed = Number(process.env.H7_FLOOR_SEED ?? \"20260815\");",
       "summarizeArm(arm.name, arm.batchSize, samples.get(arm.name) ?? []),",
-      "`— measured ${condition.measured ?? \"nothing\"}`,"
+      "`\u2014 measured ${condition.measured ?? \"nothing\"}`,"
     ]
   },
   "tools/bench/datagram-throughput.ts": {
@@ -7925,7 +7936,7 @@
     "candidates": [
       "const SUB_BITS = 8;",
       "const SUB = 1 << SUB_BITS; // 256",
-      "const MAX_OCTAVE = 45; // 2^45 ns ≈ 9.8 hours",
+      "const MAX_OCTAVE = 45; // 2^45 ns \u2248 9.8 hours",
       "const BUCKETS = (MAX_OCTAVE - SUB_BITS + 1) * SUB + SUB;",
       "version: 2;",
       "this.counts[i] = (this.counts[i] ?? 0) + 1;",

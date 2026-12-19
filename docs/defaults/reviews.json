@@ -116,8 +116,8 @@
   },
   "file/packages/webtransport/src/native/server/server-internals.ts": {
     "decision": "no-default",
-    "digest": "018f87512d5dd74d7d1dbabff87be3e4837199a8afe057f481eeef5c02042022",
-    "reason": "packages/webtransport/src/native/server/server-internals.ts: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "ef9f610fdcfdeb25d83b1cfefd025ef03110ac0401732384948b41327a522b89",
+    "reason": "packages/webtransport/src/native/server/server-internals.ts: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Doc comment on udpSendBatchTransientDropped now lists EPERM and EINVAL. No shipped default is added or changed."
   },
   "file/scripts/check-defaults.py": {
     "decision": "no-default",
@@ -411,8 +411,8 @@
   },
   "file/crates/native/src/lib_tests.rs": {
     "decision": "no-default",
-    "digest": "02bddeeb1a1757d3200b95d3d41421d1a3366c96d24dd5b89a8ddbad6b65bbbd",
-    "reason": "crates/native/src/lib_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "412ec247cee535948ff1b5e102459de4889f3b90764e0fc608a1d378483afaf1",
+    "reason": "crates/native/src/lib_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — f563e4a1 Adds a child-process test that an error storm prints one bare [error] line without the opt-in switch and every line with it. Test code only; no default."
   },
   "file/packages/webtransport/src/wasm/server/wasm-server-session.ts": {
     "decision": "no-default",
@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "99b08e3c7f6c3a074e78d11a336381e154e4547d2860350cf15cad9ab525213b",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "8e5d49398ce3141c6b466e09d7307a2037d87dc9473853f210c8569a6fae9e3b",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — c4e6ec04 Tests EPERM and EINVAL drops on the fallback and priority paths, the EINVAL batch fallback, and EBADF as the fatal errno. Test code only; no default."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -1126,8 +1126,8 @@
   },
   "file/crates/native/src/client/connect_napi.rs": {
     "decision": "no-default",
-    "digest": "c0a28d6947c6a0284d4bcb1365cb4b13fc29abf6538aa2dfa159b644a0ec8f08",
-    "reason": "crates/native/src/client/connect_napi.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "f61ee02d9bb5af8dfe767bbbf680b3841ec138c89201d09fcdfc8e3214886a6b",
+    "reason": "crates/native/src/client/connect_napi.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Passes the client log callback as a backlog-counted sink. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_line.rs": {
     "decision": "no-default",
@@ -1191,8 +1191,8 @@
   },
   "file/crates/native/src/client_log.rs": {
     "decision": "no-default",
-    "digest": "5a60a784e68045e4bc9c146dcc54d725840faf656d8ad409f38bdaf8e25534f1",
-    "reason": "crates/native/src/client_log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "d03c49e4702c962cbc55b5a4acfd560480d68c83b9f3e1d88d28b014490b398d",
+    "reason": "crates/native/src/client_log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Accepts any event sink for the per-connect log channel; CLIENT_LOG_CAPACITY, CLIENT_LOG_MAX_BATCH and CLIENT_LOG_FLUSH_MS are unchanged."
   },
   "file/crates/native/src/client_pool.rs": {
     "decision": "no-default",
@@ -1321,8 +1321,8 @@
   },
   "file/crates/native/src/lib.rs": {
     "decision": "no-default",
-    "digest": "ef4ce9414c4dbf098591c5a2bad792e7f46f3524e9f11b7a681353e00e9fc962",
-    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "8a00baf350b9f9daf979f3d677fdfa1451920aea7f1647fde61d6fe09880c518",
+    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — 01331c2e Re-exports the event sink types in place of deliver_to_tsfn. No shipped default is added or changed."
   },
   "file/crates/native/src/limits.rs": {
     "decision": "no-default",
@@ -1441,13 +1441,13 @@
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "ef1200bb4055925536e0e33f5c2791b90e85d3156e5cee5957b68508112a4837",
-    "reason": "crates/native/src/server_napi.rs: phase 8 audit — 17d193a2 Restore why sendDatagramMirror copies its payload so the copy is not removed as an accidental allocation. No shipped default is added or changed."
+    "digest": "33317269e98d550b5bf6e95fcaeb483cb27632b0ea4108b6d7a5c4c1554545bc",
+    "reason": "crates/native/src/server_napi.rs: phase 8 audit — 17d193a2 Restore why sendDatagramMirror copies its payload so the copy is not removed as an accidental allocation. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Drops the threadsafe-function imports the session callback no longer needs here. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
-    "digest": "17ff5a0655be00a90bee576956e991e98433365366db444afc4290cf5083a904",
-    "reason": "crates/native/src/server_napi/init.rs: phase 8 audit — 4e01d772 Move the server's limits, rate limits and host into its spawn instead of cloning them because nothing reads them afterwards. No shipped default is added or changed."
+    "digest": "bdbcef682c3a323f7ab5c8011f803afe9547a5195ad39bfdadcf1535ef5838f4",
+    "reason": "crates/native/src/server_napi/init.rs: phase 8 audit — 4e01d772 Move the server's limits, rate limits and host into its spawn instead of cloning them because nothing reads them afterwards. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Builds the session and log callbacks as backlog-counted sinks; the 512/64/5 and 512/128/10 batcher arguments are unchanged."
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
@@ -1551,13 +1551,13 @@
   },
   "file/crates/native/src/udp_send_batch.rs": {
     "decision": "no-default",
-    "digest": "b0e888262d355f4464cda1565ef6310f99c4106bcbc7f2e1db70f0ffb55040ba",
-    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "6c7f1aab273b13bdd46c27047743620b945b9a76d76b0dc904c3920e80b73361",
+    "reason": "crates/native/src/udp_send_batch.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Drop a datagram refused with EPERM or EINVAL instead of ending the batched UDP socket. Adds the EPERM and EINVAL errno constants to the transient set; no shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/driver.rs": {
     "decision": "no-default",
-    "digest": "0e7287a17526e01a027ff4f26f1e5c0f859e2a4e9a913c8889d3396eeb11c44d",
-    "reason": "crates/native/src/udp_send_batch/driver.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "e578aeb745869d87c679460756a09a483c45689dd24e7053a83030a38fa27178",
+    "reason": "crates/native/src/udp_send_batch/driver.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Moves the GSO fallback arm ahead of the transient arm so an EINVAL batch is retried one segment at a time before any drop. No shipped default is added or changed."
   },
   "file/crates/native/src/udp_send_batch/flusher.rs": {
     "decision": "no-default",
@@ -2021,13 +2021,13 @@
   },
   "file/crates/native/src/runtime_events/log.rs": {
     "decision": "registered",
-    "digest": "ddb2bf9c71372a1ed72b9270b230815363bd7796e217d0f47ea877a16af14379",
-    "reason": "crates/native/src/runtime_events/log.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
+    "digest": "33478cbcb71a23d6f3105fff2dbc91cc4c88b02d1e71980a6d87dfcf412c55ce",
+    "reason": "crates/native/src/runtime_events/log.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed.; phase 8 core and IO — f563e4a1 Throttles the bare [error] stderr line with the existing one-second SUMMARY_INTERVAL_NS throttle (renamed LineThrottle); the interval is unchanged and its register entry now names this second use."
   },
   "file/crates/native/src/runtime_events/log_tests.rs": {
     "decision": "no-default",
-    "digest": "bcd42325230b6e734a1f9227a20405695b5b125c790ee89facdc2abb8365f44a",
-    "reason": "crates/native/src/runtime_events/log_tests.rs: wave 2 — dc216acd Rate-limit the dropped-log-event stderr line. No shipped default is added or changed."
+    "digest": "73fc24abbe2ea9145edabb2d6a0b52f34eae73112cd70173e1558bc8dad5c535",
+    "reason": "crates/native/src/runtime_events/log_tests.rs: wave 2 — dc216acd Rate-limit the dropped-log-event stderr line. No shipped default is added or changed.; phase 8 core and IO — f563e4a1 Follows the LineThrottle rename and tests the bare error line's first print and counted summary. Test code only; no default."
   },
   "file/crates/native/src/send_path_diagnostics.rs": {
     "decision": "no-default",
@@ -2221,8 +2221,8 @@
   },
   "id/native.SUMMARY_INTERVAL_NS": {
     "decision": "registered",
-    "digest": "26991ace13149ccbac36ce9136395719a1c10e0c0405f2ab0d181452d3c06e63",
-    "reason": "native.SUMMARY_INTERVAL_NS: new register entry for the one-per-second dropped-log summary line (4.34)."
+    "digest": "7e88b9a525ad399c097862126d969a0a0dcef8fe0ecb6974b21ceb1e262c7b9c",
+    "reason": "native.SUMMARY_INTERVAL_NS: new register entry for the one-per-second dropped-log summary line (4.34).; phase 8 core and IO — Phase 8 core decision f563e4a1: the existing one-second interval now also throttles the bare [error] stderr line; value unchanged, justification and trigger updated."
   },
   "file/crates/native/src/client_stream/bridge_end.rs": {
     "decision": "no-default",
@@ -2508,5 +2508,20 @@
     "decision": "no-default",
     "digest": "9539d3ff5fb0dcfe4cd492d732c99e156fba4712ff965bba995e0cd03f34dc33",
     "reason": "crates/native/src/client/trust_tests.rs: phase 8 maintainer decisions — 843620c2 Bound the mixed-trust connect test's handshake so a connect that wrongly dials fails with the test's own message; cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. No shipped default is added or changed."
+  },
+  "file/crates/native/src/event_batcher.rs": {
+    "decision": "registered",
+    "digest": "73642f6aa9e0a2401b4d90e6e84e71ce3478016bee6b34f95834edb58daa30f8",
+    "reason": "crates/native/src/event_batcher.rs: phase 8 core and IO — 01331c2e Pauses the event batcher while a JS callback holds tsfn_backlog_limit untaken batches; the limit is derived from the existing channel capacity and batch size and registered as native.tsfn_backlog_limit."
+  },
+  "file/crates/native/src/event_batcher_tests.rs": {
+    "decision": "no-default",
+    "digest": "9cde55d66035be1fea3d8b905804881e08b2508bccf7c7ac302b247eda397b2d",
+    "reason": "crates/native/src/event_batcher_tests.rs: phase 8 core and IO — 01331c2e and 07532063 Test the backlog bound under a stalled consumer, delivery order after resume, release on a finalized callback and on a refused call, and the derived limit values. Test code only; no default."
+  },
+  "id/native.tsfn_backlog_limit": {
+    "decision": "registered",
+    "digest": "819f848480b1bfd12d026d46d8aae02a14c9450de01fb865bfc26a8b9e12ffd0",
+    "reason": "Phase 8 core decision 01331c2e: new derived bound on untaken event batches per JS callback, ceil(capacity / max batch), 8/4/2 at the shipped channel sizes."
   }
 }
