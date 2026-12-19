@@ -110,7 +110,7 @@ pub(super) async fn drive_accepted_session(
     peer_addr: std::net::SocketAddr,
     peer_ip: String,
     peer_port: u32,
-    is_0rtt: bool,
+    arrival: session_registry::Arrival,
     ctx: super::handshake::AcceptCtx,
 ) {
     let super::handshake::AcceptCtx {
@@ -140,7 +140,7 @@ pub(super) async fn drive_accepted_session(
         connection.clone(),
         metrics.clone(),
         limits.clone(),
-        is_0rtt,
+        arrival,
     );
     let mut end = SessionEnd {
         conn: connection.clone(),
@@ -162,7 +162,7 @@ pub(super) async fn drive_accepted_session(
         );
     }
 
-    if is_0rtt {
+    if arrival == session_registry::Arrival::EarlyData {
         let zero_rtt = session_registry::zero_rtt_state(&id);
         if early_data.surfaces_early_session() {
             if let Some(zero_rtt) = zero_rtt {

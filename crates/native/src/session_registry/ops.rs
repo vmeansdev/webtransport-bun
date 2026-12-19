@@ -61,7 +61,7 @@ pub fn insert(
     conn: Connection,
     metrics: Arc<ServerMetrics>,
     limits: crate::limits::Limits,
-    is_0rtt: bool,
+    arrival: super::Arrival,
 ) -> InsertedSession {
     let (dgram_tx, dgram_rx) = mpsc::channel(DGRAM_CHANNEL_CAPACITY);
     let (bidi_accept_tx, bidi_accept_rx) = mpsc::channel(STREAM_ACCEPT_CAPACITY);
@@ -90,7 +90,7 @@ pub fn insert(
         bidi_discard,
         uni_discard,
         limits,
-        zero_rtt: ZeroRttState::new(is_0rtt),
+        zero_rtt: ZeroRttState::new(arrival),
     };
     REGISTRY.insert(
         session_id,

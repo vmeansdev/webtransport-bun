@@ -107,7 +107,11 @@ pub(super) async fn handle_incoming_session(
         }
     };
 
-    let is_0rtt = session_request.is_0rtt();
+    let arrival = if session_request.is_0rtt() {
+        crate::session_registry::Arrival::EarlyData
+    } else {
+        crate::session_registry::Arrival::Ordinary
+    };
     // Peer-chosen text that only log lines read; not copied when none is seen.
     let authority = if ctx.shows_authority() {
         session_request.authority().to_owned()
@@ -211,7 +215,7 @@ pub(super) async fn handle_incoming_session(
             );
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
-                connection, counters, peer_addr, peer_ip, peer_port, is_0rtt, ctx,
+                connection, counters, peer_addr, peer_ip, peer_port, arrival, ctx,
             )
             .await;
         }

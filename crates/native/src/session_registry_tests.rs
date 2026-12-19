@@ -957,7 +957,7 @@ async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
             receiver,
             Arc::new(ServerMetrics::default()),
             crate::limits::Limits::default(),
-            false,
+            crate::session_registry::Arrival::Ordinary,
         );
         let DatagramReadState {
             closed,
@@ -1186,7 +1186,7 @@ async fn single_send_wait_starts_at_call_even_for_zero_bytes() {
             receiver,
             Arc::clone(&metrics),
             parking_limits(100, 100),
-            false,
+            crate::session_registry::Arrival::Ordinary,
         );
         tokio::time::pause();
         // An earlier ticket blocks even an empty datagram without consuming

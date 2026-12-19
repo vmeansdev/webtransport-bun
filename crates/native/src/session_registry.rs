@@ -142,6 +142,14 @@ pub enum ZeroRtt {
     Confirmed,
 }
 
+/// How a session's request arrived: the only states a session starts in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Ordinary,
+    /// As 0-RTT early data, which a peer can replay.
+    EarlyData,
+}
+
 /// A session's [`ZeroRtt`], shared with the task that confirms the handshake
 /// and with the JS handle, which outlives the registry entry.
 #[derive(Clone)]
@@ -152,8 +160,11 @@ impl ZeroRttState {
     const EARLY: u8 = 1;
     const CONFIRMED: u8 = 2;
 
-    pub(crate) fn new(is_0rtt: bool) -> Self {
-        let state = if is_0rtt { Self::EARLY } else { Self::OFF };
+    pub(crate) fn new(arrival: Arrival) -> Self {
+        let state = match arrival {
+            Arrival::Ordinary => Self::OFF,
+            Arrival::EarlyData => Self::EARLY,
+        };
         Self(Arc::new(std::sync::atomic::AtomicU8::new(state)))
     }
 

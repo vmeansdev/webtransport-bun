@@ -15,7 +15,7 @@ fn register_for_close_test(session: &LoopbackSession, owner: u64) -> String {
         conn,
         Arc::clone(&session.metrics),
         crate::limits::Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     id
 }

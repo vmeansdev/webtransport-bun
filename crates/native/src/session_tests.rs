@@ -1147,7 +1147,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         session.conn.clone(),
         Arc::clone(&metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let enqueue = |payload: &[u8]| {
         let bytes = payload.len() as u64;
@@ -1219,7 +1219,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         session.conn.clone(),
         Arc::clone(&metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let session_registry::StreamAcceptState {
         closed: lifecycle_closed,
@@ -1242,7 +1242,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         session.conn.clone(),
         Arc::clone(&metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     session.conn.close(wtransport::VarInt::from_u32(0), b"bye");
     let err = send_datagram_for_session(&dead_id, b"x").await.unwrap_err();
@@ -1298,7 +1298,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         session.conn.clone(),
         Arc::clone(&metrics),
         tight,
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let started = std::time::Instant::now();
     let result = send_datagram_batch_for_session(
@@ -1350,7 +1350,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         session.conn.clone(),
         Arc::clone(&metrics),
         starved,
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     assert!(
         metrics
@@ -1433,7 +1433,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         session.conn.clone(),
         Arc::clone(&metrics),
         sized,
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let result = send_datagram_batch_for_session(
         &sized_id,
@@ -1624,7 +1624,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         client_conn.clone(),
         Arc::clone(&metrics),
         Limits::default(),
-        true,
+        crate::session_registry::Arrival::EarlyData,
     );
     let early = SessionHandle::new(early_id.clone(), "127.0.0.1".into(), 1);
     assert!(early.has_0rtt());
@@ -1662,7 +1662,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         client_conn.clone(),
         Arc::clone(&metrics),
         tight,
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     drop(create_bi_rx);
     drop(create_uni_rx);
@@ -1762,7 +1762,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         client_conn.clone(),
         Arc::clone(&metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let charged = |data: Vec<u8>| {
         let bytes = data.len() as u64;
@@ -1848,7 +1848,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         client_conn.clone(),
         Arc::clone(&metrics),
         loose,
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     drop(create_bi_rx);
     drop(create_uni_rx);
@@ -1937,7 +1937,7 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
         session.conn.clone(),
         Arc::clone(&session.metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
 
     let got = after_datagram_wake(read_datagram_for_session(&id), || {
@@ -1977,7 +1977,7 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
             session.conn.clone(),
             Arc::clone(&session.metrics),
             Limits::default(),
-            false,
+            crate::session_registry::Arrival::Ordinary,
         );
 
         let ended_as_eof = if drain {
@@ -2281,7 +2281,7 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
         session.conn.clone(),
         Arc::clone(&session.metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
 
     let got = after_datagram_wake(read_datagram_batch_for_session(&id, 32), || {
@@ -2313,7 +2313,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         session.conn.clone(),
         Arc::clone(&session.metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let session_registry::DatagramReadState {
         rx: legacy_rx,
@@ -2384,7 +2384,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
         session.conn.clone(),
         Arc::clone(&session.metrics),
         Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let session_registry::DatagramReadState {
         rx: batch_rx,
@@ -3367,7 +3367,7 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
             session.conn.clone(),
             Arc::clone(&session.metrics),
             crate::limits::Limits::default(),
-            false,
+            crate::session_registry::Arrival::Ordinary,
         );
         let enqueue = |tag: u8| {
             assert!(
@@ -3458,7 +3458,7 @@ async fn zero_discard_polls_ready_items_without_waiting() {
         session.conn.clone(),
         Arc::clone(&session.metrics),
         crate::limits::Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     let session_registry::DatagramReadState { rx, closed, .. } =
         session_registry::get_datagram_read_state(&id).unwrap();
@@ -3615,7 +3615,7 @@ async fn stream_open_rechecks_session_after_receiving_a_created_handle() {
             session.conn.clone(),
             Arc::clone(&session.metrics),
             crate::limits::Limits::default(),
-            false,
+            crate::session_registry::Arrival::Ordinary,
         );
         let mut opening = std::pin::pin!(create_bidi_stream_for_session(
             &id,

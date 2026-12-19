@@ -41,7 +41,7 @@ async fn registered_session(
         accepted,
         Arc::new(ServerMetrics::default()),
         crate::limits::Limits::default(),
-        false,
+        crate::session_registry::Arrival::Ordinary,
     );
     (connected.expect("client session"), server)
 }

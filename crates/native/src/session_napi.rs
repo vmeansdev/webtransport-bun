@@ -44,8 +44,9 @@ impl SessionHandle {
             None => crate::async_ops::orphan_ops(),
         };
         let metrics = session_registry::get_session_metrics(&id);
-        let zero_rtt = session_registry::zero_rtt_state(&id)
-            .unwrap_or_else(|| session_registry::ZeroRttState::new(false));
+        let zero_rtt = session_registry::zero_rtt_state(&id).unwrap_or_else(|| {
+            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)
+        });
         Self {
             id: id.into(),
             peer_ip,
