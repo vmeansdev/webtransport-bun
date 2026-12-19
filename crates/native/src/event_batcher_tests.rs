@@ -222,14 +222,19 @@ async fn a_finalized_callback_never_holds_the_batcher() {
         },
     );
     for n in 0..2 {
-        tx.send(n).await.unwrap();
+        tx.try_send(n).unwrap();
     }
     until("the backlog to fill", || backlog.pending() == 2).await;
     drop(taker);
-    for n in 2..6 {
-        tx.send(n).await.unwrap();
-    }
-    drop(tx);
+    // More than the channel holds: a batcher still waiting would block these
+    // sends, so they run apart and only the bounded wait below can fail.
+    tokio::spawn(async move {
+        for n in 2..6 {
+            if tx.send(n).await.is_err() {
+                return;
+            }
+        }
+    });
     until("the batcher to flush", || queue.lock().unwrap().len() == 6).await;
 }
 
