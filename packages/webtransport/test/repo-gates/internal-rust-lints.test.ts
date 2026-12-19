@@ -4,6 +4,7 @@ import {
 	copyFileSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -31,23 +32,42 @@ function tempDir(prefix: string): string {
 const GATE_INPUT =
 	/(^|\/)Cargo\.toml$|^(crates|tools)\/.*\.rs$|(^|\/)\.?clippy\.toml$|^package\.json$|^crates\/wasm\/build-wasm\.sh$|^scripts\/build-native\.ts$|^\.github\/workflows\/.*\.ya?ml$|^docs\/rust-lints\/policy\.json$/;
 
+// Walks the checkout rather than asking git, so the copy also works in the
+// git-archive trees the mutation harness tests.
+const SKIP_DIRS = new Set([
+	"node_modules",
+	"target",
+	"vendor",
+	"pkg",
+	"corpora",
+]);
+function gateInputs(dir: string, out: string[]): void {
+	for (const entry of readdirSync(join(PROJECT_ROOT, dir), {
+		withFileTypes: true,
+	})) {
+		const rel = dir ? `${dir}/${entry.name}` : entry.name;
+		if (entry.isDirectory()) {
+			const hidden = entry.name.startsWith(".") && rel !== ".github";
+			if (
+				!hidden &&
+				!SKIP_DIRS.has(entry.name) &&
+				!entry.name.startsWith("target-")
+			)
+				gateInputs(rel, out);
+		} else if (entry.isFile() && GATE_INPUT.test(rel)) out.push(rel);
+	}
+}
+
 function copyRepo(): string {
 	const root = tempDir("wt-rust-lints-");
-	const listed = spawnSync(
-		"git",
-		["ls-files", "--cached", "--others", "--exclude-standard"],
-		{ cwd: PROJECT_ROOT, encoding: "utf8", timeout: CHILD_TIMEOUT },
-	);
-	if (listed.status !== 0) throw new Error(`git ls-files: ${listed.stderr}`);
-	let copied = 0;
-	for (const rel of listed.stdout.split("\n")) {
-		if (!GATE_INPUT.test(rel) || rel.startsWith("vendor/")) continue;
+	const inputs: string[] = [];
+	gateInputs("", inputs);
+	for (const rel of inputs) {
 		const dest = join(root, rel);
 		mkdirSync(dirname(dest), { recursive: true });
 		copyFileSync(join(PROJECT_ROOT, rel), dest);
-		copied++;
 	}
-	expect(copied, "fixture copy size").toBeGreaterThan(400);
+	expect(inputs.length, "fixture copy size").toBeGreaterThan(400);
 	return root;
 }
 
