@@ -35,6 +35,11 @@ TARGETS = {
     5914: ('crates/native/src/client/session_ops.rs', None, 'env.spawn_settled(UNSETTLED, async move {\n            let Some(conn) = conn else { return Ok(()) };\n            CLIENT_RUNTIME\n                .spawn(async move { conn.draining().await })\n                .await\n                .map_err(wt_from_upstream_error)?;\n            Ok(())\n        })'),
     5915: ('crates/native/src/promise_napi.rs', None, 'status == napi::Status::Closing'),
     5916: ('crates/native/src/promise_napi.rs', None, 'settle.is_live()'),
+    5917: ('crates/native/src/client/session_handle.rs', None, 'env.spawn_settled(UNSETTLED, self.accept_uni_stream_inner())'),
+    5918: ('crates/native/src/client/session_handle.rs', None, 'env.spawn_settled(UNSETTLED, self.accept_bidi_stream_inner())'),
+    5919: ('crates/native/src/client/session_handle.rs', None, 'env.spawn_settled(UNSETTLED, async move {\n            transport.gone.wait().await;\n            Ok(())\n        })'),
+    5920: ('crates/native/src/read_group/napi_handle.rs', None, 'env.spawn_settled(NEXT_UNSETTLED, async move { Ok(batch.await) })'),
+    5921: ('crates/native/src/server_napi/ops.rs', None, 'env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -49,6 +54,11 @@ ALTERNATE = {
     5914: 'env.spawn_future(async move {\n            let Some(conn) = conn else { return Ok(()) };\n            CLIENT_RUNTIME\n                .spawn(async move { conn.draining().await })\n                .await\n                .map_err(wt_from_upstream_error)?;\n            Ok(())\n        })',
     5915: 'false',
     5916: 'false',
+    5917: 'env.spawn_future(self.accept_uni_stream_inner())',
+    5918: 'env.spawn_future(self.accept_bidi_stream_inner())',
+    5919: 'env.spawn_future(async move {\n            transport.gone.wait().await;\n            Ok(())\n        })',
+    5920: 'env.spawn_future(async move { Ok(batch.await) })',
+    5921: 'env.spawn_future(self.rotation(f))',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -85,6 +95,10 @@ DELIVERY = ("native/internals/native-fallback-contracts.test.ts",
             "dedicated receive runtime delivers stream responses and session events without spurious failures")
 
 TEARDOWN = "native/session/session-promise-worker-teardown.test.ts"
+HANDLE_TEARDOWN = "native/internals/handle-promise-worker-teardown.test.ts"
+# The process did not outlive the worker: Node aborts (exit 134) or napi-rs
+# panics releasing the refused function, whichever the settle hits first.
+TEARDOWN_ABORT = ['"exitCode": ', '"stderr": ']
 
 ADDON = {
     12: (TLS, "connect with serverName and caPem passes strict SNI/cert verification", UNTRUSTED),
@@ -124,6 +138,11 @@ ADDON = {
     5916: ("native/internals/native-promise-settle.test.ts",
            "resolves to the value its task returned, made on the JS thread",
            ["error: E_INTERNAL: promise probe ended unsettled"]),
+    5917: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
+    5918: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
+    5919: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
+    5920: (HANDLE_TEARDOWN, "leaves the node process running (read-group)", TEARDOWN_ABORT),
+    5921: (HANDLE_TEARDOWN, "leaves the node process running (tls)", TEARDOWN_ABORT),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.
