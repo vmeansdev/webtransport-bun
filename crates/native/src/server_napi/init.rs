@@ -95,9 +95,9 @@ impl ServerHandle {
                 spawn_server_instance(crate::server_spawn::ServerSpawn {
                     server_id,
                     metrics: Arc::clone(&metrics),
-                    limits: limits.clone(),
-                    rate_limits: rate_limits.clone(),
-                    host: host.clone(),
+                    limits,
+                    rate_limits,
+                    host,
                     port: port_u16,
                     session_tx: session_tx.clone(),
                     log_tx: log_tx.clone(),
