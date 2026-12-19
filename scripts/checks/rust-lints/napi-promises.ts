@@ -1,16 +1,21 @@
 // The addon's promises settle only through promise_napi. napi-rs settles an
-// `async fn` method's promise, and one from Env::spawn_future or
-// execute_tokio_future, through a threadsafe function with no finalizer, and
-// an `async fn(&self)` future borrows a handle the host finalizes at an
-// environment's teardown: a Node worker terminated with such a call in
-// flight aborts the whole process.
+// `async fn` method's promise, and one from Env::spawn_future,
+// execute_tokio_future or Env::create_deferred (JsDeferred), through a
+// threadsafe function with no finalizer, and an `async fn(&self)` future
+// borrows a handle the host finalizes at an environment's teardown: a Node
+// worker terminated with such a call in flight aborts the whole process.
+// AsyncTask settles through napi async work, a second path whose teardown
+// nobody has reviewed, so it is refused too.
 import { firstPartyFiles, read, report } from "./context.ts";
-import { codeOnly, findAttributes, parseMeta } from "./rust-attrs.ts";
+import { codeOnly, effectiveMetas, findAttributes } from "./rust-attrs.ts";
 
 const NATIVE_SRC = "crates/native/src/";
-const UNGUARDED = /\b(?:spawn_future|execute_tokio_future)\b/g;
+const UNGUARDED =
+	/\b(?:spawn_future|execute_tokio_future|create_deferred|JsDeferred|AsyncTask)\b/g;
+// Qualifier order is `const? async? unsafe? safe? extern?`; `code` has the
+// ABI literal blanked.
 const ASYNC_FN =
-	/^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|unsafe|default)\s+)*async\s+fn\b/;
+	/^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|default)\s+)*async\s+(?:(?:unsafe|safe|extern)\s+)*fn\b/;
 
 /** Offset of the item an attribute ending at `pos` applies to: past
  * whitespace and any further attributes. `code` has no comments or
@@ -43,8 +48,10 @@ export function checkNapiPromises(): number {
 		const src = read(file);
 		const code = codeOnly(src);
 		for (const attr of findAttributes(src)) {
-			const path = parseMeta(attr.body).path;
-			if (attr.inner || (path !== "napi" && !path.endsWith("::napi"))) continue;
+			const napi = effectiveMetas(attr.body).some(
+				(m) => m.path === "napi" || m.path.endsWith("::napi"),
+			);
+			if (attr.inner || !napi) continue;
 			napiItems++;
 			if (ASYNC_FN.test(code.slice(itemStart(code, attr.end))))
 				report(
@@ -55,7 +62,9 @@ export function checkNapiPromises(): number {
 		for (const m of code.matchAll(UNGUARDED))
 			report(
 				`${file}:${lineAt(code, m.index)}`,
-				`${m[0]} settles through napi-rs's unguarded threadsafe function; use env.spawn_settled (promise_napi.rs)`,
+				m[0] === "AsyncTask"
+					? "AsyncTask settles through napi async work, outside promise_napi; use env.spawn_settled (promise_napi.rs)"
+					: `${m[0]} settles through napi-rs's unguarded threadsafe function; use env.spawn_settled (promise_napi.rs)`,
 			);
 	}
 	return napiItems;

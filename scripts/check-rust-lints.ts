@@ -19,8 +19,10 @@
  *     non-dev dependencies and the production wasm and addon builds, and the
  *     compile_error! guard against a shipped dev-insecure build stays.
  *  6. The addon settles every promise through promise_napi: no #[napi]
- *     async fn and no Env::spawn_future or execute_tokio_future in
- *     crates/native/src (a terminated Node worker aborted on them).
+ *     async fn (cfg_attr included) and no Env::spawn_future,
+ *     execute_tokio_future, Env::create_deferred, JsDeferred or AsyncTask in
+ *     crates/native/src (napi-rs's JsDeferred aborted a terminated Node
+ *     worker; AsyncTask is a second settle path nobody has reviewed).
  *
  *   bun scripts/check-rust-lints.ts           check
  *   bun scripts/check-rust-lints.ts --update  accept the current lint tables

@@ -301,6 +301,19 @@ describe("rust lint policy gate", () => {
 			expectRejected(bare, ASYNC_FN);
 		}, 25_000);
 
+		it("rejects a napi async fn behind cfg_attr or with qualifiers after async", () => {
+			const root = copyRepo();
+			const at = lines(root) + 1;
+			append(
+				root,
+				NATIVE_LIB,
+				'\n#[cfg_attr(not(test), napi)]\npub async fn wait() {}\n#[napi]\npub async unsafe fn read() {}\n#[cfg_attr(all(), inline, napi(js_name = "w"))]\npub async unsafe extern "C" fn write() {}\n',
+			);
+			expectRejected(root, `${NATIVE_LIB}:${at}: ${ASYNC_FN}`);
+			expectRejected(root, `${NATIVE_LIB}:${at + 2}: ${ASYNC_FN}`);
+			expectRejected(root, `${NATIVE_LIB}:${at + 4}: ${ASYNC_FN}`);
+		}, 25_000);
+
 		it("rejects Env::spawn_future and execute_tokio_future", () => {
 			const root = copyRepo();
 			const at = lines(root) + 1;
@@ -319,12 +332,34 @@ describe("rust lint policy gate", () => {
 			);
 		}, 25_000);
 
+		it("rejects Env::create_deferred, JsDeferred and AsyncTask", () => {
+			const root = copyRepo();
+			const at = lines(root) + 1;
+			append(
+				root,
+				NATIVE_LIB,
+				"\nfn a(env: napi::Env) { let _ = env.create_deferred(|_| Ok(())); }\nfn b(_: napi::JsDeferred<(), fn(napi::Env) -> napi::Result<()>>) {}\nfn c() -> napi::bindgen_prelude::AsyncTask<T> { todo!() }\n",
+			);
+			expectRejected(
+				root,
+				`${NATIVE_LIB}:${at}: create_deferred settles through napi-rs's unguarded threadsafe function`,
+			);
+			expectRejected(
+				root,
+				`${NATIVE_LIB}:${at + 1}: JsDeferred settles through napi-rs's unguarded threadsafe function`,
+			);
+			expectRejected(
+				root,
+				`${NATIVE_LIB}:${at + 2}: AsyncTask settles through napi async work, outside promise_napi`,
+			);
+		}, 25_000);
+
 		it("accepts a plain async fn, a napi fn returning a promise, and mentions outside code", () => {
 			const root = copyRepo();
 			append(
 				root,
 				NATIVE_LIB,
-				'\npub async fn helper() {}\n#[napi]\npub fn read(env: napi::Env) -> napi::Result<napi::JsObject> { todo!() }\n// env.spawn_future and #[napi] async fn\nconst _S: &str = "#[napi] async fn execute_tokio_future";\n#[napi]\nimpl X {}\n',
+				'\npub async fn helper() {}\n#[napi]\npub fn read(env: napi::Env) -> napi::Result<napi::JsObject> { todo!() }\n// env.spawn_future and #[napi] async fn\nconst _S: &str = "#[napi] async fn execute_tokio_future";\n#[napi]\nimpl X {}\n#[cfg_attr(test, inline)]\npub async fn plain() {}\n// env.create_deferred() returns a JsDeferred; AsyncTask\n',
 			);
 			const res = runGate(root);
 			expect(res.stderr, "no diagnostics").toBe("");
