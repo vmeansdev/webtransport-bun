@@ -55,10 +55,13 @@ if (process.argv.includes("--update")) {
 	);
 	// Keep the snapshot in the repository's formatting so an update shows
 	// only the policy change in review.
-	const format = Bun.spawnSync(
-		[process.execPath, "x", "--bun", "biome", "format", "--write", POLICY_PATH],
-		{ cwd: ROOT, stdout: "ignore", stderr: "inherit" },
-	);
+	// The pinned Biome from this checkout's node_modules; never a download.
+	const biome = resolve(import.meta.dir, "../node_modules/.bin/biome");
+	const format = Bun.spawnSync([biome, "format", "--write", POLICY_PATH], {
+		cwd: ROOT,
+		stdout: "ignore",
+		stderr: "inherit",
+	});
 	if (!format.success) process.exit(format.exitCode || 1);
 	console.log(
 		`rust lint policy: wrote ${Object.keys(policy.manifests).length} lint tables to ${POLICY_PATH}`,
