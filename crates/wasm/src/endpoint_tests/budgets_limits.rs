@@ -751,10 +751,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -857,10 +854,7 @@ fn process_in_stream_rate_limits_server_stream_opens() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );

@@ -67,7 +67,7 @@ pub(super) fn assert_released(ep: &WtEndpoint, handle: u32) {
     assert!(!ep.stream_reservations.contains_key(&handle));
     assert!(
         ep.sessions.values().all(
-            |s| s.in_streams.values().all(|st| st.handle != Some(handle))
+            |s| s.in_streams.values().all(|st| st.handle() != Some(handle))
                 && !s.self_bidi.values().any(|&hd| hd == handle)
         ),
         "the read-side entry for {handle} must be gone"

@@ -79,10 +79,7 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: frame.into(),
         },
     );

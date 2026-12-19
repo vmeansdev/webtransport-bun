@@ -247,10 +247,7 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
                     InStream {
                         kind: Some(h3::frame::HEADERS),
                         is_bidi: true,
-                        wt_session_id: None,
-                        handle: None,
-                        connect_admitted: false,
-                        request_headers_seen: false,
+                        role: InRole::Unrouted,
                         buf: h3::encode_connect_request("localhost", "/").into(),
                     },
                 );

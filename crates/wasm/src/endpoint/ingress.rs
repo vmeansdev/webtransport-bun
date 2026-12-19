@@ -67,7 +67,7 @@ impl WtEndpoint {
         let Some(stream) = session.in_streams.get(&id) else {
             return 0;
         };
-        required_slots_for_in_stream(stream.kind, stream.is_bidi, stream.handle.is_some())
+        required_slots_for_in_stream(stream.kind, stream.is_bidi, stream.handle().is_some())
     }
 
     pub fn recv(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {

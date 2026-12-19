@@ -32,10 +32,7 @@ fn concurrent_request_streams_do_not_interleave() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: vec![0x01].into(), // incomplete HEADERS frame
         },
     );
@@ -95,10 +92,7 @@ fn two_connect_sessions_succeed_when_max_is_two() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: h3::encode_connect_request("localhost", "/b").into(),
         },
     );
@@ -141,10 +135,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
             InStream {
                 kind: Some(h3::frame::HEADERS),
                 is_bidi: true,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 buf: h3::encode_connect_request("localhost", "/b").into(),
             },
         );
@@ -153,10 +144,7 @@ fn third_connect_rejected_when_max_sessions_is_two() {
             InStream {
                 kind: Some(h3::frame::HEADERS),
                 is_bidi: true,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 buf: h3::encode_connect_request("localhost", "/c").into(),
             },
         );
@@ -376,10 +364,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
             InStream {
                 kind: None,
                 is_bidi: true,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 buf: Vec::new().into(),
             },
         );
@@ -390,7 +375,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
     let admitted = sess
         .in_streams
         .values()
-        .filter(|st| st.connect_admitted)
+        .filter(|st| st.connect_admitted())
         .count();
     assert_eq!(admitted, 2);
     assert_eq!(sess.in_streams.len(), 2);
@@ -469,10 +454,10 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
             InStream {
                 kind,
                 is_bidi,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: true,
-                request_headers_seen: false,
+                role: InRole::Request {
+                    admitted: true,
+                    headers_seen: false,
+                },
                 buf: Vec::new().into(),
             },
         );

@@ -161,7 +161,10 @@ fn finished_streams_are_pruned() {
     // must be gone (control/qpack/CONNECT streams legitimately remain).
     let s_session = server.sessions.values().next().expect("server session");
     assert!(
-        s_session.in_streams.values().all(|st| st.handle.is_none()),
+        s_session
+            .in_streams
+            .values()
+            .all(|st| st.handle().is_none()),
         "no finished WT stream should retain recv state"
     );
     assert!(
@@ -293,10 +296,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -924,10 +924,7 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
             InStream {
                 kind: Some(h3::stream_type::WT_UNI),
                 is_bidi: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 // 0x40 starts a two-byte varint. The second byte is still missing.
                 buf: vec![0x40].into(),
             },
@@ -941,8 +938,8 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
         assert!(matches!(route, InStreamRoute::None));
         let stream = &client.sessions[&h].in_streams[&id];
         assert_eq!(stream.buf, [0x40]);
-        assert_eq!(stream.wt_session_id, None);
-        assert_eq!(stream.handle, None);
+        assert_eq!(stream.wt_session_id(), None);
+        assert_eq!(stream.handle(), None);
         assert_eq!(client.next_stream, next);
         assert!(client.stream_reservations.is_empty());
         if !finished {
@@ -988,10 +985,7 @@ fn a_wt_stream_naming_the_second_of_two_live_sessions_opens_on_it() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             // Two-byte varint 80, then one payload byte.
             buf: vec![0x40, 0x50, 7].into(),
         },
@@ -1005,5 +999,8 @@ fn a_wt_stream_naming_the_second_of_two_live_sessions_opens_on_it() {
         } if handle == next && opened == next && payload == &[7]),
         "a stream naming a live non-primary session must open on it"
     );
-    assert_eq!(client.sessions[&h].in_streams[&id].wt_session_id, Some(80));
+    assert_eq!(
+        client.sessions[&h].in_streams[&id].wt_session_id(),
+        Some(80)
+    );
 }

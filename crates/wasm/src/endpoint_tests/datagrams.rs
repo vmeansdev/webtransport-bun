@@ -299,10 +299,7 @@ fn datagram_session_id_demux_isolates_sessions() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: h3::encode_connect_request("localhost", "/b").into(),
         },
     );

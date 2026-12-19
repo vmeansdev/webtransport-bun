@@ -233,7 +233,7 @@ impl WtEndpoint {
             if let Some(s) = self.sessions.get_mut(&h) {
                 if s.in_streams
                     .get(&sid)
-                    .is_some_and(|st| st.handle == Some(stream))
+                    .is_some_and(|st| st.handle() == Some(stream))
                 {
                     s.in_streams.remove(&sid);
                 }

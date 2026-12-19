@@ -14,10 +14,10 @@ impl WtEndpoint {
             return 1;
         };
         if matches!(kind, h3::stream_type::WT_UNI | h3::frame::WT_BIDI) {
-            if stream.wt_session_id.is_none() {
+            if stream.wt_session_id().is_none() {
                 return 1;
             }
-            let Some(handle) = stream.handle else {
+            let Some(handle) = stream.handle() else {
                 return 0;
             };
             let Some(&conn) = self.handle_to_id.get(&h) else {
@@ -51,7 +51,7 @@ impl WtEndpoint {
         let Some(st) = s.in_streams.get(&id) else {
             return;
         };
-        if st.wt_session_id.is_some() || st.handle.is_some() {
+        if st.wt_session_id().is_some() {
             return;
         }
         let may_be_wt = st.kind.is_none_or(|kind| {
@@ -112,7 +112,7 @@ impl WtEndpoint {
             return;
         };
         if let Some(st) = s.in_streams.remove(&id)
-            && let Some(hd) = st.handle
+            && let Some(hd) = st.handle()
         {
             self.paused.remove(&hd);
             self.mark_stream_half_done(hd, HALF_RECV);
@@ -186,7 +186,7 @@ impl WtEndpoint {
             .and_then(|s| {
                 s.in_streams
                     .get(&id)
-                    .and_then(|st| st.handle)
+                    .and_then(InStream::handle)
                     .or_else(|| s.self_bidi.get(&id).copied())
             })
             // Self-opened uni streams have no recv-side entry, only the index.

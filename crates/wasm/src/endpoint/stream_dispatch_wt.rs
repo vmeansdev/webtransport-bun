@@ -50,7 +50,7 @@ impl WtEndpoint {
         let decoded = s
             .in_streams
             .get(&id)
-            .filter(|st| st.wt_session_id.is_none())
+            .filter(|st| st.wt_session_id().is_none())
             .and_then(|st| crate::varint::decode(&st.buf));
         let known = decoded.is_some_and(|(sid, _)| {
             s.live_connect_streams()
@@ -59,7 +59,7 @@ impl WtEndpoint {
         let Some(st) = s.in_streams.get_mut(&id) else {
             return InStreamRoute::None;
         };
-        if st.wt_session_id.is_none() {
+        if st.wt_session_id().is_none() {
             if let Some((sid, n)) = decoded {
                 if !known {
                     st.buf.clear();
@@ -69,7 +69,7 @@ impl WtEndpoint {
                         code: VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
                     };
                 }
-                st.wt_session_id = Some(sid);
+                st.set_wt_session(sid);
                 st.buf.consume(n);
                 let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
                 if let Some((&session, rec)) = record {
@@ -86,11 +86,11 @@ impl WtEndpoint {
                 return InStreamRoute::None;
             }
         }
-        let Some(session_id) = st.wt_session_id else {
+        let Some(session_id) = st.wt_session_id() else {
             return InStreamRoute::None;
         };
         let mut opened: Option<(u32, u64, u32, bool)> = None;
-        if st.handle.is_none() {
+        if st.handle().is_none() {
             let handle = self.next_stream;
             let stream_kind = st.stream_kind();
             if i32::try_from(handle).is_err() {
@@ -134,7 +134,7 @@ impl WtEndpoint {
                 }
             };
             self.next_stream += 1;
-            st.handle = Some(handle);
+            st.set_handle(handle);
             self.stream_index.insert(handle, (h, id));
             self.rev_index.insert((h, id), handle);
             self.stream_sessions.insert(handle, session_id);
@@ -149,7 +149,7 @@ impl WtEndpoint {
                 .insert(handle, halves | if counted { STREAM_COUNTED } else { 0 });
             opened = Some((conn_id, session_id, handle, st.is_bidi));
         }
-        match st.handle {
+        match st.handle() {
             Some(handle) => {
                 let payload = st.buf.take_unread();
                 InStreamRoute::WtData {

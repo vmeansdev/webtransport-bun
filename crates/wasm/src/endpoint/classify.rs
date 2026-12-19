@@ -140,7 +140,7 @@ pub(super) fn count_unlatched_connect_streams(session: &Session) -> usize {
         .in_streams
         .iter()
         .filter(|(id, st)| {
-            st.connect_admitted
+            st.connect_admitted()
                 && st.is_bidi
                 && st.kind == Some(h3::frame::HEADERS)
                 && !session.is_wt_connect(**id)

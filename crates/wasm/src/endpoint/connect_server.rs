@@ -16,7 +16,7 @@ impl WtEndpoint {
                 Some(st) => {
                     let phase = if self.sessions[&h].is_wt_connect(stream_id) {
                         ConnectPhase::Tunnel
-                    } else if st.request_headers_seen {
+                    } else if st.request_headers_seen() {
                         ConnectPhase::Other
                     } else {
                         ConnectPhase::Request
@@ -78,7 +78,7 @@ impl WtEndpoint {
             let (already_this, active) = match self.sessions.get_mut(&h) {
                 Some(s) => {
                     if let Some(st) = s.in_streams.get_mut(&stream_id) {
-                        st.request_headers_seen = true;
+                        st.note_request_headers();
                         st.buf.consume(total);
                     }
                     (s.is_wt_connect(stream_id), s.active_wt_count())

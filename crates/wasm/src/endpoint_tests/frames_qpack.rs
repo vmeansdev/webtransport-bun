@@ -86,10 +86,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -99,10 +96,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -112,10 +106,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -125,10 +116,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -537,10 +525,7 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -587,10 +572,7 @@ fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
             InStream {
                 kind: None,
                 is_bidi: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 buf: Vec::new().into(),
             },
         );

@@ -183,10 +183,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: h3::encode_connect_request("localhost", "/ok").into(),
         },
     );

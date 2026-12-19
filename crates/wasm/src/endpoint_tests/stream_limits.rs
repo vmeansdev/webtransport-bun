@@ -105,10 +105,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         InStream {
             kind: None,
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -159,10 +156,7 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
         InStream {
             kind: None,
             is_bidi: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -285,10 +279,10 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            wt_session_id: Some(0),
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Wt {
+                session: 0,
+                handle: None,
+            },
             buf: Vec::new().into(),
         },
     );
@@ -297,10 +291,10 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            wt_session_id: Some(0),
-            handle: Some(3),
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Wt {
+                session: 0,
+                handle: Some(3),
+            },
             buf: Vec::new().into(),
         },
     );
@@ -414,10 +408,7 @@ fn in_stream_read_limit_covers_classification_branches() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );
@@ -443,7 +434,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .get_mut(&sid)
             .unwrap();
         st.kind = Some(h3::stream_type::WT_UNI);
-        st.wt_session_id = None;
+        st.role = InRole::Unrouted;
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 1);
     {
@@ -454,7 +445,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .in_streams
             .get_mut(&sid)
             .unwrap();
-        st.wt_session_id = Some(0);
+        st.set_wt_session(0);
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 0); // no handle yet
     endpoint
@@ -464,7 +455,7 @@ fn in_stream_read_limit_covers_classification_branches() {
         .in_streams
         .get_mut(&sid)
         .unwrap()
-        .handle = Some(3);
+        .set_handle(3);
     // The budget a stream reads against is its session's; a handle without a
     // session reads nothing.
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 0);
@@ -483,10 +474,7 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
         InStream {
             kind: None,
             is_bidi: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
+            role: InRole::Unrouted,
             buf: Vec::new().into(),
         },
     );

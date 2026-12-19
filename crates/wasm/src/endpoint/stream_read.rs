@@ -11,15 +11,9 @@ impl WtEndpoint {
             };
             let Some(id) = id else { break };
             if let Some(s) = self.sessions.get_mut(&h) {
-                s.in_streams.entry(id).or_insert_with(|| InStream {
-                    kind: None,
-                    is_bidi: dir == Dir::Bi,
-                    wt_session_id: None,
-                    handle: None,
-                    connect_admitted: false,
-                    request_headers_seen: false,
-                    buf: FrameBuf::default(),
-                });
+                s.in_streams
+                    .entry(id)
+                    .or_insert_with(|| InStream::new(None, dir == Dir::Bi, FrameBuf::default()));
             }
         }
     }
@@ -29,7 +23,7 @@ impl WtEndpoint {
         self.sessions
             .get(&h)
             .and_then(|s| s.in_streams.get(&id))
-            .and_then(|st| st.handle)
+            .and_then(InStream::handle)
             .is_some_and(|handle| self.paused.contains(&handle))
     }
 
@@ -54,7 +48,7 @@ impl WtEndpoint {
                 .iter()
                 .filter(|(id, st)| {
                     !connect_ids.contains(id)
-                        && st.handle.is_none_or(|hd| !self.paused.contains(&hd))
+                        && st.handle().is_none_or(|hd| !self.paused.contains(&hd))
                 })
                 .map(|(id, _)| *id)
                 .collect();

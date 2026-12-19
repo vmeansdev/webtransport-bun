@@ -23,7 +23,7 @@ impl WtEndpoint {
             // other stream skips it on every packet.
             let unlatched_connects = if s.in_streams.get(&id).is_some_and(|st| {
                 st.is_bidi
-                    && !st.connect_admitted
+                    && !st.connect_admitted()
                     && st.kind.is_none_or(|k| k == h3::frame::HEADERS)
             }) {
                 count_unlatched_connect_streams(s)
@@ -73,7 +73,7 @@ impl WtEndpoint {
                         InStreamRoute::Control
                     }
                     PeerStreamClass::ServerConnect => {
-                        if !st.connect_admitted {
+                        if !st.connect_admitted() {
                             let occupied = unlatched_connects + active_wt;
                             if occupied >= connect_cap {
                                 st.buf.clear();
@@ -84,7 +84,7 @@ impl WtEndpoint {
                                     code: VarInt::from_u32(0),
                                 };
                             }
-                            st.connect_admitted = true;
+                            st.admit_connect();
                         }
                         if st.buf.len() > MAX_H3_FRAME_SIZE as usize {
                             st.buf.clear();
