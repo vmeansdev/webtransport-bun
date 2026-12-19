@@ -2930,3 +2930,52 @@ async fn a_bridge_never_takes_a_stream_claimed_by_a_direct_read() {
     .await
     .expect("bounded");
 }
+
+fn poison<T>(lock: &std::sync::Mutex<T>) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _held = lock.lock().unwrap();
+        panic!("poisoning the lock under test");
+    }));
+    assert!(lock.is_poisoned());
+}
+
+#[tokio::test]
+async fn a_bridge_that_fails_to_start_never_leaves_the_stream_marked_bridged() {
+    use crate::read_ownership::ReadOwnershipState;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let lb = loopback_pair().await;
+        let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        let mut peer = lb.client.open_uni().await.unwrap().await.unwrap();
+        peer.write_all(&[0x42]).await.unwrap();
+        let recv = lb.server.accept_uni().await.unwrap();
+        let (_uni_slot, guard) = server_slot(false);
+        let uni = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
+
+        // Before the claim: the stream stays deferred in its slot.
+        poison(&bidi.budget);
+        let err = bidi
+            .ensure_deferred_read_bridge()
+            .await
+            .expect_err("a poisoned budget must fail the bridge");
+        assert_eq!(err.reason, "E_INTERNAL: stream budget lock poisoned");
+        assert_eq!(
+            bidi.read_ownership.state(),
+            ReadOwnershipState::Deferred,
+            "a failure before the claim left the stream claimed"
+        );
+        assert!(bidi.deferred_recv.lock().unwrap().is_some());
+
+        // After the claim: the readable half ends instead of reading bridged.
+        poison(&uni.read_rx);
+        uni.ensure_deferred_read_bridge()
+            .await
+            .expect_err("a poisoned read slot must fail the bridge");
+        assert_eq!(
+            uni.read_ownership.state(),
+            ReadOwnershipState::Consumed,
+            "a failed install left the stream bridged with no bridge"
+        );
+    })
+    .await
+    .expect("bounded");
+}

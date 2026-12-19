@@ -20,26 +20,34 @@ impl ClientBidiStreamHandle {
 
         let permit =
             acquire_deferred_read_bridge_permit(&self.read_abort, &self.read_aborted).await?;
-        if let Err(state) = self.read_ownership.begin_bridge() {
-            drop(permit);
-            return bridge_claim_refused(state);
-        }
-        let pending = self
-            .deferred_recv
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
-            .take();
-        let Some((recv_stream, mut guard)) = pending else {
-            drop(permit);
-            return Ok(());
-        };
-        let _ = self.slot_watch.set(guard.abandoned_watch());
+        // Before the claim, so a failure leaves the stream deferred in its
+        // slot; after it, a failure ends the readable half rather than leave
+        // it marked bridged with no bridge.
+        //
         // `installed_budget`, not taking the deferred config: handles
         // with an already-materialized budget (client streams, server-created
         // streams) would otherwise hand the bridge an unbudgeted read loop,
         // and materializing through `installed_budget` keeps the handle's
         // copy so a later write shares the same counters.
         let budget = installed_budget(&self.budget)?;
+        if let Err(state) = self.read_ownership.begin_bridge() {
+            drop(permit);
+            return bridge_claim_refused(state);
+        }
+        let pending = match self.deferred_recv.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => {
+                self.read_ownership.mark_consumed();
+                return Err(napi::Error::from_reason(
+                    "E_INTERNAL: deferred stream lock poisoned",
+                ));
+            }
+        };
+        let Some((recv_stream, mut guard)) = pending else {
+            drop(permit);
+            return Ok(());
+        };
+        let _ = self.slot_watch.set(guard.abandoned_watch());
         let parts = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime,
             recv_stream,
@@ -47,8 +55,8 @@ impl ClientBidiStreamHandle {
             budget,
             Some(permit),
         );
-        install_read_bridge(self.read_bridge_slots(), parts)?;
-        Ok(())
+        install_read_bridge(self.read_bridge_slots(), parts)
+            .inspect_err(|_| self.read_ownership.mark_consumed())
     }
 
     pub(super) fn dispose_resources(&self) {

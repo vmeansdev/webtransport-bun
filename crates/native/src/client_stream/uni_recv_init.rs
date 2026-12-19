@@ -151,22 +151,30 @@ impl ClientUniRecvHandle {
 
         let permit =
             acquire_deferred_read_bridge_permit(&self.read_abort, &self.read_aborted).await?;
+        // Before the claim, so a failure leaves the stream deferred in its
+        // slot; after it, a failure ends the readable half rather than leave
+        // it marked bridged with no bridge.
+        //
+        // `installed_budget`, not a bare take: see the bidi twin above.
+        let budget = installed_budget(&self.budget)?;
         if let Err(state) = self.read_ownership.begin_bridge() {
             drop(permit);
             return bridge_claim_refused(state);
         }
-        let pending = self
-            .deferred_recv
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
-            .take();
+        let pending = match self.deferred_recv.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => {
+                self.read_ownership.mark_consumed();
+                return Err(napi::Error::from_reason(
+                    "E_INTERNAL: deferred stream lock poisoned",
+                ));
+            }
+        };
         let Some((recv_stream, mut guard)) = pending else {
             drop(permit);
             return Ok(());
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
-        // `installed_budget`, not a bare take: see the bidi twin above.
-        let budget = installed_budget(&self.budget)?;
         let parts = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime,
             recv_stream,
@@ -174,8 +182,8 @@ impl ClientUniRecvHandle {
             budget,
             Some(permit),
         );
-        install_read_bridge(self.read_bridge_slots(), parts)?;
-        Ok(())
+        install_read_bridge(self.read_bridge_slots(), parts)
+            .inspect_err(|_| self.read_ownership.mark_consumed())
     }
 
     #[cfg(test)]
