@@ -100,10 +100,12 @@ async function workerTeardownAgainst(parent, connect, testing) {
 	assert.equal(typeof baseUnclosed, "number", "server diagnostic present");
 	const { port, worker } = await startWorker(parent.address.port);
 	try {
-		assert.equal(
-			unclosed(),
-			baseUnclosed + 1,
-			"the worker's open server is noted, its closing one forgotten",
+		// The closing server stays noted until its drain ends, which may or
+		// may not be before the terminate below.
+		const noted = unclosed();
+		assert.ok(
+			noted === baseUnclosed + 1 || noted === baseUnclosed + 2,
+			`the worker's open server is noted, its closing one until drained (${noted - baseUnclosed})`,
 		);
 		await until(
 			() => parent.metricsSnapshot().sessionsActive === 1,
