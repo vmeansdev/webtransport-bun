@@ -1,10 +1,12 @@
 /**
- * Server close settles its promise through promise_napi rather than a napi-rs
- * `async fn`. The diagnostic probe settles such a promise every way close
- * can: it resolves to undefined, rejects with the same error shape an
- * `async fn` method rejects with (`code: "GenericFailure"`, which callers may
- * read), rejects rather than hangs when its settler is dropped unsettled,
- * and rejects rather than throws when it fails before returning.
+ * Server close and the session operations settle their promises through
+ * promise_napi rather than a napi-rs `async fn` or `spawn_future`. The
+ * diagnostic probe settles such a promise every way they can: it resolves to
+ * undefined or to the value its task returned, rejects with the same error
+ * shape an `async fn` method rejects with (`code: "GenericFailure"`, which
+ * callers may read), rejects with E_INTERNAL rather than hangs when its
+ * settler is dropped unsettled, and rejects rather than throws when it fails
+ * before returning.
  */
 import { describe, expect, it } from "bun:test";
 import { createServer } from "../../../src/index.js";
@@ -12,9 +14,15 @@ import { getNativeOrThrow } from "../../../src/native/addon.js";
 import type { NativeServerHandle } from "../../../src/native/addon-types.js";
 import { withTimeout } from "../../helpers/harness.js";
 
-type Mode = "resolve" | "reject" | "unsettled" | "reject-now";
+type Mode =
+	| "resolve"
+	| "reject"
+	| "unsettled"
+	| "reject-now"
+	| "value"
+	| "value-panics";
 
-function probe(mode: Mode): Promise<void> {
+function probe(mode: Mode): Promise<string | undefined> {
 	const run = getNativeOrThrow().nativePromiseProbe;
 	if (!run) throw new Error("this addon has no nativePromiseProbe");
 	return run(mode);
@@ -89,7 +97,7 @@ describe("a promise settled as server close settles its own", () => {
 	});
 
 	it("rejects rather than throws when it fails before returning", async () => {
-		let promise: Promise<void> | undefined;
+		let promise: Promise<string | undefined> | undefined;
 		expect(() => {
 			promise = probe("reject-now");
 		}).not.toThrow();
@@ -98,6 +106,21 @@ describe("a promise settled as server close settles its own", () => {
 			"reject-now rejects",
 		);
 		expect(error.message).toBe("E_INTERNAL: promise probe rejected");
+		expect(error.code).toBe("GenericFailure");
+	});
+});
+
+describe("a promise settled as a session operation settles its own", () => {
+	it("resolves to the value its task returned, made on the JS thread", async () => {
+		expect(await withTimeout(probe("value"), 3000, "resolves")).toBe(
+			"probe value",
+		);
+	});
+
+	it("rejects with E_INTERNAL when its task unwinds before settling", async () => {
+		const error = await rejection(probe("value-panics"), "unwound rejects");
+		expect(error).toBeInstanceOf(Error);
+		expect(error.message).toBe("E_INTERNAL: promise probe ended unsettled");
 		expect(error.code).toBe("GenericFailure");
 	});
 });

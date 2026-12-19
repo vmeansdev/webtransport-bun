@@ -57,10 +57,14 @@ impl ServerHandle {
         match begun {
             Ok(drain) => {
                 self.core.runtime.spawn(async move {
-                    settle.settle(drain.await.map_or(Ok(()), Err));
+                    settle.settle(
+                        drain
+                            .await
+                            .map_or(Ok(()), |reason| Err(napi::Error::from_reason(reason))),
+                    );
                 });
             }
-            Err(err) => settle.settle(Err(err.reason)),
+            Err(err) => settle.settle(Err(napi::Error::from_reason(err.reason))),
         }
         Ok(promise)
     }

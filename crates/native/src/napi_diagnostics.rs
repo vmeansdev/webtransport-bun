@@ -73,9 +73,21 @@ pub fn native_unclosed_servers() -> u32 {
 /// test can reach every outcome: `"resolve"` and `"reject"` settle from a
 /// runtime thread, `"unsettled"` drops the settler there unsettled (as a
 /// panicking drain drops it), and `"reject-now"` rejects before this returns
-/// (as close's failed first step does). Diagnostic only.
-#[napi(ts_return_type = "Promise<void>")]
+/// (as close's failed first step does). `"value"` and `"value-panics"` run
+/// as a session operation does, through `spawn_settled` on the N-API
+/// runtime: the first resolves to a string made on the JS thread, the second
+/// unwinds and drops its settler unsettled. Diagnostic only.
+#[napi(ts_return_type = "Promise<string | undefined>")]
 pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
+    use crate::promise_napi::SpawnSettled;
+    const UNSETTLED: &str = "E_INTERNAL: promise probe ended unsettled";
+    match mode.as_str() {
+        "value" => {
+            return env.spawn_settled(UNSETTLED, async { Ok("probe value".to_string()) });
+        }
+        "value-panics" => return env.spawn_settled(UNSETTLED, async { unwind() }),
+        _ => {}
+    }
     if !matches!(
         mode.as_str(),
         "resolve" | "reject" | "unsettled" | "reject-now"
@@ -85,9 +97,12 @@ pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
             format!("TypeError: unknown promise probe mode {mode:?}"),
         ));
     }
-    let (promise, settle) =
-        crate::promise_napi::promise(&env, "E_INTERNAL: promise probe ended unsettled")?;
-    let rejected = || Err("E_INTERNAL: promise probe rejected".to_string());
+    let (promise, settle) = crate::promise_napi::promise::<()>(&env, UNSETTLED)?;
+    let rejected = || {
+        Err(napi::Error::from_reason(
+            "E_INTERNAL: promise probe rejected",
+        ))
+    };
     match mode.as_str() {
         "resolve" => drop(RUNTIME.spawn(async move { settle.settle(Ok(())) })),
         "reject" => drop(RUNTIME.spawn(async move { settle.settle(rejected()) })),
@@ -95,6 +110,11 @@ pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
         _ => settle.settle(rejected()),
     }
     Ok(promise)
+}
+
+/// Ends the probe's task as a panic does, without the panic hook's report.
+fn unwind() -> napi::Result<String> {
+    std::panic::resume_unwind(Box::new(()))
 }
 
 /// Which delivery path payloads actually took this process: `"arraybuffer"`
