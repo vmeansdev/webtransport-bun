@@ -1,6 +1,5 @@
 use super::*;
 use crate::g6_protocol::{CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN, CLASS_SNAPSHOT};
-use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use wtransport::Connection;
@@ -64,7 +63,7 @@ pub(super) struct SharedState {
     pub(super) settings: ServerSettings,
     pub(super) handshakes_in_flight: Mutex<usize>,
     pub(super) handshake_bucket: Mutex<TokenBucket>,
-    pub(super) handshake_prefix_buckets: Mutex<HashMap<PrefixKey, TokenBucket>>,
+    pub(super) handshake_prefix_buckets: Mutex<PrefixBuckets>,
     pub(super) sessions_in_use: Mutex<usize>,
     pub(super) datagram_bucket: Mutex<TokenBucket>,
     pub(super) stream_bucket: Mutex<TokenBucket>,
@@ -83,7 +82,7 @@ impl SharedState {
                 settings.rate_limits.handshakes_per_sec,
                 settings.rate_limits.handshakes_burst,
             )),
-            handshake_prefix_buckets: Mutex::new(HashMap::new()),
+            handshake_prefix_buckets: Mutex::new(PrefixBuckets::new()),
             sessions_in_use: Mutex::new(0),
             datagram_bucket: Mutex::new(TokenBucket::new(
                 settings.rate_limits.datagrams_per_sec,

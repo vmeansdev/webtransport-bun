@@ -298,6 +298,37 @@ fn datagram_limit_checks_increment_refusal_counters() {
     assert_eq!(counters.limit_exceeded_count, 1);
 }
 
+/// Unvalidated source addresses cannot grow the prefix map without bound: a
+/// bucket refilled to its burst is dropped, and one still short of it (a
+/// refused prefix) is kept, so admission is unchanged.
+#[test]
+fn idle_handshake_prefix_buckets_are_swept_without_changing_admission() {
+    let mut buckets = admission::PrefixBuckets::new();
+    let (rate, burst) = (10, 2);
+    let spoofed = 10 * admission::PrefixBuckets::MIN_SWEEP_AT as u32;
+    // One new prefix per millisecond: each refills 100 ms after its handshake.
+    for i in 0..spoofed {
+        assert!(buckets.allow_at(PrefixKey::V4(i), u64::from(i), rate, burst));
+    }
+    assert!(
+        buckets.len() <= 2 * admission::PrefixBuckets::MIN_SWEEP_AT,
+        "the prefix map kept {} buckets",
+        buckets.len()
+    );
+    let now = u64::from(spoofed);
+    let hot = PrefixKey::V4(u32::MAX);
+    assert!(buckets.allow_at(hot, now, rate, burst));
+    assert!(buckets.allow_at(hot, now, rate, burst));
+    // Enough new prefixes at the same instant to force another sweep.
+    for i in 0..2 * admission::PrefixBuckets::MIN_SWEEP_AT as u32 {
+        buckets.allow_at(PrefixKey::V6(u64::from(i)), now, rate, burst);
+    }
+    assert!(
+        !buckets.allow_at(hot, now, rate, burst),
+        "a sweep forgot an exhausted prefix"
+    );
+}
+
 #[test]
 fn handshake_prefix_limit_is_enforced_per_registered_prefix() {
     let defaults = ServerSettings::for_sessions(20);
