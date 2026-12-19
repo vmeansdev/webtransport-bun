@@ -82,3 +82,7 @@ mod stream_finished;
 /// Endpoint shutdown puts every connection's CONNECTION_CLOSE on the wire.
 #[path = "endpoint_tests/shutdown_close.rs"]
 mod shutdown_close;
+
+/// Session and connection closes are queued past the event item cap.
+#[path = "endpoint_tests/close_past_event_cap.rs"]
+mod close_past_event_cap;

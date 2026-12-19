@@ -3,8 +3,17 @@
 use super::*;
 
 impl WtEndpoint {
+    /// Queue `ev` for the host. Every event but a close counts against
+    /// [`MAX_PENDING_EVENTS`]. A `SessionClosed` or `ConnectionClosed` is
+    /// always admitted: dropping one would leave JS waiting on a `closed` that
+    /// never settles. Closes need no cap of their own: they are emitted as
+    /// sessions and connections end, and the limits bound how many exist.
     pub(super) fn try_push_event(&mut self, ev: WtEvent) -> Result<(), Cow<'static, str>> {
-        if self.events.len() >= MAX_PENDING_EVENTS {
+        let is_close = matches!(
+            ev,
+            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
+        );
+        if !is_close && self.events.len() >= MAX_PENDING_EVENTS {
             return Err("E_QUEUE_FULL: event queue item cap reached".into());
         }
         let reservation = match &ev {

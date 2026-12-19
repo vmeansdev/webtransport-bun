@@ -274,7 +274,9 @@ In connected and bound modes copy only the supplied view, including when
 the caller supplies a Buffer. Mutating either side must leave the other
 unchanged. Retain the selected peer and release queued bytes on settlement.
 
-The pending event queue allows 65,536 entries. Charge an empty datagram
+The pending event queue allows 65,536 entries. Session and connection
+closes are queued past it, so a full queue never loses a close; every
+other event is refused at the cap. Charge an empty datagram
 or empty non-FIN data event one byte and an empty FIN zero. Host token
 exhaustion closes only the affected connection and preserves outstanding
 tokens. The internal session limit clamps to 1–256.
