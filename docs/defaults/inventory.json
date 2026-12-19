@@ -3630,7 +3630,7 @@
     ]
   },
   "crates/wasm/src/cert.rs": {
-    "sha256": "adffde453ec16aab24cd99b5e6c18fa50e2358a1434a7d8e0a73fa29832636cd"
+    "sha256": "e0def168a3dd835ffacf2d813cccd98bc96cae0511b557a90a5c92a966025b49"
   },
   "crates/wasm/src/congestion.rs": {
     "sha256": "8d3f06d8239cb59c445654d0d79da6d66ff8a9f517d9be30d7adfb321eca2286",

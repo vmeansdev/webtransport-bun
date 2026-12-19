@@ -140,7 +140,10 @@ pub fn generate_ca_signed(
     })
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+// Two attributes, not cfg(all(..)): clippy treats a module as test code only
+// when a cfg attribute names `test` at its top level.
+#[cfg(test)]
+#[cfg(not(target_arch = "wasm32"))]
 mod tests {
     use super::*;
 

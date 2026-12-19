@@ -2301,8 +2301,8 @@
   },
   "file/crates/wasm/src/cert.rs": {
     "decision": "no-default",
-    "digest": "17dfbaf34f9c550999e3f82aff20975ff67a9fa5ae99abef30a737dac81f9550",
-    "reason": "crates/wasm/src/cert.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "acea083e12edf6fa724fae62ff8715f086a079f86b605a2530c0cfae1168f155",
+    "reason": "crates/wasm/src/cert.rs: phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed; phase 7 wasm — the test module's cfg is split into cfg(test) + cfg(not(wasm32)) so clippy sees it as test code; no shipped default is added or changed"
   },
   "file/crates/wasm/src/congestion.rs": {
     "decision": "no-default",
