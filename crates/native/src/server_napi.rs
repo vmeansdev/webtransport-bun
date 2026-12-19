@@ -96,6 +96,10 @@ impl ServerHandle {
         targets: Vec<String>,
         payload: Uint8Array,
     ) -> crate::datagram_mirror::DatagramMirrorResult {
+        // One snapshot per call, shared by reference with every target: N
+        // copies out of JavaScript become one, and a writer to a shared buffer
+        // (a SharedArrayBuffer view from a Worker) cannot hand targets
+        // different bytes. Keep the copy.
         let payload = payload.as_ref().to_vec();
         crate::session::send_datagram_mirror_for_owner(
             self.server_id,
