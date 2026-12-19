@@ -20566,5 +20566,53 @@
     "wasm",
     "endpoint::tests::datagram_unsupported::a_send_with_quic_datagrams_disabled_locally_reports_a_closed_session",
     "a connection without QUIC datagrams must not read as a full queue"
+  ],
+  "5882": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "            Err(error) if error.is_panic() => self.report.panicked += 1,\n",
+    "            Err(error) if error.is_panic() => self.report.joined += 1,\n",
+    "g6-server",
+    "tests::a_panicked_session_task_is_reported_in_the_summary",
+    "the panicked session is counted"
+  ],
+  "5883": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "            && error.is_panic()\n",
+    "            && false\n",
+    "g6-server",
+    "tests::a_helper_panic_marks_its_session_panicked",
+    "a helper panic is re-raised by its session"
+  ],
+  "5884": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "                    self.set.abort_all();\n                    while let Some(result) = self.set.join_next().await {\n                        self.record(result);\n                    }\n",
+    "",
+    "g6-server",
+    "tests::a_session_still_running_at_the_deadline_is_aborted",
+    "the stuck session is aborted"
+  ],
+  "5885": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "tokio::time::timeout_at(deadline, self.set.join_next())",
+    "tokio::time::timeout_at(deadline + std::time::Duration::from_secs(1), self.set.join_next())",
+    "g6-server",
+    "tests::a_session_still_running_at_the_deadline_is_aborted",
+    "shutdown waits for a stuck session only until the deadline"
+  ],
+  "5886": [
+    "crates/reference/src/g6_server/session_tasks.rs",
+    "        while let Some(result) = self.set.try_join_next() {\n            self.record(result);\n        }\n",
+    "",
+    "g6-server",
+    "tests::finished_session_tasks_are_reaped_on_each_spawn",
+    "finished sessions leave the set"
+  ],
+  "5887": [
+    "crates/reference/src/g6_server/summary.rs",
+    "        session_tasks.panicked,\n",
+    "        session_tasks.aborted,\n",
+    "g6-server",
+    "tests::a_panicked_session_task_is_reported_in_the_summary",
+    "summary reports session tasks"
   ]
 }
