@@ -4113,16 +4113,16 @@
   ],
   "2401": [
     "crates/wasm/src/endpoint/events.rs",
-    "if self.events.len() >= MAX_PENDING_EVENTS {",
-    "if self.events.len() >= MAX_PENDING_EVENTS - 1 {",
+    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
+    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS - 1 {",
     "wasm",
     "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
     "event 65536 must be admitted"
   ],
   "2402": [
     "crates/wasm/src/endpoint/events.rs",
-    "if self.events.len() >= MAX_PENDING_EVENTS {",
-    "if self.events.len() > MAX_PENDING_EVENTS {",
+    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
+    "if !is_close && self.events.len() > MAX_PENDING_EVENTS {",
     "wasm",
     "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
     "overflow must preserve the admitted tail"
@@ -20534,5 +20534,37 @@
     "native",
     "udp_send_batch::tests::eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket",
     "on an `Ok` value"
+  ],
+  "5878": [
+    "crates/wasm/src/endpoint/events.rs",
+    "        if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
+    "        if self.events.len() >= MAX_PENDING_EVENTS {",
+    "wasm",
+    "endpoint::tests::close_past_event_cap::a_close_is_queued_past_a_full_event_queue_and_reaches_the_host",
+    "both closes must be queued past the cap"
+  ],
+  "5879": [
+    "crates/wasm/src/endpoint/events.rs",
+    "        let is_close = matches!(\n",
+    "        let is_close = true || matches!(\n",
+    "wasm",
+    "endpoint::tests::close_past_event_cap::data_and_control_events_still_stop_at_the_cap_beside_a_queued_close",
+    "an event other than a close passed the cap"
+  ],
+  "5880": [
+    "crates/wasm/src/endpoint/datagrams.rs",
+    "self.set_last_error(\"E_SESSION_CLOSED: peer does not support datagrams\");",
+    "self.set_last_error(\"E_QUEUE_FULL: datagram send queue blocked\");",
+    "wasm",
+    "endpoint::tests::datagram_unsupported::a_send_to_a_peer_without_quic_datagrams_reports_a_closed_session",
+    "a connection without QUIC datagrams must not read as a full queue"
+  ],
+  "5881": [
+    "crates/wasm/src/endpoint/datagrams.rs",
+    "self.set_last_error(\"E_SESSION_CLOSED: datagrams are disabled locally\");",
+    "self.set_last_error(\"E_QUEUE_FULL: datagram send queue blocked\");",
+    "wasm",
+    "endpoint::tests::datagram_unsupported::a_send_with_quic_datagrams_disabled_locally_reports_a_closed_session",
+    "a connection without QUIC datagrams must not read as a full queue"
   ]
 }
