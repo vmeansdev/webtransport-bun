@@ -461,8 +461,15 @@ fn a_teardown_whose_quinn_calls_panic_still_releases_the_session() {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command.env(CHILD, "1");
         let name = std::thread::current().name().unwrap().to_owned();
+        // Only the child's status is reported: its stderr holds the abort
+        // message, which the mutation runner reads as an abort of this test.
         crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(30)).unwrap_or_else(
-            |reason| panic!("a panicking teardown took the process down: {reason}"),
+            |reason| {
+                let status = reason
+                    .split_once("): ")
+                    .map_or(reason.as_str(), |(head, _)| head);
+                panic!("a panicking teardown took the process down: {status})")
+            },
         );
         return;
     }
