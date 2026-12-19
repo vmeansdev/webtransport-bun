@@ -266,8 +266,8 @@
   },
   "file/crates/native/src/server_napi/init/opts.rs": {
     "decision": "no-default",
-    "digest": "b51c6d4deaccbb5f0f4f01b2d4e71336d631691e20ae71f50807961e31ac8e88",
-    "reason": "crates/native/src/server_napi/init/opts.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "8662287927678ced8ace0bda839f98685bf7d2fecc73b567da6ce11ac84d54b4",
+    "reason": "crates/native/src/server_napi/init/opts.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 — a2ba8a7d Hold bind sharing and early data as enums; b7d6b788 Refuse allowEarlySession without enable0Rtt in the native addon. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
@@ -1101,18 +1101,18 @@
   },
   "file/crates/native/src/client.rs": {
     "decision": "no-default",
-    "digest": "73afbca60f7e0f00f9f5c73ce96c4207ec003b34696b2738430d099c796e611d",
-    "reason": "crates/native/src/client.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "878664021f8e1d2d28b8dc63716a2cf8d3daf6bb0a57054bf5c1979798f767a9",
+    "reason": "crates/native/src/client.rs: phase 8 maintainer decisions — 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/config.rs": {
     "decision": "no-default",
-    "digest": "f98d2911fa0a8a775bc0ea9b36bd1221ba89cc695d4826ad7a537a08dff0dfaf",
-    "reason": "crates/native/src/client/config.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "1df810b6dcf6b5bd62220ba88ef9ba8413f91638a06d5938dfa10139491894f3",
+    "reason": "crates/native/src/client/config.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect.rs": {
     "decision": "no-default",
-    "digest": "fc034f52c5a277813eeea12907ce80759ddd16a3b17509ba50b0afc74a9cc898",
-    "reason": "crates/native/src/client/connect.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "bb25d025e6a449ce696f693fb7f1d48af4e4c72c4e6ea8bb6598637c54c56bd6",
+    "reason": "crates/native/src/client/connect.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin; 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt.rs": {
     "decision": "no-default",
@@ -1456,8 +1456,8 @@
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "d5ff21dad5bc321817e1a40460a0e651be5b27fdfc3cb19d637e26be5205283c",
-    "reason": "crates/native/src/server_napi_tests.rs: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "ac9b5502e688a60a9d75be4b37753f61a51f6f0afb49d6f1f007eb6fa2b84c67",
+    "reason": "crates/native/src/server_napi_tests.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
@@ -1601,13 +1601,13 @@
   },
   "file/crates/native/src/zero_rtt/vault.rs": {
     "decision": "no-default",
-    "digest": "e202b157b0596737257303ae3aca2300189f0b412767d3b342abce78e1e891e0",
-    "reason": "crates/native/src/zero_rtt/vault.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "376093ac3e757100ee02cc8a865a7feef285b02ccc70c1fe3b74a2f4a2df0e8e",
+    "reason": "crates/native/src/zero_rtt/vault.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "3c111d839309d39a74b13c3a0fef87a3564e3baddeaea0507f1261c121f7f05c",
-    "reason": "crates/native/src/zero_rtt_tests.rs: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex; 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "5b1850bc23900016136d9be35f9d49f777a14a158ff952f348e23ef463850af3",
+    "reason": "crates/native/src/zero_rtt_tests.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin. Earlier: wave 2 — f77554ba Build a missed shared TLS identity outside the cache mutex; 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
@@ -1936,13 +1936,13 @@
   },
   "file/crates/native/src/client/close_flush.rs": {
     "decision": "no-default",
-    "digest": "7ef47eeedf2a2fd9845ad3d15ae30942142aef6d5a31b1b77cf8e146c9e5cd3b",
-    "reason": "crates/native/src/client/close_flush.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "8d7d2d827338c33479caab3bb39257422510ac7aba1799f779b12f999b7f8c8f",
+    "reason": "crates/native/src/client/close_flush.rs: phase 8 maintainer decisions — c9dc7bd8 Witness a pooled session's close by its own session so the exit flush stops waiting out the full limit. Earlier: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_error_tests.rs": {
     "decision": "no-default",
-    "digest": "011b7b07e45f81ed01e9cb46963059f36007a9c93f228510294d387c2d44f517",
-    "reason": "crates/native/src/client/connect_error_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
+    "digest": "ef96777eee412232f71496b2f355631eeb9b0a664c895d76f26943df2df08479",
+    "reason": "crates/native/src/client/connect_error_tests.rs: phase 8 maintainer decisions — 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin; 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed."
   },
   "file/crates/native/src/client/open_reply_tests.rs": {
     "decision": "no-default",
@@ -2456,8 +2456,8 @@
   },
   "file/crates/native/src/client/tls_pinning.rs": {
     "decision": "no-default",
-    "digest": "92f561d294916043153360d84d8fc0ef7b08c019e1b2c234eb14848035a5dabc",
-    "reason": "crates/native/src/client/tls_pinning.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "d600fdb11241d97e322e55166274337619245802fe06179d1577b40b91b93777",
+    "reason": "crates/native/src/client/tls_pinning.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/close_info.rs": {
     "decision": "no-default",
@@ -2498,5 +2498,15 @@
     "decision": "no-default",
     "digest": "9d174fdbaddd514cd79ee212b42f89392b5f3159253cdcf4b72b3dac33776fed",
     "reason": "crates/wasm/src/endpoint/in_stream.rs: phase 8 audit — 5308adc5 Move the WASM InStream type into in_stream.rs so endpoint/state.rs fits the 300-line structure cap. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/close_flush_tests.rs": {
+    "decision": "no-default",
+    "digest": "91895e4127aa82d0d44903ce6fa90c3baa25d079af629786392ac0e80698d360",
+    "reason": "crates/native/src/client/close_flush_tests.rs: phase 8 maintainer decisions — c9dc7bd8 Witness a pooled session's close by its own session so the exit flush stops waiting out the full limit. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client/trust_tests.rs": {
+    "decision": "no-default",
+    "digest": "9539d3ff5fb0dcfe4cd492d732c99e156fba4712ff965bba995e0cd03f34dc33",
+    "reason": "crates/native/src/client/trust_tests.rs: phase 8 maintainer decisions — 843620c2 Bound the mixed-trust connect test's handshake so a connect that wrongly dials fails with the test's own message; cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. No shipped default is added or changed."
   }
 }

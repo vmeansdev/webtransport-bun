@@ -70,7 +70,7 @@
     "sha256": "d321620cd7c0ef6888a1119ea5194585cd2bef196a33049bc6897296e1f85bae"
   },
   "crates/native/src/client.rs": {
-    "sha256": "c8aa1734f626187579399c7e9368ea404ed34431bec2241bd5a10f740e0d1e5e"
+    "sha256": "6adbaa9d7b32c2b4f29c20fab2c0f48d128a26cb7a4ea11efe1b16ba7c63c05a"
   },
   "crates/native/src/client/client_tests.rs": {
     "sha256": "1fbeac1341e6e6d1a6d004959a621822cafef30f3bea2351bfb1b8a6806e7f52",
@@ -165,7 +165,7 @@
     ]
   },
   "crates/native/src/client/close_flush.rs": {
-    "sha256": "8d10bab2ff8b9f77d7ea831e038e9a562852593d455acd34bded9808701634b7",
+    "sha256": "6277440227d3ad5ada3b720c1a2beb65b99b8f4fbd48d469a59e752c5b007c3a",
     "candidates": [
       "pub(super) const CLOSE_IN_FLIGHT_LIMIT: Duration = Duration::from_millis(3_500);",
       ".unwrap_or_else(|e| e.into_inner());",
@@ -173,8 +173,11 @@
       "u32::try_from(left).unwrap_or(u32::MAX)"
     ]
   },
+  "crates/native/src/client/close_flush_tests.rs": {
+    "sha256": "98b1b9869f300450c046168088b7eb20e6705ec235402696df1495b839f61754"
+  },
   "crates/native/src/client/config.rs": {
-    "sha256": "ebdee332839733997a9623ef278597e927562a3ff1242bb95258499ca3f0507b",
+    "sha256": "66f568605132d2f46b17a463367418a1e4de31ea9ce7592bd6f403c1c83ebb7d",
     "candidates": [
       ".unwrap_or(\"default\")",
       "pub const DEFAULT_CLIENT_IDLE_TIMEOUT_MS: u64 = 30_000;",
@@ -192,7 +195,7 @@
     ]
   },
   "crates/native/src/client/connect.rs": {
-    "sha256": "448d62cfefce3bd0719a35ca21020b5115dfe01e3895e43ee8f8b4a57c0fa458",
+    "sha256": "41cec454ee097e1cd09886e1a7887911ddc312e5aebd706acb18561bff207690",
     "candidates": [
       ".unwrap_or(false);",
       ".unwrap_or(false);",
@@ -215,7 +218,7 @@
     ]
   },
   "crates/native/src/client/connect_error_tests.rs": {
-    "sha256": "c6c6455ebe2c0f38a6a32930465dfe24de26887ae6d98803f92c93448c83a30b",
+    "sha256": "fdfcc941f9848ce7f4d1347c6ba6a715079c5afe1e01fd1009b7b5bbe20e6745",
     "candidates": [
       ".unwrap_or_else(|_| panic!(\"{branch}: connect did not settle\"));"
     ]
@@ -361,13 +364,16 @@
     "sha256": "08d89d7a5233712642dddf8e8c01ed06c765136a037f01d7c5993e4cb9c74e39"
   },
   "crates/native/src/client/tls_pinning.rs": {
-    "sha256": "4a4c1322547c40c32d084826613891f17b3978f174718056bcfbfa846ad015cd",
+    "sha256": "ffd761f4470f1d7e3976075ca3014fca5a31c2c5e8215f159386b9d54342172e",
     "candidates": [
       "pub(super) const MAX_PINNED_CERT_VALIDITY_SECS: i64 = 14 * 24 * 60 * 60;",
       ".unwrap_or(false);",
       ".unwrap_or(false);",
       ".unwrap_or_default();"
     ]
+  },
+  "crates/native/src/client/trust_tests.rs": {
+    "sha256": "1b705f6637bd7faf4cc32d0406c909e24945c0495a19b805341a36d51fb70f30"
   },
   "crates/native/src/client_log.rs": {
     "sha256": "cca7b309ee23616e81853019e140148e36bacc282df4628f3289b53aa5026516",
@@ -1651,7 +1657,7 @@
     ]
   },
   "crates/native/src/server_napi/init/opts.rs": {
-    "sha256": "8c7fd7dc1ed5495ff88899f3cd455c63763913fed528a6af9346cce6d9aeb2c8",
+    "sha256": "b059afc7a0537e1bd554f9cb3a14e1c855c137ad75442a10b1a06788d6689a09",
     "candidates": [
       "serde_json::from_str(server_opts_json).unwrap_or(serde_json::Value::Null);",
       ".unwrap_or(false);",
@@ -1668,7 +1674,7 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "beddd5369df54f0d70da1ea480070d230c7ef5a043702441a575129997b24120",
+    "sha256": "950e6394bd04d818ce47dfecdf87eaa5692b16fe31288cb98bb95a108397450e",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -2549,7 +2555,7 @@
     ]
   },
   "crates/native/src/zero_rtt/vault.rs": {
-    "sha256": "4e0d4da6d6d29f940952d478392aab99e4a2e3ebfcc537e3ecc2afdd0586a09d",
+    "sha256": "fb072a8583faa1c8530baf3555a14fb0a925dc61f9e2a4bf8de396b275f8852d",
     "candidates": [
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
@@ -2557,7 +2563,7 @@
     ]
   },
   "crates/native/src/zero_rtt_tests.rs": {
-    "sha256": "d284715a4e68d8a705ec5a14a543a940e1a30113eee2cb2cf9f27c5f68d63a00",
+    "sha256": "7cb702c7f913e5a2042c668cb6f427e941579486aaa58e3d96c994e6ab4c884e",
     "candidates": [
       "let store = ZeroRttTicketStore::default();",
       "let (_, tickets) = own_view(&tls, &Arc::default());",
