@@ -110,6 +110,7 @@ async function rawStreamPair(): Promise<Pair> {
 		20,
 		"server stream",
 	);
+	if (!peer) throw new Error("the server accepted no stream");
 	const raw = captured[0];
 	if (!raw) throw new Error("the session created no raw handle");
 	return {
