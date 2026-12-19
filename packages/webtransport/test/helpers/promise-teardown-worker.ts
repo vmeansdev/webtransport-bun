@@ -5,7 +5,8 @@
  * `server` and `client` hold a session's datagram, accept and drain
  * operations; `client-streams` a client session's stream opens and accepts
  * and its connection-closed wait; `read-group` read groups' `next()`; `tls` a
- * server's TLS rotations. Runs under Bun and under Node's worker_threads.
+ * server's TLS rotations; `streams` the stream handles' reads, writes and
+ * finish waits. Runs under Bun and under Node's worker_threads.
  */
 import { parentPort, workerData } from "node:worker_threads";
 import type { ClientSession, ServerSession } from "../../src/index.js";
@@ -13,7 +14,13 @@ import { connect, createServer } from "../../src/index.js";
 import { getNativeOrThrow } from "../../src/native/addon.js";
 import { nextWithTimeout, readWithTimeout, withTimeout } from "./harness.js";
 
-type Side = "server" | "client" | "client-streams" | "read-group" | "tls";
+type Side =
+	| "server"
+	| "client"
+	| "client-streams"
+	| "read-group"
+	| "tls"
+	| "streams";
 const { side, port } = workerData as { side: Side; port?: number };
 const parent = parentPort;
 if (!parent) throw new Error("not a worker");
@@ -21,12 +28,18 @@ const post = (message: unknown) => parent.postMessage(message);
 
 const pending = new Map<string, number>();
 let lastHandle: unknown;
+/** Counts each pending promise of `handle`'s methods under `prefix` + the
+ * method's name. */
 function countPromises(
 	handle:
 		| "SessionHandle"
 		| "ClientSessionHandle"
 		| "StreamReadGroup"
-		| "ServerHandle",
+		| "ServerHandle"
+		| "ClientBidiStreamHandle"
+		| "ClientUniSendHandle"
+		| "ClientUniRecvHandle",
+	prefix = "",
 ) {
 	const native = getNativeOrThrow() as unknown as Record<
 		typeof handle,
@@ -36,15 +49,16 @@ function countPromises(
 	for (const name of Object.getOwnPropertyNames(proto)) {
 		const original = Object.getOwnPropertyDescriptor(proto, name)?.value;
 		if (name === "constructor" || typeof original !== "function") continue;
+		const key = `${prefix}${name}`;
 		proto[name] = function (this: unknown, ...args: unknown[]) {
 			lastHandle = this;
 			const result = original.apply(this, args);
 			if (result instanceof Promise) {
-				pending.set(name, (pending.get(name) ?? 0) + 1);
+				pending.set(key, (pending.get(key) ?? 0) + 1);
 				const done = () => {
-					const left = (pending.get(name) ?? 1) - 1;
-					if (left) pending.set(name, left);
-					else pending.delete(name);
+					const left = (pending.get(key) ?? 1) - 1;
+					if (left) pending.set(key, left);
+					else pending.delete(key);
 				};
 				result.then(done, done);
 			}
@@ -127,6 +141,76 @@ if (side === "client-streams") {
 		handle.createBidiStream().catch(quiet);
 		handle.createUniStream().catch(quiet);
 	});
+} else if (side === "streams") {
+	countPromises("ClientSessionHandle");
+	countPromises("ClientBidiStreamHandle", "bidi.");
+	countPromises("ClientUniSendHandle", "uniSend.");
+	countPromises("ClientUniRecvHandle", "uniRecv.");
+	const session = await connect(`https://127.0.0.1:${port}`, {
+		tls: { insecureSkipVerify: true },
+	});
+	session.closed.catch(quiet);
+	// See client-streams: the streams are the native handles, not facade
+	// streams, so every read and write below is one of this side's own.
+	nextWithTimeout(
+		session.incomingDatagrams()[Symbol.asyncIterator](),
+		60_000,
+		"datagram",
+	).catch(quiet);
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	type Stream = Record<"read" | "finishWait", () => Promise<unknown>> & {
+		readBatch(max: number): Promise<unknown>;
+		write(chunk: Buffer): Promise<unknown>;
+	};
+	const handle = lastHandle as Record<
+		"createBidiStream" | "createUniStream" | "acceptUniStream",
+		() => Promise<Stream | string | null>
+	>;
+	if (!handle) throw new Error("no client session handle method ran");
+	const open = async (
+		how: "createBidiStream" | "createUniStream" | "acceptUniStream",
+	) => {
+		const stream = await withTimeout(handle[how](), 10_000, how);
+		if (!stream || typeof stream === "string")
+			throw new Error(`${how}: ${stream}`);
+		return stream;
+	};
+	// A native read, bounded like any other read in these tests.
+	const read = (stream: Stream, timeoutMs: number, label: string) =>
+		readWithTimeout(
+			stream as unknown as ReadableStreamDefaultReader<unknown>,
+			timeoutMs,
+			label,
+		);
+	const chunk = Buffer.alloc(64 * 1024, 7);
+	// The peer never writes to these, so each read waits until the
+	// teardown ends the session; one byte opens each stream to the peer.
+	const reader = await open("createBidiStream");
+	reader.write(chunk.subarray(0, 1)).catch(quiet);
+	read(reader, 60_000, "bidi read").catch(quiet);
+	const batcher = await open("createBidiStream");
+	batcher.write(chunk.subarray(0, 1)).catch(quiet);
+	batcher.readBatch(64 * 1024).catch(quiet);
+	// The parent's server opens one stream and writes it one byte.
+	const recv = await open("acceptUniStream");
+	await read(recv, 10_000, "first byte");
+	read(recv, 60_000, "uni read").catch(quiet);
+	// The peer never reads what it is sent and its stream window is 256 KiB:
+	// 2 MiB of writes leaves the later ones waiting for room.
+	for (const how of ["createBidiStream", "createUniStream"] as const) {
+		const stream = await open(how);
+		for (let i = 0; i < 32; i++) stream.write(chunk).catch(quiet);
+	}
+	// 384 KiB is admitted (the native queue holds what the window cannot)
+	// but never all sent, so the finish waits for an acknowledgment. Not on
+	// the streams above: a finish settles the writes waiting there.
+	for (const how of ["createBidiStream", "createUniStream"] as const) {
+		const stream = await open(how);
+		for (let i = 0; i < 6; i++)
+			await withTimeout(stream.write(chunk), 10_000, "admitted write");
+		stream.finishWait().catch(quiet);
+	}
+	setTimeout(() => post({ ready: true, pending: [...pending.keys()] }), 300);
 } else if (side === "read-group") {
 	countPromises("StreamReadGroup");
 	const { StreamReadGroup } = getNativeOrThrow() as unknown as {

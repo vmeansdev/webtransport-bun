@@ -1,8 +1,9 @@
 /**
  * A worker terminated while a native handle has promise operations in flight
  * must leave the process running: a client session's stream opens and
- * accepts and its connection-closed wait, a read group's `next()`, and a
- * server's TLS rotations. They were napi-rs `async fn(&self)` methods, whose
+ * accepts and its connection-closed wait, a read group's `next()`, a
+ * server's TLS rotations, and the stream handles' reads, writes and finish
+ * waits. They were napi-rs `async fn(&self)` methods, whose
  * promise settles through a threadsafe function with no finalizer and whose
  * future borrows the handle: a settle after the worker was gone aborted Node
  * (uv_mutex_lock in napi_call_threadsafe_function), and a handle finalized
@@ -30,6 +31,15 @@ const PENDING: Record<Exclude<TeardownSide, "server" | "client">, string[]> = {
 		"replaceSniCerts",
 		"setUnknownSniPolicy",
 		"updateCert",
+	],
+	streams: [
+		"bidi.finishWait",
+		"bidi.read",
+		"bidi.readBatch",
+		"bidi.write",
+		"uniRecv.read",
+		"uniSend.finishWait",
+		"uniSend.write",
 	],
 };
 

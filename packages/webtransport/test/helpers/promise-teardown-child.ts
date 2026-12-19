@@ -14,7 +14,14 @@ import { generateCertForNames } from "./certs.js";
 import { nextWithTimeout } from "./harness.js";
 
 const side = process.argv[2];
-const SIDES = ["server", "client", "client-streams", "read-group", "tls"];
+const SIDES = [
+	"server",
+	"client",
+	"client-streams",
+	"read-group",
+	"tls",
+	"streams",
+];
 if (!SIDES.includes(side ?? "")) throw new Error(`side ${side}`);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const deadline = setTimeout(() => {
@@ -25,7 +32,10 @@ const deadline = setTimeout(() => {
 const quiet = () => {};
 let served: ServerSession | undefined;
 const server =
-	side === "client" || side === "client-streams" || side === "read-group"
+	side === "client" ||
+	side === "client-streams" ||
+	side === "read-group" ||
+	side === "streams"
 		? createServer({
 				host: "127.0.0.1",
 				port: 0,
@@ -33,6 +43,12 @@ const server =
 				onSession: (session) => {
 					served = session;
 					session.closed.catch(quiet);
+					// The streams side reads one byte from a stream of ours.
+					if (side === "streams")
+						session.createUnidirectionalStream().then((writable) => {
+							writable.on("error", quiet);
+							writable.write(Buffer.from("x"));
+						}, quiet);
 				},
 			})
 		: undefined;

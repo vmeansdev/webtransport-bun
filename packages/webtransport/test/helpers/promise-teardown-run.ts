@@ -32,7 +32,8 @@ export type TeardownSide =
 	| "client"
 	| "client-streams"
 	| "read-group"
-	| "tls";
+	| "tls"
+	| "streams";
 
 export async function runTeardownChild(
 	runtime: keyof typeof RUNTIMES,
