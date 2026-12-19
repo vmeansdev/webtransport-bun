@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import dgram from "node:dgram";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { workerTeardown } from "./worker-teardown.mjs";
 
 // The addon-free subpaths must be importable without loading the native addon
 // (browser/worker consumers rely on it). Count Node-API loads while importing
@@ -18,6 +19,7 @@ const portable = await import("@webtransport-bun/webtransport/portable");
 const sinkReader = await import("@webtransport-bun/webtransport/sink-reader");
 const addonLoadsBeforeRoot = addonLoads;
 const {
+	__TESTING__,
 	connect,
 	createServer,
 	E_INTERNAL,
@@ -312,6 +314,7 @@ export async function main(runtime = "node") {
 		client?.close();
 		await timeout(server.close(), "server shutdown");
 	}
+	await workerTeardown(connect, __TESTING__);
 	console.log(
 		`${runtime} exact-package import + datagram + uni + bidi smoke OK`,
 	);

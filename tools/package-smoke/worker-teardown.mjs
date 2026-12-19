@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import dgram from "node:dgram";
+
+// A terminated worker never closes its server, and a runtime need not
+// finalize the server's handle at teardown (Deno 2.9 does not). The addon's
+// environment cleanup hook must close it in every runtime: its sessions close
+// as at a server close, both event batchers end and the port is released.
+
+const DEADLINE_MS = 8_000;
+
+function delay(milliseconds) {
+	return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function until(read, label) {
+	const deadline = Date.now() + DEADLINE_MS;
+	let last;
+	while (Date.now() < deadline) {
+		last = await read();
+		if (last === true) return;
+		await delay(50);
+	}
+	throw new Error(`${label} not reached within ${DEADLINE_MS}ms (${last})`);
+}
+
+async function bounded(promise, label) {
+	let timer;
+	return Promise.race([
+		promise,
+		new Promise((_, reject) => {
+			timer = setTimeout(
+				() => reject(new Error(`${label} timed out after ${DEADLINE_MS}ms`)),
+				DEADLINE_MS,
+			);
+		}),
+	]).finally(() => clearTimeout(timer));
+}
+
+async function portReleased(port) {
+	const socket = dgram.createSocket("udp4");
+	const bound = await new Promise((resolve) => {
+		socket.once("error", () => resolve(false));
+		socket.bind(port, "127.0.0.1", () => resolve(true));
+	});
+	await new Promise((resolve) => {
+		try {
+			socket.close(resolve);
+		} catch {
+			resolve();
+		}
+	});
+	return bound;
+}
+
+async function startWorker() {
+	const url = new URL("./server-worker.mjs", import.meta.url);
+	if (typeof globalThis.Worker === "function") {
+		const worker = new Worker(url.href, { type: "module" });
+		const port = new Promise((resolve) =>
+			worker.addEventListener("message", (e) => resolve(e.data.port), {
+				once: true,
+			}),
+		);
+		return { port: await bounded(port, "worker server start"), worker };
+	}
+	const { Worker: NodeWorker } = await import("node:worker_threads");
+	const worker = new NodeWorker(url);
+	const port = new Promise((resolve) =>
+		worker.once("message", (m) => resolve(m.port)),
+	);
+	return { port: await bounded(port, "worker server start"), worker };
+}
+
+export async function workerTeardown(connect, testing) {
+	const batchers = () => testing.nativeEventBatchersLiveForTests();
+	const unclosed = () => testing.nativeUnclosedServersForTests();
+	const baseBatchers = batchers();
+	const baseUnclosed = unclosed();
+	assert.equal(typeof baseBatchers, "number", "batcher diagnostic present");
+	assert.equal(typeof baseUnclosed, "number", "server diagnostic present");
+	const { port, worker } = await startWorker();
+	try {
+		assert.equal(batchers(), baseBatchers + 2, "the worker's server batchers");
+		assert.equal(unclosed(), baseUnclosed + 1, "the worker's server is noted");
+		const session = await bounded(
+			connect(`https://127.0.0.1:${port}`, {
+				tls: { insecureSkipVerify: true },
+			}),
+			"connect to the worker's server",
+		);
+		await worker.terminate();
+		const info = await bounded(session.closed, "session close at teardown");
+		assert.equal(info.code, 3993, "closed as at a server close");
+		await until(() => batchers() === baseBatchers, "both batchers end");
+		await until(() => portReleased(port), "the port stops answering");
+		assert.equal(unclosed(), baseUnclosed, "the closed server is forgotten");
+	} finally {
+		await worker.terminate();
+	}
+}
