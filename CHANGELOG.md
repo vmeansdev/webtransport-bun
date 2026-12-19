@@ -1444,6 +1444,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   the chunk is now copied when the write is made, as it was copied before
   sending anyway.
 
+- A worker terminated, or a worker that calls `process.exit()`, while one of
+  its native promises is still pending no longer aborts a Node process or
+  crashes Bun. This covers session datagram sends and reads, stream opens and
+  accepts, drain and capacity waits, stream reads, writes and finishes, read
+  group reads and the server's TLS rotations. Each of these promises settled
+  through a napi-rs function that the worker's teardown had already freed,
+  or its operation read a native handle that the teardown had finalized
+  (Node `uv_mutex_lock` abort, a Bun segmentation fault). They now settle
+  through the same guarded path as `server.close()`. Resolve values and
+  rejection errors are unchanged, with one exception: an operation that
+  panics inside the addon now rejects with `E_INTERNAL: … ended unsettled`
+  instead of the napi-rs panic message.
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes
