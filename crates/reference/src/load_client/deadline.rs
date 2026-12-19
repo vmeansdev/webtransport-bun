@@ -157,14 +157,14 @@ impl Clock {
         // thread once per datagram.
         let mut payload = String::new();
         self.register_rate(schedule, end, rate, move |sequence| {
-            use std::fmt::Write as _;
-            payload.clear();
-            // Writing into a String cannot fail.
-            let _ = match &token {
-                Some(id) => write!(payload, "{id}:{sequence}"),
-                None => write!(payload, "load:datagram:{}", super::next_probe_id()),
+            let bytes = match &token {
+                Some(id) => super::text_payload(&mut payload, format_args!("{id}:{sequence}")),
+                None => super::text_payload(
+                    &mut payload,
+                    format_args!("load:datagram:{}", super::next_probe_id()),
+                ),
             };
-            sender.send_datagram(payload.as_bytes()).is_ok()
+            sender.send_datagram(bytes).is_ok()
         })
     }
 
