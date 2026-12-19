@@ -2,10 +2,10 @@
 
 # ID -> (file, unique context, boolean expression within that context).
 TARGETS = {
-    1702: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
+    1702: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
     1703: ("crates/native/src/session_registry/lifecycle.rs", None, "reap_session(&key, code, reason);"),
-    1601: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
-    1602: ("crates/native/src/spawn_tracked.rs", None, 'crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");'),
+    1601: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::abort_session(&id, 0, b"panic teardown");'),
+    1602: ("crates/native/src/panic_guard.rs", None, 'crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");'),
     1506: ("crates/native/src/spawn_tracked.rs", None, "            f();"),
     12: ('crates/native/src/client/config.rs', None, 'ca_pem.is_some() || !pinned_hashes.is_empty()'),
     65: ('crates/native/src/client/tls.rs', None, '!pinned_hashes.is_empty()'),
@@ -17,7 +17,7 @@ TARGETS = {
     356: ('crates/native/src/server_accept/session_driver.rs', None, 'tx\n                .send(SessionEvent::Closed { id, code, reason })\n                .await\n                .is_err()'),
     357: ('crates/native/src/server_accept/datagram_loop.rs', None, '!datagram_reflector::any_installed()'),
     360: ('crates/native/src/server_accept/datagram_loop.rs', None, 'server_metrics::ServerMetrics::session_queue_cannot_fit(\n                    &sm_dgram.queued_bytes,\n                    lim_dgram.max_queued_bytes_per_session,\n                    lim_dgram.max_datagram_size as u64,\n                )'),
-    367: ('crates/native/src/server_accept/session_driver.rs', 'if is_0rtt {', 'is_0rtt'),
+    367: ('crates/native/src/server_accept/session_driver.rs', 'if arrival == session_registry::Arrival::EarlyData {', 'arrival == session_registry::Arrival::EarlyData'),
     368: ('crates/native/src/server_accept/session_driver.rs', 'if early_data.surfaces_early_session() {',
           'early_data.surfaces_early_session()'),
     369: ('crates/native/src/server_accept/session_driver.rs', None, 'tx\n            .send(SessionEvent::Accepted(SessionAccepted {\n                id: id.to_string(),\n                peer_ip,\n                peer_port,\n            }))\n            .await\n            .is_err()'),

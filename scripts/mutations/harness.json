@@ -1081,7 +1081,7 @@
   ],
   "1948": [
     "crates/wasm/src/endpoint/connect_server.rs",
-    "} else if st.request_headers_seen {",
+    "} else if st.request_headers_seen() {",
     "} else if false {",
     "wasm",
     "endpoint::tests::endpoint_submodule_coverage::initial_request_allows_extensions_and_optimistic_capsules_after_headers",
@@ -1097,8 +1097,8 @@
   ],
   "1950": [
     "crates/native/src/client_stream/write_admit.rs",
-    "return Err(crate::error::from_reason(\"E_BACKPRESSURE_TIMEOUT\"));",
-    "return Err(napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT_EXTRA\"));",
+    "return Err(WriteError::TIMEOUT);",
+    "return Err(napi::Error::from_reason(\"E_BACKPRESSURE_TIMEOUT_EXTRA\").into());",
     "native",
     "client_stream::send_admission_tests::a_place_that_times_out_or_is_dropped_passes_the_turn_r7",
     "exact parked write timeout"
@@ -3217,16 +3217,16 @@
   ],
   "2268": [
     "crates/native/src/client_stream/write_admit.rs",
-    "let data = if n == len {",
-    "if offset > 0 && offset + n == len { return Ok(()); }\n        let data = if n == len {",
+    "    let mut bytes = bytes::Bytes::from(bytes);\n    let mut next_deadline = first_deadline;\n    while !bytes.is_empty() {\n        let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));\n        let (reservation, n) =\n            reserve_piece(&target, turn, b, bytes.len() as u64, deadline).await?;\n        let data = bytes.split_to(n as usize);",
+    "    let mut bytes = bytes::Bytes::from(bytes);\n    let total = bytes.len();\n    let mut next_deadline = first_deadline;\n    while !bytes.is_empty() {\n        let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));\n        let (reservation, n) =\n            reserve_piece(&target, turn, b, bytes.len() as u64, deadline).await?;\n        if bytes.len() < total && n as usize == bytes.len() { drop(reservation); return Ok(()); }\n        let data = bytes.split_to(n as usize);",
     "native",
     "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
     "write returned without its full payload"
   ],
   "2269": [
     "crates/native/src/client_stream/write_admit.rs",
-    "bytes[offset..offset + n].to_vec()",
-    "bytes[offset..offset + n].iter().rev().copied().collect()",
+    "        let data = bytes.split_to(n as usize);",
+    "        let data = bytes::Bytes::from(bytes.split_to(n as usize).iter().rev().copied().collect::<Vec<u8>>());",
     "native",
     "client_stream::client_stream_tests::a_write_larger_than_the_stream_budget_is_queued_in_order",
     "oversized write changed byte order or content"
@@ -15593,7 +15593,7 @@
   ],
   "4930": [
     "crates/native/src/client_stream/write_admit.rs",
-    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        return Err(WriteError::SESSION_CLOSED);\n    }\n    Ok(granted)",
     "Ok(granted)",
     "native",
     "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
@@ -15601,16 +15601,16 @@
   ],
   "4931": [
     "crates/native/src/client_stream/write_admit.rs",
-    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
-    "if session.is_closed() {\n        return Err(napi::Error::from_reason(\"E_STREAM_RESET\"));\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        return Err(WriteError::SESSION_CLOSED);\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        return Err(napi::Error::from_reason(\"E_STREAM_RESET\").into());\n    }\n    Ok(granted)",
     "native",
     "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
     "close at grant must be terminal"
   ],
   "4932": [
     "crates/native/src/client_stream/write_admit.rs",
-    "if session.is_closed() {\n        return Err(session_closed_error());\n    }\n    Ok(granted)",
-    "if session.is_closed() {\n        std::mem::forget(granted); return Err(session_closed_error());\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        return Err(WriteError::SESSION_CLOSED);\n    }\n    Ok(granted)",
+    "if session.is_closed() {\n        std::mem::forget(granted); return Err(WriteError::SESSION_CLOSED);\n    }\n    Ok(granted)",
     "native",
     "client_stream::send_admission_tests::session_end_at_grant_refunds_before_enqueue",
     "granted bytes must be returned"
@@ -18529,8 +18529,8 @@
   ],
   "5623": [
     "crates/native/src/server_accept/session_driver.rs",
-    "            .close(wtransport::VarInt::from_u32(0), b\"panic teardown\");",
-    "            .quic_connection();",
+    "            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");",
+    "            let _ = conn.quic_connection();",
     "native",
     "spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage",
     "the peer must see the close"
@@ -19065,8 +19065,8 @@
   ],
   "5691": [
     "crates/wasm/src/endpoint/stream_dispatch_wt.rs",
-    "            .filter(|st| st.wt_session_id.is_none())",
-    "            .filter(|st| st.wt_session_id.is_some())",
+    "            .filter(|st| st.wt_session_id().is_none())",
+    "            .filter(|st| st.wt_session_id().is_some())",
     "wasm",
     "endpoint::tests::stream_io::incomplete_wt_session_id_never_routes_or_allocates_even_at_fin",
     "panicked"
@@ -19625,8 +19625,8 @@
   ],
   "5761": [
     "crates/native/src/session_napi.rs",
-    "            .unwrap_or_else(|| session_registry::ZeroRttState::new(false));",
-    "            .unwrap_or_else(|| session_registry::ZeroRttState::new(true));",
+    "            session_registry::ZeroRttState::new(session_registry::Arrival::Ordinary)",
+    "            session_registry::ZeroRttState::new(session_registry::Arrival::EarlyData)",
     "native",
     "session::tests::session_handle_exposes_constructor_identity",
     "has_0rtt"
