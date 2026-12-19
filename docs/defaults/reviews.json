@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "2b36530c52631327aa9713fe19be44ce5ec023e8d98404c994ac099c3d22170e",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed."
+    "digest": "b306888975f42ec39aebb9f0542247865211fda603cc312e0a3ea424459e1dee",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -471,8 +471,8 @@
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
-    "digest": "ddd6bb27bea29ef396379f4cd76a343d6bc88b01ea40ce4103dc97ae16b99d19",
-    "reason": "crates/native/src/client_stream/bridges_read.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "78328a13ebd450ff459c535ee3e43a7dfb2166ac46d0999c5ddcbf17adda561a",
+    "reason": "crates/native/src/client_stream/bridges_read.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/discard.rs": {
     "decision": "no-default",
@@ -1051,8 +1051,8 @@
   },
   "file/crates/native/src/read_ownership.rs": {
     "decision": "no-default",
-    "digest": "31044ca3c6d5ac0c2bf4bdab3fd1345471b431a65d1f5865dadabaa3a7c29ff3",
-    "reason": "The renamed ownership update still preserves the consumed state using AcqRel and Acquire ordering."
+    "digest": "a2178cebb7486e7016f5e3997ca8f8f8c792b6639f83cc43e8c2c4735301e530",
+    "reason": "crates/native/src/read_ownership.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: The renamed ownership update still preserves the consumed state using AcqRel and Acquire ordering."
   },
   "file/crates/wasm/build-wasm.sh": {
     "decision": "no-default",
@@ -1201,8 +1201,8 @@
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "a87e386dfb027a14ab53a8fee7090fbb58690a824a2c63f2833e3f15764e86e3",
-    "reason": "crates/native/src/client_stream.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
+    "digest": "69319b9566cc2e9d065385377a98e0de3b13ee7655494e03b4f2ae84437846e4",
+    "reason": "crates/native/src/client_stream.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET; ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
@@ -1216,8 +1216,8 @@
   },
   "file/crates/native/src/client_stream/bidi_lifecycle.rs": {
     "decision": "no-default",
-    "digest": "d7dd45fbd02e78f94a3e9856558dce36e2d1e973e3cbefdf722cf2839f2f12b4",
-    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "8ae66ac73bf2c5e96d7a9b28cc15a39a57ee35f80caea98c5cf55de82a53800b",
+    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_read.rs": {
     "decision": "no-default",
@@ -1266,13 +1266,13 @@
   },
   "file/crates/native/src/client_stream/sink_bridge.rs": {
     "decision": "no-default",
-    "digest": "0f218abd01c52f538c73bbd207155ac87216c90adfc4cd02f7310fd614393808",
-    "reason": "crates/native/src/client_stream/sink_bridge.rs: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "c6ca6d03fa1eec10e6923bf399f88620783f61ec874415993e9fbc60a3c9580f",
+    "reason": "crates/native/src/client_stream/sink_bridge.rs: phase 8 maintainer decisions (native streams) — ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/sink_ref.rs": {
     "decision": "no-default",
-    "digest": "a2392b4340893e0b804bfd42448ed2f3912465240d669ebff06e6a562a6450e0",
-    "reason": "crates/native/src/client_stream/sink_ref.rs: No shipped default value changes. Commits: Key the tracked-task exit stall to one owner so parallel tests cannot claim it"
+    "digest": "fe49cb2dd5cc3567f3dcbff85d56943c060ae5e1dbd8ab9e956044cf26e3e4a8",
+    "reason": "crates/native/src/client_stream/sink_ref.rs: phase 8 maintainer decisions (native streams) — ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: No shipped default value changes. Commits: Key the tracked-task exit stall to one owner so parallel tests cannot claim it"
   },
   "file/crates/native/src/client_stream/uni_recv_handle.rs": {
     "decision": "no-default",
@@ -1281,8 +1281,8 @@
   },
   "file/crates/native/src/client_stream/uni_recv_init.rs": {
     "decision": "no-default",
-    "digest": "64f892eca75dfc9fb5d9660bc13674e7f7644d0fc35f7a91a687cbefed3aa8d5",
-    "reason": "crates/native/src/client_stream/uni_recv_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "2de6faf895f199619f24e1424d568225d9b4f8a67876dc4c63ff4ce994801ae1",
+    "reason": "crates/native/src/client_stream/uni_recv_init.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_read.rs": {
     "decision": "no-default",
