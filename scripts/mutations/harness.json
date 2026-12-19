@@ -18993,7 +18993,7 @@
   ],
   "5682": [
     "crates/native/src/client/connect.rs",
-    "            insecure_skip_verify: self.insecure_skip_verify,",
+    "            insecure_skip_verify: self.trust.insecure_skip_verify(),",
     "            insecure_skip_verify: false,",
     "native",
     "client::client_tests::connect_dispatch_retains_only_the_requested_endpoint_owner",
