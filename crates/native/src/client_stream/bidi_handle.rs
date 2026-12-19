@@ -4,7 +4,7 @@ use super::*;
 use crate::error::WtResult;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
-use napi::bindgen_prelude::{Buffer, Either};
+use napi::bindgen_prelude::Either;
 use napi::{Env, JsTypedArray};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -120,9 +120,9 @@ impl ClientBidiStreamHandle {
         self.feed_read_group_inner(group_id, key, max_bytes).await
     }
 
-    #[napi]
-    pub async fn write(&self, chunk: Buffer) -> Option<String> {
-        match self.write_inner(chunk).await {
+    #[napi(ts_args_type = "chunk: Buffer")]
+    pub async fn write(&self, chunk: WriteChunk) -> Option<String> {
+        match self.write_bytes(chunk.into_vec()).await {
             Ok(()) => None,
             Err(error) => Some(error.reason),
         }

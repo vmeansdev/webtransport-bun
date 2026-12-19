@@ -89,10 +89,6 @@ impl ClientBidiStreamHandle {
         self.read_hold.release();
     }
 
-    pub(crate) async fn write_inner(&self, chunk: napi::bindgen_prelude::Buffer) -> Result<()> {
-        self.write_bytes(chunk.to_vec()).await
-    }
-
     pub(super) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         let _probe_method = await_probe::enter(&await_probe::WRITE_METHOD);
         // A finished/reset stream never accepts more data: reject deterministically

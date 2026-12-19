@@ -109,16 +109,12 @@ impl Drop for ClientUniSendHandle {
 impl ClientUniSendHandle {
     /// Never rejects (see read): resolves null on success, the error code
     /// string on failure.
-    #[napi]
-    pub async fn write(&self, chunk: napi::bindgen_prelude::Buffer) -> Option<String> {
-        match self.write_inner(chunk).await {
+    #[napi(ts_args_type = "chunk: Buffer")]
+    pub async fn write(&self, chunk: WriteChunk) -> Option<String> {
+        match self.write_bytes(chunk.into_vec()).await {
             Ok(()) => None,
             Err(error) => Some(error.reason),
         }
-    }
-
-    pub(crate) async fn write_inner(&self, chunk: napi::bindgen_prelude::Buffer) -> Result<()> {
-        self.write_bytes(chunk.to_vec()).await
     }
 
     pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {

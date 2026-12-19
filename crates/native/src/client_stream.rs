@@ -29,6 +29,7 @@ mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
 mod write_admit;
+mod write_chunk;
 mod write_error;
 mod write_gate;
 
@@ -71,6 +72,7 @@ pub(crate) use state::StreamCmd;
 pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
+pub use write_chunk::WriteChunk;
 
 use bridges_read::{bridge_claim_refused, spawn_recv_bridge_on_with_permit};
 use bridges_write::spawn_bidi_write_bridge_on;
