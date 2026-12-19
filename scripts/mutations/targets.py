@@ -29,8 +29,12 @@ TARGETS = {
     5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
     5894: ('crates/native/src/event_batcher.rs', None, 'taken.await'),
     5909: ('crates/native/src/event_batcher.rs', None, 'self.callback.tsfn.release()'),
-    5911: ('crates/native/src/promise_napi.rs', None, 'Ok(JsError::from(napi::Error::from_reason(reason)).into_unknown(*env))'),
-    5912: ('crates/native/src/promise_napi.rs', None, 'self.send(Err(self.unsettled.to_string()))'),
+    5911: ('crates/native/src/promise_napi.rs', None, 'JsError::from(err).into_unknown(*env)'),
+    5912: ('crates/native/src/promise_napi.rs', None, 'self.send(Err(napi::Error::from_reason(self.unsettled)))'),
+    5913: ('crates/native/src/session_napi/ops.rs', None, 'env.spawn_settled(UNSETTLED, async move {\n            // Uncounted before it settles, so a caller that has seen it\n            // settle reads the counters without it.\n            let _guard = guard;\n            fut.await\n        })'),
+    5914: ('crates/native/src/client/session_ops.rs', None, 'env.spawn_settled(UNSETTLED, async move {\n            let Some(conn) = conn else { return Ok(()) };\n            CLIENT_RUNTIME\n                .spawn(async move { conn.draining().await })\n                .await\n                .map_err(wt_from_upstream_error)?;\n            Ok(())\n        })'),
+    5915: ('crates/native/src/promise_napi.rs', None, 'status == napi::Status::Closing'),
+    5916: ('crates/native/src/promise_napi.rs', None, 'settle.is_live()'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -39,8 +43,12 @@ ALTERNATE = {
     5867: 'false',
     5894: 'std::future::pending::<()>().await',
     5909: '()',
-    5911: 'env.create_error(napi::Error::from_reason(reason)).map(JsObject::into_unknown)',
+    5911: 'env.create_error(err).map_or_else(|_| JsError::from(napi::Error::from_reason("")).into_unknown(*env), JsObject::into_unknown)',
     5912: '()',
+    5913: 'env.spawn_future(async move {\n            // Uncounted before it settles, so a caller that has seen it\n            // settle reads the counters without it.\n            let _guard = guard;\n            fut.await\n        })',
+    5914: 'env.spawn_future(async move {\n            let Some(conn) = conn else { return Ok(()) };\n            CLIENT_RUNTIME\n                .spawn(async move { conn.draining().await })\n                .await\n                .map_err(wt_from_upstream_error)?;\n            Ok(())\n        })',
+    5915: 'false',
+    5916: 'false',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -76,6 +84,8 @@ RESUMPTION = ("native/client/native-0rtt.test.ts",
 DELIVERY = ("native/internals/native-fallback-contracts.test.ts",
             "dedicated receive runtime delivers stream responses and session events without spurious failures")
 
+TEARDOWN = "native/session/session-promise-worker-teardown.test.ts"
+
 ADDON = {
     12: (TLS, "connect with serverName and caPem passes strict SNI/cert verification", UNTRUSTED),
     65: (TLS, "connect with serverCertificateHashes (pinned) succeeds against the matching cert", UNTRUSTED),
@@ -108,6 +118,12 @@ ADDON = {
     5912: ("native/internals/native-promise-settle.test.ts",
            "rejects when its settler is dropped unsettled",
            ["timeout after 3000ms: unsettled rejects"]),
+    5913: (TEARDOWN, "leaves the node process running (server session)", ['"exitCode": 134']),
+    5914: (TEARDOWN, "leaves the node process running (client session)", ['"exitCode": 134']),
+    5915: (TEARDOWN, "leaves the node process running (server session)", ['"stderr": true']),
+    5916: ("native/internals/native-promise-settle.test.ts",
+           "resolves to the value its task returned, made on the JS thread",
+           ["timeout after 3000ms: resolves"]),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.

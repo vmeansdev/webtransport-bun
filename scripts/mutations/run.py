@@ -133,7 +133,8 @@ from split_shards import SPLITS
 # fixes add eight native probes: 5901-5906 open rust-guide-31 and 5907-5908
 # open rust-guide-32; the addon probe 5909 runs in core. The review of close's
 # promise adds the native probe 5910, which joins rust-guide-32, and addon
-# probes 5911-5912, which run in core; 5897 moves to the drain's end.
+# probes 5911-5912, which run in core; 5897 moves to the drain's end. The
+# session promise conversion adds addon probes 5913-5916, which run in core.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
