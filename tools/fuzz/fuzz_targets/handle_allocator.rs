@@ -7,7 +7,7 @@ mod handle_impl {
 
     /// Zero picks the fresh allocator, so the constructor the endpoint uses is
     /// fuzzed too; any other value starts mid-space.
-    pub fn allocator_from_next(next: u32) -> HandleAllocator {
+    pub(crate) fn allocator_from_next(next: u32) -> HandleAllocator {
         if next == 0 {
             HandleAllocator::new()
         } else {
