@@ -6,6 +6,13 @@ use crate::server_tls::build_default_dev_resolver;
 use std::sync::Arc;
 use tokio::sync::watch;
 
+/// Closes as `close()` does, minus the promise.
+async fn close(handle: &ServerHandle) {
+    let drain = handle.begin_closing().expect("close");
+    let err = drain.await;
+    assert!(err.is_none(), "close: {err:?}");
+}
+
 fn self_signed_pem() -> (String, String) {
     let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
     let cert_pem = identity
@@ -83,7 +90,7 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
     assert_eq!(after_remove.sni_server_names, ["y.example"]);
     assert_eq!(after_remove.unknown_sni_policy, "default");
     let _ = handle.metrics_snapshot().expect("metrics");
-    handle.close().await.expect("close");
+    close(&handle).await;
     let after_close = handle
         .remove_sni_cert("y.example".into())
         .await
@@ -117,7 +124,7 @@ async fn close_still_stops_a_server_whose_locks_are_poisoned() {
     poison(&handle.core.state);
     poison(&handle.core.session_tx);
     poison(&handle.core.log_tx);
-    handle.close().await.expect("close");
+    close(&handle).await;
     assert!(shutdown_rx.changed().await.is_ok(), "the accept loop stops");
     assert!(sessions.recv().await.is_none(), "session events end");
     assert!(logs.recv().await.is_none(), "log events end");
@@ -192,19 +199,22 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let (session_tx, sessions) = tokio::sync::mpsc::channel(1);
     let (log_tx, logs) = tokio::sync::mpsc::channel(1);
-    let handle = ServerHandle::for_test(
-        server_id,
-        9,
-        metrics,
-        ServerRuntimeState {
-            shutdown_tx: Some(shutdown_tx),
-            tls_resolver: build_default_dev_resolver().expect("resolver"),
-            explicit_default_cert: true,
-        },
-    );
-    *handle.core.session_tx.lock().unwrap() = Some(session_tx);
-    *handle.core.log_tx.lock().unwrap() = Some(log_tx);
-    super::teardown::note_open(&handle.core, env_key, tokio::runtime::Handle::current());
+    let handle = ServerHandle {
+        port: 9,
+        core: Arc::new(super::ServerCore {
+            server_id,
+            metrics,
+            session_tx: std::sync::Mutex::new(Some(session_tx)),
+            log_tx: std::sync::Mutex::new(Some(log_tx)),
+            state: std::sync::Mutex::new(ServerRuntimeState {
+                shutdown_tx: Some(shutdown_tx),
+                tls_resolver: build_default_dev_resolver().expect("resolver"),
+                explicit_default_cert: true,
+            }),
+            runtime: tokio::runtime::Handle::current(),
+        }),
+    };
+    super::teardown::note_open(&handle.core, env_key);
     NotedServer {
         handle,
         shutdown_rx,
@@ -268,7 +278,7 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
     let env_key = 0x5e4e_0002;
     let closed = noted_server(u64::MAX - 35, env_key, Arc::default());
     let finalized = noted_server(u64::MAX - 36, env_key, Arc::default());
-    closed.handle.close().await.expect("close");
+    close(&closed.handle).await;
     assert!(
         !super::teardown::is_noted(u64::MAX - 35),
         "close forgets it"
@@ -288,4 +298,41 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
         closed.handle.core.session_tx.lock().unwrap().is_some(),
         "the teardown closed a closed server again"
     );
+}
+
+/// close() takes its first step before it returns, on the JS thread: the
+/// server is forgotten, stops accepting and ends session events before the
+/// drain is first polled, so a worker torn down straight after close() never
+/// finds it noted. The drain owns the server: the handle finalized under it
+/// (Bun does at a worker's teardown) leaves what it reads intact.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() {
+    let env_key = 0x5e4e_0004;
+    let metrics = Arc::new(ServerMetrics::default());
+    let held_socket = Arc::new(());
+    metrics.udp_socket.record_token(&held_socket);
+    let mut server = noted_server(u64::MAX - 37, env_key, metrics);
+    let drain = server.handle.begin_closing().expect("close begins");
+    assert!(
+        !super::teardown::is_noted(u64::MAX - 37),
+        "forgotten when close() returns"
+    );
+    assert!(
+        server.shutdown_rx.has_changed().unwrap_or(true),
+        "the accept loop is told to stop when close() returns"
+    );
+    assert!(
+        matches!(
+            server.sessions.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        ),
+        "session events end when close() returns"
+    );
+    drop(server.handle);
+    drop(held_socket);
+    let bound = std::time::Duration::from_secs(5);
+    let err = tokio::time::timeout(bound, drain).await;
+    assert!(matches!(err, Ok(None)), "the drain ends cleanly: {err:?}");
+    let logs = tokio::time::timeout(bound, server.logs.recv()).await;
+    assert!(matches!(logs, Ok(None)), "log events end with the drain");
 }

@@ -1,7 +1,8 @@
 //! NAPI bindings for ServerHandle. Risk-module coverage floors target `server.rs` logic.
 use napi::bindgen_prelude::Uint8Array;
-use napi::{Env, JsFunction, Result};
+use napi::{Env, JsFunction, JsObject, Result};
 use napi_derive::napi;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -86,9 +87,9 @@ impl ServerHandle {
             .map_err(wt_from_reason)
     }
 
-    #[napi]
-    pub async fn close(&self) -> Result<()> {
-        self.close_impl().await
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn close(&self, env: Env) -> Result<JsObject> {
+        self.close_impl(&env)
     }
 
     #[napi(js_name = "sendDatagramMirror")]

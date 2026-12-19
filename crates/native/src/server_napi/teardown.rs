@@ -13,20 +13,22 @@ use crate::runtime_events::report_stderr;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
 
-/// What closing a server takes, shared by its handle and its environment's
-/// teardown.
+/// What closing a server takes, shared by its handle, the close in flight and
+/// its environment's teardown.
 pub(super) struct ServerCore {
     pub(super) server_id: u64,
     pub(super) metrics: Arc<ServerMetrics>,
     pub(super) session_tx: Mutex<Option<tokio::sync::mpsc::Sender<SessionEvent>>>,
     pub(super) log_tx: Mutex<Option<tokio::sync::mpsc::Sender<LogEvent>>>,
     pub(super) state: Mutex<ServerRuntimeState>,
+    /// The runtime the drain runs on, taken at create: neither close nor the
+    /// teardown hook reaches for the runtime statics.
+    pub(super) runtime: tokio::runtime::Handle,
 }
 
 /// Held weakly, so a server JS drops unclosed still stops when its handle is
-/// finalized, and with the runtime its drain runs on: the hook never reaches
-/// for the runtime statics.
-type Unclosed = (Weak<ServerCore>, tokio::runtime::Handle);
+/// finalized.
+type Unclosed = Weak<ServerCore>;
 
 static UNCLOSED: Lazy<EnvTeardown<u64, Unclosed>> = Lazy::new(Default::default);
 
@@ -34,8 +36,8 @@ pub(super) fn watch_env(env: &mut Env) -> Result<usize> {
     UNCLOSED.watch(env, release_env)
 }
 
-pub(super) fn note_open(core: &Arc<ServerCore>, env_key: usize, runtime: tokio::runtime::Handle) {
-    UNCLOSED.note(core.server_id, env_key, (Arc::downgrade(core), runtime));
+pub(super) fn note_open(core: &Arc<ServerCore>, env_key: usize) {
+    UNCLOSED.note(core.server_id, env_key, Arc::downgrade(core));
 }
 
 /// The server was closed or finalized: its environment's teardown must not
@@ -60,11 +62,12 @@ pub(crate) fn unclosed_servers() -> usize {
 pub(super) fn release_env(env_key: usize) {
     // A panic must not unwind into the host's teardown.
     let _ = panic_guard::catch_panic(|| {
-        for (_, (core, runtime)) in UNCLOSED.release(env_key) {
+        for (_, core) in UNCLOSED.release(env_key) {
             let Some(core) = core.upgrade() else {
                 continue;
             };
             let log = core.begin_close();
+            let runtime = core.runtime.clone();
             runtime.spawn(async move {
                 if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {
                     report_stderr!(

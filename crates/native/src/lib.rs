@@ -125,6 +125,7 @@ mod napi_diagnostics;
 pub mod native_memory;
 pub mod panic_guard;
 pub mod payload_buffer;
+mod promise_napi;
 pub mod quic_lb;
 pub mod quic_runtime;
 pub mod rate_limit;

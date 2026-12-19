@@ -4,7 +4,9 @@
  * not). The worker environment's cleanup hook closes the server as close()
  * would: its sessions close as at a server close, the port stops answering
  * and both event batchers end. A server the worker closed itself is forgotten
- * at its close, so the teardown never closes it again.
+ * at its close, so the teardown never closes it again, and a close still in
+ * flight when the worker goes finishes on its own server: the handle the
+ * worker's runtime finalizes is not what the drain reads.
  */
 import { describe, expect, it } from "bun:test";
 import dgram from "node:dgram";
@@ -56,6 +58,7 @@ async function portReleased(port: number): Promise<boolean> {
 
 async function startServerWorker(
 	close: boolean,
+	inFlight = false,
 ): Promise<{ worker: Worker; port: number }> {
 	const worker = new Worker(
 		new URL("../../helpers/idle-server-worker.ts", import.meta.url).href,
@@ -65,7 +68,7 @@ async function startServerWorker(
 			worker.addEventListener("message", (e) => resolve(e.data.port), {
 				once: true,
 			});
-			worker.postMessage({ close });
+			worker.postMessage({ close, inFlight });
 		}),
 		8000,
 		"the worker's server starts",
@@ -137,6 +140,40 @@ describe("a worker terminated with its native server", () => {
 			await sleep(300);
 			expect(unclosed()).toBe(baseUnclosed);
 			expect(batchers()).toBe(baseBatchers);
+		} finally {
+			worker.terminate();
+		}
+	}, 30_000);
+
+	it("lets a close in flight finish on its own server when the worker goes", async () => {
+		const baseBatchers = await settled(batchers, "batcher count settled");
+		const baseUnclosed = await settled(unclosed, "server count settled");
+		const { worker, port } = await startServerWorker(false, true);
+		try {
+			const terminated = performance.now();
+			worker.terminate();
+			await waitFor(
+				batchers,
+				(n) => n === baseBatchers,
+				5000,
+				10,
+				"the batchers end with the close",
+			);
+			// Bun finalizes the handle at teardown. A drain that read the
+			// server through it would find no socket witness and wait out
+			// its whole socket bound (about a second) before ending.
+			expect(
+				performance.now() - terminated,
+				"the drain ends without waiting out its socket bound",
+			).toBeLessThan(500);
+			await waitFor(
+				() => portReleased(port),
+				(free) => free,
+				5000,
+				50,
+				"the port stops answering",
+			);
+			expect(unclosed(), "the close forgot the server").toBe(baseUnclosed);
 		} finally {
 			worker.terminate();
 		}

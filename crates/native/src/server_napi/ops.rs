@@ -16,19 +16,38 @@ impl ServerHandle {
         })
     }
 
-    /// The registry entry goes first, so the environment's teardown never
-    /// closes a server a second time once its close has begun.
-    pub(super) async fn close_impl(&self) -> Result<()> {
+    /// Close's first step, on the JS thread before `close()` returns, and the
+    /// drain still to run. The registry entry goes first, so the
+    /// environment's teardown never closes a server a second time once its
+    /// close has begun. The drain owns the core: a handle finalized while it
+    /// runs (a worker torn down mid-close) leaves what it reads intact.
+    pub(super) fn begin_closing(
+        &self,
+    ) -> Result<impl Future<Output = Option<String>> + Send + 'static> {
         teardown::forget(self.core.server_id);
         let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
-        if let Some(msg) = self
-            .core
-            .drain(close_log, CloseDrainTiming::production())
-            .await
-        {
-            return Err(napi::Error::from_reason(msg));
+        let core = Arc::clone(&self.core);
+        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })
+    }
+
+    /// The promise settles through a callback the environment's teardown
+    /// finalizes, so a close still draining when its worker is terminated
+    /// settles nothing rather than touching a freed function.
+    pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
+        let drain = self.begin_closing()?;
+        match crate::promise_napi::promise(env, "E_INTERNAL: server close ended unsettled") {
+            Ok((promise, settle)) => {
+                self.core.runtime.spawn(async move {
+                    settle.settle(drain.await.map_or(Ok(()), Err));
+                });
+                Ok(promise)
+            }
+            Err(err) => {
+                // The close has begun: its drain runs even if JS cannot be told.
+                self.core.runtime.spawn(drain);
+                Err(err)
+            }
         }
-        Ok(())
     }
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {

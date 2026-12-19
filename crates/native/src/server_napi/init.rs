@@ -22,6 +22,7 @@ impl ServerHandle {
                 session_tx: Mutex::new(None),
                 log_tx: Mutex::new(None),
                 state: Mutex::new(state),
+                runtime: tokio::runtime::Handle::current(),
             }),
         }
     }
@@ -144,8 +145,9 @@ impl ServerHandle {
                     explicit_default_cert: !tls_config.default_cert_pem.trim().is_empty()
                         && !tls_config.default_key_pem.trim().is_empty(),
                 }),
+                runtime: crate::RUNTIME.handle().clone(),
             });
-            super::teardown::note_open(&core, env_key, crate::RUNTIME.handle().clone());
+            super::teardown::note_open(&core, env_key);
             Ok(Self {
                 // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.
                 port: u32::from(bound_port),
