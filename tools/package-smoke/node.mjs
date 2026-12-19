@@ -314,7 +314,7 @@ export async function main(runtime = "node") {
 		client?.close();
 		await timeout(server.close(), "server shutdown");
 	}
-	await workerTeardown(connect, __TESTING__);
+	await workerTeardown(connect, createServer, __TESTING__);
 	console.log(
 		`${runtime} exact-package import + datagram + uni + bidi smoke OK`,
 	);
