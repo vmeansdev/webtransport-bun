@@ -287,7 +287,7 @@ describe("rust lint policy gate", () => {
 		const lines = (root: string) =>
 			readFileSync(join(root, NATIVE_LIB), "utf8").split("\n").length;
 
-		it("rejects a #[napi] async fn, past docs and other attributes", () => {
+		it("rejects a napi async fn, past docs and other attributes", () => {
 			const root = copyRepo();
 			const at = lines(root) + 1;
 			append(
@@ -319,7 +319,7 @@ describe("rust lint policy gate", () => {
 			);
 		}, 25_000);
 
-		it("accepts a plain async fn, a #[napi] fn returning a promise, and mentions outside code", () => {
+		it("accepts a plain async fn, a napi fn returning a promise, and mentions outside code", () => {
 			const root = copyRepo();
 			append(
 				root,
