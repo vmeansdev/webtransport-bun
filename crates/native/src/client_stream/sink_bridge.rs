@@ -93,6 +93,25 @@ pub(super) fn open_read_sink_common(
             "E_SINK_BAD_BUFFER: expected a Uint8Array view from offset 0".to_string(),
         );
     }
+    // The sink task writes through a raw pointer for as long as it runs, and
+    // the pin below keeps the buffer alive but not attached: a plain
+    // ArrayBuffer can be transferred or detached under it. Only a
+    // SharedArrayBuffer is never detachable.
+    match is_detachable(env, &value.arraybuffer) {
+        Ok(false) => {}
+        Ok(true) => {
+            sab_ref.release(env);
+            rollback(recv_stream, stream_guard);
+            return Either::B(
+                "E_SINK_BAD_BUFFER: expected a view over a SharedArrayBuffer".to_string(),
+            );
+        }
+        Err(_) => {
+            sab_ref.release(env);
+            rollback(recv_stream, stream_guard);
+            return Either::B("E_SINK_INTERNAL: buffer kind check failed".to_string());
+        }
+    }
     // The task's exit callback: queued from the task once it has stopped
     // writing, run on the JS thread, where the pin can be dropped. Unref'd so
     // an idle callback never holds the event loop open.
@@ -114,9 +133,11 @@ pub(super) fn open_read_sink_common(
     };
     let len = view.len();
     let base = ring_base(view);
-    // SAFETY: `sab_ref` pins the buffer until the sink task has exited. The
-    // package is the only caller and passes a SharedArrayBuffer it has just
-    // allocated, which cannot be detached and has no other producer.
+    // SAFETY: `sab_ref` pins the buffer until the sink task has exited, and
+    // the check above refused every buffer but a SharedArrayBuffer, which
+    // cannot be detached. The package allocates it fresh, so it has no other
+    // producer; a direct caller that writes into the ring breaks the ring's
+    // records, never memory safety.
     let ring = match unsafe {
         SinkRing::init(
             base,

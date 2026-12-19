@@ -1898,6 +1898,11 @@ in the document named:
   `E_SINK_FRAME_FAULT`, `E_SINK_INTERNAL`, `E_SINK_LIMIT`, `E_SINK_OVERSIZED`,
   `E_SINK_READ_ACTIVE`, `E_SINK_STALLED`). Those are **experimental** with the
   sink and may change in a 1.x minor. Native sink admission failures use a plain `Error` whose message starts with the complete sink code. The capacity refusal is `E_SINK_LIMIT`, optionally followed by a colon or whitespace and diagnostic text.
+  Called directly on the addon's stream handle, `openReadSink` refuses a
+  view whose buffer is not a `SharedArrayBuffer` with `E_SINK_BAD_BUFFER` (a
+  plain or resizable `ArrayBuffer` can be detached while the sink writes into
+  it). The package always passes a fresh `SharedArrayBuffer`, so the refusal
+  is not reachable through it.
 - **Error messages are not stable**: match on `.code` (and `.name` under
   `strictW3CErrors`), never on `.message`. The two engines word the same
   refusal differently (a bare code, a code repeated as a prefix, a wrapper code

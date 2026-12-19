@@ -91,7 +91,8 @@ use sink_bridge::{
     open_read_sink_common, sink_release_buffer_common, sink_stats_common, wait_sink_exit,
 };
 use sink_ref::{
-    CountedRef, SinkBufferRef, SinkOpenCtx, fire_sink_stop, release_sink_buffer_ref, sink_of,
+    CountedRef, SinkBufferRef, SinkOpenCtx, fire_sink_stop, is_detachable, release_sink_buffer_ref,
+    sink_of,
 };
 use state::{
     LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,

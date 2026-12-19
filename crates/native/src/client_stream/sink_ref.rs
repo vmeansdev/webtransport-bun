@@ -79,3 +79,21 @@ pub(super) fn fire_sink_stop(slot: &Mutex<Option<Arc<ActiveSink>>>) {
         sink.stop.fire();
     }
 }
+
+/// N-API reports a SharedArrayBuffer as not an ArrayBuffer (V8 and
+/// JavaScriptCore alike), so `true` means the view's buffer can be detached.
+#[expect(
+    unsafe_code,
+    reason = "napi-rs has no safe ArrayBuffer kind query; one napi_is_arraybuffer call on this scope's handles"
+)]
+pub(super) fn is_detachable(env: Env, buffer: &napi::JsArrayBuffer) -> Result<bool> {
+    use napi::NapiRaw;
+    // SAFETY: the handle is live for this call's scope on the JS thread.
+    let value = unsafe { buffer.raw() };
+    let mut detachable = false;
+    // SAFETY: `env` and `value` belong to the same live call scope.
+    napi::check_status!(unsafe {
+        napi::sys::napi_is_arraybuffer(env.raw(), value, &mut detachable)
+    })?;
+    Ok(detachable)
+}

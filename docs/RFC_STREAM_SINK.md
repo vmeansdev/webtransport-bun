@@ -254,11 +254,12 @@ deferred reads temporarily take the RecvStream out and put it back (client_strea
 
 **Open path.** Sync napi `open_read_sink(sab_view: Uint8Array, opts) -> Either<SinkOpenInfo,
 String>` (never-reject: all failures are in-band strings). The TS wrapper allocates the SAB
-(native never creates one); native validates layout/options, writes the config line, takes the
-RecvStream via the CAS above, creates a `napi_ref` on the SAB held in the handle struct, and
-spawns the sink task on `RUNTIME`. **The sink task owns no napi values** — the Bun
-rejected-async self-ref leak class (client_stream.rs:1435) is structurally impossible on the hot
-path.
+(native never creates one); native refuses a view over anything but a SharedArrayBuffer
+(`E_SINK_BAD_BUFFER`: a plain ArrayBuffer can be detached under the running task), validates
+layout/options, writes the config line, takes the RecvStream via the CAS above, creates a
+`napi_ref` on the SAB held in the handle struct, and spawns the sink task on `RUNTIME`. **The
+sink task owns no napi values** — the Bun rejected-async self-ref leak class
+(client_stream.rs:1435) is structurally impossible on the hot path.
 
 **Sink task.** Owns the RecvStream; loops `read_chunk(min(64 KiB, cap/4 − 32), true)` directly
 (zero-copy discard precedent, client_stream.rs:224–240), bypassing the mpsc bridge entirely.
