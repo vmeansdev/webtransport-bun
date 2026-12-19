@@ -5,24 +5,25 @@
 //! `Env::spawn_future`, through a threadsafe function it gives no finalizer,
 //! so settling it after the environment is torn down (a Node worker
 //! terminated while the call is in flight) uses a function the host has
-//! freed, and Node aborts the process. This promise settles through a napi-rs
-//! `ThreadsafeFunction`, which its finalizer marks aborted at teardown: a
-//! settle after that is refused and touches nothing.
+//! freed, and Node aborts the process. This promise settles through a
+//! threadsafe function made the same way, with no JavaScript target, and with
+//! a finalizer that marks it gone: a settle after that touches nothing.
 
 use std::future::Future;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use napi::bindgen_prelude::ToNapiValue;
-use napi::threadsafe_function::{
-    ErrorStrategy, ThreadSafeCallContext, ThreadsafeFunction, ThreadsafeFunctionCallMode,
-};
+use napi::sys::{napi_env, napi_threadsafe_function};
 use napi::{Env, JsError, JsObject, JsUnknown, NapiRaw, NapiValue, Result};
 
 /// Settles its promise once with a `T`, made into a JS value on the JS
 /// thread. Dropped unsettled, because the task holding it panicked or never
 /// ran, it rejects with the reason it was made with.
 pub(crate) struct Settle<T: ToNapiValue + Send + 'static = ()> {
-    tsfn: Option<ThreadsafeFunction<Result<T>, ErrorStrategy::Fatal>>,
+    settler: Option<Settler>,
     unsettled: &'static str,
+    _value: PhantomData<fn(T)>,
 }
 
 impl<T: ToNapiValue + Send + 'static> Settle<T> {
@@ -33,31 +34,50 @@ impl<T: ToNapiValue + Send + 'static> Settle<T> {
     /// False when the promise was already rejected because no settling
     /// function could be made: settling this one does nothing.
     fn is_live(&self) -> bool {
-        self.tsfn.is_some()
+        self.settler.is_some()
     }
 
+    #[expect(
+        unsafe_code,
+        reason = "calling and releasing a raw threadsafe function; each napi call is one block"
+    )]
     fn send(&mut self, outcome: Result<T>) {
-        if let Some(tsfn) = self.tsfn.take() {
-            let status = tsfn.call(outcome, ThreadsafeFunctionCallMode::NonBlocking);
-            if status == napi::Status::Closing {
-                forget_closing(tsfn);
-            }
-            crate::report_tsfn_status("promise", status);
+        let Some(settler) = self.settler.take() else {
+            return;
+        };
+        // Held across the call and the release, so the environment's
+        // teardown cannot free the function between them.
+        let gone = settler.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        if *gone {
+            return;
         }
+        let data = Box::into_raw(Box::new(outcome));
+        // SAFETY: the function is live (its finalizer has not run, and cannot
+        // until the lock is released) and this is its one call.
+        let status = napi::Status::from(unsafe {
+            napi::sys::napi_call_threadsafe_function(
+                settler.tsfn,
+                data.cast(),
+                napi::sys::ThreadsafeFunctionCallMode::nonblocking,
+            )
+        });
+        if status != napi::Status::Ok {
+            // SAFETY: refused, so the callback never takes the box back.
+            drop(unsafe { Box::from_raw(data) });
+        }
+        // A settle refused because the environment is closing hands the
+        // function's one thread back with it: releasing it again is an error.
+        if status != napi::Status::Closing {
+            // SAFETY: as above; this thread's one release.
+            unsafe {
+                napi::sys::napi_release_threadsafe_function(
+                    settler.tsfn,
+                    napi::sys::ThreadsafeFunctionReleaseMode::release,
+                );
+            }
+        }
+        crate::report_tsfn_status("promise", status);
     }
-}
-
-/// A settle refused because the environment is closing: Node takes back the
-/// function's reference with the refused call, so napi-rs releasing it again
-/// on drop fails, and napi-rs asserts that it does not. The host's finalizer
-/// frees the function itself; this keeps only napi-rs's handle, once per
-/// promise left at a teardown.
-#[expect(
-    clippy::mem_forget,
-    reason = "the host already took back the reference napi-rs's drop would release"
-)]
-fn forget_closing<T: 'static>(tsfn: ThreadsafeFunction<T, ErrorStrategy::Fatal>) {
-    std::mem::forget(tsfn);
 }
 
 impl<T: ToNapiValue + Send + 'static> Drop for Settle<T> {
@@ -65,6 +85,20 @@ impl<T: ToNapiValue + Send + 'static> Drop for Settle<T> {
         self.send(Err(napi::Error::from_reason(self.unsettled)));
     }
 }
+
+/// One promise's threadsafe function, and whether the host has finalized it.
+struct Settler {
+    tsfn: napi_threadsafe_function,
+    gone: Arc<Mutex<bool>>,
+}
+
+#[expect(
+    unsafe_code,
+    reason = "a threadsafe function handle is a raw pointer napi lets any thread call and release"
+)]
+// SAFETY: napi_call_threadsafe_function and napi_release_threadsafe_function
+// may be called from any thread; `gone` keeps them off a freed function.
+unsafe impl Send for Settler {}
 
 /// `Env::spawn_future`, settled through a [`Settle`].
 pub(crate) trait SpawnSettled {
@@ -97,14 +131,6 @@ impl SpawnSettled for Env {
 #[derive(Clone, Copy)]
 struct Deferred(napi::sys::napi_deferred);
 
-#[expect(
-    unsafe_code,
-    reason = "a napi deferred is a raw pointer; it moves to the runtime only inside the threadsafe function's callback"
-)]
-// SAFETY: the pointer is only dereferenced by napi on the JS thread, in the
-// threadsafe function's callback, which is where napi-rs runs that closure.
-unsafe impl Send for Deferred {}
-
 /// A pending promise and what settles it. `unsettled` is the rejection a
 /// `Settle` dropped without settling gives.
 ///
@@ -129,8 +155,8 @@ pub(crate) fn promise<T: ToNapiValue + Send + 'static>(
     // SAFETY: napi_create_promise just returned `raw` as a promise of `env`.
     let promise = unsafe { JsObject::from_raw_unchecked(env.raw(), raw) };
     let deferred = Deferred(deferred);
-    let tsfn = match settler::<T>(env, deferred) {
-        Ok(tsfn) => Some(tsfn),
+    let settler = match settler::<T>(env, deferred) {
+        Ok(settler) => Some(settler),
         Err(err) => {
             // The callback holding the deferred never ran, so this is its
             // one settle.
@@ -138,21 +164,96 @@ pub(crate) fn promise<T: ToNapiValue + Send + 'static>(
             None
         }
     };
-    Ok((promise, Settle { tsfn, unsettled }))
+    Ok((
+        promise,
+        Settle {
+            settler,
+            unsettled,
+            _value: PhantomData,
+        },
+    ))
 }
 
-fn settler<T: ToNapiValue + Send + 'static>(
-    env: &Env,
-    deferred: Deferred,
-) -> Result<ThreadsafeFunction<Result<T>, ErrorStrategy::Fatal>> {
-    let target = env.create_function("wtSettle", settle_noop)?;
-    let mut deferred = Some(deferred);
-    target.create_threadsafe_function(0, move |ctx: ThreadSafeCallContext<Result<T>>| {
-        if let Some(deferred) = deferred.take() {
-            settle_deferred(&ctx.env, deferred, ctx.value);
-        }
-        Ok(Vec::<JsUnknown>::new())
-    })
+/// A threadsafe function with no JavaScript target, as napi-rs makes for its
+/// own promises, whose callback settles `deferred` and whose finalizer marks
+/// it gone.
+#[expect(
+    unsafe_code,
+    reason = "napi-rs has no threadsafe function without a JS target; each napi call is one block"
+)]
+fn settler<T: ToNapiValue + Send + 'static>(env: &Env, deferred: Deferred) -> Result<Settler> {
+    let mut name = std::ptr::null_mut();
+    // SAFETY: `env` is live, on its JS thread; the name is valid UTF-8.
+    napi::check_status!(unsafe {
+        napi::sys::napi_create_string_utf8(env.raw(), c"wtSettle".as_ptr(), 8, &mut name)
+    })?;
+    let gone = Arc::new(Mutex::new(false));
+    let finalize_data = Arc::into_raw(Arc::clone(&gone)).cast_mut();
+    let mut tsfn = std::ptr::null_mut();
+    // SAFETY: as above. No JS function is given, so the callback is what runs;
+    // the finalizer takes back `finalize_data`, and the context is the
+    // deferred the callback settles.
+    let status = unsafe {
+        napi::sys::napi_create_threadsafe_function(
+            env.raw(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name,
+            0,
+            1,
+            finalize_data.cast(),
+            Some(mark_gone),
+            deferred.0.cast(),
+            Some(settle_on_js_thread::<T>),
+            &mut tsfn,
+        )
+    };
+    if let Err(err) = napi::check_status!(status) {
+        // SAFETY: never handed to a function, so taken back once, here.
+        drop(unsafe { Arc::from_raw(finalize_data) });
+        return Err(err);
+    }
+    Ok(Settler { tsfn, gone })
+}
+
+/// The finalizer, on the JS thread, once the function is released or its
+/// environment is torn down: after it, the function is freed.
+#[expect(
+    unsafe_code,
+    reason = "a threadsafe function finalizer is a raw N-API callback"
+)]
+unsafe extern "C" fn mark_gone(
+    _env: napi_env,
+    data: *mut std::ffi::c_void,
+    _hint: *mut std::ffi::c_void,
+) {
+    // SAFETY: `data` is the `Arc` `settler` leaked for this function, and the
+    // finalizer runs once.
+    let gone = unsafe { Arc::from_raw(data.cast_const().cast::<Mutex<bool>>()) };
+    *gone.lock().unwrap_or_else(PoisonError::into_inner) = true;
+}
+
+/// The callback, on the JS thread, with the outcome `send` boxed. A null
+/// environment means the function is being torn down with the call queued:
+/// the outcome is dropped and the promise left pending.
+#[expect(
+    unsafe_code,
+    reason = "a threadsafe function callback is a raw N-API callback"
+)]
+unsafe extern "C" fn settle_on_js_thread<T: ToNapiValue>(
+    env: napi_env,
+    _js_callback: napi::sys::napi_value,
+    context: *mut std::ffi::c_void,
+    data: *mut std::ffi::c_void,
+) {
+    // SAFETY: `data` is the box `send` handed to its one accepted call.
+    let outcome = unsafe { Box::from_raw(data.cast::<Result<T>>()) };
+    if env.is_null() {
+        return;
+    }
+    // SAFETY: a non-null `env` is this callback's live environment.
+    let env = unsafe { Env::from_raw(env) };
+    settle_deferred(&env, Deferred(context.cast()), *outcome);
 }
 
 /// On the JS thread. A value that cannot be made rejects the promise with
@@ -184,17 +285,4 @@ fn settle_deferred<T: ToNapiValue>(env: &Env, deferred: Deferred, outcome: Resul
 /// status, `"GenericFailure"` for a reason-only error, which callers may read.
 fn rejection(env: &Env, err: napi::Error) -> JsUnknown {
     JsError::from(err).into_unknown(*env)
-}
-
-/// The JS target a threadsafe function needs; the native callback above does
-/// the work, so this does nothing.
-#[expect(
-    unsafe_code,
-    reason = "a threadsafe function needs a raw N-API callback as its JS target; it touches nothing"
-)]
-unsafe extern "C" fn settle_noop(
-    _env: napi::sys::napi_env,
-    _info: napi::sys::napi_callback_info,
-) -> napi::sys::napi_value {
-    std::ptr::null_mut()
 }
