@@ -54,8 +54,31 @@ use session_admission::count_refused_after_accept;
 use stats::*;
 use std::time::Duration;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+/// The command line, as parsed and checked.
+#[derive(Debug)]
+struct Cli {
+    mode: ClientMode,
+    url: String,
+    sessions: usize,
+    ramp: Duration,
+    duration_secs: u64,
+    datagrams_per_sec: u64,
+    streams_per_sec: u64,
+    max_session_errors: u64,
+    max_datagram_errors: u64,
+    max_stream_errors: u64,
+    reconnect_hold_ms: u64,
+    skip_probes: bool,
+    payload_bytes: usize,
+    arrival: ArrivalProfile,
+    tick_hz: u64,
+    latency_stamp: bool,
+}
+
+/// The stream timer's period is a whole number of nanoseconds.
+const MAX_STREAMS_PER_SEC: u64 = 1_000_000_000;
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Cli, Box<dyn std::error::Error>> {
     let mut mode = ClientMode::Load;
     let mut url = DEFAULT_URL.to_string();
     let mut sessions = DEFAULT_SESSIONS;
@@ -99,7 +122,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--streams-per-sec" => {
                 streams_per_sec =
-                    parse_or_default("--streams-per-sec", args.next(), DEFAULT_STREAMS_PER_SEC)
+                    parse_or_default("--streams-per-sec", args.next(), DEFAULT_STREAMS_PER_SEC);
+                // A faster rate rounds the stream timer's period to zero.
+                if streams_per_sec > MAX_STREAMS_PER_SEC {
+                    return Err(format!("--streams-per-sec exceeds {MAX_STREAMS_PER_SEC}").into());
+                }
             }
             "--max-session-errors" => {
                 max_session_errors = parse_or_default(
@@ -134,7 +161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--arrival" => arrival = parse_arrival_profile(args.next().as_deref()),
             "--tick-hz" => tick_hz = parse_or_default("--tick-hz", args.next(), DEFAULT_TICK_HZ),
             "--latency-stamp" => latency_stamp = true,
-            _ => {}
+            other => return Err(format!("load-client: unknown flag {other}").into()),
         }
     }
 
@@ -147,6 +174,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if arrival == ArrivalProfile::Tick && tick_hz == 0 {
         return Err("--arrival tick needs --tick-hz > 0".into());
     }
+
+    Ok(Cli {
+        mode,
+        url,
+        sessions,
+        ramp,
+        duration_secs,
+        datagrams_per_sec,
+        streams_per_sec,
+        max_session_errors,
+        max_datagram_errors,
+        max_stream_errors,
+        reconnect_hold_ms,
+        skip_probes,
+        payload_bytes,
+        arrival,
+        tick_hz,
+        latency_stamp,
+    })
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let Cli {
+        mode,
+        url,
+        sessions,
+        ramp,
+        duration_secs,
+        datagrams_per_sec,
+        streams_per_sec,
+        max_session_errors,
+        max_datagram_errors,
+        max_stream_errors,
+        reconnect_hold_ms,
+        skip_probes,
+        payload_bytes,
+        arrival,
+        tick_hz,
+        latency_stamp,
+    } = parse_args(std::env::args().skip(1))?;
 
     println!(
         "load-client: arrival={} tick_hz={} latency_stamp={}",
