@@ -188,14 +188,14 @@ struct NotedServer {
     logs: tokio::sync::mpsc::Receiver<crate::LogEvent>,
 }
 
-fn noted_server(server_id: u64, env_key: usize) -> NotedServer {
+fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> NotedServer {
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let (session_tx, sessions) = tokio::sync::mpsc::channel(1);
     let (log_tx, logs) = tokio::sync::mpsc::channel(1);
     let handle = ServerHandle::for_test(
         server_id,
         9,
-        Arc::default(),
+        metrics,
         ServerRuntimeState {
             shutdown_tx: Some(shutdown_tx),
             tls_resolver: build_default_dev_resolver().expect("resolver"),
@@ -214,13 +214,17 @@ fn noted_server(server_id: u64, env_key: usize) -> NotedServer {
 }
 
 /// A worker torn down without closing its server: the environment's cleanup
-/// hook closes it as close() would, stopping the accept loop and ending both
-/// event channels, and forgets it.
+/// hook closes it as close() would, stopping the accept loop, ending session
+/// events and draining, and forgets it. A socket still held makes the drain
+/// note it on the log channel, which closes only after the drain.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_environment_teardown_closes_the_servers_it_never_closed() {
     let env_key = 0x5e4e_0001;
-    let mut server = noted_server(u64::MAX - 33, env_key);
-    let other_env = noted_server(u64::MAX - 34, 0x5e4e_0003);
+    let metrics = Arc::new(ServerMetrics::default());
+    let held_socket = Arc::new(());
+    metrics.udp_socket.record_token(&held_socket);
+    let mut server = noted_server(u64::MAX - 33, env_key, metrics);
+    let other_env = noted_server(u64::MAX - 34, 0x5e4e_0003, Arc::default());
     assert!(super::teardown::is_noted(u64::MAX - 33));
 
     super::teardown::release_env(env_key);
@@ -230,6 +234,11 @@ async fn an_environment_teardown_closes_the_servers_it_never_closed() {
     assert!(matches!(stopped, Ok(Ok(()))), "the accept loop stops");
     let sessions = tokio::time::timeout(bound, server.sessions.recv()).await;
     assert!(matches!(sessions, Ok(None)), "session events end");
+    let note = tokio::time::timeout(bound, server.logs.recv()).await;
+    assert!(
+        matches!(&note, Ok(Some(event)) if event.msg == crate::server::SOCKET_HELD_LOG),
+        "the drain ran and noted the held socket"
+    );
     let logs = tokio::time::timeout(bound, server.logs.recv()).await;
     assert!(matches!(logs, Ok(None)), "log events end after the drain");
     assert!(
@@ -257,8 +266,8 @@ async fn an_environment_teardown_closes_the_servers_it_never_closed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
     let env_key = 0x5e4e_0002;
-    let closed = noted_server(u64::MAX - 35, env_key);
-    let finalized = noted_server(u64::MAX - 36, env_key);
+    let closed = noted_server(u64::MAX - 35, env_key, Arc::default());
+    let finalized = noted_server(u64::MAX - 36, env_key, Arc::default());
     closed.handle.close().await.expect("close");
     assert!(
         !super::teardown::is_noted(u64::MAX - 35),
