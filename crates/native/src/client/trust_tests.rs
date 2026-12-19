@@ -126,26 +126,27 @@ fn two_trust_inputs_together_are_refused_in_the_facade_words() {
 }
 
 /// A direct addon connect with mixed trust is refused before anything is
-/// dialled, and a 0-RTT vault refuses it as well.
+/// dialled, and a 0-RTT vault refuses it as well. A short handshake bound
+/// makes a connect that wrongly dials fail fast with another code.
 #[tokio::test]
 async fn a_direct_connect_and_the_vault_refuse_mixed_trust() {
     let opts = json!({
         "tls": { "insecureSkipVerify": true },
         "serverCertificateHashes": [{ "algorithm": "sha-256", "value": vec![7u8; 32] }],
+        "limits": { "handshakeTimeoutMs": 100 },
     });
     let expected = "E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive";
     let client = super::parse_client_limits(&opts).expect("valid limits");
-    let error = match tokio::time::timeout(
+    let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(5),
         super::run_connect("https://127.0.0.1:1/", opts.clone(), client),
     )
     .await
-    .expect("a refused connect settles at once")
-    {
-        Ok(_) => panic!("a connect with mixed trust must be refused"),
-        Err(error) => error,
-    };
-    assert_eq!(napi::Error::from(error).reason, expected);
+    .map(|connect| connect.map(drop).map_err(|e| napi::Error::from(e).reason));
+    assert!(
+        matches!(&outcome, Ok(Err(reason)) if reason == expected),
+        "a connect with mixed trust must be refused, got {outcome:?}"
+    );
     let vault = crate::zero_rtt::export_zero_rtt_vault(opts.to_string(), None)
         .expect_err("the vault refuses mixed trust");
     assert_eq!(vault.reason, expected);
