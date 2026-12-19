@@ -112,12 +112,11 @@ impl Options {
         self.shard_count.is_some() || self.raid_membership_explicit || self.storm_anchored
     }
 
-    pub(super) fn dcid_plan(&self) -> Option<DcidPlan> {
-        self.shard_count.map(|shard_count| DcidPlan {
-            len: self.dcid_len,
-            shard_count,
-            target_slot: self.target_slot,
-        })
+    /// The DCID plan of a sharded run, refused when its shape is not one.
+    pub(super) fn dcid_plan(&self) -> Result<Option<DcidPlan>, String> {
+        self.shard_count
+            .map(|shard_count| DcidPlan::new(self.dcid_len, shard_count, self.target_slot))
+            .transpose()
     }
 
     pub(super) fn defaults() -> Options {

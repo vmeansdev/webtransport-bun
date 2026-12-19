@@ -1372,11 +1372,7 @@ fn arms_options_are_validated_as_a_set() {
     assert!(validate_arms_options(&targeted).is_ok());
     assert_eq!(
         targeted.dcid_plan(),
-        Some(DcidPlan {
-            len: 20,
-            shard_count: 24,
-            target_slot: Some(23)
-        })
+        Ok(Some(DcidPlan::new(20, 24, Some(23)).unwrap()))
     );
     assert!(
         validate_arms_options(&Options {

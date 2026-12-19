@@ -30,7 +30,7 @@ async fn start_run(
         source_addresses,
     } = build_endpoints(
         &options.endpoint_config,
-        options.dcid_plan().map(|plan| {
+        options.dcid_plan()?.map(|plan| {
             g6_sharding::provider(plan, Arc::new(DcidRng::from_entropy()), monotonic_ns)
         }),
     )?;

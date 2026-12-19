@@ -98,12 +98,7 @@ fn targeted_draws_land_on_the_target_slot_with_the_registered_length() {
     let replay = DcidRng::seeded(42);
     for shard_count in [1u32, 4, 24, 64] {
         for target in [0, shard_count / 2, shard_count - 1] {
-            let plan = DcidPlan {
-                len: REGISTERED_DCID_LEN,
-                shard_count,
-                target_slot: Some(target),
-            };
-            plan.validate().unwrap();
+            let plan = DcidPlan::new(REGISTERED_DCID_LEN, shard_count, Some(target)).unwrap();
             for _ in 0..50 {
                 let (dcid, attempts) = plan.draw(&rng);
                 assert_eq!(dcid.len(), 20);
@@ -142,11 +137,7 @@ fn untargeted_draws_spread_uniformly_over_slots() {
         (916, 20, 4096, [991, 1056, 1032, 1017]),
     ] {
         let rng = DcidRng::seeded(seed);
-        let plan = DcidPlan {
-            len,
-            shard_count: 4,
-            target_slot: None,
-        };
+        let plan = DcidPlan::new(len, 4, None).unwrap();
         let mut counts = [0u32; 4];
         for i in 0..draws {
             let (dcid, attempts) = plan.draw(&rng);
@@ -174,43 +165,16 @@ fn untargeted_draws_spread_uniformly_over_slots() {
 
 #[test]
 fn plan_validation_refuses_bad_shapes() {
-    let ok = DcidPlan {
-        len: 20,
-        shard_count: 24,
-        target_slot: Some(23),
-    };
-    assert!(ok.validate().is_ok());
-    assert!(
-        DcidPlan {
-            target_slot: Some(24),
-            ..ok
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(
-        DcidPlan {
-            shard_count: 0,
-            target_slot: None,
-            ..ok
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(
-        DcidPlan {
-            shard_count: 65,
-            ..ok
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(DcidPlan { len: 8, ..ok }.validate().is_ok());
-    assert!(DcidPlan { len: 7, ..ok }.validate().is_err());
-    assert!(DcidPlan { len: 21, ..ok }.validate().is_err());
+    assert!(DcidPlan::new(20, 24, Some(23)).is_ok());
+    assert!(DcidPlan::new(20, 24, Some(24)).is_err());
+    assert!(DcidPlan::new(20, 0, None).is_err());
+    assert!(DcidPlan::new(20, 65, Some(23)).is_err());
+    assert!(DcidPlan::new(8, 24, Some(23)).is_ok());
+    assert!(DcidPlan::new(7, 24, Some(23)).is_err());
+    assert!(DcidPlan::new(21, 24, Some(23)).is_err());
     // The negative control's length is allowed, and is the one the
     // program does not hash-place.
-    assert!(DcidPlan { len: 11, ..ok }.validate().is_ok());
+    assert!(DcidPlan::new(11, 24, Some(23)).is_ok());
 }
 
 #[tokio::test]
@@ -218,11 +182,7 @@ async fn provider_records_the_opening_dcid_only_inside_its_task_scope() {
     fn clock() -> u64 {
         1234
     }
-    let plan = DcidPlan {
-        len: 20,
-        shard_count: 4,
-        target_slot: Some(2),
-    };
+    let plan = DcidPlan::new(20, 4, Some(2)).unwrap();
     let provider = provider(plan, Arc::new(DcidRng::seeded(1)), clock);
     let record = Arc::new(OpeningRecord::default());
     let cid = OPENING

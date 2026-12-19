@@ -35,8 +35,8 @@ pub(super) fn session_drives_workload(index: usize, active_workload_sessions: us
 /// A sharded run's storm must be anchored: the legacy storm reconnects
 /// without moving the session's shard attribution.
 pub(super) fn validate_arms_options(o: &Options) -> Result<(), Box<dyn std::error::Error>> {
-    match o.dcid_plan() {
-        Some(plan) => plan.validate()?,
+    match o.dcid_plan()? {
+        Some(_) => {}
         None => {
             if o.target_slot.is_some() || o.dcid_len != REGISTERED_DCID_LEN {
                 return Err(

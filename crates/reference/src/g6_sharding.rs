@@ -118,38 +118,45 @@ impl DcidRng {
     }
 }
 
-/// What a session's opening DCIDs look like.
+/// What a session's opening DCIDs look like. Only [`DcidPlan::new`] builds
+/// one, so every plan has a reachable target: [`DcidPlan::draw`] for a slot
+/// outside the shard count would never return.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DcidPlan {
-    pub len: usize,
-    pub shard_count: u32,
+    len: usize,
+    shard_count: u32,
     /// Draw until the placement slot equals this one (raid co-location).
-    pub target_slot: Option<u32>,
+    target_slot: Option<u32>,
 }
 
 impl DcidPlan {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.shard_count == 0 || self.shard_count > MAX_SHARDS {
+    pub(crate) fn new(
+        len: usize,
+        shard_count: u32,
+        target_slot: Option<u32>,
+    ) -> Result<Self, String> {
+        if shard_count == 0 || shard_count > MAX_SHARDS {
             return Err(format!(
-                "mmo-client: --shard-count must be 1..={MAX_SHARDS}, got {}",
-                self.shard_count
+                "mmo-client: --shard-count must be 1..={MAX_SHARDS}, got {shard_count}"
             ));
         }
-        if !(MIN_HASHED_DCID_LEN..=REGISTERED_DCID_LEN).contains(&self.len) {
+        if !(MIN_HASHED_DCID_LEN..=REGISTERED_DCID_LEN).contains(&len) {
             return Err(format!(
-                "mmo-client: --dcid-len must be {MIN_HASHED_DCID_LEN}..={REGISTERED_DCID_LEN}, got {}",
-                self.len
+                "mmo-client: --dcid-len must be {MIN_HASHED_DCID_LEN}..={REGISTERED_DCID_LEN}, got {len}"
             ));
         }
-        if let Some(slot) = self.target_slot
-            && slot >= self.shard_count
+        if let Some(slot) = target_slot
+            && slot >= shard_count
         {
             return Err(format!(
-                "mmo-client: --target-shard {slot} is not a slot of {} shards",
-                self.shard_count
+                "mmo-client: --target-shard {slot} is not a slot of {shard_count} shards"
             ));
         }
-        Ok(())
+        Ok(Self {
+            len,
+            shard_count,
+            target_slot,
+        })
     }
 
     /// One opening DCID and the number of draws it took.
