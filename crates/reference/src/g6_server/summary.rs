@@ -40,6 +40,7 @@ pub(super) fn build_summary_json(
     raw_stats: RawConnectionStats,
     measurements: &MeasurementState,
     phase: &str,
+    session_tasks: SessionTaskReport,
 ) -> String {
     format!(
         concat!(
@@ -63,7 +64,8 @@ pub(super) fn build_summary_json(
             "\"rateLimitedCount\":{},\"limitExceededCount\":{},",
             "\"rxByClass\":{{\"move\":{},\"action\":{},\"snapshot\":{},\"raid\":{},\"raidJoin\":{}}},",
             "\"emitter\":{{\"snapshotDue\":{},\"snapshotIssued\":{},\"ackDue\":{},\"ackIssued\":{},\"raidForwarded\":{},\"sendErrors\":{}}},",
-            "\"rawConnectionStats\":{{\"datagramFramesSent\":{},\"datagramFramesReceived\":{},\"udpDatagramsSent\":{},\"udpDatagramsReceived\":{}}}",
+            "\"rawConnectionStats\":{{\"datagramFramesSent\":{},\"datagramFramesReceived\":{},\"udpDatagramsSent\":{},\"udpDatagramsReceived\":{}}},",
+            "\"sessionTasks\":{{\"joined\":{},\"panicked\":{},\"aborted\":{}}}",
             "}}",
             "}}"
         ),
@@ -150,5 +152,8 @@ pub(super) fn build_summary_json(
         raw_stats.datagram_frames_received,
         raw_stats.udp_datagrams_sent,
         raw_stats.udp_datagrams_received,
+        session_tasks.joined,
+        session_tasks.panicked,
+        session_tasks.aborted,
     )
 }

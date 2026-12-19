@@ -10,6 +10,8 @@ mod emitter;
 mod options;
 #[path = "g6_server/run.rs"]
 mod run;
+#[path = "g6_server/session_tasks.rs"]
+mod session_tasks;
 #[path = "g6_server/sessions.rs"]
 mod sessions;
 #[path = "g6_server/settings.rs"]
@@ -30,6 +32,7 @@ use admission::*;
 use emitter::*;
 use options::*;
 use run::*;
+use session_tasks::*;
 use sessions::*;
 use settings::*;
 use state::*;

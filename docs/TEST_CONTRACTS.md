@@ -222,6 +222,14 @@ These checks exercise implementation details outside the public API.
   Remove the marker at shutdown. Pass configured limits and rates through
   unchanged. The reference prefix burst governs admission tokens, distinct
   from the public server's concurrent session cap.
+- The reference G6 server owns every per-connection task, and the two stream
+  rejectors each one starts, in join sets held by the acceptor. Finished tasks
+  are reaped as new ones are spawned. At shutdown it joins them within the
+  100 ms close grace and aborts any still running, then reports joined,
+  panicked and aborted counts as `server.sessionTasks` in the summary. A
+  rejector panic counts against its session. This revises only the
+  instrument's shutdown, after the measured window; the summary keeps schema
+  `g6-rust-server/1` with the added field.
 - In the MMO reference client the first tick occurs after
   `(0.5 + clamp(phase, 0, 1)) × interval`. Lag is the positive part of actual
   minus scheduled time. Subtract lag from the actual nanosecond timestamp

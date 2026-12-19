@@ -564,3 +564,123 @@ async fn the_emitter_stops_on_the_flag_when_there_is_no_phase_file() {
     let measurements = shared.measurements.lock().unwrap();
     assert!(measurements.steady_start.is_some(), "the steady phase ran");
 }
+
+fn report(joined: u64, panicked: u64, aborted: u64) -> SessionTaskReport {
+    SessionTaskReport {
+        joined,
+        panicked,
+        aborted,
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn finished_session_tasks_are_joined_before_the_deadline() {
+    let mut sessions = SessionTasks::new();
+    for delay_ms in [0, 10, 50] {
+        sessions.spawn(tokio::time::sleep(Duration::from_millis(delay_ms)));
+    }
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_millis(100);
+    assert_eq!(
+        sessions.join_until(deadline).await,
+        report(3, 0, 0),
+        "every session that ended was joined"
+    );
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_millis(50),
+        "the join returns when the last session ends, not at the deadline"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_panicked_session_task_is_reported_in_the_summary() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {});
+    sessions.spawn(async { panic!("session task panic under test") });
+    let tasks = sessions
+        .join_until(tokio::time::Instant::now() + Duration::from_millis(100))
+        .await;
+    assert_eq!(tasks, report(1, 1, 0), "the panicked session is counted");
+
+    let options = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    let summary = build_summary_json(
+        &options,
+        &G6ServerCorePlan::registered(),
+        &ServerCounters::default(),
+        RawConnectionStats::default(),
+        &MeasurementState::default(),
+        "stop",
+        tasks,
+    );
+    assert!(
+        summary.ends_with("\"sessionTasks\":{\"joined\":1,\"panicked\":1,\"aborted\":0}}}"),
+        "summary reports session tasks: {summary}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_helper_panic_marks_its_session_panicked() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {
+        let mut helpers = tokio::task::JoinSet::new();
+        helpers.spawn(async {});
+        helpers.spawn(async { panic!("stream rejector panic under test") });
+        join_helpers(helpers).await;
+    });
+    sessions.spawn(async {
+        let mut helpers = tokio::task::JoinSet::new();
+        helpers.spawn(async {});
+        join_helpers(helpers).await;
+    });
+    assert_eq!(
+        sessions
+            .join_until(tokio::time::Instant::now() + Duration::from_millis(100))
+            .await,
+        report(1, 1, 0),
+        "a helper panic is re-raised by its session and only that one"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_session_still_running_at_the_deadline_is_aborted() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(std::future::pending());
+    sessions.spawn(tokio::time::sleep(Duration::from_millis(20)));
+    let start = tokio::time::Instant::now();
+    let tasks = sessions
+        .join_until(start + Duration::from_millis(100))
+        .await;
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_millis(100),
+        "shutdown waits for a stuck session only until the deadline"
+    );
+    assert_eq!(tasks, report(1, 0, 1), "the stuck session is aborted");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn finished_session_tasks_are_reaped_on_each_spawn() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {});
+    sessions.spawn(async {});
+    tokio::task::yield_now().await;
+    sessions.spawn(std::future::pending());
+    assert_eq!(sessions.len(), 1, "finished sessions leave the set");
+    assert_eq!(
+        sessions.join_until(tokio::time::Instant::now()).await,
+        report(2, 0, 1),
+        "reaped sessions still count as joined"
+    );
+}
