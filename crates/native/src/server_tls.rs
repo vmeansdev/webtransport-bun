@@ -115,13 +115,8 @@ impl LiveServerCertResolver {
         self.inner.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn replace_default(
-        &self,
-        default_cert: Arc<CertifiedKey>,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self.write();
-        inner.default_cert = default_cert;
-        Ok(())
+    pub(crate) fn replace_default(&self, default_cert: Arc<CertifiedKey>) {
+        self.write().default_cert = default_cert;
     }
 
     /// Applies a validated TLS patch under one write lock: whole-map
@@ -160,13 +155,8 @@ impl LiveServerCertResolver {
         Ok(())
     }
 
-    pub(crate) fn replace_sni_certs(
-        &self,
-        certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self.write();
-        inner.certs_by_name = certs_by_name;
-        Ok(())
+    pub(crate) fn replace_sni_certs(&self, certs_by_name: HashMap<SniName, Arc<CertifiedKey>>) {
+        self.write().certs_by_name = certs_by_name;
     }
 
     pub(crate) fn upsert_sni_cert(
@@ -183,26 +173,18 @@ impl LiveServerCertResolver {
         Ok(())
     }
 
-    pub(crate) fn remove_sni_cert(
-        &self,
-        normalized: &SniName,
-    ) -> std::result::Result<bool, String> {
+    pub(crate) fn remove_sni_cert(&self, normalized: &SniName) -> bool {
         // The guard ends with this statement, so the removed key is freed
         // after the lock is released.
         let removed = self.write().certs_by_name.remove(normalized);
-        Ok(removed.is_some())
+        removed.is_some()
     }
 
-    pub(crate) fn set_unknown_sni_policy(
-        &self,
-        unknown_sni_policy: UnknownSniPolicy,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self.write();
-        inner.unknown_sni_policy = unknown_sni_policy;
-        Ok(())
+    pub(crate) fn set_unknown_sni_policy(&self, unknown_sni_policy: UnknownSniPolicy) {
+        self.write().unknown_sni_policy = unknown_sni_policy;
     }
 
-    pub(crate) fn tls_snapshot(&self) -> std::result::Result<ResolverTlsSnapshot, String> {
+    pub(crate) fn tls_snapshot(&self) -> ResolverTlsSnapshot {
         let inner = self.read();
         let mut sni_server_names = inner
             .certs_by_name
@@ -210,10 +192,10 @@ impl LiveServerCertResolver {
             .map(|name| name.as_str().to_owned())
             .collect::<Vec<_>>();
         sni_server_names.sort();
-        Ok(ResolverTlsSnapshot {
+        ResolverTlsSnapshot {
             sni_server_names,
             unknown_sni_policy: inner.unknown_sni_policy,
-        })
+        }
     }
 
     #[cfg(test)]

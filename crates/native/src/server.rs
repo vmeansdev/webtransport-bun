@@ -148,10 +148,6 @@ pub(crate) fn ensure_server_open(state: &ServerRuntimeState) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn map_internal_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(format!("E_INTERNAL: {}", detail))
-}
-
 /// A TLS rotation refused with the code its cause maps to. Bad certificate or
 /// key material is `E_TLS`, as it is for `createServer`; a malformed request
 /// (bad JSON, name or policy) is `E_INVALID_ARGUMENT`.

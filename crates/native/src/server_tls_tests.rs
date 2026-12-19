@@ -157,7 +157,7 @@ fn tls_snapshot_lists_sorted_names_and_policy() {
     certs_by_name.insert(sni("a.example"), Arc::clone(&default_cert));
     let resolver =
         LiveServerCertResolver::new(default_cert, certs_by_name, UnknownSniPolicy::Default);
-    let snapshot = resolver.tls_snapshot().expect("tls snapshot");
+    let snapshot = resolver.tls_snapshot();
     assert_eq!(
         snapshot.sni_server_names,
         vec!["a.example".to_string(), "z.example".to_string()]
@@ -342,14 +342,11 @@ fn sni_rules_removals_match_the_shared_fixture() {
         let resolver = build_live_resolver_from_config(&config).expect("resolver");
         assert_eq!(remove, probe);
         assert_eq!(
-            resolver
-                .tls_snapshot()
-                .expect("before removal")
-                .sni_server_names,
+            resolver.tls_snapshot().sni_server_names,
             before,
             "canonical entries before removal of {remove:?}"
         );
-        let got = normalize_server_name(remove).and_then(|name| resolver.remove_sni_cert(&name));
+        let got = normalize_server_name(remove).map(|name| resolver.remove_sni_cert(&name));
         match (row.get("removed"), row.get("refusal")) {
             (Some(want), None) => {
                 let removed = want.as_bool().unwrap();
@@ -362,10 +359,7 @@ fn sni_rules_removals_match_the_shared_fixture() {
             _ => panic!("row needs exactly one of removed/refusal: {row}"),
         }
         assert_eq!(
-            resolver
-                .tls_snapshot()
-                .expect("after removal")
-                .sni_server_names,
+            resolver.tls_snapshot().sni_server_names,
             after,
             "remaining names after removing {remove:?}"
         );
@@ -571,12 +565,12 @@ fn a_poisoned_resolver_still_serves_and_rotates() {
     }));
     assert!(resolver.inner.is_poisoned());
     let names = |expected: &[&str]| {
-        let snapshot = resolver.tls_snapshot().expect("snapshot");
+        let snapshot = resolver.tls_snapshot();
         assert_eq!(snapshot.sni_server_names, expected);
     };
     names(&["a.example"]);
-    assert_eq!(resolver.remove_sni_cert(&sni("a.example")), Ok(true));
+    assert!(resolver.remove_sni_cert(&sni("a.example")));
     names(&[]);
     let replacement = resolver.default_cert_for_test();
-    resolver.replace_default(replacement).expect("rotate");
+    resolver.replace_default(replacement);
 }

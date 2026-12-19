@@ -1,11 +1,10 @@
 use super::{
     CloseDrainTiming, HandshakeDeadline, HandshakeTimedOut, ServerRuntimeState,
-    ensure_explicit_default_cert, map_certificate_rotation_error, map_internal_error,
-    map_tls_material_rotation_error, map_tls_rotation_error, parse_sni_entries_json,
-    parse_tls_resolver_config, parse_unknown_sni_policy, remove_sni_cert_state,
-    replace_sni_certs_state, rotate_default_cert, rotate_tls_config, server_runtime_is_idle,
-    set_unknown_sni_policy_state, tls_snapshot_from_state, upsert_sni_cert_state,
-    wait_for_server_drain,
+    ensure_explicit_default_cert, map_certificate_rotation_error, map_tls_material_rotation_error,
+    map_tls_rotation_error, parse_sni_entries_json, parse_tls_resolver_config,
+    parse_unknown_sni_policy, remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert,
+    rotate_tls_config, server_runtime_is_idle, set_unknown_sni_policy_state,
+    tls_snapshot_from_state, upsert_sni_cert_state, wait_for_server_drain,
 };
 use crate::server_metrics::ServerMetrics;
 use crate::server_tls::{TlsRefusal, UnknownSniPolicy, build_default_dev_resolver};
@@ -50,11 +49,6 @@ fn server_runtime_is_idle_requires_all_gauges_clear() {
 
 #[test]
 fn tls_error_mappers_preserve_stable_prefixes() {
-    assert!(
-        map_internal_error("lock poisoned")
-            .reason
-            .starts_with("E_INTERNAL:")
-    );
     assert_eq!(
         map_tls_rotation_error(TlsRefusal::invalid_argument("bad json")).reason,
         "E_INVALID_ARGUMENT: tls rotation failed: bad json"
