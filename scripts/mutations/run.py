@@ -116,7 +116,7 @@ from split_shards import SPLITS
 # addon probe and runs in core. 5804, a reference probe from the phase 6
 # review, joins rust-guide-ref-b. The phase 8 audit fixes add five native
 # probes (5843-5847), which fill rust-guide-25, and six reference probes
-# (5848-5853) in rust-guide-ref-c.
+# (5848-5853) in rust-guide-ref-c; the WASM probe 5854 fills rust-guide-wasm-c.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
@@ -156,6 +156,8 @@ def kind(number):
         return "rust-lint-policy"
     if 5843 <= number <= 5853:
         return "rust-guide-25" if harness.CASES[number][3] == "native" else "rust-guide-ref-c"
+    if number == 5854:
+        return "rust-guide-wasm-c"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"
     for shard, ids in SPLITS.items():

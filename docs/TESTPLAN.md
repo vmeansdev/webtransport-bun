@@ -462,7 +462,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2645 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2646 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -739,6 +739,7 @@ failure fails the suite.
 | 5822–5842 | Rust lint policy gate, phase 7 review fixes (the rust-lint-policy job): seeing `.clippy.toml` at every depth in the walk and in the nested-config check, the glued `-Aclippy::..` form and each place lint-lowering flags are rejected (cargo config, workflow `RUSTFLAGS` env and run scripts, `CLIPPY_CONF_DIR`, package scripts, shell scripts), each pinned test-job lint step, its condition, its `continue-on-error` refusal and the job's own, two newly floored lints (`mem_forget`, `unreachable_pub`), the gate-source review of floor parity exceptions, and both ways a package script is recognized as an addon or production build — each is killed by its deliberate-violation test in `internal-rust-lints.test.ts`. |
 | 5843–5847 | Native rust-guide phase 8 audit fixes (the rust-guide-25 job): a server session whose teardown close or stats read panics no longer takes the process down (5843, 5844), and the `debug: true` and `WEBTRANSPORT_VERBOSE_PANICS` switches each print a contained panic's payload for both task spawns (5845–5847). |
 | 5848–5853 | Reference binaries, phase 8 audit fixes (the rust-guide-ref-c job): the g6-server sweeps refilled handshake prefix buckets and keeps exhausted ones (5848, 5849), g6-server and load-client refuse unknown flags (5850, 5851), load-client refuses a stream rate whose timer period rounds to zero (5852), and an MMO client DCID plan cannot target a slot outside its shard count (5853). |
+| 5854 | WASM rate limiter, phase 8 audit fix (the rust-guide-wasm-c job): a connection refused because the prefix table is full of owned prefixes leaves its per-IP bucket unowned, so the bucket stays evictable. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -793,7 +794,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2644 detected mutations and this one equivalent case.
+The combined expected result is 2645 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

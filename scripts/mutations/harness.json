@@ -20350,5 +20350,13 @@
     "mmo-client",
     "g6_sharding::tests::plan_validation_refuses_bad_shapes",
     "DcidPlan::new(20, 24, Some(24)).is_err()"
+  ],
+  "5854": [
+    "crates/wasm/src/governor/rate_limiter.rs",
+    "        self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?;\n        // The aggregate bucket",
+    "        self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?.owner_count += 1;\n        // The aggregate bucket",
+    "wasm",
+    "governor::tests::an_attach_refused_for_prefix_capacity_pins_no_peer_bucket",
+    "the refused attach left its peer bucket pinned"
   ]
 }
