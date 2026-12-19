@@ -121,14 +121,14 @@ pub(crate) fn emit_log(
     let Some(tx) = tx else { return };
     let event = match text {
         LogText::Verbatim => LogEvent {
-            level: level.as_str().to_string(),
+            level,
             msg: msg.to_string(),
             session_id: session_id.map(String::from),
             peer_ip: peer_ip.map(String::from),
             peer_port,
         },
         LogText::Redacted => LogEvent {
-            level: level.as_str().to_string(),
+            level,
             msg: level.redacted_text().to_string(),
             session_id: None,
             peer_ip: None,

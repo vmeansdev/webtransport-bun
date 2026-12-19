@@ -329,7 +329,7 @@ fn abandoned_client_streams_warn_on_the_first_release_and_count_every_release() 
     };
     metrics.record_stream_abandoned();
     let warning = rx.try_recv().expect("first release");
-    assert_eq!(warning.level, "warn");
+    assert_eq!(warning.level, crate::LogLevel::Warn);
     assert!(warning.msg.contains("garbage collection"));
     assert!(warning.msg.contains("streamsAbandoned"));
     assert!(

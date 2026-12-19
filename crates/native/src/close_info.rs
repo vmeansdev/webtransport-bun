@@ -22,7 +22,7 @@ pub enum SessionEvent {
 /// Structured log event forwarded to JS log callback.
 #[derive(Clone, Debug)]
 pub struct LogEvent {
-    pub level: String,
+    pub(crate) level: crate::LogLevel,
     pub msg: String,
     pub session_id: Option<String>,
     pub peer_ip: Option<String>,

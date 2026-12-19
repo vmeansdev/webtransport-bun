@@ -1174,7 +1174,7 @@ async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
         );
         if attempt == 1 {
             let event = rx.try_recv().expect("real write did not report timeout");
-            assert_eq!(event.level, "warn");
+            assert_eq!(event.level, crate::LogLevel::Warn);
             assert_eq!(
                 event.msg,
                 "backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)"

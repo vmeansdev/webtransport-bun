@@ -28,7 +28,7 @@ fn a_connect_failure_is_reported_once_with_its_code_and_no_detail_without_debug(
     });
     let events = drain(&mut rx);
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].level, "warn");
+    assert_eq!(events[0].level, crate::LogLevel::Warn);
     assert_eq!(events[0].msg, "connect failed: E_TLS");
     assert_eq!(
         (
@@ -179,7 +179,7 @@ fn an_unreported_session_end_does_not_use_up_its_latch() {
     });
     let events = drain(&mut rx);
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].level, "info");
+    assert_eq!(events[0].level, crate::LogLevel::Info);
     assert_eq!(
         events[0].msg,
         "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)"

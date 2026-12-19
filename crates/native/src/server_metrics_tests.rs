@@ -240,7 +240,7 @@ fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
     metrics.record_stream_abandoned();
 
     let event = rx.try_recv().expect("the first one is logged");
-    assert_eq!(event.level, "warn");
+    assert_eq!(event.level, crate::LogLevel::Warn);
     assert!(event.msg.contains("released by garbage collection"));
     assert!(event.msg.contains("streamsAbandoned"));
     assert_eq!(metrics.snapshot(None).streams_abandoned, Some(1.0));
