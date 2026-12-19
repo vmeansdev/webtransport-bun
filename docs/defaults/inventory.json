@@ -4639,7 +4639,7 @@
     ]
   },
   "crates/wasm/src/governor/rate_limiter.rs": {
-    "sha256": "9b008afe7daed498d90654cfd84a13ddeb3f103f2ad7feba9c4a32c52dbde36a",
+    "sha256": "304a3d73df4551cacc72e54ce76c996dbca2bfa0f3bddc1561f023111b0c6b26",
     "candidates": [
       "rate_limited_handshake_count: 0,",
       "rate_limited_stream_open_count: 0,",

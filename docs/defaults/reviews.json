@@ -1891,8 +1891,8 @@
   },
   "file/crates/wasm/src/governor/rate_limiter.rs": {
     "decision": "no-default",
-    "digest": "9d3b8b2caf32a718836e72295e33b0e6da1eaa66f54012582735a6da5a2ff0af",
-    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder.; review fixes — 20f0c847 Give the rate limiter's limit re-validation exception its own expiry. No shipped default is added or changed."
+    "digest": "74814cb10d2325cee11eb3aec0a786eb169504487016ffc9f3cc6ae2d188b7b5",
+    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder.; review fixes — 20f0c847 Give the rate limiter's limit re-validation exception its own expiry. No shipped default is added or changed; phase 7 wasm — check_peer reaches both rate buckets through the entry API instead of expect(); no shipped default is added or changed"
   },
   "file/crates/wasm/src/governor/rate_limiter_ops.rs": {
     "decision": "no-default",

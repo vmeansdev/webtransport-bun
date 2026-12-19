@@ -211,31 +211,26 @@ impl PeerRateLimiter {
         self.ensure_bucket(now, peer, dimension)?;
         self.ensure_prefix_bucket(now, peer.aggregate(), dimension)?;
 
-        let peer_ready = {
-            let bucket = self.buckets.get_mut(&peer).expect("bucket just ensured");
-            bucket.last_touched = now;
-            bucket.bucket_mut(dimension).peek(now, peer_config)
-        };
-        let prefix_ready = {
-            let bucket = self
-                .prefix_buckets
-                .get_mut(&peer.aggregate())
-                .expect("prefix bucket just ensured");
-            bucket.last_touched = now;
-            bucket.bucket_mut(dimension).peek(now, prefix_config)
-        };
+        // Both entries exist now, so the entry API only looks them up; it
+        // holds the two disjoint borrows at once instead of looking each
+        // bucket up again to charge it.
+        let rate_limits = &self.rate_limits;
+        let peer_bucket = self
+            .buckets
+            .entry(peer)
+            .or_insert_with(|| PeerBucket::new(now, rate_limits));
+        let prefix_bucket = self
+            .prefix_buckets
+            .entry(peer.aggregate())
+            .or_insert_with(|| PeerBucket::new_aggregate(now, rate_limits));
+        peer_bucket.last_touched = now;
+        prefix_bucket.last_touched = now;
+        let peer_ready = peer_bucket.bucket_mut(dimension).peek(now, peer_config);
+        let prefix_ready = prefix_bucket.bucket_mut(dimension).peek(now, prefix_config);
 
         if peer_ready && prefix_ready {
-            self.buckets
-                .get_mut(&peer)
-                .expect("bucket just ensured")
-                .bucket_mut(dimension)
-                .spend();
-            self.prefix_buckets
-                .get_mut(&peer.aggregate())
-                .expect("prefix bucket just ensured")
-                .bucket_mut(dimension)
-                .spend();
+            peer_bucket.bucket_mut(dimension).spend();
+            prefix_bucket.bucket_mut(dimension).spend();
             return Ok(());
         }
 
