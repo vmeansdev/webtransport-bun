@@ -150,7 +150,7 @@ def kind(number):
         return "rust-load-open"
     if 5617 <= number <= 5804 and number in harness.CASES:
         return guide_shard(number)
-    if 5805 <= number <= 5821:
+    if 5805 <= number <= 5842:
         return "rust-lint-policy"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"

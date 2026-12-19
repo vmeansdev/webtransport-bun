@@ -20094,5 +20094,173 @@
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "unreviewed test-only feature name",
     "feature test-hooks looks test-only"
+  ],
+  "5822": [
+    "scripts/checks/rust-lints/context.ts",
+    "const LINT_DOT_ENTRIES = new Set([\".cargo\", \".clippy.toml\"]);",
+    "const LINT_DOT_ENTRIES = new Set([\".cargo\"]);",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a hidden \\.clippy\\.toml at any depth",
+    "crates/native/.clippy.toml: only the root clippy.toml may configure clippy"
+  ],
+  "5823": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "(name === \"clippy.toml\" || name === \".clippy.toml\") &&",
+    "name === \"clippy.toml\" &&",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a hidden \\.clippy\\.toml at any depth",
+    "crates/native/.clippy.toml: only the root clippy.toml may configure clippy"
+  ],
+  "5824": [
+    "scripts/checks/rust-lints/flags.ts",
+    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)/;",
+    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)\\b/;",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering rustflags in a cargo config",
+    "crates/native/.cargo/config.toml: lowers a lint level through rustc flags"
+  ],
+  "5825": [
+    "scripts/checks/rust-lints/flags.ts",
+    "if (LINT_LOWERING.test(text)) report(rel, LOWERED);",
+    "if (false) report(rel, LOWERED);",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering rustflags in a cargo config",
+    "crates/native/.cargo/config.toml: lowers a lint level through rustc flags"
+  ],
+  "5826": [
+    "scripts/checks/rust-lints/flags.ts",
+    "else if (/RUSTFLAGS$/.test(key) && LINT_LOWERING.test(String(value)))",
+    "else if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects RUSTFLAGS that lower a lint in a workflow env",
+    ".github/workflows/weaken.yml (RUSTFLAGS): lowers a lint level through rustc flags"
+  ],
+  "5827": [
+    "scripts/checks/rust-lints/flags.ts",
+    "else if (key === \"run\" && typeof value === \"string\")",
+    "else if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering flags in a workflow run script",
+    ".github/workflows/weaken.yml:1: lowers a lint level through rustc flags"
+  ],
+  "5828": [
+    "scripts/checks/rust-lints/flags.ts",
+    "if (key === CONF_DIR) report(`${file} (${key})`, REDIRECTED);",
+    "if (false) report(`${file} (${key})`, REDIRECTED);",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects CLIPPY_CONF_DIR in a workflow",
+    "(CLIPPY_CONF_DIR): sets CLIPPY_CONF_DIR"
+  ],
+  "5829": [
+    "scripts/checks/rust-lints/flags.ts",
+    "checkLine(`package.json (script ${name})`, cmd);",
+    "checkLine(`package.json (script ${name})`, \"\");",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering flags in a package script",
+    "package.json (script lint:loose): lowers a lint level through rustc flags"
+  ],
+  "5830": [
+    "scripts/checks/rust-lints/flags.ts",
+    "} else if (rel.endsWith(\".sh\")) checkLines(rel, read(rel));",
+    "} else if (false) checkLines(rel, read(rel));",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering flags in a shell script",
+    "scripts/loose.sh:2: lowers a lint level through rustc flags"
+  ],
+  "5831": [
+    "scripts/checks/rust-lints/flags.ts",
+    "else if (FLAG_CARRIER.test(line) && LINT_LOWERING.test(line))",
+    "else if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects lint-lowering flags in a shell script",
+    "scripts/loose.sh:2: lowers a lint level through rustc flags"
+  ],
+  "5832": [
+    "scripts/checks/rust-lints/ci.ts",
+    "\t{ run: \"bun scripts/check-rust-lints.ts\" },\n",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test job without each lint step",
+    "must run `bun scripts/check-rust-lints.ts` in exactly one step"
+  ],
+  "5833": [
+    "scripts/checks/rust-lints/ci.ts",
+    "\t{\n\t\trun: \"cargo clippy --locked --workspace --all-targets -- -D warnings\",\n\t\tif: \"runner.os != 'Windows'\",\n\t},\n",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test job without each lint step",
+    "must run `cargo clippy --locked --workspace --all-targets -- -D warnings` in exactly one step"
+  ],
+  "5834": [
+    "scripts/checks/rust-lints/ci.ts",
+    "\t{\n\t\trun: \"cargo clippy --workspace -- -D clippy::all\",\n\t\tif: \"runner.os == 'Windows'\",\n\t},\n",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test job without each lint step",
+    "must run `cargo clippy --workspace -- -D clippy::all` in exactly one step"
+  ],
+  "5835": [
+    "scripts/checks/rust-lints/ci.ts",
+    "if (step.if !== want.if || ",
+    "if (",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a lint step under another condition",
+    "step must run only if runner.os != 'Windows' and fail the job"
+  ],
+  "5836": [
+    "scripts/checks/rust-lints/ci.ts",
+    " || \"continue-on-error\" in step",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a lint step that cannot fail the job",
+    "step must run"
+  ],
+  "5837": [
+    "scripts/checks/rust-lints/ci.ts",
+    "if (!job || \"if\" in job || \"continue-on-error\" in job)",
+    "if (!job)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test job that cannot fail the run",
+    "must exist and run unconditionally"
+  ],
+  "5838": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "\t\t\"mem_forget\",\n",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "keeps every adopted lint in the floor",
+    "must set mem_forget; it is part of the guide's floor"
+  ],
+  "5839": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "\t\t\"unreachable_pub\",\n",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "keeps every adopted lint in the floor",
+    "must set unreachable_pub; it is part of the guide's floor"
+  ],
+  "5840": [
+    "scripts/checks/rust-lints/manifests.ts",
+    "(!isFloor(key) || (FLOOR_EXCEPTIONS[rel] ?? []).includes(key))",
+    "true",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "honors a floor parity exception only when the gate lists it",
+    "parityExceptions lets crates/wasm/Cargo.toml drop clippy.panic, a floor lint"
+  ],
+  "5841": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "build:native|build-native\\.ts|napi",
+    "build:native|napi",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test-only feature in a package script that builds the addon",
+    "script native:dev passes a cargo feature to a production build"
+  ],
+  "5842": [
+    "scripts/checks/rust-lints/insecure.ts",
+    "PRODUCTION_BUILD.test(name) || ",
+    "",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a test-only feature in a package script that builds the addon",
+    "script build:wasm:dist passes a cargo feature to a production build"
   ]
 }

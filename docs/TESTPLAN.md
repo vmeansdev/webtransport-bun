@@ -462,7 +462,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2613 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2634 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -736,6 +736,7 @@ failure fails the suite.
 | 5799–5803 | A stream bridge aborted at server close leaves its reader and writer the session-closed code and reports no panic, even a write bridge aborted before its first poll (5803, the rust-guide-25 job), a server datagram batch past the session cap behind a parked send is refused at the call (5800, an addon probe in the core job), an abort between a bridge's registration and its spawn still aborts it, and a send-path diagnostics refusal carries one code. |
 | 5804 | Reference binaries: the MMO client leaves its QoS class unrecorded after a refused value, so a later valid class is still recorded (the rust-guide-ref-b job). |
 | 5805–5821 | Rust lint policy gate (the rust-lint-policy job, which needs no addon): each weakening of `scripts/check-rust-lints.ts` — dropping the `#[allow]`/`#[warn]`, reason, `#[ignore]` allowlist, pinned `forbid(unsafe_code)`, comment-skipping or `cfg_attr` checks, the deny floor, the snapshot comparison, the guide floor, workspace opt-in, standalone parity, the nested `clippy.toml` check, or the `dev-insecure` default, wasm build branch, compile_error guard, addon build and feature-name checks — is killed by its deliberate-violation test in `internal-rust-lints.test.ts`. |
+| 5822–5842 | Rust lint policy gate, phase 7 review fixes (the rust-lint-policy job): seeing `.clippy.toml` at every depth in the walk and in the nested-config check, the glued `-Aclippy::..` form and each place lint-lowering flags are rejected (cargo config, workflow `RUSTFLAGS` env and run scripts, `CLIPPY_CONF_DIR`, package scripts, shell scripts), each pinned test-job lint step, its condition, its `continue-on-error` refusal and the job's own, two newly floored lints (`mem_forget`, `unreachable_pub`), the gate-source review of floor parity exceptions, and both ways a package script is recognized as an addon or production build — each is killed by its deliberate-violation test in `internal-rust-lints.test.ts`. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -790,7 +791,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2612 detected mutations and this one equivalent case.
+The combined expected result is 2633 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence
