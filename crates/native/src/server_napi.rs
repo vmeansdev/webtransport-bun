@@ -1,6 +1,5 @@
 //! NAPI bindings for ServerHandle. Risk-module coverage floors target `server.rs` logic.
 use napi::bindgen_prelude::Uint8Array;
-use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction};
 use napi::{Env, JsFunction, Result};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicU64, Ordering};

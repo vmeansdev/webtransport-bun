@@ -1,5 +1,10 @@
-use super::spawn_event_batcher;
+use super::{
+    BacklogTaker, EventSink, TsfnBacklog, hand_over, spawn_event_batcher, tsfn_backlog_limit,
+};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 type Delivered = Arc<Mutex<Vec<Vec<u32>>>>;
 
@@ -99,4 +104,146 @@ async fn closing_an_empty_event_batcher_never_delivers_an_empty_batch() {
         .expect("batcher exit")
         .expect_err("delivery guard dropped");
     assert!(delivered.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_backlog_limit_is_one_channel_of_full_batches() {
+    assert_eq!(tsfn_backlog_limit(512, 64), 8, "server sessions");
+    assert_eq!(tsfn_backlog_limit(512, 128), 4, "server log");
+    assert_eq!(tsfn_backlog_limit(64, 32), 2, "client log");
+    assert_eq!(tsfn_backlog_limit(3, 32), 1, "never zero");
+}
+
+/// A JS callback whose event loop runs only when the test says so: batches
+/// wait in `queue`, as in napi's queue, until `take_one` converts them.
+struct StalledJs {
+    backlog: Arc<TsfnBacklog>,
+    queue: Arc<Mutex<VecDeque<Vec<u32>>>>,
+}
+
+impl EventSink<u32> for StalledJs {
+    fn deliver(&mut self, batch: Vec<u32>) {
+        let queue = Arc::clone(&self.queue);
+        let status = hand_over(&self.backlog, move || {
+            queue.lock().unwrap().push_back(batch);
+            napi::Status::Ok
+        });
+        assert_eq!(status, napi::Status::Ok);
+    }
+
+    fn room(&self, limit: usize) -> impl std::future::Future<Output = ()> + Send + '_ {
+        self.backlog.room(limit)
+    }
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order() {
+    const CAPACITY: usize = 8;
+    const MAX_BATCH: usize = 2;
+    const EVENTS: u32 = 100;
+    let limit = tsfn_backlog_limit(CAPACITY, MAX_BATCH);
+    let backlog = TsfnBacklog::new();
+    let taker = BacklogTaker(Arc::clone(&backlog));
+    let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
+    let sink = StalledJs {
+        backlog: Arc::clone(&backlog),
+        queue: Arc::clone(&queue),
+    };
+    let tx = spawn_event_batcher(
+        &tokio::runtime::Handle::current(),
+        CAPACITY,
+        MAX_BATCH,
+        1,
+        sink,
+    );
+    // Session events wait for a slot, so the producer waits too.
+    let sent = Arc::new(AtomicUsize::new(0));
+    let producer = tokio::spawn({
+        let sent = Arc::clone(&sent);
+        async move {
+            for n in 0..EVENTS {
+                tx.send(n).await.unwrap();
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    until("the backlog to fill", || backlog.pending() == limit).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(backlog.pending(), limit, "a stalled loop gets no more");
+    assert_eq!(queue.lock().unwrap().len(), limit);
+    let held = sent.load(Ordering::SeqCst);
+    assert!(
+        held <= CAPACITY + (limit + 1) * MAX_BATCH,
+        "the producer met the full channel after {held} events"
+    );
+
+    let mut received = Vec::new();
+    let mut peak = 0;
+    until("every event", || {
+        peak = peak.max(backlog.pending());
+        if let Some(batch) = queue.lock().unwrap().pop_front() {
+            taker.0.taken();
+            received.extend(batch);
+        }
+        received.len() == EVENTS as usize
+    })
+    .await;
+    assert!(peak <= limit, "backlog peaked at {peak}");
+    assert_eq!(received, (0..EVENTS).collect::<Vec<_>>());
+    producer.await.unwrap();
+}
+
+/// Once napi finalizes the callback nothing will take the backlog, so the
+/// batcher must not wait for it: it flushes and ends.
+#[tokio::test]
+async fn a_finalized_callback_never_holds_the_batcher() {
+    let backlog = TsfnBacklog::new();
+    let taker = BacklogTaker(Arc::clone(&backlog));
+    let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
+    let tx = spawn_event_batcher(
+        &tokio::runtime::Handle::current(),
+        2,
+        1,
+        1,
+        StalledJs {
+            backlog: Arc::clone(&backlog),
+            queue: Arc::clone(&queue),
+        },
+    );
+    for n in 0..2 {
+        tx.send(n).await.unwrap();
+    }
+    until("the backlog to fill", || backlog.pending() == 2).await;
+    drop(taker);
+    for n in 2..6 {
+        tx.send(n).await.unwrap();
+    }
+    drop(tx);
+    until("the batcher to flush", || queue.lock().unwrap().len() == 6).await;
+}
+
+#[test]
+fn a_batch_napi_refuses_leaves_the_backlog() {
+    let backlog = TsfnBacklog::new();
+    assert_eq!(
+        hand_over(&backlog, || napi::Status::Closing),
+        napi::Status::Closing
+    );
+    assert_eq!(backlog.pending(), 0, "a refused batch is never taken");
+    hand_over(&backlog, || napi::Status::Ok);
+    assert_eq!(
+        backlog.pending(),
+        1,
+        "an accepted batch waits for the JS side"
+    );
 }

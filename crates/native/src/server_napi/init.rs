@@ -41,22 +41,22 @@ impl ServerHandle {
         log_fn: JsFunction,
     ) -> Result<Self> {
         panic_guard::catch_panic(|| {
-            let session_tsfn = create_session_tsfn(on_session)?;
-            let log_tsfn = crate::log_callback_bridge(&log_fn)?;
+            let session_sink = session_callback_bridge(&on_session)?;
+            let log_sink = crate::log_callback_bridge(&log_fn)?;
 
             let session_tx = Some(crate::spawn_event_batcher(
                 crate::RUNTIME.handle(),
                 512,
                 64,
                 5,
-                crate::deliver_to_tsfn(session_tsfn),
+                session_sink,
             ));
             let log_tx = Some(crate::spawn_event_batcher(
                 crate::RUNTIME.handle(),
                 512,
                 128,
                 10,
-                crate::deliver_to_tsfn(log_tsfn),
+                log_sink,
             ));
 
             let metrics = Arc::new(ServerMetrics::default());
@@ -147,43 +147,27 @@ impl ServerHandle {
     }
 }
 
-fn create_session_tsfn(
-    on_session: JsFunction,
-) -> Result<ThreadsafeFunction<Vec<SessionEvent>, ErrorStrategy::Fatal>> {
-    on_session
-        .create_threadsafe_function(
-            0,
-            |ctx: napi::threadsafe_function::ThreadSafeCallContext<Vec<SessionEvent>>| {
-                let mut arr = ctx.env.create_array_with_length(ctx.value.len())?;
-                for (i, event) in ctx.value.iter().enumerate() {
-                    let mut evt = ctx.env.create_object()?;
-                    match event {
-                        crate::SessionEvent::Accepted(v) => {
-                            evt.set("name", "session")?;
-                            evt.set("id", v.id.as_str())?;
-                            evt.set("peerIp", v.peer_ip.as_str())?;
-                            evt.set("peerPort", v.peer_port)?;
-                        }
-                        crate::SessionEvent::Closed { id, code, reason } => {
-                            evt.set("name", "session_closed")?;
-                            evt.set("id", id.as_str())?;
-                            if let Some(c) = code {
-                                evt.set("code", *c)?;
-                            }
-                            if let Some(r) = reason {
-                                evt.set("reason", r.as_str())?;
-                            }
-                        }
-                    }
-                    arr.set_element(i as u32, evt)?;
+fn session_callback_bridge(on_session: &JsFunction) -> Result<crate::TsfnSink<SessionEvent>> {
+    crate::tsfn_sink(on_session, "onSession", |env, event: &SessionEvent| {
+        let mut evt = env.create_object()?;
+        match event {
+            crate::SessionEvent::Accepted(v) => {
+                evt.set("name", "session")?;
+                evt.set("id", v.id.as_str())?;
+                evt.set("peerIp", v.peer_ip.as_str())?;
+                evt.set("peerPort", v.peer_port)?;
+            }
+            crate::SessionEvent::Closed { id, code, reason } => {
+                evt.set("name", "session_closed")?;
+                evt.set("id", id.as_str())?;
+                if let Some(c) = code {
+                    evt.set("code", *c)?;
                 }
-                Ok(vec![arr])
-            },
-        )
-        .map_err(|e| {
-            napi::Error::from_reason(format!(
-                "E_INTERNAL: failed to create onSession callback bridge: {}",
-                e
-            ))
-        })
+                if let Some(r) = reason {
+                    evt.set("reason", r.as_str())?;
+                }
+            }
+        }
+        Ok(evt)
+    })
 }

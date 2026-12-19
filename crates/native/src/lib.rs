@@ -158,7 +158,7 @@ pub use close_info::{
     LogEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON, SessionAccepted, SessionEvent,
 };
 pub(crate) use event_batcher::{
-    deliver_to_tsfn, live_event_batchers, log_callback_bridge, spawn_event_batcher,
+    EventSink, TsfnSink, live_event_batchers, log_callback_bridge, spawn_event_batcher, tsfn_sink,
 };
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{

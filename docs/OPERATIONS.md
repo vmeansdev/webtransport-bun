@@ -201,6 +201,23 @@ process RSS. Sustained overload can still exhaust this queue.
   admitted CONNECTs count toward the admission occupied set; see the WASM
   footguns section above). The native backend has no such option.
 
+### Native event callbacks while the event loop is stalled
+
+The native server hands `session`/`session_closed` events and `log` events,
+and a native client hands its `log` events, to JavaScript in batches through
+a bounded channel: 512 events for each server channel, 64 for each client
+connect. Batches the event loop has not yet taken are bounded too: at most
+`ceil(channel capacity / batch size)` of them, one channel's worth of full
+batches (server sessions 8 batches of up to 64 events, server log 4 of up to
+128, client log 2 of up to 32). While that many are waiting, the batcher
+stops draining its channel, so a stalled event loop holds at most about twice
+the channel's events. Producers then meet the full channel exactly as under
+any other burst: a log event is dropped and counted (see the `log event
+dropped` line below), and a session event waits for room, holding up only
+that session's announcement or close report. Nothing is reordered, and
+everything still queued arrives once the loop runs again. The bound is
+derived from the channel and batch sizes and has no knob of its own.
+
 ## Metrics to monitor
 - sessionsActive, handshakesInFlight, streamsActive
 - wasm: wtSessionsActive, sessionClosedCount (governor snapshot)

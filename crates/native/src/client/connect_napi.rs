@@ -101,7 +101,7 @@ fn connect_inner(
     let log_channel = match log {
         Some(log_fn) => crate::client_log::open_client_log_channel(
             CLIENT_RUNTIME.handle(),
-            Some(crate::deliver_to_tsfn(crate::log_callback_bridge(&log_fn)?)),
+            Some(crate::log_callback_bridge(&log_fn)?),
             opts.get("debug")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),

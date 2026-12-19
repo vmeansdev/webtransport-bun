@@ -26,7 +26,7 @@ pub(crate) const CLIENT_LOG_FLUSH_MS: u64 = 10;
 /// application passed no log callback.
 pub(crate) fn open_client_log_channel(
     runtime: &tokio::runtime::Handle,
-    deliver: Option<impl FnMut(Vec<LogEvent>) + Send + 'static>,
+    deliver: Option<impl crate::EventSink<LogEvent>>,
     debug: bool,
 ) -> Option<ClientLogChannel> {
     let deliver = deliver?;
