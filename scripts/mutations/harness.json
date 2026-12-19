@@ -19529,11 +19529,11 @@
   ],
   "5749": [
     "crates/native/src/udp_send_batch.rs",
-    "        || matches!(\n            error.kind(),\n            io::ErrorKind::ConnectionRefused",
-    "        || error.kind() == io::ErrorKind::PermissionDenied\n        || matches!(\n            error.kind(),\n            io::ErrorKind::ConnectionRefused",
+    "    ) || matches!(\n        error.kind(),\n        io::ErrorKind::ConnectionRefused",
+    "    ) || error.raw_os_error() == Some(libc::EBADF)\n        || matches!(\n        error.kind(),\n        io::ErrorKind::ConnectionRefused",
     "native",
     "udp_send_batch::tests::a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest",
-    "EPERM must still latch"
+    "EBADF must still latch"
   ],
   "5750": [
     "crates/native/src/udp_send_batch/driver.rs",
@@ -19593,8 +19593,8 @@
   ],
   "5757": [
     "crates/native/src/runtime_events/log.rs",
-    "DropLine::Summary(self.unprinted.swap(0, Ordering::Relaxed) + 1)",
-    "DropLine::Summary(self.unprinted.load(Ordering::Relaxed) + 1)",
+    "ThrottledLine::Summary(self.unprinted.swap(0, Ordering::Relaxed) + 1)",
+    "ThrottledLine::Summary(self.unprinted.load(Ordering::Relaxed) + 1)",
     "native",
     "runtime_events::log::tests::a_drop_storm_prints_the_first_drop_and_one_summary_per_second",
     "16666"
@@ -20454,5 +20454,85 @@
     "native",
     "client_stream::client_stream_tests::a_bridge_never_takes_a_stream_claimed_by_a_direct_read",
     "a uni bridge took a stream a direct read had claimed"
+  ],
+  "5868": [
+    "crates/native/src/event_batcher.rs",
+    "                sink.room(backlog_limit).await;\n                sink.deliver(std::mem::take(&mut batch));\n                batch = Vec::with_capacity(max_batch);",
+    "                sink.deliver(std::mem::take(&mut batch));\n                batch = Vec::with_capacity(max_batch);",
+    "native",
+    "event_batcher::tests::a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_event_in_order",
+    "a stalled loop gets no more"
+  ],
+  "5869": [
+    "crates/native/src/event_batcher.rs",
+    "        self.0.close();",
+    "        let _ = &self.0;",
+    "native",
+    "event_batcher::tests::a_finalized_callback_never_holds_the_batcher",
+    "timed out waiting for the batcher to flush"
+  ],
+  "5870": [
+    "crates/native/src/event_batcher.rs",
+    "    if status != napi::Status::Ok {\n        backlog.taken();",
+    "    if status != napi::Status::Ok {\n        let _ = backlog;",
+    "native",
+    "event_batcher::tests::a_batch_napi_refuses_leaves_the_backlog",
+    "a refused batch is never taken"
+  ],
+  "5871": [
+    "crates/native/src/event_batcher.rs",
+    "    capacity.div_ceil(max_batch.max(1)).max(1)",
+    "    capacity.max(1)",
+    "native",
+    "event_batcher::tests::the_backlog_limit_is_one_channel_of_full_batches",
+    "server sessions"
+  ],
+  "5872": [
+    "crates/native/src/runtime_events/log.rs",
+    "    if let Some(line) = ERRORS.record(process_clock_ns()) {",
+    "    if let Some(line) = ERRORS.record(process_clock_ns()).or(Some(ThrottledLine::First)) {",
+    "native",
+    "lib_tests::an_error_storm_prints_one_bare_line_until_the_summary_is_due",
+    "\"webtransport-native: [error]\", \"webtransport-native: [error]\""
+  ],
+  "5873": [
+    "crates/native/src/runtime_events/log.rs",
+    "        ThrottledLine::First => \"webtransport-native: [error]\".to_string(),",
+    "        ThrottledLine::First => String::new(),",
+    "native",
+    "runtime_events::log::tests::bare_error_lines_print_the_first_and_then_one_counted_summary",
+    "left: [\"\", "
+  ],
+  "5874": [
+    "crates/native/src/udp_send_batch.rs",
+    "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
+    "        Some(ENOBUFS_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
+    "native",
+    "udp_send_batch::tests::eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket",
+    "errno 1 ended the socket"
+  ],
+  "5875": [
+    "crates/native/src/udp_send_batch.rs",
+    "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
+    "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR)",
+    "native",
+    "udp_send_batch::tests::eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket",
+    "errno 22 ended the socket"
+  ],
+  "5876": [
+    "crates/native/src/udp_send_batch/driver.rs",
+    "            // Before the transient arm, which also takes EINVAL: a refused",
+    "            Err(error) if is_transient(&error) => {\n                TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);\n                offset += 1;\n            }\n            // Before the transient arm, which also takes EINVAL: a refused",
+    "native",
+    "udp_send_batch::tests::einval_in_a_batch_goes_to_the_fallback_not_a_drop",
+    "left: Complete"
+  ],
+  "5877": [
+    "crates/native/src/udp_send_batch.rs",
+    "fn is_transient(error: &io::Error) -> bool {\n    matches!(",
+    "fn is_transient(error: &io::Error) -> bool {\n    true || matches!(",
+    "native",
+    "udp_send_batch::tests::eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket",
+    "on an `Ok` value"
   ]
 }
