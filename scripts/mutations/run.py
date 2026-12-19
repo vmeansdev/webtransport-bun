@@ -137,7 +137,9 @@ from split_shards import SPLITS
 # session promise conversion adds addon probes 5913-5916, which run in core;
 # the handle promise conversion adds addon probes 5917-5921, also in core;
 # the stream handle conversion adds addon probes 5922-5928, also in core, and
-# the gate against napi-rs promises adds 5929-5933 to rust-lint-policy.
+# the gate against napi-rs promises adds 5929-5933 to rust-lint-policy. The
+# review of that conversion adds the stream-open addon probes 5934-5935, in
+# core, and gate probes 5936-5938, in rust-lint-policy.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
@@ -173,7 +175,7 @@ def kind(number):
         return "rust-load-open"
     if 5617 <= number <= 5804 and number in harness.CASES:
         return guide_shard(number)
-    if 5805 <= number <= 5842 or 5929 <= number <= 5933:
+    if 5805 <= number <= 5842 or 5929 <= number <= 5933 or 5936 <= number <= 5938:
         return "rust-lint-policy"
     if 5843 <= number <= 5853:
         return "rust-guide-25" if harness.CASES[number][3] == "native" else "rust-guide-ref-c"

@@ -20817,10 +20817,34 @@
   ],
   "5933": [
     "scripts/checks/rust-lints/napi-promises.ts",
-    "(path !== \"napi\" && !path.endsWith(\"::napi\"))",
-    "path !== \"napi\"",
+    "(m) => m.path === \"napi\" || m.path.endsWith(\"::napi\"),",
+    "(m) => m.path === \"napi\",",
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "rejects a napi async fn, past docs and other attributes",
+    "#[napi] async fn settles through"
+  ],
+  "5936": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "|create_deferred|JsDeferred|AsyncTask)\\b/g;",
+    ")\\b/g;",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects Env::create_deferred, JsDeferred and AsyncTask",
+    "create_deferred settles through"
+  ],
+  "5937": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "const napi = effectiveMetas(attr.body).some(",
+    "const napi = (attr.body.startsWith(\"cfg_attr\") ? [] : effectiveMetas(attr.body)).some(",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a napi async fn behind cfg_attr or with qualifiers after async",
+    "#[napi] async fn settles through"
+  ],
+  "5938": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "async\\s+(?:(?:unsafe|safe|extern)\\s+)*fn\\b/;",
+    "async\\s+fn\\b/;",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a napi async fn behind cfg_attr or with qualifiers after async",
     "#[napi] async fn settles through"
   ]
 }

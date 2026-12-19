@@ -47,6 +47,8 @@ TARGETS = {
     5926: ('crates/native/src/client_stream/uni_recv_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(read_outcome(core.read_inner().await))\n        })"),
     5927: ('crates/native/src/client_stream/uni_send_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.write_bytes(bytes).await))\n        })"),
     5928: ('crates/native/src/client_stream/uni_send_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.finish_wait_inner().await))\n        })"),
+    5934: ('crates/native/src/client/session_handle.rs', "let opened = self.create_bidi_stream_inner();\n        env.spawn_settled(UNSETTLED, async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })", "env.spawn_settled(UNSETTLED, async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })"),
+    5935: ('crates/native/src/client/session_handle.rs', "let opened = self.create_uni_stream_inner();\n        env.spawn_settled(UNSETTLED, async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })", "env.spawn_settled(UNSETTLED, async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })"),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -73,6 +75,8 @@ ALTERNATE = {
     5926: "env.spawn_future(async move {\n            Ok(read_outcome(core.read_inner().await))\n        })",
     5927: "env.spawn_future(async move {\n            Ok(error_reason(core.write_bytes(bytes).await))\n        })",
     5928: "env.spawn_future(async move {\n            Ok(error_reason(core.finish_wait_inner().await))\n        })",
+    5934: "env.spawn_future(async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })",
+    5935: "env.spawn_future(async move {\n            Ok(match opened.await {\n                Ok(handle) => Either::A(handle),\n                Err(error) => Either::B(error.reason),\n            })\n        })",
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -164,6 +168,8 @@ ADDON = {
     5926: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
     5927: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
     5928: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5934: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
+    5935: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.
