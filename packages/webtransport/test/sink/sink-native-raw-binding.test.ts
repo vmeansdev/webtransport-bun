@@ -130,19 +130,25 @@ describe("native stream handle called directly", () => {
 			const plain = new Uint8Array(
 				new ArrayBuffer(SINK_DATA_OFFSET + RING_BYTES),
 			);
+			const plainRefusal = pair.raw.openReadSink(plain, SINK_OPTIONS);
 			expect(
-				pair.raw.openReadSink(plain, SINK_OPTIONS),
+				plainRefusal,
 				"a detachable ArrayBuffer must be refused",
-			).toMatch(/^E_SINK_BAD_BUFFER: .*SharedArrayBuffer/);
+			).toBeTypeOf("string");
+			expect(plainRefusal).toMatch(/^E_SINK_BAD_BUFFER: .*SharedArrayBuffer/);
 			const resizable = new Uint8Array(
 				new ArrayBuffer(SINK_DATA_OFFSET + RING_BYTES, {
 					maxByteLength: 2 * (SINK_DATA_OFFSET + RING_BYTES),
 				}),
 			);
+			const resizableRefusal = pair.raw.openReadSink(resizable, SINK_OPTIONS);
 			expect(
-				pair.raw.openReadSink(resizable, SINK_OPTIONS),
+				resizableRefusal,
 				"a resizable ArrayBuffer must be refused",
-			).toMatch(/^E_SINK_BAD_BUFFER: .*SharedArrayBuffer/);
+			).toBeTypeOf("string");
+			expect(resizableRefusal).toMatch(
+				/^E_SINK_BAD_BUFFER: .*SharedArrayBuffer/,
+			);
 			expect(addon.sinkBufferRefsLiveForTests()).toBe(baseline);
 			// Nothing was written into the refused buffer.
 			expect(plain.every((byte) => byte === 0)).toBe(true);
