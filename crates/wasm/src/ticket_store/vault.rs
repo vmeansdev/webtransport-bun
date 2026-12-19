@@ -40,6 +40,10 @@ pub(super) fn parse_client_ticket_blob_token(blob: &[u8]) -> Option<[u8; CLIENT_
     Some(token)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "E3: getrandom already keyed this client's TLS 1.3 handshake, so failure means the CSPRNG vanished mid-process"
+)]
 pub(super) fn random_vault_token() -> [u8; CLIENT_TICKET_TOKEN_LEN] {
     let mut token = [0u8; CLIENT_TICKET_TOKEN_LEN];
     // Exception (E3, proposal-p4 4.59): a vault is exported only from a client

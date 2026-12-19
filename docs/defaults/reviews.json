@@ -2186,8 +2186,8 @@
   },
   "file/crates/wasm/src/ticket_store/vault.rs": {
     "decision": "no-default",
-    "digest": "b8f42510db05b29d59ffac0f5d55d8397fddc7394231258bd6a69dfdbec15d13",
-    "reason": "crates/wasm/src/ticket_store/vault.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "936b147a98187a9d9a426351a6983986124c201de744fb3249032262820e20c8",
+    "reason": "crates/wasm/src/ticket_store/vault.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 wasm — [lints] table matching the root [workspace.lints] (unsafe_code forbid, no unreachable_pub) and a reasoned #[expect] on the E3 vault token; no shipped default is added or changed"
   },
   "file/crates/wasm/src/verify/pinned_cache.rs": {
     "decision": "registered",
@@ -2291,8 +2291,8 @@
   },
   "file/crates/wasm/Cargo.toml": {
     "decision": "no-default",
-    "digest": "cdb7becc0ee8620470f9a2e6ebd47e643df27ff260b1396b99b977e5f678ffd7",
-    "reason": "crates/wasm/Cargo.toml: phase 6 P3 review — de408981 rewords the standalone-workspace comment (it named the aws-lc-rs features native no longer enables). Comment only; no shipped default is added or changed."
+    "digest": "89813899419bdc4862d0c31ae17cfa66507b314050b0f4bc40f28e2b65a6d008",
+    "reason": "crates/wasm/Cargo.toml: phase 6 P3 review — de408981 rewords the standalone-workspace comment (it named the aws-lc-rs features native no longer enables). Comment only; no shipped default is added or changed; phase 7 wasm — [lints] table matching the root [workspace.lints] (unsafe_code forbid, no unreachable_pub) and a reasoned #[expect] on the E3 vault token; no shipped default is added or changed"
   },
   "file/crates/wasm/src/capsule.rs": {
     "decision": "no-default",
@@ -2391,8 +2391,8 @@
   },
   "file/tools/fuzz/Cargo.toml": {
     "decision": "no-default",
-    "digest": "583d8c268812e5c14dbac3247c54615f8370a55fc12d889cbcbeaf5339c114a6",
-    "reason": "tools/fuzz/Cargo.toml: phase 6 tool crates — c686425d adds quinn-proto (no features of its own, resolves to the patched copy) so endpoint_event_dispatch can name quinn_proto::Side; 96e8d880 moves the release fuzz crate to edition 2024. Fuzz-only crate, never shipped: no shipped default is added or changed."
+    "digest": "ad4de6fe004fe083be9a8dc9e227156f98c4466b73a826469b3f6937677b6359",
+    "reason": "tools/fuzz/Cargo.toml: phase 6 tool crates — c686425d adds quinn-proto (no features of its own, resolves to the patched copy) so endpoint_event_dispatch can name quinn_proto::Side; 96e8d880 moves the release fuzz crate to edition 2024. Fuzz-only crate, never shipped: no shipped default is added or changed; phase 7 wasm — [lints] table matching the root [workspace.lints] (unsafe_code forbid, no unreachable_pub) and a reasoned #[expect] on the E3 vault token; no shipped default is added or changed"
   },
   "file/tools/fuzz/Cargo.lock": {
     "decision": "no-default",
@@ -2401,8 +2401,8 @@
   },
   "file/tools/bench/mirror-send/fanout/Cargo.toml": {
     "decision": "no-default",
-    "digest": "9daccf084c7d7a2af7f13cd28d2db5becc721cadac5923840c1d8dc67ba300ae",
-    "reason": "tools/bench/mirror-send/fanout/Cargo.toml: phase 6 tool crates — 0371cbe0 moves the standalone fanout bench addon to edition 2024 (resolver 3 implied, Cargo.lock byte-identical). Bench-only addon, never shipped: no shipped default is added or changed."
+    "digest": "6c6d65a790dd733c338a494d7407a744a3d9995785b07cc3ef5fa7bd181e65d7",
+    "reason": "tools/bench/mirror-send/fanout/Cargo.toml: phase 6 tool crates — 0371cbe0 moves the standalone fanout bench addon to edition 2024 (resolver 3 implied, Cargo.lock byte-identical). Bench-only addon, never shipped: no shipped default is added or changed; phase 7 wasm — [lints] table matching the root [workspace.lints] (unsafe_code forbid, no unreachable_pub) and a reasoned #[expect] on the E3 vault token; no shipped default is added or changed"
   },
   "file/tools/bench/mirror-send/fanout/src/lib.rs": {
     "decision": "no-default",

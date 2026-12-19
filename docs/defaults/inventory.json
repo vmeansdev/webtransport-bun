@@ -3508,7 +3508,7 @@
     "sha256": "93db08794161d23c802ddb6f8427bda58d319500b56b084a34eab8afa15ea18a"
   },
   "crates/wasm/Cargo.toml": {
-    "sha256": "a224109baa5a721f24a19bcda6ec25e41b9614de7ea9bf673657fa9c7a5bf4ef"
+    "sha256": "61d4cca64c4c206fd424ef36fddccd85113f3dfa62e2130e9667f0a56a0b69f2"
   },
   "crates/wasm/build-wasm.sh": {
     "sha256": "fcf9823d354e546f8787faab2d89543ee40a609647dbac32d377ca233bfdcbf9"
@@ -5092,7 +5092,7 @@
     ]
   },
   "crates/wasm/src/ticket_store/vault.rs": {
-    "sha256": "e1af9abc84d6efd68d5e86e3763e7315ab3b0330f54ee2976e2ac78244e736ae",
+    "sha256": "284e616aaabc25d7f3bba7be06970f7db650f364b310caefda85c2b0d09e55e8",
     "candidates": [
       "let mut out = Vec::with_capacity(CLIENT_TICKET_BLOB_LEN);",
       ".unwrap_or_else(|e| e.into_inner());",
@@ -6813,7 +6813,7 @@
     "sha256": "b4186da110a3d0c688ad9578b193adbcff948206e94304b2a92d03d965b2b642"
   },
   "tools/bench/mirror-send/fanout/Cargo.toml": {
-    "sha256": "075df1eaaea00d81636541398e235c81dbb6611a40a5dba59ce6961e2d5ce0bd"
+    "sha256": "4369ee3112c093018b43a1afe11bad28b8f7cde07e922b6f2bd246dc8b40360d"
   },
   "tools/bench/mirror-send/fanout/build.rs": {
     "sha256": "aa7d2ac01ee024deb2df8891a498123bb7c15d9303fb767f6085a9aac92f0d4f"
@@ -6959,7 +6959,7 @@
     "sha256": "e717c4a047ce07225fcae375df0f83c032bfeffcb06be2e693a8fbc604c7fc43"
   },
   "tools/fuzz/Cargo.toml": {
-    "sha256": "fb45b9ad559ee9c3cf222d0163b894233181f647c026956be14982ea6a900fc4"
+    "sha256": "ad6c994f45c22abb1941bdb08fb5927b47179950eb3891a3914e66d309b8e533"
   },
   "tools/interop/bun.lock": {
     "sha256": "b16566115026b3f21814b11ae0b57ba34ccff6c51d8d808db2e194c148cee1b9"
