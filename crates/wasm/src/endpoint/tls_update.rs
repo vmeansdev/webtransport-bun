@@ -67,19 +67,11 @@ impl WtEndpoint {
                 None
             };
         let next_sni = if parsed.get("sni").and_then(|v| v.as_array()).is_some() {
+            // parse_sni_entries refuses more than MAX_SNI_ENTRIES entries.
             let mapped = match parse_sni_entries(parsed.get("sni")) {
                 Ok(v) => v,
                 Err(e) => return Err(serde_json::json!({ "error": e }).to_string()),
             };
-            if mapped.len() > crate::server_tls::MAX_SNI_ENTRIES {
-                return Err(serde_json::json!({
-                    "error": format!(
-                        "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
-                        crate::server_tls::MAX_SNI_ENTRIES
-                    )
-                })
-                .to_string());
-            }
             Some(mapped)
         } else {
             None
