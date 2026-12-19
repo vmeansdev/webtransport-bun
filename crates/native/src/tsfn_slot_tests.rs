@@ -13,7 +13,8 @@ struct Fake(Arc<Counts>);
 impl Abort for Fake {
     fn abort(self) {
         self.0.aborted.fetch_add(1, Ordering::SeqCst);
-        std::mem::forget(self);
+        // Aborted, not released: an abort leaves nothing to drop.
+        let _aborted = std::mem::ManuallyDrop::new(self);
     }
 }
 

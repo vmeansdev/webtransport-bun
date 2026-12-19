@@ -2586,12 +2586,12 @@
   },
   "file/crates/native/src/tsfn_slot.rs": {
     "decision": "no-default",
-    "digest": "1a286ecfbcd2ea03796e19c367239b99c932cfb072b8c3c5f54d754d1537d279",
+    "digest": "3635a28380076af54a2e644dbe6ebc55dbadfa60912f02d63f5fab1e25f6f28e",
     "reason": "crates/native/src/tsfn_slot.rs: phase 8e review fixes — new slot holding a threadsafe function that its owner releases or the environment teardown takes back and aborts; the poison recovery is lock handling. No shipped default is added or changed."
   },
   "file/crates/native/src/tsfn_slot_tests.rs": {
     "decision": "no-default",
-    "digest": "c89818d7363dff88ae1356c4a372520543ecd56b8e6cdad0f4fe25a79b935b72",
+    "digest": "34dafa8e7a9498600f4fc81ba65e8490da467d942869c530871360af7b280535",
     "reason": "crates/native/src/tsfn_slot_tests.rs: phase 8e review fixes — new Rust tests of the threadsafe-function slot. No shipped default is added or changed."
   }
 }

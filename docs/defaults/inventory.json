@@ -2442,13 +2442,13 @@
     ]
   },
   "crates/native/src/tsfn_slot.rs": {
-    "sha256": "28a1c39b38705c388280df102944b4fff9e5c7b9749cdfd6ff7e791842e0d644",
+    "sha256": "1c4e760f2d97f92d5bde36eb938a5534b23b95e8c6da79b32c333df2723f21b4",
     "candidates": [
       "self.tsfn.lock().unwrap_or_else(|e| e.into_inner())"
     ]
   },
   "crates/native/src/tsfn_slot_tests.rs": {
-    "sha256": "e41c260fe81f662f5e741b6432671cf131cb0a782f5164326949e9e6d8cf9fc5",
+    "sha256": "55b8042badb7c1798205b1e2dfd3ab7d110561da995e52a45333677d7805429a",
     "candidates": [
       "let counts = Arc::new(Counts::default());"
     ]

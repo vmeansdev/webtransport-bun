@@ -26,7 +26,7 @@ impl<T: 'static> Abort for ThreadsafeFunction<T, ErrorStrategy::Fatal> {
             // The host refused the release, so this copy is no longer counted
             // and the release napi-rs makes on drop would panic. Leaking it
             // is the only release that cannot.
-            std::mem::forget(keep);
+            let _leaked = std::mem::ManuallyDrop::new(keep);
         }
     }
 }
