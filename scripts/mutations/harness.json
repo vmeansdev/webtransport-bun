@@ -20262,5 +20262,93 @@
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "rejects a test-only feature in a package script that builds the addon",
     "script build:wasm:dist passes a cargo feature to a production build"
+  ],
+  "5843": [
+    "crates/native/src/server_accept/session_driver.rs",
+    "            catch_unwind(AssertUnwindSafe(|| {\n                panic_guard::panic_point(owner, \"teardown stats\");\n                conn.quic_connection().stats().datagrams_dropped\n            }))\n            .ok()\n",
+    "            Some({\n                panic_guard::panic_point(owner, \"teardown stats\");\n                conn.quic_connection().stats().datagrams_dropped\n            })\n",
+    "native",
+    "spawn_tracked::tests::a_teardown_whose_quinn_calls_panic_still_releases_the_session",
+    "a panicking teardown took the process down"
+  ],
+  "5844": [
+    "crates/native/src/server_accept/session_driver.rs",
+    "        let _closed = catch_unwind(AssertUnwindSafe(|| {\n            panic_guard::panic_point(owner, \"teardown close\");\n            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");\n        }));\n",
+    "        {\n            panic_guard::panic_point(owner, \"teardown close\");\n            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");\n        }\n",
+    "native",
+    "spawn_tracked::tests::a_teardown_whose_quinn_calls_panic_still_releases_the_session",
+    "a panicking teardown took the process down"
+  ],
+  "5845": [
+    "crates/native/src/panic_guard.rs",
+    "std::env::var(\"WEBTRANSPORT_VERBOSE_PANICS\").ok().as_deref() == Some(\"1\")",
+    "std::env::var(\"WEBTRANSPORT_VERBOSE_PANICS\").ok().as_deref() == Some(\"never\")",
+    "native",
+    "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
+    "env: the scoped-probe payload was not printed"
+  ],
+  "5846": [
+    "crates/native/src/panic_guard.rs",
+    "    PANIC_LOG_VERBOSE.load(Ordering::Relaxed)\n        || std::env",
+    "    false\n        || std::env",
+    "native",
+    "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
+    "debug: the scoped-probe payload was not printed"
+  ],
+  "5847": [
+    "crates/native/src/spawn_tracked.rs",
+    "            panic_guard::report_contained_panic(scope, &e);",
+    "            drop(scope);\n            crate::runtime_events::report_stderr!(\"webtransport-native: QUIC task panicked (contained)\");",
+    "native",
+    "spawn_tracked::tests::either_verbosity_switch_prints_the_payload_for_both_spawns",
+    "debug: the tracked-probe payload was not printed"
+  ],
+  "5848": [
+    "crates/reference/src/g6_server/admission.rs",
+    "                .retain(|_, bucket| !bucket.is_refilled_at(now_ms));\n",
+    "                .retain(|_, _| true);\n",
+    "g6-server",
+    "tests::idle_handshake_prefix_buckets_are_swept_without_changing_admission",
+    "the prefix map kept"
+  ],
+  "5849": [
+    "crates/reference/src/g6_server/admission.rs",
+    "                >= self.burst as f64\n",
+    "                >= 0.0\n",
+    "g6-server",
+    "tests::idle_handshake_prefix_buckets_are_swept_without_changing_admission",
+    "a sweep forgot an exhausted prefix"
+  ],
+  "5850": [
+    "crates/reference/src/g6_server/options.rs",
+    "                other => return Err(format!(\"g6-server: unknown flag {other}\")),\n",
+    "                _ => {}\n",
+    "g6-server",
+    "tests::an_unknown_flag_is_refused_instead_of_running_on_defaults",
+    "an unknown flag must be refused"
+  ],
+  "5851": [
+    "crates/reference/src/load_client.rs",
+    "            other => return Err(format!(\"load-client: unknown flag {other}\").into()),\n",
+    "            _ => {}\n",
+    "load-client",
+    "tests::an_unknown_flag_is_refused_instead_of_running_on_defaults",
+    "an unknown flag must be refused"
+  ],
+  "5852": [
+    "crates/reference/src/load_client.rs",
+    "                if streams_per_sec > MAX_STREAMS_PER_SEC {\n",
+    "                if streams_per_sec > u64::MAX - 1 {\n",
+    "load-client",
+    "tests::a_stream_rate_whose_period_rounds_to_zero_is_refused",
+    "a zero stream period must be refused"
+  ],
+  "5853": [
+    "crates/reference/src/g6_sharding.rs",
+    "            && slot >= shard_count\n",
+    "            && slot > shard_count\n",
+    "mmo-client",
+    "g6_sharding::tests::plan_validation_refuses_bad_shapes",
+    "DcidPlan::new(20, 24, Some(24)).is_err()"
   ]
 }
