@@ -4,6 +4,7 @@ use super::session_admission::{
 };
 use super::stream_timer::{final_stream_slot, stream_tick};
 use super::*;
+use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -57,6 +58,8 @@ pub(super) async fn run_session(
     let stream_interval = st_ticker.period();
     // Reuse the payload buffer, stamping each datagram's unique prefix.
     let mut padded = vec![b'x'; payload_bytes];
+    // Reused for every text payload this session sends.
+    let mut line = String::new();
     let end = start + duration;
     let mut last_slot = final_stream_slot(start + stream_phase, stream_interval, end);
     let mut stream_done = false;
@@ -119,7 +122,10 @@ pub(super) async fn run_session(
                 for burst_index in 0..schedule.burst {
                     let outcome = if let Some(id) = &reader {
                         if !reader_slot_available(sent, datagrams_per_sec, duration, start.elapsed()) { break; }
-                        conn.send_datagram(format!("{id}:{sent}").as_bytes())
+                        line.clear();
+                        // Writing into a String cannot fail.
+                        let _ = write!(line, "{id}:{sent}");
+                        conn.send_datagram(line.as_bytes())
                     } else if payload_bytes > 0 {
                         if let Some(probe) = latency.as_ref() {
                             let actual_ns = monotonic_ns();
@@ -133,14 +139,17 @@ pub(super) async fn run_session(
                             }
                             last_actual_ns = actual_ns;
                         } else {
-                            let header = format!("load:datagram:{}:", next_probe_id());
-                            let n = header.len().min(padded.len());
-                            padded[..n].copy_from_slice(&header.as_bytes()[..n]);
+                            // Truncated to the payload, as the slice fills.
+                            let _ = std::io::Write::write_fmt(
+                                &mut padded.as_mut_slice(),
+                                format_args!("load:datagram:{}:", next_probe_id()),
+                            );
                         }
                         conn.send_datagram(&padded)
                     } else {
-                        let payload = format!("load:datagram:{}", next_probe_id());
-                        conn.send_datagram(payload.as_bytes())
+                        line.clear();
+                        let _ = write!(line, "load:datagram:{}", next_probe_id());
+                        conn.send_datagram(line.as_bytes())
                     };
                     diagnostic.datagram_result(outcome.is_ok());
                     record_datagram(counters, &mut sent, payload_bytes, outcome.is_ok());

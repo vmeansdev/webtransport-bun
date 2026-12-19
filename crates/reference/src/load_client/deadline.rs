@@ -153,10 +153,16 @@ impl Clock {
         sender: wtransport::Connection,
         token: Option<String>,
     ) -> Option<Registration> {
+        // One buffer for the session's datagrams: this runs on the load clock's
+        // thread once per datagram.
+        let mut payload = String::new();
         self.register_rate(schedule, end, rate, move |sequence| {
-            let payload = match &token {
-                Some(id) => format!("{id}:{sequence}"),
-                None => format!("load:datagram:{}", super::next_probe_id()),
+            use std::fmt::Write as _;
+            payload.clear();
+            // Writing into a String cannot fail.
+            let _ = match &token {
+                Some(id) => write!(payload, "{id}:{sequence}"),
+                None => write!(payload, "load:datagram:{}", super::next_probe_id()),
             };
             sender.send_datagram(payload.as_bytes()).is_ok()
         })
