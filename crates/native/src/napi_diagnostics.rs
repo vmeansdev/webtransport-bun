@@ -4,6 +4,7 @@ use crate::{
     CLIENT_RUNTIME, RUNTIME, client_pool, client_stream, limits, metrics, native_memory,
     panic_guard, payload_buffer, transport_memory,
 };
+use napi::{Env, JsObject};
 use napi_derive::napi;
 
 /// Returns a greeting string. Use this to verify the native addon loads.
@@ -66,6 +67,34 @@ pub fn native_event_batchers_live() -> u32 {
 #[napi]
 pub fn native_unclosed_servers() -> u32 {
     crate::server_napi::unclosed_servers() as u32
+}
+
+/// A promise made and settled as `ServerHandle::close` settles its own, so a
+/// test can reach every outcome: `"resolve"` and `"reject"` settle from a
+/// runtime thread, `"unsettled"` drops the settler there unsettled (as a
+/// panicking drain drops it), and `"reject-now"` rejects before this returns
+/// (as close's failed first step does). Diagnostic only.
+#[napi(ts_return_type = "Promise<void>")]
+pub fn native_promise_probe(env: Env, mode: String) -> napi::Result<JsObject> {
+    if !matches!(
+        mode.as_str(),
+        "resolve" | "reject" | "unsettled" | "reject-now"
+    ) {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            format!("TypeError: unknown promise probe mode {mode:?}"),
+        ));
+    }
+    let (promise, settle) =
+        crate::promise_napi::promise(&env, "E_INTERNAL: promise probe ended unsettled")?;
+    let rejected = || Err("E_INTERNAL: promise probe rejected".to_string());
+    match mode.as_str() {
+        "resolve" => drop(RUNTIME.spawn(async move { settle.settle(Ok(())) })),
+        "reject" => drop(RUNTIME.spawn(async move { settle.settle(rejected()) })),
+        "unsettled" => drop(RUNTIME.spawn(async move { drop(settle) })),
+        _ => settle.settle(rejected()),
+    }
+    Ok(promise)
 }
 
 /// Which delivery path payloads actually took this process: `"arraybuffer"`

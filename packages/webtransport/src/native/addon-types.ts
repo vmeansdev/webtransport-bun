@@ -250,6 +250,12 @@ export interface NativeAddon {
 	/** Open servers a JS environment's teardown would still close (absent on
 	 * older prebuilt addons). Diagnostic only. */
 	nativeUnclosedServers?: () => number;
+	/** A promise settled as server close settles its own: `"resolve"`,
+	 * `"reject"` and `"unsettled"` from a runtime thread, `"reject-now"`
+	 * before it returns (absent on older prebuilt addons). Diagnostic only. */
+	nativePromiseProbe?: (
+		mode: "resolve" | "reject" | "unsettled" | "reject-now",
+	) => Promise<void>;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;
