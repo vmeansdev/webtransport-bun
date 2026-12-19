@@ -20,7 +20,7 @@ echo "[ci-local] cargo fmt --check"
 cargo +"$RUST_TOOLCHAIN" fmt --check
 
 echo "[ci-local] cargo clippy"
-cargo +"$RUST_TOOLCHAIN" clippy --workspace -- -D clippy::all
+cargo +"$RUST_TOOLCHAIN" clippy --locked --workspace --all-targets -- -D warnings
 
 echo "[ci-local] cargo test --workspace"
 cargo +"$RUST_TOOLCHAIN" test --workspace

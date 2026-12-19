@@ -2448,5 +2448,10 @@
     "decision": "no-default",
     "digest": "909d218affa00d945292425e9b738276c3eb32e46d78698590d4e5c9e71672d6",
     "reason": "crates/native/src/quic_lb/generator.rs: no shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+  },
+  "file/package.json": {
+    "decision": "no-default",
+    "digest": "538095e6e8b0c3fa762073572065e5ba4e19e159af25ab20d469c8092a24fbc0",
+    "reason": "package.json: no shipped default is added or changed; phase 7 enforcement — adds the check:rust script, the local Rust gate (fmt, strict clippy, lint policy, fast repo gates); no shipped default is added or changed"
   }
 }

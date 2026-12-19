@@ -5158,7 +5158,7 @@
     ]
   },
   "package.json": {
-    "sha256": "e75df9fc134fb5bcc6e3b8cd4cf1a06923e5ba6a184b724dc8c85861e455ee16"
+    "sha256": "607d50f8817c08c274ee0508be7f062808ce29dea1d8d8b61a32a1234bdfd3a6"
   },
   "packages/webtransport/package.json": {
     "sha256": "42c66d509c558235c30944b72d296f954521d3adad33d402b5019bd5db1a3bb3"
