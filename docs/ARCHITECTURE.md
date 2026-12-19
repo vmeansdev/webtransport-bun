@@ -357,7 +357,11 @@ Streams are exposed as Node streams implemented in JS:
      the read group's `next()` settle the same way, with futures that own the
      queue, the server core or the group rather than the handle (they were
      `async fn(&self)`, which read a handle finalized at the worker's
-     teardown). The stream handles still settle the napi-rs way. A stream write copies its chunk on the JS thread as the
+     teardown). The stream handles' reads, writes, read-group feeds, finish
+     and sink waits settle the same way: each handle keeps its state in an
+     `Arc` core, and every call's future owns a clone of it, so a handle
+     finalized with a call in flight (the finalizer still marks the stream
+     abandoned) leaves the call's state intact. A stream write copies its chunk on the JS thread as the
      arguments are read: a napi-rs `Buffer` argument dropped by the write's
      future on a runtime thread is released through the environment that
      loaded the addon first, which crashed a worker that wrote. The client's environment

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) fn write_state_or_init(&self) -> Result<WriteErrorSlot> {
         let mut slot = self
             .write_error_slot

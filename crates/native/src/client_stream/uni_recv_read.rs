@@ -5,7 +5,7 @@ use super::*;
 use napi::Result;
 use std::future::Future;
 
-impl ReadHandle for ClientUniRecvHandle {
+impl ReadHandle for UniRecvCore {
     fn direct_ctx(&self) -> DirectReadCtx<'_> {
         DirectReadCtx {
             ownership: &self.read_ownership,
@@ -37,7 +37,7 @@ impl ReadHandle for ClientUniRecvHandle {
     }
 }
 
-impl ClientUniRecvHandle {
+impl UniRecvCore {
     pub(super) fn read_bridge_slots(&self) -> ReadBridgeSlots<'_> {
         ReadBridgeSlots {
             read_rx: &self.read_rx,

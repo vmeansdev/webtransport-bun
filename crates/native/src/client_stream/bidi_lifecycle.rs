@@ -7,7 +7,7 @@ use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray, Result};
 use std::sync::atomic::Ordering;
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) async fn ensure_deferred_read_bridge(&self) -> Result<()> {
         let has_pending = self
             .deferred_recv
@@ -106,16 +106,6 @@ impl ClientBidiStreamHandle {
         }
     }
 
-    /// The accept path calls this when the handle leaves the accept queue for JS.
-    /// For a stream a create or accept call is about to return: it is not
-    /// the application's until the call hands it to JS (`mark_delivered`).
-    /// Dropped before that, by a session closing under the call, it was
-    /// never abandoned.
-    pub(crate) fn pending_delivery(self) -> Self {
-        self.delivered.store(false, Ordering::Release);
-        self
-    }
-
     pub(crate) fn mark_delivered(&self) {
         self.delivered.store(true, Ordering::Release);
     }
@@ -124,6 +114,12 @@ impl ClientBidiStreamHandle {
         if !self.released.swap(true, Ordering::AcqRel) {
             LIVE_BIDI_HANDLES.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    /// `dispose()`: release the native resources and the live count now.
+    pub(super) fn dispose_now(&self) {
+        self.dispose_resources();
+        self.release_live_counter();
     }
 
     pub(super) fn open_read_sink_inner(
@@ -197,6 +193,18 @@ impl ClientBidiStreamHandle {
         }
         self.watch_idle_send_half();
         Ok(())
+    }
+}
+
+impl ClientBidiStreamHandle {
+    /// The accept path calls this when the handle leaves the accept queue for JS.
+    /// For a stream a create or accept call is about to return: it is not
+    /// the application's until the call hands it to JS (`mark_delivered`).
+    /// Dropped before that, by a session closing under the call, it was
+    /// never abandoned.
+    pub(crate) fn pending_delivery(self) -> Self {
+        self.delivered.store(false, Ordering::Release);
+        self
     }
 }
 

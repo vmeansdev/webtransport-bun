@@ -42,6 +42,8 @@ mod bridge_release_tests;
 #[cfg(test)]
 mod client_stream_tests;
 #[cfg(test)]
+mod core_tests;
+#[cfg(test)]
 mod send_admission_server_tests;
 #[cfg(test)]
 mod send_admission_tests;
@@ -74,6 +76,7 @@ pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
 pub use write_chunk::WriteChunk;
 
+use bidi_handle::BidiStreamCore;
 use bridges_read::{bridge_claim_refused, spawn_recv_bridge_on_with_permit};
 use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{RecvReserveOutcome, reserve_for_recv};
@@ -100,6 +103,7 @@ use state::{
     LazySend, ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot, abortable,
     admission_deadline, ended_half_error, enqueue_before, release_send_slot,
 };
+use uni_recv_handle::UniRecvCore;
 use write_admit::{WriteTarget, admit_write};
 
 #[cfg(test)]

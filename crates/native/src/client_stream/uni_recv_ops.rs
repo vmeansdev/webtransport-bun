@@ -6,7 +6,7 @@ use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray};
 use std::sync::atomic::Ordering;
 
-impl ClientUniRecvHandle {
+impl UniRecvCore {
     /// Open a native read sink on this stream (RFC_STREAM_SINK); see the
     /// bidi handle's twin for the contract.
     pub(super) fn open_read_sink_inner(

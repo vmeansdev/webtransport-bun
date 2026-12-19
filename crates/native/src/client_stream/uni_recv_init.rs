@@ -15,7 +15,7 @@ impl ClientUniRecvHandle {
     #[cfg(test)]
     pub(crate) fn new(read_rx: mpsc::Receiver<StreamChunk>, stop_tx: oneshot::Sender<u32>) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::bridged(),
             bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
@@ -33,7 +33,7 @@ impl ClientUniRecvHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct an accepted server uni stream without starting its receive
@@ -45,7 +45,7 @@ impl ClientUniRecvHandle {
         owner: u64,
     ) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::deferred(),
             bridge_runtime: BridgeRuntime::Server { owner },
             direct_bytes_consumed: AtomicU64::new(0),
@@ -63,7 +63,7 @@ impl ClientUniRecvHandle {
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct a deferred incoming uni stream whose budget is already
@@ -76,7 +76,7 @@ impl ClientUniRecvHandle {
         runtime: BridgeRuntime,
     ) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(UniRecvCore {
             read_ownership: ReadOwnership::deferred(),
             bridge_runtime: runtime,
             direct_bytes_consumed: AtomicU64::new(0),
@@ -94,7 +94,7 @@ impl ClientUniRecvHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Consume a deferred server receive stream to EOF without creating a
@@ -112,11 +112,12 @@ impl ClientUniRecvHandle {
         if let Some((recv_stream, _guard)) = pending {
             result = discard_recv_stream(recv_stream, scratch).await;
         }
-        self.dispose_resources();
-        self.release_live_counter();
+        self.dispose_now();
         result
     }
+}
 
+impl UniRecvCore {
     pub(super) fn dispose_resources(&self) {
         self.read_ownership.mark_consumed();
         fire_sink_stop(&self.sink);
@@ -196,12 +197,6 @@ impl ClientUniRecvHandle {
         probe::request(|| self.read_deferred_direct(), true).await
     }
 
-    /// See `ClientBidiStreamHandle::pending_delivery`.
-    pub(crate) fn pending_delivery(self) -> Self {
-        self.delivered.store(false, Ordering::Release);
-        self
-    }
-
     pub(crate) fn mark_delivered(&self) {
         self.delivered.store(true, Ordering::Release);
     }
@@ -210,5 +205,19 @@ impl ClientUniRecvHandle {
         if !self.released.swap(true, Ordering::AcqRel) {
             LIVE_UNI_RECV_HANDLES.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    /// `dispose()`: release the native resources and the live count now.
+    pub(super) fn dispose_now(&self) {
+        self.dispose_resources();
+        self.release_live_counter();
+    }
+}
+
+impl ClientUniRecvHandle {
+    /// See `ClientBidiStreamHandle::pending_delivery`.
+    pub(crate) fn pending_delivery(self) -> Self {
+        self.delivered.store(false, Ordering::Release);
+        self
     }
 }

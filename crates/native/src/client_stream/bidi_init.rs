@@ -16,7 +16,7 @@ impl ClientBidiStreamHandle {
         stop_tx: oneshot::Sender<u32>,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::bridged(),
             bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
@@ -41,7 +41,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct an accepted server bidi stream without starting its receive
@@ -56,7 +56,7 @@ impl ClientBidiStreamHandle {
         owner: u64,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
             bridge_runtime: BridgeRuntime::Server { owner },
             direct_bytes_consumed: AtomicU64::new(0),
@@ -81,7 +81,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct a deferred bidi stream whose budget is already materialized
@@ -97,7 +97,7 @@ impl ClientBidiStreamHandle {
         runtime: BridgeRuntime,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
             bridge_runtime: runtime,
             direct_bytes_consumed: AtomicU64::new(0),
@@ -122,7 +122,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Consume a deferred server receive stream to EOF without creating a
@@ -150,8 +150,7 @@ impl ClientBidiStreamHandle {
         {
             let _ = send.quic_stream_mut().finish();
         }
-        self.dispose_resources();
-        self.release_live_counter();
+        self.dispose_now();
         result
     }
 }

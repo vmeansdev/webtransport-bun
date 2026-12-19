@@ -4,7 +4,7 @@ use super::read_single::{self, ReadHandle};
 use super::*;
 use napi::Result;
 
-impl ReadHandle for ClientBidiStreamHandle {
+impl ReadHandle for BidiStreamCore {
     fn direct_ctx(&self) -> DirectReadCtx<'_> {
         DirectReadCtx {
             ownership: &self.read_ownership,
@@ -36,7 +36,7 @@ impl ReadHandle for ClientBidiStreamHandle {
     }
 }
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) fn read_bridge_slots(&self) -> ReadBridgeSlots<'_> {
         ReadBridgeSlots {
             read_rx: &self.read_rx,

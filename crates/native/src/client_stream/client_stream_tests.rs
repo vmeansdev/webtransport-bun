@@ -2865,7 +2865,7 @@ async fn a_read_racing_a_direct_read_in_flight_reports_read_active() {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let lb = loopback_pair().await;
         let (_slot, bidi, mut bidi_peer, _peer_recv) = accepted_server_bidi(&lb).await;
-        race_a_parked_direct_read(&bidi, &bidi.read_ownership, &mut bidi_peer).await;
+        race_a_parked_direct_read(&*bidi, &bidi.read_ownership, &mut bidi_peer).await;
         assert!(bidi.read_rx.lock().unwrap().is_none(), "no bidi bridge");
         bidi.dispose().unwrap();
 
@@ -2876,7 +2876,7 @@ async fn a_read_racing_a_direct_read_in_flight_reports_read_active() {
         let uni = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
         let announced = uni.read_inner().await.expect("read").expect("data");
         assert_eq!(announced.as_ref(), &[1]);
-        race_a_parked_direct_read(&uni, &uni.read_ownership, &mut uni_peer).await;
+        race_a_parked_direct_read(&*uni, &uni.read_ownership, &mut uni_peer).await;
         assert!(uni.read_rx.lock().unwrap().is_none(), "no uni bridge");
     })
     .await

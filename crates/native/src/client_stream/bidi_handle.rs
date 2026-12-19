@@ -2,17 +2,21 @@
 
 use super::*;
 use crate::error::WtResult;
+use crate::promise_napi::SpawnSettled;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 use napi::bindgen_prelude::Either;
-use napi::{Env, JsTypedArray};
+use napi::{Env, JsObject, JsTypedArray, Result};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, oneshot};
 
-#[napi]
-pub struct ClientBidiStreamHandle {
+/// A bidi stream's state, shared by its N-API handle and every read, write
+/// or wait the handle started: each owns an `Arc` of it, so one still
+/// running when the host finalizes the handle (a Node worker terminated with
+/// the call in flight) never reads freed memory.
+pub struct BidiStreamCore {
     /// Authoritative state of the readable half; the deferred/bridge slots
     /// below are storage, this gate decides which path a read takes.
     pub(super) read_ownership: ReadOwnership,
@@ -49,8 +53,7 @@ pub struct ClientBidiStreamHandle {
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,
     /// Wakes a pending napi `read()` when JS resets/stops the readable half.
     /// The channel receiver alone is insufficient here: the bridge can still
-    /// own its sender while the native handle is retained by the async napi
-    /// method future.
+    /// own its sender while the pending read's future holds the core.
     pub(super) read_abort: Notify,
     pub(super) read_aborted: AtomicBool,
     /// Set once finish/reset is issued so a subsequent write is rejected
@@ -70,6 +73,35 @@ pub struct ClientBidiStreamHandle {
     pub(super) slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
+#[napi]
+pub struct ClientBidiStreamHandle {
+    core: Arc<BidiStreamCore>,
+}
+
+impl ClientBidiStreamHandle {
+    pub(super) fn from_core(core: BidiStreamCore) -> Self {
+        Self {
+            core: Arc::new(core),
+        }
+    }
+
+    /// The state a call's future owns, as the N-API methods take it.
+    #[cfg(test)]
+    pub(super) fn core(&self) -> Arc<BidiStreamCore> {
+        Arc::clone(&self.core)
+    }
+}
+
+impl std::ops::Deref for ClientBidiStreamHandle {
+    type Target = BidiStreamCore;
+
+    fn deref(&self) -> &BidiStreamCore {
+        &self.core
+    }
+}
+
+/// Finalizing the handle is JavaScript letting go of the stream, even while
+/// a call it started still holds the core.
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
         let dealt_with =
@@ -95,37 +127,54 @@ impl Drop for ClientBidiStreamHandle {
     }
 }
 
+/// What a stream promise rejects with when its task ends without settling it.
+pub(super) const STREAM_UNSETTLED: &str = "E_INTERNAL: stream operation ended unsettled";
+
+/// The read, write and wait methods resolve as the `async fn` methods they
+/// were did; each runs a future that owns the core and settles through
+/// promise_napi, so a worker torn down with one in flight leaves both intact.
 #[napi]
 impl ClientBidiStreamHandle {
-    #[napi]
-    pub async fn read(&self) -> Option<Either<crate::payload_buffer::PayloadBuffer, String>> {
-        match self.read_inner().await {
-            Ok(Some(buf)) => Some(Either::A(buf)),
-            Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason)),
-        }
+    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    pub fn read(&self, env: Env) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(read_outcome(core.read_inner().await))
+        })
     }
 
-    #[napi]
-    pub async fn read_batch(&self, max_bytes: u32) -> Option<Either<CoalescedChunks, String>> {
-        match self.read_batch_inner(max_bytes).await {
-            Ok(Some(batch)) => Some(Either::A(batch)),
-            Ok(None) => None,
-            Err(error) => Some(Either::B(error.reason)),
-        }
+    #[napi(ts_return_type = "Promise<Uint8Array | string | null>")]
+    pub fn read_batch(&self, env: Env, max_bytes: u32) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(read_outcome(core.read_batch_inner(max_bytes).await))
+        })
     }
 
-    #[napi]
-    pub async fn feed_read_group(&self, group_id: u32, key: u32, max_bytes: u32) -> Option<String> {
-        self.feed_read_group_inner(group_id, key, max_bytes).await
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn feed_read_group(
+        &self,
+        env: Env,
+        group_id: u32,
+        key: u32,
+        max_bytes: u32,
+    ) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(core.feed_read_group_inner(group_id, key, max_bytes).await)
+        })
     }
 
-    #[napi(ts_args_type = "chunk: Buffer")]
-    pub async fn write(&self, chunk: WriteChunk) -> Option<String> {
-        match self.write_bytes(chunk.into_vec()).await {
-            Ok(()) => None,
-            Err(error) => Some(error.reason),
-        }
+    #[napi(
+        ts_args_type = "chunk: Buffer",
+        ts_return_type = "Promise<string | null>"
+    )]
+    pub fn write(&self, env: Env, chunk: WriteChunk) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        let bytes = chunk.into_vec();
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(error_reason(core.write_bytes(bytes).await))
+        })
     }
 
     #[napi]
@@ -143,9 +192,12 @@ impl ClientBidiStreamHandle {
         self.sink_close_begin_inner()
     }
 
-    #[napi]
-    pub async fn sink_wait_exit(&self, timeout_ms: f64) -> bool {
-        self.sink_wait_exit_inner(timeout_ms).await
+    #[napi(ts_return_type = "Promise<boolean>")]
+    pub fn sink_wait_exit(&self, env: Env, timeout_ms: f64) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(core.sink_wait_exit_inner(timeout_ms).await)
+        })
     }
 
     #[napi]
@@ -177,18 +229,32 @@ impl ClientBidiStreamHandle {
         self.finish_inner()
     }
 
-    #[napi]
-    pub async fn finish_wait(&self) -> Option<String> {
-        match self.finish_wait_inner().await {
-            Ok(()) => None,
-            Err(error) => Some(error.reason),
-        }
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn finish_wait(&self, env: Env) -> Result<JsObject> {
+        let core = Arc::clone(&self.core);
+        env.spawn_settled(STREAM_UNSETTLED, async move {
+            Ok(error_reason(core.finish_wait_inner().await))
+        })
     }
 
     #[napi]
     pub fn dispose(&self) -> WtResult<()> {
-        self.dispose_resources();
-        self.release_live_counter();
+        self.dispose_now();
         Ok(())
     }
+}
+
+/// A read's resolve value: the payload, null at the end, or the error code.
+/// Reads never reject.
+pub(super) fn read_outcome<T>(result: Result<Option<T>>) -> Option<Either<T, String>> {
+    match result {
+        Ok(Some(value)) => Some(Either::A(value)),
+        Ok(None) => None,
+        Err(error) => Some(Either::B(error.reason)),
+    }
+}
+
+/// A write's or finish's resolve value: null on success, else the error code.
+pub(super) fn error_reason(result: Result<()>) -> Option<String> {
+    result.err().map(|error| error.reason)
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::{mpsc, oneshot};
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) fn write_state(&self) -> Option<WriteErrorSlot> {
         self.write_error_slot.lock().ok()?.clone()
     }
@@ -69,17 +69,17 @@ impl ClientBidiStreamHandle {
         let result = async {
             let payload = probe::request(|| self.read_deferred_direct(), false).await?;
             if payload.starts_with(b"probe:bidi-reset:") {
-                self.reset(42)?;
+                self.reset_inner(42)?;
             } else if payload.starts_with(b"probe:bidi-echo:") {
                 self.write_bytes(payload).await?;
                 self.finish_wait_inner().await?;
             } else {
-                self.reset(0)?;
+                self.reset_inner(0)?;
             }
             Ok(())
         }
         .await;
-        let _ = self.dispose();
+        self.dispose_now();
         result
     }
 
