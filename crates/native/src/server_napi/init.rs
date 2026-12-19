@@ -24,6 +24,7 @@ impl ServerHandle {
                 state: Mutex::new(state),
                 runtime: tokio::runtime::Handle::current(),
                 callbacks: Vec::new(),
+                closing: Default::default(),
             }),
         }
     }
@@ -149,6 +150,7 @@ impl ServerHandle {
                 }),
                 runtime: crate::RUNTIME.handle().clone(),
                 callbacks,
+                closing: Default::default(),
             });
             super::teardown::note_open(&core, env_key);
             Ok(Self {

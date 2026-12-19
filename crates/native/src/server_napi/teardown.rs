@@ -4,8 +4,10 @@
 //! does not finalize the handle at teardown (Deno 2.9) would leave the server
 //! accepting connections, its event batchers live, for the life of the
 //! process. Each server is noted under its environment when created and
-//! forgotten when closed or finalized; the environment's cleanup hook closes
-//! what is still noted through the same steps as `close()`.
+//! forgotten once its close has drained or its handle is finalized; the
+//! environment's cleanup hook takes back the event callbacks of every server
+//! still noted, and closes those whose close has not begun through the same
+//! steps as `close()`.
 
 use super::*;
 use crate::env_teardown::EnvTeardown;
@@ -13,6 +15,7 @@ use crate::runtime_events::report_stderr;
 use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
 
 /// What closing a server takes, shared by its handle, the close in flight and
 /// its environment's teardown.
@@ -27,6 +30,8 @@ pub(super) struct ServerCore {
     pub(super) runtime: tokio::runtime::Handle,
     /// The event callbacks, which the environment's teardown takes back.
     pub(super) callbacks: Vec<Arc<dyn Abandon>>,
+    /// Set when a close begins, so the teardown never begins a second one.
+    pub(super) closing: AtomicBool,
 }
 
 /// Held weakly, so a server JS drops unclosed still stops when its handle is
@@ -43,8 +48,8 @@ pub(super) fn note_open(core: &Arc<ServerCore>, env_key: usize) {
     UNCLOSED.note(core.server_id, env_key, Arc::downgrade(core));
 }
 
-/// The server was closed or finalized: its environment's teardown must not
-/// close it again.
+/// The server's close has drained or its handle was finalized: its
+/// environment's teardown has nothing left to take back or close.
 pub(super) fn forget(server_id: u64) {
     UNCLOSED.forget(&server_id);
 }
@@ -60,9 +65,10 @@ pub(crate) fn unclosed_servers() -> usize {
 }
 
 /// The environment is gone. Runs on its JS thread during teardown, so it only
-/// starts each close: the event callbacks are taken back here, so no runtime
-/// thread releases them while the host tears them down, and the drain runs on
-/// the server's runtime within the same bounds as `close()`.
+/// starts each close: the event callbacks are taken back here, a closing
+/// server's too, so no runtime thread releases them while the host tears them
+/// down, and the drain runs on the server's runtime within the same bounds as
+/// `close()`.
 pub(super) fn release_env(env_key: usize) {
     // A panic must not unwind into the host's teardown.
     let _ = panic_guard::catch_panic(|| {
@@ -72,6 +78,10 @@ pub(super) fn release_env(env_key: usize) {
             };
             for callback in &core.callbacks {
                 callback.abandon();
+            }
+            // Its own close is draining: a second would only race it.
+            if core.closing.swap(true, Ordering::AcqRel) {
+                continue;
             }
             let log = core.begin_close();
             let runtime = core.runtime.clone();

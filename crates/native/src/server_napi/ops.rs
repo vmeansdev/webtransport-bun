@@ -17,17 +17,23 @@ impl ServerHandle {
     }
 
     /// Close's first step, on the JS thread before `close()` returns, and the
-    /// drain still to run. The registry entry goes first, so the
-    /// environment's teardown never closes a server a second time once its
-    /// close has begun. The drain owns the core: a handle finalized while it
-    /// runs (a worker torn down mid-close) leaves what it reads intact.
+    /// drain still to run. The server is marked closing first, so the
+    /// environment's teardown never closes it a second time once its close
+    /// has begun; it stays noted until the drain ends, so that teardown still
+    /// takes its event callbacks back. The drain owns the core: a handle
+    /// finalized while it runs (a worker torn down mid-close) leaves what it
+    /// reads intact.
     pub(super) fn begin_closing(
         &self,
     ) -> Result<impl Future<Output = Option<String>> + Send + 'static> {
-        teardown::forget(self.core.server_id);
+        self.core.closing.store(true, Ordering::Release);
         let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
         let core = Arc::clone(&self.core);
-        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })
+        Ok(async move {
+            let outcome = core.drain(close_log, CloseDrainTiming::production()).await;
+            teardown::forget(core.server_id);
+            outcome
+        })
     }
 
     /// The promise settles through a callback the environment's teardown

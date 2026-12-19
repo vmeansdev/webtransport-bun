@@ -226,6 +226,7 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
             }),
             runtime: tokio::runtime::Handle::current(),
             callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
+            closing: Default::default(),
         }),
     };
     super::teardown::note_open(&handle.core, env_key);
@@ -306,7 +307,7 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
     close(&closed.handle).await;
     assert!(
         !super::teardown::is_noted(u64::MAX - 35),
-        "close forgets it"
+        "close forgets it once drained"
     );
     drop(finalized.handle);
     assert!(
@@ -326,10 +327,11 @@ async fn a_closed_or_finalized_server_is_not_closed_again_at_teardown() {
 }
 
 /// close() takes its first step before it returns, on the JS thread: the
-/// server is forgotten, stops accepting and ends session events before the
-/// drain is first polled, so a worker torn down straight after close() never
-/// finds it noted. The drain owns the server: the handle finalized under it
-/// (Bun does at a worker's teardown) leaves what it reads intact.
+/// server is marked closing, stops accepting and ends session events before
+/// the drain is first polled, so a worker torn down straight after close()
+/// never closes it again. It stays noted until the drain ends, then is
+/// forgotten. The drain owns the server: the handle finalized under it (Bun
+/// does at a worker's teardown) leaves what it reads intact.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() {
     let env_key = 0x5e4e_0004;
@@ -339,8 +341,12 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     let mut server = noted_server(u64::MAX - 37, env_key, metrics);
     let drain = server.handle.begin_closing().expect("close begins");
     assert!(
-        !super::teardown::is_noted(u64::MAX - 37),
-        "forgotten when close() returns"
+        server.handle.core.closing.load(Ordering::SeqCst),
+        "marked closing when close() returns"
+    );
+    assert!(
+        super::teardown::is_noted(u64::MAX - 37),
+        "noted while its close drains"
     );
     assert!(
         server.shutdown_rx.has_changed().unwrap_or(true),
@@ -364,6 +370,39 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     assert_eq!(
         server.callback.0.load(Ordering::SeqCst),
         0,
-        "a closing server keeps its callbacks at teardown"
+        "a finalized server leaves its teardown nothing to take back"
     );
+}
+
+/// A worker torn down while its server's close drains: the teardown takes the
+/// closing server's event callbacks back on its own thread, so no runtime
+/// thread releases them after the host tore them down, but never closes the
+/// server a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again() {
+    let env_key = 0x5e4e_0005;
+    let metrics = Arc::new(ServerMetrics::default());
+    let held_socket = Arc::new(());
+    metrics.udp_socket.record_token(&held_socket);
+    let server = noted_server(u64::MAX - 38, env_key, metrics);
+    let drain = server.handle.begin_closing().expect("close begins");
+    // Re-armed after close's first step: a second close would take it.
+    let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);
+    *server.handle.core.session_tx.lock().unwrap() = Some(session_tx);
+
+    super::teardown::release_env(env_key);
+
+    assert_eq!(
+        server.callback.0.load(Ordering::SeqCst),
+        1,
+        "a closing server's callbacks are taken back at teardown"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        server.handle.core.session_tx.lock().unwrap().is_some(),
+        "the teardown closed a closing server again"
+    );
+    drop(held_socket);
+    let err = tokio::time::timeout(std::time::Duration::from_secs(5), drain).await;
+    assert!(matches!(err, Ok(None)), "its own close drains: {err:?}");
 }
