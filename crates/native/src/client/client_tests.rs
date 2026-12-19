@@ -2569,7 +2569,7 @@ fn teardown_reports_only_recovered_registry_poison() {
 
 #[test]
 fn environment_registration_installs_once_and_retries_failed_hooks() {
-    use super::env_teardown::register_once;
+    use crate::env_teardown::register_once;
 
     let hooked = std::sync::Mutex::new(std::collections::HashSet::new());
     let mut installed = Vec::new();

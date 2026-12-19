@@ -115,6 +115,7 @@ mod datagram_driver;
 pub mod datagram_mirror;
 pub mod datagram_reflector;
 pub mod egress_pacer;
+mod env_teardown;
 pub mod error;
 mod event_batcher;
 pub mod histogram;

@@ -2,7 +2,7 @@
 
 ACCOUNTING = "crates/native/src/payload_buffer/accounting.rs"
 TARGETS = {
-    40: ("crates/native/src/client/env_teardown.rs", None, "lock(hooked).insert(key)"),
+    40: ("crates/native/src/env_teardown.rs", None, "lock(hooked).insert(key)"),
     161: ("crates/native/src/client_stream/sink_bridge.rs", None, "!sink.exited.fired()"),
     260: (ACCOUNTING, None, "hint.is_null()"),
     261: (ACCOUNTING, None, "status == sys::Status::napi_no_external_buffers_allowed"),
