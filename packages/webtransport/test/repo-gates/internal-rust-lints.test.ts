@@ -466,6 +466,71 @@ describe("lint levels lowered outside the lint tables", () => {
 	}, 25_000);
 });
 
+const TEST_YML = ".github/workflows/test.yml";
+const CI_JOB = `${TEST_YML} jobs.test:`;
+const CI_STEPS = [
+	{ run: "bun scripts/check-rust-lints.ts", if: "" },
+	{
+		run: "cargo clippy --locked --workspace --all-targets -- -D warnings",
+		if: "runner.os != 'Windows'",
+	},
+	{
+		run: "cargo clippy --workspace -- -D clippy::all",
+		if: "runner.os == 'Windows'",
+	},
+];
+
+describe("CI lint steps in the test workflow", () => {
+	it("rejects a test job without each lint step", () => {
+		for (const { run } of CI_STEPS) {
+			const root = copyRepo();
+			edit(root, TEST_YML, `run: ${run}\n`, "run: echo skipped\n");
+			expectRejected(
+				root,
+				`${CI_JOB} must run \`${run}\` in exactly one step; it is a CI lint gate`,
+			);
+		}
+	}, 60_000);
+
+	it("rejects a lint step under another condition", () => {
+		const root = copyRepo();
+		edit(
+			root,
+			TEST_YML,
+			"if: runner.os != 'Windows'\n        run: cargo clippy --locked",
+			"if: runner.os == 'Linux'\n        run: cargo clippy --locked",
+		);
+		expectRejected(
+			root,
+			`${CI_JOB} the \`${CI_STEPS[1]?.run}\` step must run only if runner.os != 'Windows' and fail the job`,
+		);
+		const gated = copyRepo();
+		edit(
+			gated,
+			TEST_YML,
+			`run: ${CI_STEPS[0]?.run}\n`,
+			`if: runner.os == 'Linux'\n        run: ${CI_STEPS[0]?.run}\n`,
+		);
+		expectRejected(
+			gated,
+			`${CI_JOB} the \`${CI_STEPS[0]?.run}\` step must run unconditionally and fail the job`,
+		);
+	}, 40_000);
+
+	it("rejects a lint step that cannot fail the job", () => {
+		for (const { run } of CI_STEPS) {
+			const root = copyRepo();
+			edit(
+				root,
+				TEST_YML,
+				`run: ${run}\n`,
+				`continue-on-error: true\n        run: ${run}\n`,
+			);
+			expectRejected(root, `${CI_JOB} the \`${run}\` step must run`);
+		}
+	}, 60_000);
+});
+
 // The gate keeps the table; this proves the table itself rejects real code.
 // A standalone fixture crate gets the reviewed shared table and clippy.toml,
 // so no tree file is edited and no dependency is fetched.

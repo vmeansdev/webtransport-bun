@@ -10,7 +10,8 @@
  *     exceptions. No nested clippy.toml or .clippy.toml at any depth.
  *  3. No lint level is lowered outside the tables: no -A/-W/--cap-lints in
  *     a cargo config, CI RUSTFLAGS, clippy arguments or package and shell
- *     scripts, and no CLIPPY_CONF_DIR.
+ *     scripts, and no CLIPPY_CONF_DIR. The test workflow keeps running this
+ *     gate and workspace clippy.
  *  4. First-party Rust has no #[allow]/#[warn], every #[expect] has a reason,
  *     #[ignore] only on reviewed tests, and pinned #![forbid(unsafe_code)]
  *     attributes stay.
@@ -31,6 +32,7 @@ import {
 	rootOverride,
 	violations,
 } from "./checks/rust-lints/context.ts";
+import { checkCiSteps } from "./checks/rust-lints/ci.ts";
 import { checkLintFlags } from "./checks/rust-lints/flags.ts";
 import { checkInsecureFeatures } from "./checks/rust-lints/insecure.ts";
 import {
@@ -76,6 +78,7 @@ if (process.argv.includes("--update")) {
 const manifests = checkManifests(policy);
 checkClippyConfig(policy);
 checkLintFlags();
+checkCiSteps();
 const stats = checkSources(policy);
 checkInsecureFeatures(policy);
 
