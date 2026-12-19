@@ -115,9 +115,6 @@ pub(super) fn priority_json() -> serde_json::Value {
     })
 }
 
-/// Ask for the requested priority on the calling thread, then read back what it
-/// got. Called at every pacer-thread spawn, because a respawned thread starts at
-/// the runtime's default again.
 /// The calling thread's errno, read the way `io::Error::last_os_error` does.
 #[cfg(target_os = "linux")]
 pub(super) fn errno() -> i32 {

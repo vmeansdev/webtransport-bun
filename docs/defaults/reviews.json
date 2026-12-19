@@ -2001,8 +2001,8 @@
   },
   "file/crates/native/src/egress_pacer/priority.rs": {
     "decision": "no-default",
-    "digest": "139f3ca5c7f82cd38b9d403aa0536d0fca6f8e15aaccbd4a19e84c618045d822",
-    "reason": "crates/native/src/egress_pacer/priority.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "0de9aa6dba57e195c40b083fc50470254f536b1e72e641482d93caf64dfde971",
+    "reason": "crates/native/src/egress_pacer/priority.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 7 review fixes — removed the apply_priority doc lines orphaned above errno; no shipped default is added or changed"
   },
   "file/crates/native/src/error/code.rs": {
     "decision": "no-default",

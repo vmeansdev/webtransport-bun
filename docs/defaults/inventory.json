@@ -938,7 +938,7 @@
     ]
   },
   "crates/native/src/egress_pacer/priority.rs": {
-    "sha256": "d27b97860df2cbe344cc599d95bf361505bbedb85ba8f1c674480b1b59a409b9",
+    "sha256": "22e31fb2313178423676a6ad9ab3581d611e486744ba4348d4bea71526ca6a11",
     "candidates": [
       "let mut request = PriorityRequest::default();",
       "nice.unwrap_or_default(),",
