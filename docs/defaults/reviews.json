@@ -1751,8 +1751,8 @@
   },
   "file/crates/wasm/src/endpoint/datagrams.rs": {
     "decision": "no-default",
-    "digest": "3ebc567ae6198efdc072c72795f232840b4e87c25c9321aaa4c9c422c2c3dc6e",
-    "reason": "crates/wasm/src/endpoint/datagrams.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
+    "digest": "53cd3e98d68c22f832ac9c70ab203bfa98a47e567b259b6ffd842799978aed94",
+    "reason": "crates/wasm/src/endpoint/datagrams.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed.; phase 8 WASM decisions — f53d405a Report a datagram send on a connection without QUIC datagrams (UnsupportedByPeer, Disabled) as E_SESSION_CLOSED, as native does, instead of E_QUEUE_FULL. An error code mapping only; no shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/drive.rs": {
     "decision": "no-default",
@@ -1761,8 +1761,8 @@
   },
   "file/crates/wasm/src/endpoint/events.rs": {
     "decision": "no-default",
-    "digest": "3451ce1be0408b693cec789f9013f61dd56a1a1c965185b075bd25ad128f4a9f",
-    "reason": "crates/wasm/src/endpoint/events.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
+    "digest": "9b6d09d7a641beefbc1ba1ad66fa8a89e7417dfe336585ccdd15586d262f2c63",
+    "reason": "crates/wasm/src/endpoint/events.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed.; phase 8 WASM decisions — 834d6a83 Queue SessionClosed and ConnectionClosed past the 65,536-event item cap so a close is never lost; MAX_PENDING_EVENTS keeps its value and still caps every other event."
   },
   "file/crates/wasm/src/endpoint/frame_buf.rs": {
     "decision": "no-default",
@@ -2528,5 +2528,20 @@
     "decision": "no-default",
     "digest": "f5ae38f59e33fbec03ec0ca41c6b338569630842a817cee676f28b6ac8135442",
     "reason": "crates/native/src/udp_send_batch/send_errors.rs: phase 8 core and IO — 3abca910 new module holding the batched sender's errno constants (EIO, EMSGSIZE, ENOBUFS, EPERM, EINVAL) and the is_oversized/is_transient classifiers moved out of udp_send_batch.rs; protocol errno values, not tunable defaults."
+  },
+  "file/crates/wasm/src/endpoint_tests.rs": {
+    "decision": "no-default",
+    "digest": "9a47a815ab1380aca60d3851e48860d639159068cc2ac6de720780578cb1321c",
+    "reason": "crates/wasm/src/endpoint_tests.rs: phase 8 WASM decisions — 834d6a83 and f53d405a register the close_past_event_cap and datagram_unsupported test modules. Test wiring only; no shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint_tests/close_past_event_cap.rs": {
+    "decision": "no-default",
+    "digest": "951895fdf67cd284c76fec290b52643d7f3ef85315412d0f9153727685fa65fc",
+    "reason": "crates/wasm/src/endpoint_tests/close_past_event_cap.rs: phase 8 WASM decisions — 834d6a83 new tests that a session or connection close is queued past the 65,536-event cap and every other event is still refused; the session ids and close codes are test inputs, not defaults."
+  },
+  "file/crates/wasm/src/endpoint_tests/datagram_unsupported.rs": {
+    "decision": "no-default",
+    "digest": "f1007272ad7aeaa394435c73db54da9986fcd41d8a1f5606193ece0938cc51b6",
+    "reason": "crates/wasm/src/endpoint_tests/datagram_unsupported.rs: phase 8 WASM decisions — f53d405a new tests that a datagram send on a connection without QUIC datagrams reports E_SESSION_CLOSED. Test code only; no shipped default is added or changed."
   }
 }

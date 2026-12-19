@@ -3781,13 +3781,13 @@
     ]
   },
   "crates/wasm/src/endpoint/datagrams.rs": {
-    "sha256": "250f2429e74eabca8ae3936c99e93428f25c3fa3e7f035d6c2d320a1e1ae37e8"
+    "sha256": "3657f0f191df86b3f80b1b0325898dd7192067caabce50d46b99e9743403b136"
   },
   "crates/wasm/src/endpoint/drive.rs": {
     "sha256": "eb5fc02fcd919bf020c24f6487fb6735ebceaf76d5ad9f2464d4a1669b0f384e"
   },
   "crates/wasm/src/endpoint/events.rs": {
-    "sha256": "91fb231a56aa72b7a88107368172ff138518eb526cf2fe196a3b85c7bc3305b3"
+    "sha256": "daa4d9e1eda16ae9f162808c382b6c8446bed2a62c8608867f11f3ab8af72036"
   },
   "crates/wasm/src/endpoint/frame_buf.rs": {
     "sha256": "bcba9641f30515fb42306afaa94cf7fb74aafb0104e6344ae4086e1371f55abe"
@@ -3929,7 +3929,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests.rs": {
-    "sha256": "0c72f171d3043350314844e6b996e7f6bc52303056f42298b53e1fdabb87c9bf"
+    "sha256": "618b67fbccca92399dc416c9f31fd27d4aafcae3c0ecbca13948c736dbce8888"
   },
   "crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "sha256": "2156adca0a97514b084db91a4f5afb9f5daf071d27eb5a2fc2b03c4b36fdeb69",
@@ -4004,6 +4004,14 @@
       "..Session::default()"
     ]
   },
+  "crates/wasm/src/endpoint_tests/close_past_event_cap.rs": {
+    "sha256": "0dcd583b4833f1510c974b6571cb73efbf4809d113fa769f952bbd3d2b9e9c65",
+    "candidates": [
+      "session_id: 0,",
+      "code: 7,",
+      "code: 9,"
+    ]
+  },
   "crates/wasm/src/endpoint_tests/connect_client.rs": {
     "sha256": "f6114213d3a347dc7c5b42292b67d15420ccde986ca9dedf6a17104fed60d9e8",
     "candidates": [
@@ -4058,6 +4066,9 @@
       "admitted: true,",
       "headers_seen: false,"
     ]
+  },
+  "crates/wasm/src/endpoint_tests/datagram_unsupported.rs": {
+    "sha256": "43a900de36ed399c2eb00bec268ad938351952d07a697cdcdefcaf78ce1d37c3"
   },
   "crates/wasm/src/endpoint_tests/datagrams.rs": {
     "sha256": "e2f0ca30efc8e8d012ab28378237b40988990be1bdc630e12c6aafa6dd822852",
