@@ -74,6 +74,7 @@ wasm_floors = {
     "crates/wasm/src/endpoint/datagrams.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/drive.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/events.rs": (90.0, 90.0, 80.0),
+    "crates/wasm/src/endpoint/in_stream.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/ingress.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/inspection.rs": (90.0, 90.0, 80.0),
     "crates/wasm/src/endpoint/predicates.rs": (90.0, 90.0, 80.0),
