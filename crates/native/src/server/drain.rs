@@ -75,7 +75,7 @@ pub(crate) const SOCKET_HELD_LOG: &str =
 ///
 /// `pending_async_ops` is the N-API half of the answer and the reason this
 /// predicate exists in this shape: tracked tokio tasks are abortable, but an
-/// unsettled `Env::spawn_future` promise is not — it keeps the host event loop
+/// unsettled session operation's promise is not — it keeps the host event loop
 /// referenced until it resolves. A close that ignored them could report a
 /// clean shutdown and still leave the process alive with no sockets open.
 ///

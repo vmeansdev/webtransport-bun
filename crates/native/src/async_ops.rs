@@ -1,8 +1,8 @@
 //! Accounting for in-flight N-API async operations owned by a server instance.
 //!
-//! Every `Env::spawn_future` call hands JavaScript a promise backed by an
-//! N-API deferred, and the host keeps its event loop referenced until that
-//! promise settles. Tokio tasks are tracked by `spawn_tracked` and aborted on
+//! Every session operation hands JavaScript a promise backed by an N-API
+//! deferred and a threadsafe function (`promise_napi`), and the host keeps
+//! its event loop referenced until that promise settles. Tokio tasks are tracked by `spawn_tracked` and aborted on
 //! close; these futures are not tasks and cannot be aborted, so a single one
 //! that never settles pins the process for as long as it lives — the shape
 //! observed on latency run 32159708926, where the driver sat 55 minutes with

@@ -235,21 +235,21 @@ export function createDocTruthRunner() {
 			join(root, "crates", "native", "src", "session_napi.rs"),
 			`impl SessionHandle {
 	    pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
-	        env.spawn_future(async move { send_datagram_for_session(&id, &bytes).await })
+	        env.spawn_settled(UNSETTLED, async move { send_datagram_for_session(&id, &bytes).await })
 	    }
 	    pub fn read_datagram(&self, env: Env) -> Result<JsObject> {
 	        let id = self.id.clone();
-	        env.spawn_future(async move {
+	        env.spawn_settled(UNSETTLED, async move {
 	            Ok(read_datagram_for_session(&id).await?.map(PayloadBuffer::from))
 	        })
 	    }
 	    pub fn read_datagram_batch(&self, env: Env, max: u32) -> Result<JsObject> {
-	        env.spawn_future(async move {
+	        env.spawn_settled(UNSETTLED, async move {
 	            Ok(read_datagram_batch_for_session(&id, max).await?.map(|batch| batch))
 	        })
 	    }
 	    pub fn discard_datagram(&self, env: Env, timeout_ms: Option<u32>) -> Result<JsObject> {
-	        env.spawn_future(async move { discard_datagram_for_session(&id, timeout).await })
+	        env.spawn_settled(UNSETTLED, async move { discard_datagram_for_session(&id, timeout).await })
 	    }
 	}`,
 		);
@@ -278,20 +278,20 @@ export function createDocTruthRunner() {
     pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
         let state = self.datagram_read_state();
         // CLIENT_RUNTIME.spawn would add an unnecessary hop.
-        env.spawn_future(async move { Ok(state.read_one().await) })
+        env.spawn_settled(UNSETTLED, async move { Ok(state.read_one().await) })
     }
     pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
         let state = self.datagram_read_state();
-        env.spawn_future(async move { Ok(state.read_batch(max).await) })
+        env.spawn_settled(UNSETTLED, async move { Ok(state.read_batch(max).await) })
     }
     pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
-        env.spawn_future(async move { CLIENT_RUNTIME.spawn(drain()).await })
+        env.spawn_settled(UNSETTLED, async move { CLIENT_RUNTIME.spawn(drain()).await })
     }
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
-        env.spawn_future(async move { send_one(data).await })
+        env.spawn_settled(UNSETTLED, async move { send_one(data).await })
     }
     pub(super) fn send_datagram_batch_inner(&self, env: Env, data: Vec<Uint8Array>, elapsed_ms: Option<u32>) -> Result<JsObject> {
-        env.spawn_future(async move { send_batch(data, elapsed_ms).await })
+        env.spawn_settled(UNSETTLED, async move { send_batch(data, elapsed_ms).await })
     }
 }`,
 		);

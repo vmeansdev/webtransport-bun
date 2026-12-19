@@ -1,12 +1,21 @@
 //! SessionHandle N-API helper methods running on the server runtime.
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+
+/// What a session promise rejects with when its task ends without settling
+/// it.
+const UNSETTLED: &str = "E_INTERNAL: session operation ended unsettled";
 
 impl SessionHandle {
     /// Spawn an N-API future that counts itself against this session's owner
     /// for as long as it is unsettled. Every async method on this handle goes
     /// through here: an operation invisible to the counters is an operation
     /// that can pin the event loop past `server.close()` with no evidence.
+    ///
+    /// Its promise settles through `promise_napi`, so one still in flight
+    /// when its environment is torn down settles nothing; the future owns
+    /// what it reads, never the handle.
     pub(super) fn spawn_counted<T, F>(
         &self,
         env: Env,
@@ -18,7 +27,9 @@ impl SessionHandle {
         F: 'static + Send + std::future::Future<Output = Result<T>>,
     {
         let guard = AsyncOpGuard::new(&self.ops, kind);
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
+            // Uncounted before it settles, so a caller that has seen it
+            // settle reads the counters without it.
             let _guard = guard;
             fut.await
         })

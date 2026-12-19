@@ -7,11 +7,16 @@ use super::{
 use crate::CLIENT_RUNTIME;
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstream_error};
+use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
+
+/// What a datagram or drain promise rejects with when its task ends without
+/// settling it.
+const UNSETTLED: &str = "E_INTERNAL: client session operation ended unsettled";
 
 impl ClientSessionHandle {
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
@@ -35,7 +40,7 @@ impl ClientSessionHandle {
                 settled => Err(settled),
             },
         };
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
             let (state, place, bytes) = match parked {
                 Ok(parked) => parked,
                 Err(settled) => return Ok(settled.err().map(|refusal| refusal.code().to_string())),
@@ -72,7 +77,7 @@ impl ClientSessionHandle {
             },
         };
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
             let (state, place, prepared) = match admitted {
                 Ok(admitted) => admitted,
                 Err(code) => {
@@ -120,7 +125,7 @@ impl ClientSessionHandle {
     // Keep both reads on the N-API executor, just like server delivery.
     pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
         let state = self.datagram_read_state();
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
             Ok(state
                 .read_one()
                 .await
@@ -130,7 +135,7 @@ impl ClientSessionHandle {
 
     pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
         let state = self.datagram_read_state();
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
             Ok(state.read_batch(max).await.map(|batch| {
                 batch
                     .into_iter()
@@ -142,7 +147,7 @@ impl ClientSessionHandle {
 
     pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
         let conn = self.transport.conn();
-        env.spawn_future(async move {
+        env.spawn_settled(UNSETTLED, async move {
             let Some(conn) = conn else { return Ok(()) };
             CLIENT_RUNTIME
                 .spawn(async move { conn.draining().await })

@@ -7,7 +7,8 @@ fn server_spawn_sites_match_the_lexical_smoke_fixture() {
     assert_eq!(compact.matches(".spawn(").count(), 2);
     assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{RUNTIME.spawn(fut)"));
     assert!(!compact.contains("tokio::spawn("));
-    assert_eq!(source.matches("env.spawn_future(").count(), 1);
+    assert_eq!(source.matches("env.spawn_settled(").count(), 1);
+    assert!(!source.contains("spawn_future"));
     let send = "Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)";
     assert!(source.contains(send));
 }
@@ -69,7 +70,7 @@ const SERVER: &[Contract] = &[
 
 #[rustfmt::skip]
 const HELPERS: &[Contract] = &[
-    ("spawn_counted", OBJECT, "env.spawn_future", "guard kind { await }"),
+    ("spawn_counted", OBJECT, "env.spawn_settled", "guard kind { await }"),
     ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await RUNTIME.spawn }"),
     ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await RUNTIME.spawn { draining_or_closed } }"),
     ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
@@ -89,10 +90,10 @@ const CLIENT_DATAGRAMS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
-    ("send_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
-    ("send_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
-    ("read_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_one }"),
-    ("read_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_batch }"),
+    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
+    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
+    ("read_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_one }"),
+    ("read_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_batch }"),
 ];
 
 #[test]
@@ -111,6 +112,7 @@ fn client_datagrams_stay_on_the_napi_runtime() {
         routes::inspect(client_ops(), CLIENT_HELPERS, false, true),
         Ok(())
     );
+    assert!(!client_ops().contains("spawn_future"));
 }
 
 fn changed(source: &str, from: &str, to: &str) -> String {

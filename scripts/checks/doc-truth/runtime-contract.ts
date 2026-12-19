@@ -256,7 +256,7 @@ export function checkDatagramDeliveryPath(): void {
 		const body = directBody(source, SESSION_NAPI_SOURCE_PATH, "pub", name);
 		if (
 			body &&
-			!/env\.spawn_future\(|self\.spawn_counted\(env,AsyncOpKind::Datagram,/.test(
+			!/env\.spawn_settled\(UNSETTLED,|self\.spawn_counted\(env,AsyncOpKind::Datagram,/.test(
 				body,
 			)
 		) {
@@ -282,11 +282,11 @@ export function checkDatagramDeliveryPath(): void {
 			delegate,
 		);
 		if (!body) continue;
-		const dispatch = "env.spawn_future(asyncmove{";
+		const dispatch = "env.spawn_settled(UNSETTLED,asyncmove{";
 		if (!body.includes(dispatch) || !body.endsWith("})}")) {
 			report(
 				relative(ROOT, CLIENT_SESSION_OPS_PATH),
-				`${delegate} must return env.spawn_future directly`,
+				`${delegate} must return env.spawn_settled directly`,
 			);
 		}
 		if (read && !body.includes(`${dispatch}Ok(${read}`)) {

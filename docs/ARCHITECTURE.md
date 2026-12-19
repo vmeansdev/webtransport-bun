@@ -86,7 +86,8 @@ mark without waiting for capacity.
 Besides the two runtimes, the addon can run these threads. Only the first is
 always present; the others exist only when their feature is in use:
 
-- **napi-rs's async runtime**, which drives every `Env::spawn_future` call:
+- **napi-rs's async runtime**, which drives every `Env::spawn_future` and
+  `SpawnSettled::spawn_settled` call:
   the per-datagram read, batch read, send and discard paths below, and the
   stream read group's `next()`. Server TLS rotation (`updateCert`,
   `updateTls`, `replaceSniCerts`, `upsertSniCert`) also parses its PEM here,
@@ -121,7 +122,7 @@ always present; the others exist only when their feature is in use:
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
-  `Env::spawn_future` provides. They must not be wrapped in `RUNTIME.spawn`,
+  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `RUNTIME.spawn`,
   and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
 - Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
   **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
@@ -346,9 +347,14 @@ Streams are exposed as Node streams implemented in JS:
      through a callback with no finalizer, and Node aborted the process when
      one settled after the worker was gone. It rejects with the error an
      `async fn` rejects with (`code` `"GenericFailure"`), and rejects rather
-     than throws when its first step fails. The other async methods, the
-     TLS rotations and the session and stream methods, still settle the
-     napi-rs way. A stream write copies its chunk on the JS thread as the
+     than throws when its first step fails. The server session methods and
+     the client session's datagram and drain methods settle the same way
+     (`promise_napi::SpawnSettled`, run on the N-API runtime where
+     `Env::spawn_future` ran them): their futures own what they read, never
+     the handle, a value is made into JS on the JS thread, and a task that
+     ends unsettled rejects with `E_INTERNAL`. The other async methods, the
+     TLS rotations, the client session's stream methods and the stream
+     handles, still settle the napi-rs way. A stream write copies its chunk on the JS thread as the
      arguments are read: a napi-rs `Buffer` argument dropped by the write's
      future on a runtime thread is released through the environment that
      loaded the addon first, which crashed a worker that wrote. The client's environment

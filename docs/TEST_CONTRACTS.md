@@ -1186,13 +1186,13 @@ must not add a nested runtime dispatch.
 Failed native connect callbacks set the closed flag and remove the handle.
 Closing is quiet with code zero and an empty reason. Client single and batch
 datagram sends and reads delegate directly to matching `_inner` methods.
-Each read returns `env.spawn_future` and directly awaits `state.read_one()`
+Each read returns `env.spawn_settled` and directly awaits `state.read_one()`
 or `state.read_batch(max)`. A missing architecture declaration or a routing
 violation exits with status one and identifies the fault on stderr.
 
 The server lexical fixture covers two dedicated-runtime spawn sites for
 stream or bulk work and lifecycle drain, zero `tokio::spawn` sites and a
-single `env.spawn_future` entry. Check the counted runtime wrapper and the
+single `env.spawn_settled` entry and no `spawn_future`. Check the counted runtime wrapper and the
 directly awaited batch send with ID, prepared input, elapsed time and place.
 The syntax-tree contract checks individual method routing independently.
 Both server and client batch-read bindings forward the caller's `max`

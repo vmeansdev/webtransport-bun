@@ -200,12 +200,12 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
             return Err("batch limit forwarding".into());
         }
         if rust == OBJECT
-            && route != "env.spawn_future"
+            && route != "env.spawn_settled"
             && call.args.first() != Some(&parse_quote!(env))
         {
             return Err("environment forwarding".into());
         }
-        if (route.starts_with("self.spawn_") || route == "env.spawn_future")
+        if (route.starts_with("self.spawn_") || route == "env.spawn_settled")
             && !matches!(call.args.last(), Some(Expr::Async(_)))
         {
             return Err("missing direct future".into());
@@ -216,7 +216,7 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
         && method.block
             != parse_quote!({
                 let guard = AsyncOpGuard::new(&self.ops, kind);
-                env.spawn_future(async move {
+                env.spawn_settled(UNSETTLED, async move {
                     let _guard = guard;
                     fut.await
                 })
