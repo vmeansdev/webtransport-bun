@@ -1575,7 +1575,7 @@
     "kind": "invariant",
     "origin": "2ef98981ac9c2db6c875580850c51f7af8115f7b",
     "motivation": "Limit pending WASM engine events.",
-    "justification": "wasm.MAX_PENDING_EVENTS — Limit pending WASM engine events. The exact threshold remains uncalibrated.",
+    "justification": "wasm.MAX_PENDING_EVENTS — Limit pending WASM engine events other than closes. SessionClosed and ConnectionClosed are queued past it so a close is never lost; each session and connection closes once, so the overflow is bounded by the sessions and connections live when the queue is full. The exact threshold remains uncalibrated.",
     "tradeoff": "Slow consumers risk overflow.",
     "trigger": "Recheck after changes to wasm.MAX_PENDING_EVENTS, its caller, runtime or workload.",
     "workload": "Source audit only",

@@ -131,3 +131,26 @@ fn data_and_control_events_still_stop_at_the_cap_beside_a_queued_close() {
     }
     assert!(closed_past_cap(&server));
 }
+
+/// Past the cap the queue grows by closes only, and each session and
+/// connection closes once, so the growth is bounded by what is live.
+#[test]
+fn a_repeated_close_past_the_cap_queues_nothing_more() {
+    let (mut server, mut client, _) = establish_pair(1);
+    let sconn = *server.id_to_handle.keys().next().expect("server conn");
+    fill_with_datagram_events(&mut server, sconn);
+    let sid = server_primary_session(&server);
+
+    for _ in 0..3 {
+        server.close_wt_session(sconn, sid, 7, b"bye");
+        server.close_conn(sconn, 9, b"gone", Instant::now());
+        relay_until_quiet(&mut client, &mut server);
+    }
+
+    assert_eq!(
+        server.events.len(),
+        MAX_PENDING_EVENTS + 2,
+        "a session and a connection close once each"
+    );
+    assert_eq!(server.event_reservations.len(), server.events.len());
+}
