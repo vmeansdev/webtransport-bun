@@ -534,3 +534,51 @@ async fn teardown_with_panicking_quinn_calls() {
     );
     drop(doomed);
 }
+
+/// Either switch prints a contained panic's payload, whichever spawn ran the
+/// task: the server's `debug` option, and `WEBTRANSPORT_VERBOSE_PANICS=1`.
+/// Both are process-wide, so each runs in a child.
+#[test]
+fn either_verbosity_switch_prints_the_payload_for_both_spawns() {
+    const CHILD: &str = "WT_PANIC_SWITCH_CHILD";
+    if let Ok(mode) = std::env::var(CHILD) {
+        crate::panic_guard::set_panic_log_verbose(mode == "debug");
+        // Observe only the containment reports, not the default panic hook.
+        std::panic::set_hook(Box::new(|_| {}));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap()
+            .block_on(async {
+                crate::panic_guard::spawn_quic_task_scoped(PanicScope::LogOnly, async {
+                    panic!("scoped-probe")
+                });
+                spawn_tracked(
+                    Arc::new(ServerMetrics::default()),
+                    u64::MAX - 65,
+                    TaskKind::Stream,
+                    PanicScope::LogOnly,
+                    async { panic!("tracked-probe") },
+                );
+                // Paused time advances only once the tasks and watchers are idle.
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            });
+        return;
+    }
+    let name = std::thread::current().name().unwrap().to_owned();
+    for (mode, env) in [("debug", "0"), ("env", "1")] {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .env(CHILD, mode)
+            .env("WEBTRANSPORT_VERBOSE_PANICS", env);
+        let stderr = crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(15))
+            .unwrap_or_else(|reason| panic!("{reason}"));
+        for probe in ["scoped-probe", "tracked-probe"] {
+            assert!(
+                stderr.contains(probe),
+                "{mode}: the {probe} payload was not printed: {stderr}"
+            );
+        }
+    }
+}

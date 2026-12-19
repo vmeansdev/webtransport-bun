@@ -133,30 +133,47 @@ where
         if let Err(e) = handle.await
             && e.is_panic()
         {
-            match scope {
-                PanicScope::Session(id) => {
-                    crate::session_registry::abort_session(&id, 0, b"panic teardown");
-                }
-                PanicScope::Server(owner) => {
-                    crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
-                }
-                PanicScope::Conn(conn) => {
-                    conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
-                }
-                PanicScope::LogOnly => {}
-            }
-            if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: QUIC task panicked (contained): {:?}",
-                    e
-                );
-            } else {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: QUIC task panicked (contained)"
-                );
-            }
+            report_contained_panic(scope, &e);
         }
     });
+}
+
+/// Tear down what a panicked QUIC task could have corrupted, then report the
+/// panic: its payload when the server's `debug` option or
+/// `WEBTRANSPORT_VERBOSE_PANICS=1` asks for it, else a one-line notice.
+pub(crate) fn report_contained_panic(scope: PanicScope, error: &tokio::task::JoinError) {
+    match scope {
+        PanicScope::Session(id) => {
+            crate::session_registry::abort_session(&id, 0, b"panic teardown");
+        }
+        PanicScope::Server(owner) => {
+            crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
+        }
+        PanicScope::Conn(conn) => {
+            conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
+        }
+        PanicScope::LogOnly => {}
+    }
+    if panic_payload_wanted() {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: QUIC task panicked (contained): {:?}",
+            error
+        );
+    } else {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: QUIC task panicked (contained)"
+        );
+    }
+}
+
+fn panic_payload_wanted() -> bool {
+    // Exception (A5, 4.9 sibling): read on the worker that contained the
+    // panic, so it can race a JavaScript setenv. It runs only after a
+    // contained panic, and memoizing it would change when the knob takes
+    // effect. Expiry: when the addon snapshots its environment knobs on the
+    // JavaScript thread at module load.
+    PANIC_LOG_VERBOSE.load(Ordering::Relaxed)
+        || std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1")
 }
 
 /// Legacy unscoped spawn: log-only containment. Prefer `spawn_quic_task_scoped`.

@@ -119,33 +119,7 @@ fn spawn_tracked_watcher(
         if let Err(e) = result
             && e.is_panic()
         {
-            match scope {
-                panic_guard::PanicScope::Session(id) => {
-                    crate::session_registry::abort_session(&id, 0, b"panic teardown");
-                }
-                panic_guard::PanicScope::Server(owner) => {
-                    crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
-                }
-                panic_guard::PanicScope::Conn(conn) => {
-                    conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
-                }
-                panic_guard::PanicScope::LogOnly => {}
-            }
-            // Exception (A5, 4.9 sibling): read on the worker that contained the
-            // panic, so it can race a JavaScript setenv. It runs only after a
-            // contained panic, and memoizing it would change when the knob takes
-            // effect. Expiry: when the addon snapshots its environment knobs on the
-            // JavaScript thread at module load.
-            if std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1") {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: QUIC task panicked (contained): {:?}",
-                    e
-                );
-            } else {
-                crate::runtime_events::report_stderr!(
-                    "webtransport-native: QUIC task panicked (contained)"
-                );
-            }
+            panic_guard::report_contained_panic(scope, &e);
         }
     })
 }
