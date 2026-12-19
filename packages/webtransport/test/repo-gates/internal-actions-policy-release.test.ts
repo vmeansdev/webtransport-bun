@@ -1338,12 +1338,14 @@ describe("GitHub Actions release policy", () => {
 
 	const linuxRustCommands = [
 		"cargo fmt --manifest-path crates/wasm/Cargo.toml --check",
-		"cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all",
+		"cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets -- -D warnings",
 		"cargo test --manifest-path crates/wasm/Cargo.toml",
 		"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn",
 		"cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml",
 		"cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport-proto --features async",
 		"cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins",
+		"cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets --all-features -- -D warnings",
+		"cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings",
 	] as const;
 
 	const linuxRustSuites = new Map<string, string>([
@@ -1405,7 +1407,7 @@ describe("GitHub Actions release policy", () => {
 		return step;
 	}
 
-	// The shared gate assertion for all seven Linux Rust commands. It runs on
+	// The shared gate assertion for all nine Linux Rust commands. It runs on
 	// the original workflow and on every mutated one, so command coverage,
 	// unconditional blocking execution and error forgiveness are enforced for
 	// every step, not only for the ones that back suite aliases.
@@ -1480,7 +1482,7 @@ describe("GitHub Actions release policy", () => {
 			linuxRustCommands.length
 		) {
 			throw new Error(
-				"linux-rust-checks must contain exactly the seven Rust gate commands",
+				"linux-rust-checks must contain exactly the nine Rust gate commands",
 			);
 		}
 	}
@@ -1507,7 +1509,7 @@ describe("GitHub Actions release policy", () => {
 		}
 	}
 
-	it("runs the seven Linux Rust gates unconditionally in linux-rust-checks", () => {
+	it("runs the nine Linux Rust gates unconditionally in linux-rust-checks", () => {
 		requireLinuxRustChecks(TEST_WORKFLOW);
 		const jobs = parseWorkflow(TEST_WORKFLOW).jobs as Record<
 			string,

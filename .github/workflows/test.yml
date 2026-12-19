@@ -592,7 +592,12 @@ jobs:
         # crates/wasm is not a workspace member, so the workspace steps skip it.
         run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
       - name: cargo clippy (wasm crate)
-        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
+        # Lints come from the crate's [lints] table, which
+        # scripts/check-rust-lints.ts keeps at parity with the workspace.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets -- -D warnings
+      - name: cargo clippy (wasm crate, all features)
+        # dev-insecure compiles the accept-any client and its tests.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets --all-features -- -D warnings
       - name: cargo test (wasm crate)
         run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
@@ -607,6 +612,8 @@ jobs:
         # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
         # so without this a change that breaks a fuzz target lands unnoticed.
         run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
+      - name: cargo clippy (fuzz targets)
+        run: cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings
 
   test:
     runs-on: ${{ matrix.os }}
@@ -673,7 +680,20 @@ jobs:
           cargo audit --version | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
+      - name: Rust lint policy (lint tables, attributes, ignored tests, test-only features)
+        # Fails a weakened or unsnapshotted lint table, #[allow], a reasonless
+        # #[expect], an unreviewed #[ignore] or dev-insecure in a production
+        # build. Changing the policy means changing docs/rust-lints/policy.json
+        # in the same reviewed diff.
+        run: bun scripts/check-rust-lints.ts
       - name: cargo clippy
+        # Tests and binaries are linted too, and rustc warnings fail the step.
+        if: runner.os != 'Windows'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: cargo clippy (Windows)
+        # Not yet run with --all-targets -D warnings on Windows; the
+        # [workspace.lints] table still denies every listed lint here.
+        if: runner.os == 'Windows'
         run: cargo clippy --workspace -- -D clippy::all
       - name: cargo test (vendored wtransport fork)
         # The fork is a separate workspace and its socket driver is OS-specific.

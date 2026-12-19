@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "d1b1664369a8c35695a531ad04a05f7fe27b6e1b8cd663d9660c2c996dea758a",
-    "reason": "Linux runs all seven WASM, vendored and fuzz commands in a required parallel job. The same compiler, platform coverage, collector checks and execution limit apply."
+    "digest": "4ce0e3cfefc8c8220bfe5c1d32816d2951e51e252dc4962a021520defd866245",
+    "reason": "Linux runs all seven WASM, vendored and fuzz commands in a required parallel job. The same compiler, platform coverage, collector checks and execution limit apply; phase 7 enforcement — the Rust lint policy gate step and stricter clippy steps (wasm --all-targets/--all-features, fuzz, workspace --all-targets -D warnings off Windows); no shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
