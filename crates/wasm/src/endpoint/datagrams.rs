@@ -233,14 +233,16 @@ impl WtEndpoint {
                     false
                 }
                 // Native reports a peer that never negotiated QUIC datagrams as
-                // a closed session; a local config without them is the same
-                // dead end, and neither frees up by waiting.
+                // a closed session: a dead end that waiting never frees up.
                 Err(SendDatagramError::UnsupportedByPeer) => {
                     self.set_last_error("E_SESSION_CLOSED: peer does not support datagrams");
                     false
                 }
+                // Every transport the engine builds enables datagrams, so a
+                // local config without them is an engine fault, not a session
+                // state the application could act on.
                 Err(SendDatagramError::Disabled) => {
-                    self.set_last_error("E_SESSION_CLOSED: datagrams are disabled locally");
+                    self.set_last_error("E_INTERNAL: datagrams are disabled locally");
                     false
                 }
                 // Unreachable while `drop` is true (quinn drops the oldest), and

@@ -30,17 +30,19 @@ fn a_send_to_a_peer_without_quic_datagrams_reports_a_closed_session() {
 }
 
 #[test]
-fn a_send_with_quic_datagrams_disabled_locally_reports_a_closed_session() {
+fn a_send_with_quic_datagrams_disabled_locally_reports_an_engine_fault() {
     let (_server, mut client, cid) =
         establish_pair_with(1, |_, client| without_quic_datagrams(client));
     assert!(!client.send_datagram(cid, 0, b"hi"));
     assert_eq!(
         client.take_last_error().as_deref(),
-        Some("E_SESSION_CLOSED: datagrams are disabled locally"),
-        "a connection without QUIC datagrams must not read as a full queue"
+        Some("E_INTERNAL: datagrams are disabled locally"),
+        "only an engine misconfiguration disables datagrams locally"
     );
 }
 
+/// Both ends use the engine's own transport here, so this is also what
+/// keeps the `Disabled` arm unreachable outside a misconfiguration.
 #[test]
 fn a_send_with_quic_datagrams_on_both_sides_is_not_refused() {
     let (_server, mut client, cid) = establish_pair(1);

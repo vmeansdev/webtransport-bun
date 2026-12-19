@@ -20561,11 +20561,11 @@
   ],
   "5881": [
     "crates/wasm/src/endpoint/datagrams.rs",
+    "self.set_last_error(\"E_INTERNAL: datagrams are disabled locally\");",
     "self.set_last_error(\"E_SESSION_CLOSED: datagrams are disabled locally\");",
-    "self.set_last_error(\"E_QUEUE_FULL: datagram send queue blocked\");",
     "wasm",
-    "endpoint::tests::datagram_unsupported::a_send_with_quic_datagrams_disabled_locally_reports_a_closed_session",
-    "a connection without QUIC datagrams must not read as a full queue"
+    "endpoint::tests::datagram_unsupported::a_send_with_quic_datagrams_disabled_locally_reports_an_engine_fault",
+    "only an engine misconfiguration disables datagrams locally"
   ],
   "5882": [
     "crates/reference/src/g6_server/session_tasks.rs",
