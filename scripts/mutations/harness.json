@@ -18744,7 +18744,7 @@
     "wakes without room are the same park"
   ],
   "5650": [
-    "crates/native/src/server_napi/ops.rs",
+    "crates/native/src/server_napi/teardown.rs",
     "let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());",
     "let mut state = self.state.lock().expect(\"state\");",
     "native",
@@ -18936,7 +18936,7 @@
     "handshake_confirmed"
   ],
   "5675": [
-    "crates/native/src/server_napi/ops.rs",
+    "crates/native/src/server_napi/teardown.rs",
     "if let Some(tx) = state.shutdown_tx.take() {",
     "if let Some(tx) = state.shutdown_tx.as_ref() {",
     "native",
@@ -20662,5 +20662,53 @@
     "g6-server",
     "tests::the_close_grace_starts_at_the_close",
     "a session that ends within the grace after the close is joined"
+  ],
+  "5895": [
+    "crates/native/src/server_napi/teardown.rs",
+    "        for (_, (core, runtime)) in UNCLOSED.release(env_key) {",
+    "        for (_, (core, runtime)) in Vec::<(u64, Unclosed)>::new() {",
+    "native",
+    "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
+    "the accept loop stops"
+  ],
+  "5896": [
+    "crates/native/src/server_napi/teardown.rs",
+    "            runtime.spawn(async move {\n                if let Some(msg) = core.drain(log, CloseDrainTiming::production()).await {\n                    report_stderr!(\n                        \"webtransport-native: server close at environment teardown: {msg}\"\n                    );\n                }\n            });",
+    "            drop((runtime, log));",
+    "native",
+    "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
+    "the drain ran and noted the held socket"
+  ],
+  "5897": [
+    "crates/native/src/server_napi/ops.rs",
+    "        teardown::forget(self.core.server_id);\n        let close_log",
+    "        let close_log",
+    "native",
+    "server_napi::tests::a_closed_or_finalized_server_is_not_closed_again_at_teardown",
+    "close forgets it"
+  ],
+  "5898": [
+    "crates/native/src/server_napi.rs",
+    "    fn drop(&mut self) {\n        teardown::forget(self.core.server_id);\n    }",
+    "    fn drop(&mut self) {}",
+    "native",
+    "server_napi::tests::a_closed_or_finalized_server_is_not_closed_again_at_teardown",
+    "finalizing forgets it"
+  ],
+  "5899": [
+    "crates/native/src/env_teardown.rs",
+    "            .extract_if(|_, (key, _)| *key == env_key)",
+    "            .extract_if(|_, _| true)",
+    "native",
+    "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
+    "another environment's server is left alone"
+  ],
+  "5900": [
+    "crates/native/src/env_teardown.rs",
+    "        lock(&self.hooked).remove(&env_key);\n",
+    "",
+    "native",
+    "env_teardown::tests::a_released_environment_is_hooked_again_when_its_key_returns",
+    "a reused key is hooked again"
   ]
 }
