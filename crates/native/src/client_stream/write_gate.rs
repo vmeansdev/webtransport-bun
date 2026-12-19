@@ -135,6 +135,26 @@ impl WriteGate {
     }
 }
 
+/// Why a write stopped admitting pieces.
+pub(super) enum WriteError {
+    /// A timeout or the session's end: the half keeps it as its fault when
+    /// the write was cut short after a prefix.
+    Fault(StreamFault),
+    /// Reported to this write only.
+    Only(napi::Error),
+}
+
+impl WriteError {
+    pub(super) const TIMEOUT: Self = Self::Fault(StreamFault::Code(E_BACKPRESSURE_TIMEOUT));
+    pub(super) const SESSION_CLOSED: Self = Self::Fault(StreamFault::Code(E_SESSION_CLOSED));
+}
+
+impl From<napi::Error> for WriteError {
+    fn from(error: napi::Error) -> Self {
+        Self::Only(error)
+    }
+}
+
 impl<'a> WriteTurn<'a> {
     /// Wait for the half's gate. A waiter settles at once when the half or
     /// the session ends, and fails with `E_BACKPRESSURE_TIMEOUT` at
@@ -177,19 +197,20 @@ impl<'a> WriteTurn<'a> {
     }
 
     /// Record how the write ended and hand the outcome back. A write that
-    /// failed after a prefix keeps its own error as the half's fault, so later
-    /// writes report it.
-    pub(super) fn end(mut self, outcome: Result<()>) -> Result<()> {
-        match &outcome {
-            Ok(()) => self.complete = true,
-            Err(error) => {
-                self.fault = [E_BACKPRESSURE_TIMEOUT, E_SESSION_CLOSED]
-                    .into_iter()
-                    .find(|code| error.reason.starts_with(code))
-                    .map(StreamFault::Code);
+    /// failed after a prefix keeps its timeout or session end as the half's
+    /// fault, so later writes report it.
+    pub(super) fn end(mut self, outcome: std::result::Result<(), WriteError>) -> Result<()> {
+        match outcome {
+            Ok(()) => {
+                self.complete = true;
+                Ok(())
             }
+            Err(WriteError::Fault(fault)) => {
+                self.fault = Some(fault);
+                Err(fault.into_napi())
+            }
+            Err(WriteError::Only(error)) => Err(error),
         }
-        outcome
     }
 }
 
