@@ -123,7 +123,7 @@ ADDON = {
     5915: (TEARDOWN, "leaves the node process running (server session)", ['"stderr": true']),
     5916: ("native/internals/native-promise-settle.test.ts",
            "resolves to the value its task returned, made on the JS thread",
-           ["timeout after 3000ms: resolves"]),
+           ["error: E_INTERNAL: promise probe ended unsettled"]),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.
