@@ -20358,5 +20358,61 @@
     "wasm",
     "governor::tests::an_attach_refused_for_prefix_capacity_pins_no_peer_bucket",
     "the refused attach left its peer bucket pinned"
+  ],
+  "5855": [
+    "crates/native/src/client/config.rs",
+    "        other => Err(WtError::new(\n            WtCode::EInvalidArgument,",
+    "        other => Err(WtError::new(\n            WtCode::EInternal,",
+    "native",
+    "server_napi::tests::server_opts_congestion_control_rejects_unknown_value",
+    "an unknown congestionControl is a malformed argument"
+  ],
+  "5856": [
+    "crates/native/src/client/tls_pinning.rs",
+    "                WtCode::EUnsupportedArgument,",
+    "                WtCode::EInternal,",
+    "native",
+    "client::trust_tests::certificate_hash_refusals_carry_their_stable_codes",
+    "a certificate hash refusal carries the wrong code"
+  ],
+  "5857": [
+    "crates/native/src/client/tls_pinning.rs",
+    "            WtCode::EInvalidArgument,\n            format!(\"serverCertificateHashes {detail}\"),",
+    "            WtCode::EInternal,\n            format!(\"serverCertificateHashes {detail}\"),",
+    "native",
+    "client::trust_tests::certificate_hash_refusals_carry_their_stable_codes",
+    "a certificate hash refusal carries the wrong code"
+  ],
+  "5858": [
+    "crates/native/src/client/tls_pinning.rs",
+    "    if insecure_skip_verify && ca_pem.is_some() {",
+    "    if false && ca_pem.is_some() {",
+    "native",
+    "client::trust_tests::two_trust_inputs_together_are_refused_in_the_facade_words",
+    "mixed trust was accepted"
+  ],
+  "5859": [
+    "crates/native/src/client/tls_pinning.rs",
+    "        (_, Some(_), false) => Err(exclusive(\"serverCertificateHashes and tls.caPem\")),",
+    "        (_, Some(pem), false) => Ok(ClientTrust::CaRoots(pem)),",
+    "native",
+    "client::trust_tests::two_trust_inputs_together_are_refused_in_the_facade_words",
+    "mixed trust was accepted"
+  ],
+  "5860": [
+    "crates/native/src/client/tls_pinning.rs",
+    "        (true, _, false) => Err(exclusive(\n            \"serverCertificateHashes and tls.insecureSkipVerify\",\n        )),",
+    "        (true, _, false) => Ok(ClientTrust::Insecure),",
+    "native",
+    "client::trust_tests::a_direct_connect_and_the_vault_refuse_mixed_trust",
+    "a connect with mixed trust must be refused"
+  ],
+  "5861": [
+    "crates/native/src/client/close_flush.rs",
+    "                    flag.store(true, Ordering::Release);",
+    "                    flag.store(false, Ordering::Release);",
+    "native",
+    "client::close_flush::tests::a_pooled_close_does_not_wait_on_an_unrelated_session",
+    "a pooled close waited on the other session its endpoint carries"
   ]
 }
