@@ -431,13 +431,16 @@
     ]
   },
   "crates/native/src/client_stream.rs": {
-    "sha256": "dd44ae2fa9ea15cc3d6e5503e9cf5965efca5c3888b4606ee19065643ca91659"
+    "sha256": "776190ab8398975676c7238d7d9249ce0137f687eb73fecdfce48909a4c9386c"
   },
   "crates/native/src/client_stream/bidi_handle.rs": {
-    "sha256": "a24d33436ad4cd6e53983f983c96321930e0d47995f25914d45b9c331e4a730b"
+    "sha256": "56b79e6d800ba2485a05b536c0e0937133e357fc686078371b36a699e9210bf0",
+    "candidates": [
+      "pub(super) const STREAM_UNSETTLED: &str = \"E_INTERNAL: stream operation ended unsettled\";"
+    ]
   },
   "crates/native/src/client_stream/bidi_init.rs": {
-    "sha256": "7153f9481c8fd7578ae135815c091df36dd4c12bf9cc3c604401dd5ca30c2649",
+    "sha256": "5ad373a3e234e33e8771685df8cdea00f3f2cbe40a685350cdfde4e8af3b2065",
     "candidates": [
       "deferred_terminal: TerminalLatch::default(),",
       "read_hold: ReadHold::default(),",
@@ -448,16 +451,16 @@
     ]
   },
   "crates/native/src/client_stream/bidi_lifecycle.rs": {
-    "sha256": "6e809358547ca8f115aea9a96a40899480623821ed5b2dcc52aed42bd8d8ec51",
+    "sha256": "aea6b83c3df102889118e6c4857b45bcfd0414fcf841ab4bcbc9f21eb4159ceb",
     "candidates": [
       ".unwrap_or_else(std::sync::PoisonError::into_inner);"
     ]
   },
   "crates/native/src/client_stream/bidi_read.rs": {
-    "sha256": "2fec34c2f2dedc9e9f67594428bcc12f880af3359c7916f810ccd23c2785b53a"
+    "sha256": "e534db549945a19eecc4cb02a454f3bfc16586d7096e0c1876282d9b8777d5b3"
   },
   "crates/native/src/client_stream/bidi_write.rs": {
-    "sha256": "a4d4401e5cab6a2c6eefa7e35a09a500051e9770413646fbbec8bc8c04ec877c"
+    "sha256": "c8ff88368f5c7842979c28dcd97b46a641b4c8820055ddadce834ddd2ce6711f"
   },
   "crates/native/src/client_stream/bridge_end.rs": {
     "sha256": "937dc97fcc9c17d7a79e77e0c625655ab3bbcbb80dbe5738024ffcf248badc3b",
@@ -540,7 +543,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "830de087cf87786aa96ddbd62eaf97e9571740cde9fba736909034ae0e422817",
+    "sha256": "b2ca9bbeac3b4e9ff79620782665577672cfbc1192bffdd8f19e501eb6045a20",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -606,7 +609,7 @@
     ]
   },
   "crates/native/src/client_stream/idle_send.rs": {
-    "sha256": "c6034b213bfce98c9791cc855c8495b8ed7b07390f0c140ec138e6291694c0d9",
+    "sha256": "4d9ea08e93142c7cd0adb987fa55a22e137addd8fa9abbd9e36d91a45032bba3",
     "candidates": [
       "let (cancel_tx, cancel_rx) = oneshot::channel();"
     ]
@@ -747,10 +750,10 @@
     ]
   },
   "crates/native/src/client_stream/uni_recv_handle.rs": {
-    "sha256": "b564a3d1972d95f93fe34913a3e2652a67557cd94cb4735cd8c87ba816ffea13"
+    "sha256": "724e78801117507e3c9e0ec066fc88460820bb03fd01792ae2db32adb6e003bf"
   },
   "crates/native/src/client_stream/uni_recv_init.rs": {
-    "sha256": "d2180651376704f2c2b4c46f626c7568c3a64103896db619483980c6eca78a4c",
+    "sha256": "aca46558ae8fa9ed1cec56f9b8ed1c6c70d75e6041b681d0f90498c3733619de",
     "candidates": [
       "deferred_terminal: TerminalLatch::default(),",
       "read_hold: ReadHold::default(),",
@@ -761,13 +764,13 @@
     ]
   },
   "crates/native/src/client_stream/uni_recv_ops.rs": {
-    "sha256": "ce4e60d598e5541f7a23a9effefe2b363ea3305945320804caf0ae345c8a8c6a"
+    "sha256": "0be1a261bb431e6061519b03814007d2b1b0e18bf6797d2223972a80b5df2115"
   },
   "crates/native/src/client_stream/uni_recv_read.rs": {
-    "sha256": "ec660f8fd4321d9447f4b5e5c7e299eed2e2959d1642591d7203ea6e8ecfa3b9"
+    "sha256": "0a2c0ec197b21de63c0dae7656f2a8ad0796443734e1276ac9ec1fe35618e4ab"
   },
   "crates/native/src/client_stream/uni_send_handle.rs": {
-    "sha256": "4324daf1eccba477972b5f3933f4c44e218518ff8d001e090f5b055b83332a87",
+    "sha256": "d2db5aa4df048956583514fb5879e6a5de5f213fe04171614155f3a57e11647f",
     "candidates": [
       ".unwrap_or_else(|| WriteState::new(BridgeRuntime::Server { owner: 0 })),"
     ]
@@ -11166,6 +11169,15 @@
       "zero_rtt: true,",
       "..Default::default()",
       "available: tokio::sync::watch::channel(0).0,"
+    ]
+  },
+  "crates/native/src/client_stream/core_tests.rs": {
+    "sha256": "4460e35f963c6c8b619aa8a2c09f2b107c9ea50ab35ed6d8c901a09a2607a4f9",
+    "candidates": [
+      "const SETTLES: Duration = Duration::from_secs(5);",
+      "let handle = ClientBidiStreamHandle::new(read_rx, write_tx, oneshot::channel().0);",
+      "let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel().0);",
+      "let handle = ClientBidiStreamHandle::new(read_rx, write_tx, oneshot::channel().0);"
     ]
   }
 }

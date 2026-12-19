@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "a56d2d860ac05d94ad70b223e456d8a6313f92bf22a38997d404a3a1a277ce02",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed; phase 8 review — f5f27774 Tests a failed bridge start before and after the claim. Test code only; no default."
+    "digest": "8e8812b4ae28498bba442ede3b1226799a94c0e456f335320871021335cf23eb",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed; phase 8 review — f5f27774 Tests a failed bridge start before and after the claim. Test code only; no default.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -1201,33 +1201,33 @@
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "96d3f2a15f6acec666960f93f29c2d4ed675f6779a009bc620d496ef658b9280",
-    "reason": "crates/native/src/client_stream.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET; ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed; phase 8g close review fixes — declares and re-exports the write_chunk module. No shipped default is added or changed."
+    "digest": "35086e2ac6befe6f27539588a0d2e74cb154e10d96382b523542e6e1ad6c0fd2",
+    "reason": "crates/native/src/client_stream.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET; ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed; phase 8g close review fixes — declares and re-exports the write_chunk module. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
-    "digest": "c3f8e53295d1e182abdb1bd592af0201d5e56b55fe463bb9757365f968acb2d8",
-    "reason": "crates/native/src/client_stream/bidi_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — write takes a WriteChunk copied on the JS thread instead of a napi Buffer. No shipped default is added or changed."
+    "digest": "902d1295cfd02c070802fe0b5ade6be997f35f5d64aedd7fe53d039729cfb570",
+    "reason": "crates/native/src/client_stream/bidi_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — write takes a WriteChunk copied on the JS thread instead of a napi Buffer. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bidi_init.rs": {
     "decision": "no-default",
-    "digest": "4b29987758bb8dac0c0e855bbddce46bd0c109c8fad1888fca716ac503e7cd79",
-    "reason": "crates/native/src/client_stream/bidi_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "54dcc56b0eda663a4eeaf61bf301907b5270b196a2ea8f02bbcc6b5c7ca2c9db",
+    "reason": "crates/native/src/client_stream/bidi_init.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bidi_lifecycle.rs": {
     "decision": "no-default",
-    "digest": "467a80432a38d804081a1821296e93323267c1ba7fe3bf2cc8e419ae32f3e385",
-    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Materializes the read budget before the bridge claim and marks the readable half consumed when a bridge fails after it. No shipped default is added or changed."
+    "digest": "735d2d76ced1fd6bc5b21a492996ddc82a87405d6a7be0dc36ad7366fcdb68a3",
+    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Materializes the read budget before the bridge claim and marks the readable half consumed when a bridge fails after it. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bidi_read.rs": {
     "decision": "no-default",
-    "digest": "c4656f045dd1c766af03acd1e2add445f0b5123673ab92270546eeff2a84f486",
-    "reason": "crates/native/src/client_stream/bidi_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "32574b6cf80fca9d3ed75ab76da49e5de588d0b780da1ff1f3927b26c10de1a2",
+    "reason": "crates/native/src/client_stream/bidi_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bidi_write.rs": {
     "decision": "no-default",
-    "digest": "1784eab118894e5e98e9b99bd8b6712c9b767b9f9ba4c632a48eb6160990bf81",
-    "reason": "crates/native/src/client_stream/bidi_write.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — drops write_inner; write copies its chunk at argument conversion. No shipped default is added or changed."
+    "digest": "ca8e838b5b8f6984bde6276e3ab4741b1a62295ef3bb6dd1bf6a3c5c11830006",
+    "reason": "crates/native/src/client_stream/bidi_write.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — drops write_inner; write copies its chunk at argument conversion. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/bridge_panic_tests.rs": {
     "decision": "no-default",
@@ -1276,23 +1276,23 @@
   },
   "file/crates/native/src/client_stream/uni_recv_handle.rs": {
     "decision": "no-default",
-    "digest": "06d8c6ab36922955bf780b2a17773a66c81ed9311d72bde22ec1e06ad7970cd7",
-    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "6ecd9da9b9c032661fecbe5410a7f476972ae3f4bace70fee3292cacc3adee08",
+    "reason": "crates/native/src/client_stream/uni_recv_handle.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/uni_recv_init.rs": {
     "decision": "no-default",
-    "digest": "585ba13ad068bfb82c8168d56fa46bd7e8c95cc01bf5a8a786db0ff6a4ed9a59",
-    "reason": "crates/native/src/client_stream/uni_recv_init.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Same bridge rollback as the bidi handle. No shipped default is added or changed."
+    "digest": "abf59194842f9566eba014c83d7dce580df8f59cf13a8bbfd921e32d652f717e",
+    "reason": "crates/native/src/client_stream/uni_recv_init.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Same bridge rollback as the bidi handle. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/uni_recv_read.rs": {
     "decision": "no-default",
-    "digest": "ab145456fe52a502f87223823fbfa4c1c1f2e9b9fcdea9ac7b9a0dd4cb271096",
-    "reason": "crates/native/src/client_stream/uni_recv_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed."
+    "digest": "3d8b220004873b473d56947c9a8b38e22db77a0d968c4a6d065d6b4b3d6f011b",
+    "reason": "crates/native/src/client_stream/uni_recv_read.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/uni_send_handle.rs": {
     "decision": "no-default",
-    "digest": "b7a2867418c020931539ecfafe318a289c2226718aaaadffc7bee86d6796a767",
-    "reason": "crates/native/src/client_stream/uni_send_handle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — write takes a WriteChunk copied on the JS thread instead of a napi Buffer. No shipped default is added or changed."
+    "digest": "cf34c41aa334b776d8c08d2b7e76f09372c380718dfb4f899b4265f206d5c0ce",
+    "reason": "crates/native/src/client_stream/uni_send_handle.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8g close review fixes — write takes a WriteChunk copied on the JS thread instead of a napi Buffer. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/datagram_mirror.rs": {
     "decision": "no-default",
@@ -1961,8 +1961,8 @@
   },
   "file/crates/native/src/client_stream/idle_send.rs": {
     "decision": "no-default",
-    "digest": "9f04f5f5604451650ef3ff64c00b398eafe14a69e2ae884aa2222d827af22011",
-    "reason": "crates/native/src/client_stream/idle_send.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "0c5ced3db939ae7ca8c2ef5ee5a5ad72c7d09aab9425ed74783e4f6abc49c664",
+    "reason": "crates/native/src/client_stream/idle_send.rs: wave 2 — 9835f1cb Pass peer stream codes to the fault constructors as wire VarInts. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/client_stream/state.rs": {
     "decision": "no-default",
@@ -2351,8 +2351,8 @@
   },
   "file/crates/native/src/client_stream/uni_recv_ops.rs": {
     "decision": "no-default",
-    "digest": "d8325f8ef37c824859cda93d285337adcab6860cddda9c078e11953df6c643fc",
-    "reason": "crates/native/src/client_stream/uni_recv_ops.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "65c6d7a72956cb62f194741c6e78879d7145600d9cdcaa8a7968109e0e6c5bb8",
+    "reason": "crates/native/src/client_stream/uni_recv_ops.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
   },
   "file/crates/native/src/payload_buffer_tests.rs": {
     "decision": "no-default",
@@ -2598,5 +2598,10 @@
     "decision": "no-default",
     "digest": "886c28f5b1a327c93cc251e49883a382bc3cca859e22d24ae7b34e8c0bb1f161",
     "reason": "crates/native/src/client_stream/write_chunk.rs: no shipped default is added or changed; phase 8g close review fixes — new WriteChunk argument that copies a written chunk on the JS thread. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/core_tests.rs": {
+    "decision": "no-default",
+    "reason": "crates/native/src/client_stream/core_tests.rs: phase 8h group 3 — tests that a stream call's future outlives its handle; SETTLES is a test timeout, not a shipped default. No shipped default is added or changed",
+    "digest": "8bade9c89809d1ba84641c4b47079b12f510f455a4a1057971a37db450da3845"
   }
 }
