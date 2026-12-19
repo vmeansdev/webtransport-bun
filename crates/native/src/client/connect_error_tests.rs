@@ -83,7 +83,7 @@ async fn every_connect_failure_keeps_its_wire_message() {
             "certificate hashes",
             "https://127.0.0.1:1/",
             json!({"serverCertificateHashes": [{"algorithm": "md5", "value": "AA=="}]}),
-            "E_INTERNAL: serverCertificateHashes only supports algorithm \"sha-256\", got \"md5\"",
+            "E_UNSUPPORTED_ARGUMENT: serverCertificateHashes only supports algorithm \"sha-256\", got \"md5\"",
         ),
         (
             "SNI",

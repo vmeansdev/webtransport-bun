@@ -1,5 +1,6 @@
 //! W3C serverCertificateHashes pinned certificate verifier and hash parsing.
 
+use crate::error::{WtCode, WtError};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -110,9 +111,7 @@ pub(crate) struct ClientTrust {
     pub(crate) pinned_hashes: Vec<[u8; 32]>,
 }
 
-pub(crate) fn parse_client_trust(
-    opts: &serde_json::Value,
-) -> std::result::Result<ClientTrust, String> {
+pub(crate) fn parse_client_trust(opts: &serde_json::Value) -> Result<ClientTrust, WtError> {
     let tls_opts = opts.get("tls");
     let insecure_skip_verify = tls_opts
         .and_then(|t| t.get("insecureSkipVerify")?.as_bool())
@@ -129,9 +128,16 @@ pub(crate) fn parse_client_trust(
     })
 }
 
-fn parse_server_certificate_hashes(
-    opts: &serde_json::Value,
-) -> std::result::Result<Vec<[u8; 32]>, String> {
+/// An algorithm other than SHA-256 is one the client cannot pin with
+/// (`E_UNSUPPORTED_ARGUMENT`); an entry of the wrong shape or length is
+/// malformed (`E_INVALID_ARGUMENT`), as the facade's validator words them.
+fn parse_server_certificate_hashes(opts: &serde_json::Value) -> Result<Vec<[u8; 32]>, WtError> {
+    let malformed = |detail: &str| {
+        WtError::new(
+            WtCode::EInvalidArgument,
+            format!("serverCertificateHashes {detail}"),
+        )
+    };
     let mut out = Vec::new();
     let Some(arr) = opts
         .get("serverCertificateHashes")
@@ -145,32 +151,26 @@ fn parse_server_certificate_hashes(
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         if algorithm != "sha-256" {
-            return Err(format!(
-                "E_INTERNAL: serverCertificateHashes only supports algorithm \"sha-256\", got \"{}\"",
-                algorithm
+            return Err(WtError::new(
+                WtCode::EUnsupportedArgument,
+                format!(
+                    "serverCertificateHashes only supports algorithm \"sha-256\", got \"{algorithm}\""
+                ),
             ));
         }
         let value = entry
             .get("value")
             .and_then(|v| v.as_array())
-            .ok_or_else(|| {
-                "E_INTERNAL: serverCertificateHashes entry value must be a byte-array".to_string()
-            })?;
+            .ok_or_else(|| malformed("entry value must be a byte-array"))?;
         if value.len() != 32 {
-            return Err(
-                "E_INTERNAL: serverCertificateHashes value must be 32-byte SHA-256".to_string(),
-            );
+            return Err(malformed("value must be 32-byte SHA-256"));
         }
         let mut pin = [0u8; 32];
         for (i, entry) in value.iter().enumerate() {
-            let byte = entry
+            pin[i] = entry
                 .as_u64()
                 .and_then(|v| u8::try_from(v).ok())
-                .ok_or_else(|| {
-                    "E_INTERNAL: serverCertificateHashes entry value must be a byte-array"
-                        .to_string()
-                })?;
-            pin[i] = byte;
+                .ok_or_else(|| malformed("entry value must be a byte-array"))?;
         }
         out.push(pin);
     }

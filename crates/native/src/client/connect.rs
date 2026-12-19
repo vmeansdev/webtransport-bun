@@ -65,7 +65,7 @@ fn parse_connect_options(
         insecure_skip_verify,
         ca_pem,
         pinned_hashes,
-    } = super::parse_client_trust(&opts).map_err(WtError::from_wire)?;
+    } = super::parse_client_trust(&opts)?;
     let server_name = opts
         .get("tls")
         .and_then(|t| t.get("serverName")?.as_str())

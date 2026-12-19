@@ -36,6 +36,9 @@ mod connect_error_tests;
 mod open_reply_tests;
 #[cfg(test)]
 mod terminal_tests;
+#[cfg(test)]
+#[path = "client/trust_tests.rs"]
+mod trust_tests;
 
 pub(crate) use close_flush::ClientEndpoint;
 pub use close_flush::flush_client_closes;

@@ -23,7 +23,7 @@ pub(super) fn identity_from_opts_json(
         insecure_skip_verify,
         ca_pem,
         pinned_hashes,
-    } = crate::client::parse_client_trust(&opts)?;
+    } = crate::client::parse_client_trust(&opts).map_err(|e| e.to_string())?;
     let key = TlsIdentityKey::new(insecure_skip_verify, ca_pem.as_deref(), &pinned_hashes);
     Ok((key, ca_pem, pinned_hashes))
 }
