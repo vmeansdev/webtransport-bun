@@ -1724,17 +1724,25 @@ fn an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure() {
     ));
 }
 
-fn transient_errors() -> [io::Error; 4] {
+/// Refusals every send path drops as a lost packet. EINVAL is one too, but a
+/// batch sends it to the fallback first; see its own test below.
+fn transient_errors() -> [io::Error; 5] {
     [
         io::Error::from_raw_os_error(ENOBUFS_RAW_OS_ERROR),
+        io::Error::from_raw_os_error(libc::EPERM),
         io::ErrorKind::ConnectionRefused.into(),
         io::ErrorKind::HostUnreachable.into(),
         io::ErrorKind::NetworkUnreachable.into(),
     ]
 }
 
-/// ENOBUFS or an ICMP-reported unreachable peer is a lost packet, as quinn-udp
-/// treats it, not the end of the endpoint. EPERM still ends it.
+/// A refusal that says nothing about the socket: EBADF does.
+fn fatal_error() -> io::Error {
+    io::Error::from_raw_os_error(libc::EBADF)
+}
+
+/// ENOBUFS, EPERM or an ICMP-reported unreachable peer is a lost packet, as
+/// quinn-udp treats it, not the end of the endpoint. EBADF still ends it.
 #[test]
 fn a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest() {
     for transient in transient_errors() {
@@ -1761,16 +1769,68 @@ fn a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest() {
         3,
         SendEagainMode::Wait,
         |offset, _| match offset {
-            1 => Err(io::Error::from_raw_os_error(libc::EPERM)),
+            1 => Err(fatal_error()),
             _ => Ok(1),
         },
         || panic!("nothing blocks"),
     );
     assert!(
         matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
-        if error.kind == io::ErrorKind::PermissionDenied),
-        "EPERM must still latch: {outcome:?}"
+        if error.to_io().raw_os_error() == Some(libc::EBADF)),
+        "EBADF must still latch: {outcome:?}"
     );
+}
+
+/// EINVAL on a batch is how the kernel refuses GSO, so the batch goes to the
+/// one-at-a-time fallback instead of losing the datagram.
+#[test]
+fn einval_in_a_batch_goes_to_the_fallback_not_a_drop() {
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert_eq!(outcome, SendBatchOutcome::Fallback { sent: 1, offset: 1 });
+}
+
+/// EPERM (a packet filter) and EINVAL (arguments refused for one datagram)
+/// skip that segment and keep the socket; a fatal errno still ends it.
+#[test]
+fn eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket() {
+    let owned = segmented_output();
+    for errno in [libc::EPERM, libc::EINVAL] {
+        let before = stats().transient_dropped;
+        let mut sent = Vec::new();
+        drive_fallback(
+            &owned,
+            |segment| {
+                if segment.contents == [2, 3] {
+                    return Err(io::Error::from_raw_os_error(errno));
+                }
+                sent.push(segment.contents.to_vec());
+                Ok(())
+            },
+            || panic!("nothing blocks"),
+        )
+        .unwrap_or_else(|error| panic!("errno {errno} ended the socket: {error}"));
+        assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+        assert!(stats().transient_dropped > before, "errno {errno} counted");
+        assert!(matches!(
+            classify_priority_send(None, 9, || Err(io::Error::from_raw_os_error(errno))),
+            PrioritySend::TransientDropped
+        ));
+    }
+    let error =
+        drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(fatal_error())),
+        PrioritySend::Error(error) if error.raw_os_error() == Some(libc::EBADF)
+    ));
 }
 
 #[test]
@@ -1793,13 +1853,9 @@ fn a_transient_error_in_the_fallback_drops_one_segment_and_sends_the_rest() {
         .expect("a transient refusal is not a socket failure");
         assert_eq!(sent, vec![vec![0, 1], vec![4]]);
     }
-    let error = drive_fallback(
-        &owned,
-        |_| Err(io::Error::from_raw_os_error(libc::EPERM)),
-        || panic!("nothing blocks"),
-    )
-    .unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let error =
+        drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
 }
 
 #[test]
@@ -1831,7 +1887,7 @@ fn a_transient_priority_send_is_a_drop_not_a_send_or_a_failure() {
         "a dropped datagram is not sent again through the ring"
     );
     assert!(matches!(
-        classify_priority_send(None, 9, || Err(io::Error::from_raw_os_error(libc::EPERM))),
+        classify_priority_send(None, 9, || Err(fatal_error())),
         PrioritySend::Error(_)
     ));
 }

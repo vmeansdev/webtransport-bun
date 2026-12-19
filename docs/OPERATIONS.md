@@ -1175,12 +1175,16 @@ With `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` on, a send error the kernel reports
 for one datagram does not always end the endpoint. As quinn-udp does, the
 batched sender skips the datagram as a lost packet, and QUIC retransmission
 recovers it, when the error is `EMSGSIZE` (an MTU probe larger than the path)
-or a transient refusal: `ENOBUFS`, or `ECONNREFUSED`, `EHOSTUNREACH` or
-`ENETUNREACH` reported by ICMP. This applies to `sendmmsg` batches, the
-one-at-a-time fallback and the reflector's priority send alike. The
-datagrams after the refused one are still sent. Transient skips are counted
-in the internal `udpSendBatchTransientDropped` metric. Every other error,
-`EPERM` included, still latches and ends the endpoint.
+or a transient refusal: `ENOBUFS`; `ECONNREFUSED`, `EHOSTUNREACH` or
+`ENETUNREACH` reported by ICMP; `EPERM` from a packet filter (an iptables or
+nftables reject, a BPF cgroup hook); or `EINVAL` for one datagram's
+arguments. A `sendmmsg` batch refused with `EINVAL` or `EIO` is how Linux
+refuses GSO, so it is first retried one segment at a time and only a segment
+the fallback cannot send either is skipped. This applies to `sendmmsg`
+batches, the one-at-a-time fallback and the reflector's priority send alike.
+The datagrams after the refused one are still sent. Transient skips are
+counted in the internal `udpSendBatchTransientDropped` metric. Every other
+error (`EBADF`, say) still latches and ends the endpoint.
 
 ## Sizing the JS read side (stream tail latency)
 

@@ -80,18 +80,36 @@ const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;
 #[cfg(windows)]
 const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS
 
-/// A refusal that says nothing about the socket: buffer pressure, or a peer
-/// or route an ICMP error reported unreachable. quinn-udp logs these and
+/// A packet filter refused this datagram (an iptables or nftables REJECT, a
+/// BPF cgroup hook): Linux reports EPERM, Windows WSAEACCES.
+#[cfg(unix)]
+const EPERM_RAW_OS_ERROR: i32 = libc::EPERM;
+#[cfg(windows)]
+const EPERM_RAW_OS_ERROR: i32 = 10013; // WSAEACCES
+
+/// The kernel would not take this datagram's arguments (a source address or
+/// control message the route rejects). A GSO batch refused this way goes to
+/// the one-at-a-time fallback first; EINVAL there drops only that segment.
+#[cfg(unix)]
+const EINVAL_RAW_OS_ERROR: i32 = libc::EINVAL;
+#[cfg(windows)]
+const EINVAL_RAW_OS_ERROR: i32 = 10022; // WSAEINVAL
+
+/// A refusal that says nothing about the socket: buffer pressure, a peer or
+/// route an ICMP error reported unreachable, a packet filter, or arguments
+/// the kernel would not take for this one datagram. quinn-udp logs these and
 /// treats the packet as lost; retransmission and timeouts recover it. Every
-/// other error, EPERM included, still ends the endpoint.
+/// other error still ends the endpoint.
 fn is_transient(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(ENOBUFS_RAW_OS_ERROR)
-        || matches!(
-            error.kind(),
-            io::ErrorKind::ConnectionRefused
-                | io::ErrorKind::HostUnreachable
-                | io::ErrorKind::NetworkUnreachable
-        )
+    matches!(
+        error.raw_os_error(),
+        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)
+    ) || matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::HostUnreachable
+            | io::ErrorKind::NetworkUnreachable
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

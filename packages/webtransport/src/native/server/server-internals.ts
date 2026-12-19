@@ -63,8 +63,9 @@ export type InternalServerMetrics = {
 	 * to a driver because the ring was full, datagrams dropped because the
 	 * flusher was gone or a fallback WouldBlocked, congestion drops admitted
 	 * by EAGAIN drop mode, send errors, largest batch flushed, and datagrams
-	 * skipped as lost after a transient send error (ENOBUFS, or an
-	 * unreachable or refusing peer or route). All zero while batching is off. */
+	 * skipped as lost after a transient send error (ENOBUFS, an unreachable
+	 * or refusing peer or route, a packet filter's EPERM, or EINVAL for one
+	 * datagram). All zero while batching is off. */
 	udpSendBatchCalls?: number;
 	udpSendBatchMessages?: number;
 	udpSendBatchFallback?: number;
