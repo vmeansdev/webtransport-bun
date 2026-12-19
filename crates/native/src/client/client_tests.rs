@@ -2380,30 +2380,131 @@ async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
         .expect("forwarder task");
 }
 
-/// A connect whose callback never ran because its JavaScript environment was
-/// torn down leaves a handle nobody will take: the environment's teardown
-/// closes it and drops it from the registry. A taken one is left alone.
-#[test]
-fn an_environment_teardown_closes_the_handles_it_never_took() {
-    use super::env_teardown::{note_taken, note_untaken, release_env};
-    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
-    let taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
-    let (untaken_closed, taken_closed) = (Arc::clone(&untaken.closed), Arc::clone(&taken.closed));
-    let env_key = 0x5eed_usize;
-    for handle in [untaken.handle, taken.handle] {
-        assert!(!insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle).poison_recovered);
+/// Counts what an environment's teardown takes back from a session.
+#[derive(Default)]
+struct TeardownCallback(std::sync::atomic::AtomicUsize);
+
+impl crate::tsfn_slot::Abandon for TeardownCallback {
+    fn abandon(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
-    note_untaken("teardown-untaken", env_key);
-    note_untaken("teardown-taken", env_key);
-    note_taken("teardown-taken");
+}
+
+fn note_session(harness: &DatagramTestHarness, env_key: usize) -> Arc<TeardownCallback> {
+    let callback = Arc::new(TeardownCallback::default());
+    super::env_teardown::note_open(
+        &harness.handle.id,
+        env_key,
+        super::env_teardown::SessionTeardown {
+            close: Arc::downgrade(&harness.handle.close_tx),
+            callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
+        },
+    );
+    assert!(
+        !insert_registry_entry(&CLIENT_HANDLE_REGISTRY, harness.handle.clone()).poison_recovered
+    );
+    callback
+}
+
+/// A torn-down environment closes every session it still holds: one whose
+/// connect callback never ran is closed and dropped from the registry, and
+/// one JavaScript took is told to close, since a runtime that never finalizes
+/// the handle (Deno 2.9) would never drop its close signal. Each session's
+/// callbacks are taken back first. Another environment's session is left be.
+#[test]
+fn an_environment_teardown_closes_every_session_it_still_holds() {
+    use super::env_teardown::{is_noted, release_env};
+    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
+    let mut taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
+    let mut other = DatagramTestHarness::new("teardown-other-env", 1, 1024);
+    let env_key = 0x5eed_usize;
+    let untaken_callback = note_session(&untaken, env_key);
+    let taken_callback = note_session(&taken, env_key);
+    let other_callback = note_session(&other, 0x5eee);
+    let held = super::connect_napi::take_client_session_inner("teardown-taken".into())
+        .expect("take")
+        .expect("the taken handle");
+    assert!(
+        is_noted("teardown-taken"),
+        "a taken live session stays noted"
+    );
 
     release_env(env_key);
 
-    let registry = CLIENT_HANDLE_REGISTRY.lock().expect("registry lock");
-    assert!(registry.get("teardown-untaken").is_none());
-    assert!(untaken_closed.load(Ordering::Relaxed));
-    assert!(registry.get("teardown-taken").is_some());
-    assert!(!taken_closed.load(Ordering::Relaxed));
+    assert!(
+        CLIENT_HANDLE_REGISTRY
+            .lock()
+            .expect("registry lock")
+            .get("teardown-untaken")
+            .is_none()
+    );
+    assert!(
+        untaken.closed.load(Ordering::Relaxed),
+        "the untaken one closes"
+    );
+    assert!(
+        taken._close_rx.has_changed().expect("close signal"),
+        "the taken session is told to close"
+    );
+    assert_eq!(taken._close_rx.borrow_and_update().0, 0);
+    for (callback, label) in [(&untaken_callback, "untaken"), (&taken_callback, "taken")] {
+        assert_eq!(
+            callback.0.load(Ordering::SeqCst),
+            1,
+            "{label} callbacks taken back"
+        );
+    }
+    assert!(!is_noted("teardown-untaken") && !is_noted("teardown-taken"));
+    assert!(
+        is_noted("teardown-other-env"),
+        "another environment's is left be"
+    );
+    assert_eq!(other_callback.0.load(Ordering::SeqCst), 0);
+    assert!(!other._close_rx.has_changed().expect("other close signal"));
+    drop(held);
+    let _ = other._close_rx.borrow_and_update();
+    super::env_teardown::forget("teardown-other-env");
+    let _ = CLIENT_HANDLE_REGISTRY
+        .lock()
+        .expect("registry lock")
+        .remove("teardown-other-env");
+}
+
+/// A session leaves its environment's keeping when it ends taken, or when it
+/// is taken after it ended; an untaken one that ends stays noted, so the
+/// teardown can still drop it from the registry if the take never comes.
+#[test]
+fn a_session_is_forgotten_once_it_has_ended_and_been_taken() {
+    use super::env_teardown::is_noted;
+    use super::registry::note_session_ended;
+    let env_key = 0x5eef_usize;
+    let ends_taken = DatagramTestHarness::new("teardown-ends-taken", 1, 1024);
+    let ends_untaken = DatagramTestHarness::new("teardown-ends-untaken", 1, 1024);
+    note_session(&ends_taken, env_key);
+    note_session(&ends_untaken, env_key);
+
+    let _held =
+        super::connect_napi::take_client_session_inner("teardown-ends-taken".into()).expect("take");
+    assert!(is_noted("teardown-ends-taken"), "live after its take");
+    ends_taken.closed.store(true, Ordering::Release);
+    note_session_ended("teardown-ends-taken");
+    assert!(
+        !is_noted("teardown-ends-taken"),
+        "forgotten when it ends taken"
+    );
+
+    ends_untaken.closed.store(true, Ordering::Release);
+    note_session_ended("teardown-ends-untaken");
+    assert!(
+        is_noted("teardown-ends-untaken"),
+        "an untaken end stays noted"
+    );
+    let _late = super::connect_napi::take_client_session_inner("teardown-ends-untaken".into())
+        .expect("take");
+    assert!(
+        !is_noted("teardown-ends-untaken"),
+        "forgotten when taken after it ended"
+    );
 }
 
 #[test]
@@ -2536,7 +2637,14 @@ async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
 
 #[test]
 fn teardown_reports_only_recovered_registry_poison() {
-    use super::env_teardown::{note_untaken, release_env};
+    use super::env_teardown::{SessionTeardown, note_open, release_env};
+    let note_untaken = |id: &str, env_key| {
+        let session = SessionTeardown {
+            close: std::sync::Weak::new(),
+            callbacks: Vec::new(),
+        };
+        note_open(id, env_key, session);
+    };
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
         note_untaken("healthy-teardown", 1);
         release_env(1);

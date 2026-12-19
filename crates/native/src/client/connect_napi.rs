@@ -7,9 +7,11 @@ use super::{
     report_client_registry_recovery, run_connect,
 };
 use crate::CLIENT_RUNTIME;
+use crate::tsfn_slot::{Abandon, TsfnSlot};
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsFunction, Result};
 use napi_derive::napi;
+use std::sync::Arc;
 
 /// The part of `connect` that runs on the JavaScript thread before the
 /// connect moves to the client runtime: it parses the options and resolves
@@ -98,14 +100,20 @@ fn connect_inner(
 
     let (opts, client_limits) = parse_connect_request(&opts_json)?;
     let bp_timeout_ms = client_limits.limits.backpressure_timeout_ms;
+    let on_closed = Arc::new(TsfnSlot::new(on_closed_tsfn));
+    let mut callbacks: Vec<Arc<dyn Abandon>> = vec![Arc::clone(&on_closed) as Arc<dyn Abandon>];
     let log_channel = match log {
-        Some(log_fn) => crate::client_log::open_client_log_channel(
-            CLIENT_RUNTIME.handle(),
-            Some(crate::log_callback_bridge(&log_fn)?),
-            opts.get("debug")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
-        ),
+        Some(log_fn) => {
+            let sink = crate::log_callback_bridge(&log_fn)?;
+            callbacks.push(sink.abandon_handle());
+            crate::client_log::open_client_log_channel(
+                CLIENT_RUNTIME.handle(),
+                Some(sink),
+                opts.get("debug")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+            )
+        }
         None => None,
     };
 
@@ -128,17 +136,21 @@ fn connect_inner(
                     let id = connected.id.clone();
                     let handle = ClientSessionHandle::spawn_session_task(
                         connected,
-                        move |closed| deliver_session_closed(&on_closed_tsfn, closed),
+                        move |closed| deliver_session_closed(&on_closed, closed),
                         bp_timeout_ms,
                         client_limits.limits,
                         log_channel,
                     );
+                    let teardown = super::env_teardown::SessionTeardown {
+                        close: Arc::downgrade(&handle.close_tx),
+                        callbacks,
+                    };
                     let _ = registered.set(id.clone());
                     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
                     if insertion.poison_recovered {
                         report_client_registry_recovery("connect registry insert", &id);
                     }
-                    super::env_teardown::note_untaken(&id, env_key);
+                    super::env_teardown::note_open(&id, env_key, teardown);
                     id
                 }) {
                 std::result::Result::Ok(id) => ConnectResult::Ok(id),
@@ -163,11 +175,19 @@ pub fn take_client_session(handle_id: String) -> Result<Option<ClientSessionHand
     crate::panic_guard::catch_panic(|| take_client_session_inner(handle_id))
 }
 
-fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHandle>> {
-    super::env_teardown::note_taken(&handle_id);
+/// A taken session stays noted under its environment until it ends; one that
+/// ended before its take is forgotten here, as its end found it untaken.
+pub(super) fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHandle>> {
     let removal = remove_client_registry_entry(&handle_id);
     if removal.poison_recovered {
         report_client_registry_recovery("take client session", &handle_id);
+    }
+    let ended = removal
+        .value
+        .as_ref()
+        .is_none_or(|handle| handle.closed.load(std::sync::atomic::Ordering::Acquire));
+    if ended {
+        super::env_teardown::forget(&handle_id);
     }
     Ok(removal.value)
 }

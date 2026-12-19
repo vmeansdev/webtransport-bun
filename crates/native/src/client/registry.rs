@@ -3,6 +3,7 @@
 use super::{ClientSessionClosed, ClientSessionHandle, ConnectResult};
 use crate::client_pool;
 use crate::error::{WtCode, WtError};
+use crate::tsfn_slot::TsfnSlot;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
@@ -94,12 +95,35 @@ pub(super) fn remove_client_registry_entry(
 /// not taken yet stays in the registry: the session was established, so the
 /// callback still hands it over and its `closed` reports this close. Only
 /// `take_client_session` and a failed callback delivery remove entries.
+///
+/// Called once, after the session's ended flag is set, so the callback is
+/// released here. A taken session's environment no longer has to close it;
+/// an untaken one stays noted for its take, or the teardown, to remove (see
+/// `take_client_session`, which forgets one it finds already ended).
 pub(super) fn deliver_session_closed(
-    on_closed: &ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>,
+    on_closed: &TsfnSlot<ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
     closed: ClientSessionClosed,
 ) {
-    let status = on_closed.call(closed, ThreadsafeFunctionCallMode::NonBlocking);
+    note_session_ended(&closed.id);
+    let status = on_closed
+        .with(|tsfn| tsfn.call(closed, ThreadsafeFunctionCallMode::NonBlocking))
+        .unwrap_or(napi::Status::Closing);
+    on_closed.release();
     crate::report_tsfn_status("on_closed", status);
+}
+
+/// The session's ended flag is set. Taken, its environment no longer has to
+/// close it; untaken, it stays noted until its take or the teardown removes
+/// it. The registry lock orders this against a take, which forgets a session
+/// it finds ended, so one of the two always forgets it.
+pub(super) fn note_session_ended(handle_id: &str) {
+    let untaken = CLIENT_HANDLE_REGISTRY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(handle_id);
+    if !untaken {
+        super::env_teardown::forget(handle_id);
+    }
 }
 
 /// Runs a connect to the result its callback gets. A panic in it reports
@@ -114,7 +138,7 @@ pub(super) async fn connect_outcome(
     }
     let reason = "E_INTERNAL: connect task panicked".to_string();
     if let Some(id) = registered.get() {
-        super::env_teardown::note_taken(id);
+        super::env_teardown::forget(id);
         let removal = remove_client_registry_entry(id);
         if removal.poison_recovered {
             report_client_registry_recovery("connect panic cleanup", id);
@@ -132,7 +156,7 @@ pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: n
         return;
     }
     if let Some(handle_id) = success_id {
-        super::env_teardown::note_taken(handle_id);
+        super::env_teardown::forget(handle_id);
         let removal = remove_client_registry_entry(handle_id);
         if removal.poison_recovered {
             report_client_registry_recovery("connect callback cleanup", handle_id);
