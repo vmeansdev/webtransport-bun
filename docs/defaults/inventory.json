@@ -1247,7 +1247,10 @@
     "sha256": "c74b9e1c47767f9dc85d9bf262f99fbd091d4206a01f08a2a3e6cb9cfeffdf90"
   },
   "crates/native/src/promise_napi.rs": {
-    "sha256": "d38efff6efbc28f5b1ad574b56184076c936d2dc5c9403a23ad2a871de2ffd68"
+    "sha256": "263cc13cbd0537fabca9f1f4e766a06f58a1a91a6ef8f1f1143d684b7de0b790",
+    "candidates": [
+      "let gone = settler.gone.lock().unwrap_or_else(PoisonError::into_inner);"
+    ]
   },
   "crates/native/src/quic_lb.rs": {
     "sha256": "adfd04666165d7c514dcaba1571a1d05cb1d1547168973188977211a4fdeba9a",
