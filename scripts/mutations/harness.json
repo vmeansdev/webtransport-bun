@@ -20701,7 +20701,7 @@
     "            .extract_if(|_, _| true)",
     "native",
     "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
-    "another environment's server is left alone"
+    "another environment keeps its callbacks"
   ],
   "5900": [
     "crates/native/src/env_teardown.rs",

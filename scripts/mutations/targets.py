@@ -96,7 +96,7 @@ ADDON = {
            "ends the server's event batchers with the worker",
            ["waitFor timed out after 5000ms: the batchers end with the worker"]),
     5909: ("native/server/server-unreferenced-lifetime.test.ts",
-           "a closed server lets the process exit on its own",
+           "a closed server lets the process exit while its handle is still held",
            ["child did not exit within 10000ms"]),
 }
 
