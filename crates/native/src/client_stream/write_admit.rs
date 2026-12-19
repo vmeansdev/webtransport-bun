@@ -54,7 +54,7 @@ fn piece_deadline(b: &StreamBudget) -> Instant {
 async fn admit_pieces(
     target: WriteTarget<'_>,
     turn: &mut WriteTurn<'_>,
-    mut bytes: Vec<u8>,
+    bytes: Vec<u8>,
     first_deadline: Option<Instant>,
 ) -> std::result::Result<(), WriteError> {
     let budget = target.budget;
@@ -67,20 +67,14 @@ async fn admit_pieces(
         turn.admitted();
         return Ok(());
     };
-    let len = bytes.len();
-    let mut offset = 0;
+    // One owned buffer, cut into pieces without copying.
+    let mut bytes = bytes::Bytes::from(bytes);
     let mut next_deadline = first_deadline;
-    while offset < len {
+    while !bytes.is_empty() {
         let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
         let (reservation, n) =
-            reserve_piece(&target, turn, b, (len - offset) as u64, deadline).await?;
-        let n = n as usize;
-        // A write admitted whole is moved, not copied.
-        let data = if n == len {
-            std::mem::take(&mut bytes)
-        } else {
-            bytes[offset..offset + n].to_vec()
-        };
+            reserve_piece(&target, turn, b, bytes.len() as u64, deadline).await?;
+        let data = bytes.split_to(n as usize);
         // The chunk owns the reservation: every early return below (the
         // finish re-check, a send failure) drops it and releases the
         // global/session/stream bytes.
@@ -102,7 +96,6 @@ async fn admit_pieces(
         if b.session_metrics.lifecycle.is_closed() {
             return Err(WriteError::SESSION_CLOSED);
         }
-        offset += n;
     }
     Ok(())
 }

@@ -136,13 +136,16 @@ impl Drop for SendReservation {
 /// written it. Dropped unwritten (a failed write, a reset, a drained queue),
 /// it gives back whatever it still holds.
 pub(crate) struct SendChunk {
-    data: Vec<u8>,
+    data: bytes::Bytes,
     reservation: Option<SendReservation>,
 }
 
 impl SendChunk {
-    pub(super) fn new(data: Vec<u8>, reservation: Option<SendReservation>) -> Self {
-        Self { data, reservation }
+    pub(super) fn new(data: impl Into<bytes::Bytes>, reservation: Option<SendReservation>) -> Self {
+        Self {
+            data: data.into(),
+            reservation,
+        }
     }
 
     pub(super) fn as_bytes(&self) -> &[u8] {
