@@ -31,8 +31,8 @@
   },
   "file/crates/native/src/server_accept/handshake.rs": {
     "decision": "no-default",
-    "digest": "b0aeb5912c25a4490deeb0b18301df783c85fdc9643c276c219302d9959027ee",
-    "reason": "crates/native/src/server_accept/handshake.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "65841eb5115001585ecd10ffc9c38d1b276628884c0d7f5efef6c6569e28e5f1",
+    "reason": "crates/native/src/server_accept/handshake.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/crates/native/src/server_metrics.rs": {
     "decision": "no-default",
@@ -46,13 +46,13 @@
   },
   "file/crates/native/src/server_metrics_tests.rs": {
     "decision": "no-default",
-    "digest": "749eb860e89b6048b024ef2d4170b8d41467009ac8099147026ac1e18fa85732",
-    "reason": "crates/native/src/server_metrics_tests.rs: Test-only change; no shipped default. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "772d823afa5bea9de48a48552ad42aa2072af7b90a3546103ff960568a7c1451",
+    "reason": "crates/native/src/server_metrics_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tests.rs": {
     "decision": "no-default",
-    "digest": "8a9eb851af5c07575b57c5e1f245982a94c3c54f161439d35d8c4874411924c9",
-    "reason": "crates/native/src/server_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "900cd4450348f390557a8e76fa19dd5a02efe96ace420823f8efa2610921c03e",
+    "reason": "crates/native/src/server_tests.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
@@ -66,8 +66,8 @@
   },
   "file/crates/reference/src/g6_server_tests.rs": {
     "decision": "no-default",
-    "digest": "d19884a86491413fb2206939943e6bbd932ba04d5bea0ab6ef5a732b7a55ba72",
-    "reason": "crates/reference/src/g6_server_tests.rs: Test-only change; no shipped default. Commits: Stop the g6 emitter by flag and join the server tasks; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "2f44f1ff7eac90a794ad0ddca26d582994d65f69cb4e47fcaea235af515c0c63",
+    "reason": "crates/reference/src/g6_server_tests.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default; 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed."
   },
   "file/crates/reference/src/latency_probe_tests.rs": {
     "decision": "no-default",
@@ -91,13 +91,13 @@
   },
   "file/crates/reference/src/load_client/run.rs": {
     "decision": "no-default",
-    "digest": "18703cf896dc3f7411d5fb24ed7387df9f7a00033f5f43e5f2b4689da5f3768e",
-    "reason": "crates/reference/src/load_client/run.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "8c87ec589d5f470246da37ad1fe7544faa8a386458fc6ff7ddc7d32137269b48",
+    "reason": "crates/reference/src/load_client/run.rs: phase 8 audit — c424befb Validate load-client schedule diagnostics against RunOptions instead of ten loose arguments. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client_tests.rs": {
     "decision": "no-default",
-    "digest": "71db467b21fa89c32abc1f8f4e11ef6bd29245c9f9541ecd6ae2e469d3fc6f8f",
-    "reason": "crates/reference/src/load_client_tests.rs: wave 2 — 73e964b1 Compute the load-client arrival offset with an exhaustive ArrivalProfile match.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "fd87cb2027c0d01f8b01a3accf1e623e7b6ce10c25c46790af9b0586a78c17fd",
+    "reason": "crates/reference/src/load_client_tests.rs: phase 8 audit — 157e756f Refuse unknown load-client flags and stream rates whose timer period rounds to zero. No shipped default is added or changed."
   },
   "file/crates/reference/src/main.rs": {
     "decision": "no-default",
@@ -111,8 +111,8 @@
   },
   "file/crates/reference/src/mmo_client_tests.rs": {
     "decision": "no-default",
-    "digest": "b648430d0bc9aded2b5b7fb10b8a39d8a935e27deb94d4dbd461c7b23d60c4f8",
-    "reason": "crates/reference/src/mmo_client_tests.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "1e85d9a93dd3a1e1feec75ec036a3b0fbce86db0df38056d778e084a01ac6515",
+    "reason": "crates/reference/src/mmo_client_tests.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/server/server-internals.ts": {
     "decision": "no-default",
@@ -216,8 +216,8 @@
   },
   "file/crates/native/src/session_registry.rs": {
     "decision": "no-default",
-    "digest": "feba5e0be3318fd4e5f7882dd4ffe68d8e1b3420b3a53b731f5cf328a4530250",
-    "reason": "crates/native/src/session_registry.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "4e7eb2991b497fddc86caf282b7cf172ff4324e3d42a927987be7fff9b601298",
+    "reason": "crates/native/src/session_registry.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
@@ -226,13 +226,13 @@
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
-    "digest": "d71a8ff6d725fae2ab098a8992ffebc24a8c434286849b57187a677b17aec792",
-    "reason": "crates/native/src/session_registry_tests.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "a9e40446b8bacb4e460d4994760380f5de85eff06c864ff1866ed94b25d548da",
+    "reason": "crates/native/src/session_registry_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
-    "digest": "8fa8ca18c6e691628abedba675d05ac6f7745b5f63021dd6eef3751068be38a3",
-    "reason": "crates/wasm/src/endpoint_tests/helpers.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
+    "digest": "c4f946acee46c1fd75d3ae8b55b217db2326f7b66d8242457ab2a8d4a1005a3f",
+    "reason": "crates/wasm/src/endpoint_tests/helpers.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
@@ -251,8 +251,8 @@
   },
   "file/crates/native/src/client_stream/send_admission_tests.rs": {
     "decision": "no-default",
-    "digest": "10486c9266be91d5e40be36fca86bc9ecb3430402425f0a2269b77fcf7383b64",
-    "reason": "crates/native/src/client_stream/send_admission_tests.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "46e1178b2266a1e33aa92c44712e05b924df888dcaebc9c008437bd408491d24",
+    "reason": "crates/native/src/client_stream/send_admission_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
   },
   "file/crates/wasm/src/server_tls_tests.rs": {
     "decision": "no-default",
@@ -261,8 +261,8 @@
   },
   "file/crates/native/src/server_tls_tests.rs": {
     "decision": "no-default",
-    "digest": "7e03cb0838fd7b3199b55b6ad4a2a8b70f77966fbaec47ff8d159434de2ed090",
-    "reason": "crates/native/src/server_tls_tests.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "3725a67038f734faacd9bd5d4fd48a609e5665fa41c49f4002c00e08f78d4554",
+    "reason": "crates/native/src/server_tls_tests.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init/opts.rs": {
     "decision": "no-default",
@@ -271,13 +271,13 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "2f644d44967f50b1ff225200af2f95f0c10801e8d4dfae4b223b29b95d39e59b",
-    "reason": "crates/reference/src/load_client/deadline.rs: No shipped default value changes. Commits: Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — an expect() on a production path becomes an error return or a let-else that cannot panic; no shipped default is added or changed"
+    "digest": "ab16eacb9c19edc53f36b88951c139290811d07290899cb95f9436d2b1963395",
+    "reason": "crates/reference/src/load_client/deadline.rs: phase 8 audit — 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
-    "digest": "98ade2ee9679bad66906a46ac2ca50e67c6e5d1e10598012e25b5e86536bcdd4",
-    "reason": "Classify invalid HTTP/3 frame sequences by CONNECT phase under RFC 9114 without a new frame limit."
+    "digest": "ecf7baa34f7e2e3fbfabc1862fef2ba74cfa16a2cb549bff3d11fbde42d1c539",
+    "reason": "crates/wasm/src/endpoint/classify.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/connect_pending.rs": {
     "decision": "no-default",
@@ -291,23 +291,23 @@
   },
   "file/crates/wasm/src/endpoint/connect_server.rs": {
     "decision": "no-default",
-    "digest": "b6ee7a433a41901a5025e7ace7a8ecfb1e0bddbb25d5d6874f96434a01c691d0",
-    "reason": "crates/wasm/src/endpoint/connect_server.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed."
+    "digest": "babccf0da18237e09645024ea08766eee0a927e46d062f886ad972d8d1d0f6d0",
+    "reason": "crates/wasm/src/endpoint/connect_server.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/state.rs": {
     "decision": "no-default",
-    "digest": "d3dde9f318821331b160897576f44c74540153ed71e472426eab64d594f443e1",
-    "reason": "crates/wasm/src/endpoint/state.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed."
+    "digest": "3b377f501468f0d3b0a2905b9bf4bbfce0a837e9f4172fddcdb9a1a3d1e2d566",
+    "reason": "crates/wasm/src/endpoint/state.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other; 1bfea7a2 Emit WASM session flow grants by walking the session's fields in place instead of collecting the live sessions into a Vec on every drive. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_dispatch.rs": {
     "decision": "no-default",
-    "digest": "6a52f034f8578003ad79e1934ee25ee2b681cbb63a6994f1476dec7a196ed072",
-    "reason": "crates/wasm/src/endpoint/stream_dispatch.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Scan WASM session state per stream only when the stream needs it"
+    "digest": "d5bf97aaaa72ff1703c8e7369b77e61e322396b51f72bfda4621484649d9c982",
+    "reason": "crates/wasm/src/endpoint/stream_dispatch.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_read.rs": {
     "decision": "no-default",
-    "digest": "a88b12a8c1f425776b3b165250ea01241436f0a7b935ad0d152700535f4e80dc",
-    "reason": "crates/wasm/src/endpoint/stream_read.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed; phase 7 wasm — accept_streams builds a new InStream only when the entry is vacant (or_insert_with); no shipped default is added or changed"
+    "digest": "746145c6401e99b0b4c43377e9a82b252c84d09ed0a4e4b9592ab73f075e14a6",
+    "reason": "crates/wasm/src/endpoint/stream_read.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_read_one.rs": {
     "decision": "no-default",
@@ -316,8 +316,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/budgets_limits.rs": {
     "decision": "no-default",
-    "digest": "c5722b1a6f707585cf3682bd43b45b916535fa7caa868cd4b5bd336188056715",
-    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "183e696ad790ec10c5f4e2827668afdc06231a2d7b8cb3d32f86506b1672bf22",
+    "reason": "crates/wasm/src/endpoint_tests/budgets_limits.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
@@ -326,13 +326,13 @@
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
-    "digest": "e7c044db6b3a717bba9f772337ee34c9a2848a7e59a47681a638def78a0a37fa",
-    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "bbc0789eb5ac993d5a0ee2d5ea5f8f391933df03dc97abb25feb3a00033f3995",
+    "reason": "crates/wasm/src/endpoint_tests/connect_server.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/datagrams.rs": {
     "decision": "no-default",
-    "digest": "f5a4925d0ef7461699142e01f2943e7d48d9fcbd7c83c6a0bfe3c3dd4531bf8e",
-    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "aa9fe16a81b35eb82a0a6c2676a16f5e1445e3dbf056dd3fffb7d00d3a1b796c",
+    "reason": "crates/wasm/src/endpoint_tests/datagrams.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/endpoint_submodule_coverage.rs": {
     "decision": "no-default",
@@ -341,18 +341,18 @@
   },
   "file/crates/wasm/src/endpoint_tests/frames_qpack.rs": {
     "decision": "no-default",
-    "digest": "00d0a85ba893ad2b43249466ba93e6da6137a4632ce4ccb4e124b94e9d847505",
-    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "363d56b7c74bd37f65751b02fc48afbb4eadad33d652a0d578b897c146876f18",
+    "reason": "crates/wasm/src/endpoint_tests/frames_qpack.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/qpack_peer_settings.rs": {
     "decision": "no-default",
-    "digest": "1596952afbc49b58d6acb247dd85d1840e871e977fb9f57c4740dea2e1184fc9",
-    "reason": "crates/wasm/src/endpoint_tests/qpack_peer_settings.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
+    "digest": "dbc1b1c2e525116e9a3b0c6bd565b6fd4da9b55d224505be0a8eadbc861f8960",
+    "reason": "crates/wasm/src/endpoint_tests/qpack_peer_settings.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_close.rs": {
     "decision": "no-default",
-    "digest": "a12c74cc57e9e249997a700797778b706bdf7b519535bcd3010f863d46413773",
-    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "9970d6c43e8e401a850b5fd66a99f9d20f045d65d478eac3d516f7ebd0e02a03",
+    "reason": "crates/wasm/src/endpoint_tests/session_close.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/flow_limits.rs": {
     "decision": "no-default",
@@ -361,13 +361,13 @@
   },
   "file/crates/wasm/src/endpoint_tests/stream_io.rs": {
     "decision": "no-default",
-    "digest": "4627ac1984a6a0aec93feb7acab7c8d4568b0ab808a31dbc75d54c92cf959731",
-    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "b3c0db3a53cdc652f655f5d8e2064a6113a9b36f8d8f236a9dfab43df7cc9965",
+    "reason": "crates/wasm/src/endpoint_tests/stream_io.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_limits.rs": {
     "decision": "no-default",
-    "digest": "7eeb855a07101e335ea9ae052aeb0c6c6a25e0e91a9b9f15b3d9e4513d20622a",
-    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "f8334be3bccd198c903a5102b1ec738a6cc47369d94f1164afb5055f824f4b48",
+    "reason": "crates/wasm/src/endpoint_tests/stream_limits.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
@@ -376,8 +376,8 @@
   },
   "file/crates/native/src/client_stream/write_admit.rs": {
     "decision": "no-default",
-    "digest": "67bbf8a4a91d9e42ec5ce6baaa8d96a61854d07152a80abd29bdb6bca58ec58a",
-    "reason": "crates/native/src/client_stream/write_admit.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "bf16d552597b3c3026708a832adcc3ab2e22f911cd3735c8fc5e968145869931",
+    "reason": "crates/native/src/client_stream/write_admit.rs: phase 8 audit — 293ef9b1 Cut a stream write into pieces from one shared buffer so a write larger than one reservation is not copied again; b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "7f034b56e974c1e3199c0084941a5b367bb2f060e4484df33c5d43413ccccf40",
-    "reason": "crates/native/src/session_tests.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 436efcda Abort server stream bridges at the close abort phase; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "3e365a77d28235ae7ceed7f243cb39473a9707e6361ca4ce3af9ddeff4fbad96",
+    "reason": "crates/native/src/session_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "b9e5247e023f6ab77cc8d78052cb01f5c172432bafac1c281af3c82891128e1f",
-    "reason": "SessionLoad declaration moved to session_load.rs with a re-export keeping session::SessionLoad; run_session threads Option<&TaskJoinRecord> through it and delegates the moved registration/cleanup blocks; r7: both callsites rebuilt as struct literals (DirectStart at :63, SessionFinish at :284) — argument order/ownership preserved, closures unchanged, 300 lines at gate. marks are no-ops when None so stock timing behavior (including stream open/opening awaits) is byte-identical; no new session options."
+    "digest": "d225a56e09844f4125176e462e33b39ab46019cd0d43c6d01ab18f6e632c54c9",
+    "reason": "crates/reference/src/load_client/session.rs: phase 8 audit — 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -561,8 +561,8 @@
   },
   "file/crates/native/src/session/datagrams_recv.rs": {
     "decision": "no-default",
-    "digest": "9c3a8ffa844ac929a9796ec783c50ca3b158c9be60309d110e431b005c74755e",
-    "reason": "crates/native/src/session/datagrams_recv.rs: No shipped default value changes. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "a4c9bb11a26901bf9294cd38bb43bfb25afe433aaf4082fff5cb68945e95381a",
+    "reason": "crates/native/src/session/datagrams_recv.rs: phase 8 audit — 0d2efc55 Read a single server datagram without building a one-slot batch so readDatagram skips a heap allocation per datagram. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/connection/assembler.rs": {
     "decision": "no-default",
@@ -586,8 +586,8 @@
   },
   "file/crates/native/src/session_napi.rs": {
     "decision": "no-default",
-    "digest": "c9b80e52e40dff9d0a17b1b1dd010ac900f967c5ad9518854f42199dd6638680",
-    "reason": "crates/native/src/session_napi.rs: wave 2 — 5ed684c0 Pass stream open attempts as an OpenAttempt enum; 38c03283 Store a ZeroRttState in SessionHandle. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "5f05ae10e0dbcd075855aa1c19357f0be1e4df8de76d3f733ab2bb76a8156dc7",
+    "reason": "crates/native/src/session_napi.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/addon-types.ts": {
     "decision": "no-default",
@@ -631,8 +631,8 @@
   },
   "file/crates/native/src/session_registry/ops.rs": {
     "decision": "no-default",
-    "digest": "0971b99a4953277c93a0aab4cd5425e05e2ddc27e6de1af16258bb98c112d319",
-    "reason": "crates/native/src/session_registry/ops.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed."
+    "digest": "a93f6de840f2005d1cfda577ecf7f058848dc928f06ffcd72d5f9416bb0fb374",
+    "reason": "crates/native/src/session_registry/ops.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/config/transport.rs": {
     "decision": "no-default",
@@ -811,8 +811,8 @@
   },
   "file/crates/native/src/client/client_tests.rs": {
     "decision": "no-default",
-    "digest": "3c75c973e9bbcba2e56b5d9393de129ac9763003782497de234f19af934a2016",
-    "reason": "crates/native/src/client/client_tests.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller; 30d25d00 Resolve the client datagram retain knob on the JavaScript thread; dc63705d Parse the platform root store in the preload; ad022d1c Close the client datagram queue before its final drain. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "27313b734914f5559187f61004441c5431bb2f313d6ff2fa7c9ff7f166792ebc",
+    "reason": "crates/native/src/client/client_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level; 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them; 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_read.rs": {
     "decision": "no-default",
@@ -866,8 +866,8 @@
   },
   "file/crates/reference/src/load_client.rs": {
     "decision": "no-default",
-    "digest": "5cee706f332e1374b3104fdb2471310845dd4f4f2d583a4943fef295ffda268f",
-    "reason": "Module registration only (`mod join_diagnostics;`, `mod reap;`, `mod session_load;`); no defaults touched — behavior is nil unless the opt-in env equals 1; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "48247d0d9d5ee54cf655462c1a94b0f3a3fb356382d9ffd9fd3508b77a031355",
+    "reason": "crates/reference/src/load_client.rs: phase 8 audit — 157e756f Refuse unknown load-client flags and stream rates whose timer period rounds to zero. The 1e9 streams/s ceiling is the stream timer's nanosecond resolution in the reference load client, not a shipped default. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/stream_timer.rs": {
     "decision": "no-default",
@@ -986,8 +986,8 @@
   },
   "file/crates/native/src/client_log_tests.rs": {
     "decision": "no-default",
-    "digest": "081ab9f4ebe4d644f7e8b65271a77332ca0f44f90e81bf78c2b8c86a10d05abd",
-    "reason": "crates/native/src/client_log_tests.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "dad58c6246c01fb49d3a890468ed919381f0dc5b977fd23a7dc7596267066f67",
+    "reason": "crates/native/src/client_log_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
   },
   "file/crates/native/src/client_pool_tests.rs": {
     "decision": "no-default",
@@ -1006,8 +1006,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "381ac2996efe86086960899c9efa937d852832a4f8b3a71fcf2eaa8a8565cb01",
-    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; Recover load-client lane and report locks instead of cascading a panic; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — the reasoned too_many_arguments allow becomes #[expect] so it fails once stale; no shipped default is added or changed"
+    "digest": "cae2ff2716066c984b8640d1c7d8e6cfcd4326995918a01ef459e6e1cd9fff81",
+    "reason": "crates/reference/src/load_client/schedule_diagnostics.rs: phase 8 audit — c424befb Validate load-client schedule diagnostics against RunOptions instead of ten loose arguments. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/reconnect.rs": {
     "decision": "no-default",
@@ -1021,8 +1021,8 @@
   },
   "file/crates/reference/src/load_client/schedule_diagnostics_tests.rs": {
     "decision": "no-default",
-    "digest": "054e53d08049ce97c246f0bc500b8ae676ba3a533e439ff8108f69cf02eea685",
-    "reason": "New bounded real-session wiring tests: join_wiring_suffixes_blocked_write_phase_across_reap, join_wiring_grace_path_captures_phase_before_abort, disabled_join_wiring_leaves_primary_error_verbatim. Inject JoinTasks::for_test via SessionLoad.join + real blocked write await via existing GatePoint::AfterWrite gate; existing pub(super) reap with short bounded grace/abort-wait; no new production API (wait_for_handles stays private).; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "989d518a335b00d4b51d806d83b3fc4ba25d993c24a0f27cb908ca1d12ee89ee",
+    "reason": "crates/reference/src/load_client/schedule_diagnostics_tests.rs: phase 8 audit — c424befb Validate load-client schedule diagnostics against RunOptions instead of ten loose arguments. No shipped default is added or changed."
   },
   "file/rust-toolchain.toml": {
     "decision": "no-default",
@@ -1046,8 +1046,8 @@
   },
   "file/crates/native/src/client_stream/send_budget.rs": {
     "decision": "no-default",
-    "digest": "c81db9e8558128dd6fbad5fbc710cdf62635ef618ca51bc6458cacab88bc12b8",
-    "reason": "crates/native/src/client_stream/send_budget.rs: phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "e8b9ae28ac631767b1006d7bf13c786cace391f23e73089d5f07f94b7becfa88",
+    "reason": "crates/native/src/client_stream/send_budget.rs: phase 8 audit — 293ef9b1 Cut a stream write into pieces from one shared buffer so a write larger than one reservation is not copied again. No shipped default is added or changed."
   },
   "file/crates/native/src/read_ownership.rs": {
     "decision": "no-default",
@@ -1101,8 +1101,8 @@
   },
   "file/crates/native/src/client.rs": {
     "decision": "no-default",
-    "digest": "d71740b90c15e610cf0bea5ea27cfe1de0d10accd410226f9c2dcd48d2b357a6",
-    "reason": "crates/native/src/client.rs: wave 2 — 49712996 Carry WtError through the client connect chain; c2a52329 Reply to client stream opens with WtError; 195e9135 Read the client connect timeouts once from the validated limits. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "73afbca60f7e0f00f9f5c73ce96c4207ec003b34696b2738430d099c796e611d",
+    "reason": "crates/native/src/client.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/config.rs": {
     "decision": "no-default",
@@ -1111,18 +1111,18 @@
   },
   "file/crates/native/src/client/connect.rs": {
     "decision": "no-default",
-    "digest": "52e3553ecdf1cff606a57979dcab29d5b32d1b1341a4ad863365e2fd06d3b5c0",
-    "reason": "crates/native/src/client/connect.rs: wave 2 — 49712996 Carry WtError through the client connect chain; 195e9135 Read the client connect timeouts once from the validated limits; 91bab66b Key the client pool on the parsed congestion controller. The native.clientKeepAlive idle/3 default moved out to client/options.rs; no default value remains or changes here.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "fc034f52c5a277813eeea12907ce80759ddd16a3b17509ba50b0afc74a9cc898",
+    "reason": "crates/native/src/client/connect.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt.rs": {
     "decision": "no-default",
-    "digest": "53d68769964019edaa3b6c555a39449d910b580dbbb5606301aa35e47b91b20b",
-    "reason": "crates/native/src/client/connect_0rtt.rs: wave 2 — 49712996 Carry WtError through the client connect chain. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "10da2d3b9065f57cc6a7ff3b54895de588c424240940bc457ac33c44ee4b0432",
+    "reason": "crates/native/src/client/connect_0rtt.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_0rtt_tests.rs": {
     "decision": "no-default",
-    "digest": "570d9b6a4da8fb69ecb709d369380d9bb301757b952b781f0a5b52c3b330f78c",
-    "reason": "crates/native/src/client/connect_0rtt_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "125723fba00c424c853c69719ca383547a1984c4d613f59f4b9a09d42a6f7f59",
+    "reason": "crates/native/src/client/connect_0rtt_tests.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/connect_napi.rs": {
     "decision": "no-default",
@@ -1146,18 +1146,18 @@
   },
   "file/crates/native/src/client/resolver.rs": {
     "decision": "no-default",
-    "digest": "7d9a2877aa57684fca994b674f101a5768220f5a9a1d3b70f606809652c786bb",
-    "reason": "crates/native/src/client/resolver.rs: No shipped default value changes. Commits: Name a stream's kind with an enum instead of \"bidi\"/\"uni\" text and booleans"
+    "digest": "d00ec0c3f631f516f33b6bec6194496c306779849ebdaebbe7ecdb92b79e7111",
+    "reason": "crates/native/src/client/resolver.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_handle.rs": {
     "decision": "no-default",
-    "digest": "6a56b93f40cfb36f91584155e07d7efb640169822ada9402aaa6ab545c5f2cd3",
-    "reason": "crates/native/src/client/session_handle.rs: No shipped default value changes. Commits: Move owned error reasons and peer data instead of cloning them; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "4587ac852fe113cc73b47af39138510a25bb8c0d76609de4ab584ca2920125dc",
+    "reason": "crates/native/src/client/session_handle.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_ops.rs": {
     "decision": "no-default",
-    "digest": "a7a7367cfec8b36a60609c9bddae8703917a5f4c25ffe0f84afeb1802720cca5",
-    "reason": "crates/native/src/client/session_ops.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "ae7d5a6bc592e8c6af666af1d8a6dbbb5eb082f329ca25e9d67998600ed4465d",
+    "reason": "crates/native/src/client/session_ops.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_streams.rs": {
     "decision": "no-default",
@@ -1166,8 +1166,8 @@
   },
   "file/crates/native/src/client/session_task.rs": {
     "decision": "no-default",
-    "digest": "b706e3aa405332ca37a2c745d8287f83a4da30c4837caf3a21c5a24bc41f976c",
-    "reason": "crates/native/src/client/session_task.rs: No shipped default value changes. Commits: Name the client session task's inputs instead of passing tuples; Settle a client session or connect whose task panics so nothing waits for ever; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "f4b461305aeca2afa150d4dab4839452759d8d686b5deeea2185b3eb14e6f638",
+    "reason": "crates/native/src/client/session_task.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed."
   },
   "file/crates/native/src/client/session_transport.rs": {
     "decision": "no-default",
@@ -1181,8 +1181,8 @@
   },
   "file/crates/native/src/client/terminal_tests.rs": {
     "decision": "no-default",
-    "digest": "42ea37e120c211778b1ce8c253ef16b203acc9c44c91be889555fda10094a411",
-    "reason": "crates/native/src/client/terminal_tests.rs: Test-only change; no shipped default. Commits: Name the client session task's inputs instead of passing tuples; Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "1ceebffb691b44043c25734dce1084f7adb7860de45137cc9df116cbdee954b3",
+    "reason": "crates/native/src/client/terminal_tests.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed."
   },
   "file/crates/native/src/client/tls.rs": {
     "decision": "no-default",
@@ -1336,8 +1336,8 @@
   },
   "file/crates/native/src/panic_guard.rs": {
     "decision": "no-default",
-    "digest": "174a1962b38a66357d951ac6545d0992c50b8f91d130d093c1558ed104612659",
-    "reason": "crates/native/src/panic_guard.rs: No shipped default value changes. Commits: Use poisoned locks on the close path so a past panic cannot leave a server running; Settle a client session or connect whose task panics so nothing waits for ever; Reset streams whose bridge task panics so truncated data cannot pass for a complete stream; Confine a connection's panic to its own session so one bad peer cannot end every session on the server; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "1fb57489827d2a229c7fae6508091ffe03da30d8a0a82e1aa3482e8aca8f8d4a",
+    "reason": "crates/native/src/panic_guard.rs: phase 8 audit — 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS. No shipped default is added or changed."
   },
   "file/crates/native/src/payload_buffer.rs": {
     "decision": "no-default",
@@ -1406,8 +1406,8 @@
   },
   "file/crates/native/src/server.rs": {
     "decision": "no-default",
-    "digest": "81116ecec3a85ca22075a99603b27ea355937e206f3bc1825a8d29149ae51d96",
-    "reason": "crates/native/src/server.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "9c47d015c6b37f17127cd897fdeeedd7889af0e816affdb2da5bbde7b652fa93",
+    "reason": "crates/native/src/server.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
@@ -1431,8 +1431,8 @@
   },
   "file/crates/native/src/server_accept/session_driver.rs": {
     "decision": "no-default",
-    "digest": "395f5832e1daa6bf34d8d88ccf56fb328865b7c1e4e2528bf4c4b30a837c6be7",
-    "reason": "crates/native/src/server_accept/session_driver.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "c7ccdee044047e6b4252d53bd4a27db2d78824d279b7fcea31a09fbbc04900cc",
+    "reason": "crates/native/src/server_accept/session_driver.rs: phase 8 audit — 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process; 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently; 0c3e4370 Track a server session's end as one Open, Settled or Finished state instead of two booleans so an impossible pair cannot be written. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/stream_accept.rs": {
     "decision": "no-default",
@@ -1441,13 +1441,13 @@
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "9d95bd3e09c560d1f6407a9a75bb22a7a9d9fd656866b14a8738eb897ddc49cd",
-    "reason": "crates/native/src/server_napi.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "ef1200bb4055925536e0e33f5c2791b90e85d3156e5cee5957b68508112a4837",
+    "reason": "crates/native/src/server_napi.rs: phase 8 audit — 17d193a2 Restore why sendDatagramMirror copies its payload so the copy is not removed as an accidental allocation. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
-    "digest": "5b48352ec1b1f7d0c671946b0c6c5550d7862a9f32105073fc2fae829380a12a",
-    "reason": "crates/native/src/server_napi/init.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "17ff5a0655be00a90bee576956e991e98433365366db444afc4290cf5083a904",
+    "reason": "crates/native/src/server_napi/init.rs: phase 8 audit — 4e01d772 Move the server's limits, rate limits and host into its spawn instead of cloning them because nothing reads them afterwards. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
@@ -1471,8 +1471,8 @@
   },
   "file/crates/native/src/server_tls.rs": {
     "decision": "no-default",
-    "digest": "0aa299f224bdbb74c721eda300edb436645d32bfe16e2e4cd3d589d53c3a6b6f",
-    "reason": "crates/native/src/server_tls.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — cda37902 Release the native SNI resolver lock before freeing a removed key; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "f118709871d7aa59f3fb849ec50a5f0b855e2c9787304867839af80b2d25f958",
+    "reason": "crates/native/src/server_tls.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
   },
   "file/crates/native/src/server_tls/parse_config.rs": {
     "decision": "no-default",
@@ -1491,8 +1491,8 @@
   },
   "file/crates/native/src/session/registry_lifecycle_tests.rs": {
     "decision": "no-default",
-    "digest": "4169cb6ae431c27b6f87727be7650f54146009952b8b39f5e5ace55d32906ca1",
-    "reason": "crates/native/src/session/registry_lifecycle_tests.rs: Test-only change; no shipped default. Commits: Name the session registry's lookup results so callers bind fields, not tuple positions; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "25f3acd86ac6140e475cec1ff4ac70be89e99b4eb005ed95a9352afc0c8cc3fc",
+    "reason": "crates/native/src/session/registry_lifecycle_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/crates/native/src/session_napi/ops.rs": {
     "decision": "no-default",
@@ -1516,13 +1516,13 @@
   },
   "file/crates/native/src/spawn_tracked.rs": {
     "decision": "no-default",
-    "digest": "2d182bc2afcfc1ecd3305a4ac065b7a4c002f4d3576d94bdf65ae4c4ec2d99d8",
-    "reason": "crates/native/src/spawn_tracked.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "df3416c840aafeac338936d02b3a372a6916010ac95fe3d8b14b1f910b8c7ba2",
+    "reason": "crates/native/src/spawn_tracked.rs: phase 8 audit — 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS. No shipped default is added or changed."
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "49811aacdbadf62f153b683dababdfbe5ce6f1b1ef61c2c6e276baeb0f1fc57b",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: Test-only change; no shipped default. Commits: Start a server instance from one ServerSpawn struct; Remove the server startup retry loop that production never ran; Accept a close that overtakes the connect in the per-connection panic test; Key the tracked-task exit stall to one owner so parallel tests cannot claim it; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "d95534f43a63b6cd1c3e97c2186589cc2b460657b727f89fbc13e4c3d787eb29",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 audit — 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
@@ -1601,8 +1601,8 @@
   },
   "file/crates/native/src/zero_rtt/vault.rs": {
     "decision": "no-default",
-    "digest": "21f61d26429d28ff3978a6c5f4a155b507b44c1cb5daaa599bb7d86cf99a9734",
-    "reason": "crates/native/src/zero_rtt/vault.rs: wave 2 — 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT. No shipped default is added or changed."
+    "digest": "e202b157b0596737257303ae3aca2300189f0b412767d3b342abce78e1e891e0",
+    "reason": "crates/native/src/zero_rtt/vault.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
   },
   "file/crates/native/src/zero_rtt_tests.rs": {
     "decision": "no-default",
@@ -1616,8 +1616,8 @@
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
-    "digest": "8e3be1f81971b2b37164d55f00adc5e6b20796ae2742b4c8558a552c97264651",
-    "reason": "crates/reference/src/g6_server/emitter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "50366d9c2ce25a4e6e6dc56e3b983c577a1e304908dae87f9cfcd316905ead52",
+    "reason": "crates/reference/src/g6_server/emitter.rs: phase 8 audit — a643ed75 Name the per-slice live-player list in the g6 emitter's frozen-instrument exception. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/run.rs": {
     "decision": "no-default",
@@ -1631,8 +1631,8 @@
   },
   "file/crates/reference/src/g6_sharding.rs": {
     "decision": "no-default",
-    "digest": "30bbc2e2e8a17ebdeff09b5079c91f02972469c5b3c56328b15c3bfe5979bfe5",
-    "reason": "crates/reference/src/g6_sharding.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 6 edition 2024 — 30650ad0 Move reference and adversary to edition 2024 and collapse nested ifs into let chains.; 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed; phase 7 — items used only inside their binary narrow from pub to pub(crate) for unreachable_pub; no shipped default is added or changed"
+    "digest": "f27d017f5f727f1ceabe6aeaad98e6a081f286b8e2d8c94607b58c5cad977e37",
+    "reason": "crates/reference/src/g6_sharding.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/crates/reference/src/latency_probe/stamp.rs": {
     "decision": "no-default",
@@ -1666,8 +1666,8 @@
   },
   "file/crates/reference/src/mmo_client/run.rs": {
     "decision": "no-default",
-    "digest": "e5673841540c22f62d2690b9f2d2f2d957d04f967e4176fdab7699fce5c79918",
-    "reason": "crates/reference/src/mmo_client/run.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "13d862e9d9906afb088dbea54269c53ae083ea7f505d0c4c56ba9c34100c111a",
+    "reason": "crates/reference/src/mmo_client/run.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/run_phases.rs": {
     "decision": "no-default",
@@ -1691,13 +1691,13 @@
   },
   "file/crates/reference/src/mmo_client/validation.rs": {
     "decision": "no-default",
-    "digest": "226a399e38474910bff73ca6ccaef35293f49507f3e7b406d3a88c93cdf2be2c",
-    "reason": "crates/reference/src/mmo_client/validation.rs: No shipped default value changes. Commits: Refuse bad mmo-client flag sets at parse time and bound the aborted join"
+    "digest": "78ff783cdf8d430a4c984380380059ee22c5b26bd261543bfc47842228ee8035",
+    "reason": "crates/reference/src/mmo_client/validation.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/crates/reference/src/receiver_diagnostic/linux.rs": {
     "decision": "no-default",
-    "digest": "d191b3d0bb4e1773e0b10ea8ba0983a4b492fee371c8ef43f11f9d819278cf97",
-    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — the receiver diagnostic's 16 KiB ACK buffer moves to the heap so no future carries it; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "ba1986b9089042e450c1c81aa69a27005fb54251528fb9058b0e0be4510cd738",
+    "reason": "crates/reference/src/receiver_diagnostic/linux.rs: phase 8 audit — 76bfd89c Restrict the receiver diagnostic's getsockopt helper to plain integer types. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge.rs": {
     "decision": "no-default",
@@ -1731,8 +1731,8 @@
   },
   "file/crates/wasm/src/endpoint.rs": {
     "decision": "no-default",
-    "digest": "7881731b97223a0e3ca375c8d34d1b04fdcaf47bbb75a89286a75cb7695b3a14",
-    "reason": "crates/wasm/src/endpoint.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer; 02185254 Hold the WASM 0-RTT mode as one ZeroRttMode. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "6263dab0015b94ef20d3e009c46d8dcd78ab4358f37aefc7f674dfc6b1e4b5a2",
+    "reason": "crates/wasm/src/endpoint.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/build.rs": {
     "decision": "no-default",
@@ -1761,8 +1761,8 @@
   },
   "file/crates/wasm/src/endpoint/events.rs": {
     "decision": "no-default",
-    "digest": "14ac874f314d44741d5b9b823526b7aa4ffd13ea8a58f4d51d9df93fb245cc9f",
-    "reason": "crates/wasm/src/endpoint/events.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "3451ce1be0408b693cec789f9013f61dd56a1a1c965185b075bd25ad128f4a9f",
+    "reason": "crates/wasm/src/endpoint/events.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/frame_buf.rs": {
     "decision": "no-default",
@@ -1776,8 +1776,8 @@
   },
   "file/crates/wasm/src/endpoint/ingress.rs": {
     "decision": "no-default",
-    "digest": "41ff7ee32ad49ac338a804f64af19b9064bd5cee728e274efd2892f5c5f04ab4",
-    "reason": "crates/wasm/src/endpoint/ingress.rs: No shipped default value changes. Commits: Type WASM rate limiter refusals so callers tell rate limiting from lost ownership by variant; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "d303628a758984ede008d136d8a64ba96d5108d4b1cb76145484863fc80f248d",
+    "reason": "crates/wasm/src/endpoint/ingress.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/predicates.rs": {
     "decision": "no-default",
@@ -1816,8 +1816,8 @@
   },
   "file/crates/wasm/src/endpoint/stream_dispatch_wt.rs": {
     "decision": "no-default",
-    "digest": "3ef336ca036cf723b654f3673f47abf1006250d501c6e11a739a185bf1e46e14",
-    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind; 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "dfca0503b8fa786041435857d32a8876b12e05ffd443ac267cf7f58f5c3fee2b",
+    "reason": "crates/wasm/src/endpoint/stream_dispatch_wt.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/ticket_0rtt.rs": {
     "decision": "no-default",
@@ -1826,8 +1826,8 @@
   },
   "file/crates/wasm/src/endpoint/tls_update.rs": {
     "decision": "no-default",
-    "digest": "dec75b49371c18d6a78bc7c1527f8dad561f6d720780444dd64af76e5c712a39",
-    "reason": "crates/wasm/src/endpoint/tls_update.rs: No shipped default value changes. Commits: Carry WASM SNI names as a normalized type instead of plain strings; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "4832d6a9c5c34356168dbf370e3b809097181f77272407373af456ff1fc44211",
+    "reason": "crates/wasm/src/endpoint/tls_update.rs: phase 8 audit — fffb8642 Remove the WASM TLS update's second SNI entry-count check because parse_sni_entries already refuses the same input with the same text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/close_event_detail.rs": {
     "decision": "no-default",
@@ -1871,8 +1871,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/stream_release.rs": {
     "decision": "no-default",
-    "digest": "a179925f5060f5bf7fa416fa43f11d5bc0eccbba93ab6aa7af8f0ed611a5690c",
-    "reason": "crates/wasm/src/endpoint_tests/stream_release.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed."
+    "digest": "667d1ac1d8080dfe4f868e1e027918a3c127fe53d4caa055ffc263ccf987c9a3",
+    "reason": "crates/wasm/src/endpoint_tests/stream_release.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor.rs": {
     "decision": "no-default",
@@ -1966,13 +1966,13 @@
   },
   "file/crates/native/src/client_stream/state.rs": {
     "decision": "no-default",
-    "digest": "6439b2db1831dc5d28d83992847916bf76f386d5f7a9aeb92a70a373f5e3c27f",
-    "reason": "crates/native/src/client_stream/state.rs: wave 2 — 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "94b1e25a7e0d1df25f753ff9b11db34a40a7fff59f53c8232f1fe92f21474b1d",
+    "reason": "crates/native/src/client_stream/state.rs: phase 8 audit — b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_gate.rs": {
     "decision": "no-default",
-    "digest": "0be38cdda1d561dc97a663b7bfa6ac163374643cf384d4651e68040a2fdcba3d",
-    "reason": "crates/native/src/client_stream/write_gate.rs: wave 2 — fc310866 Hold a write gate's FIN state as one FinState enum. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "4c5549f70d62c3361158f37cb5be992887ac233b57903f3210cb1852a28cd17a",
+    "reason": "crates/native/src/client_stream/write_gate.rs: phase 8 audit — b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_gate_tests.rs": {
     "decision": "no-default",
@@ -2021,8 +2021,8 @@
   },
   "file/crates/native/src/runtime_events/log.rs": {
     "decision": "registered",
-    "digest": "cfd6cf06283c7678e78d70541395a572e34e657ee744974148a9b14452873a1f",
-    "reason": "crates/native/src/runtime_events/log.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; dc216acd Rate-limit the dropped-log-event stderr line. Registers native.SUMMARY_INTERVAL_NS, the new one-summary-per-second dropped-log rate."
+    "digest": "ddb2bf9c71372a1ed72b9270b230815363bd7796e217d0f47ea877a16af14379",
+    "reason": "crates/native/src/runtime_events/log.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
   },
   "file/crates/native/src/runtime_events/log_tests.rs": {
     "decision": "no-default",
@@ -2051,8 +2051,8 @@
   },
   "file/crates/native/src/server/tls_rotation.rs": {
     "decision": "no-default",
-    "digest": "e1a66ef68cc576828de8e8d46f259b97c2e8f07cda3502dd0d4b9cbe32c6fd68",
-    "reason": "crates/native/src/server/tls_rotation.rs: wave 2 — feb3e168 Key the SNI map on a normalized SniName. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "a7fc69d99a2c64c653b626686d6a2cc03068554d980b80db4d282877a29cd2f5",
+    "reason": "crates/native/src/server/tls_rotation.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/accept_loop.rs": {
     "decision": "no-default",
@@ -2061,8 +2061,8 @@
   },
   "file/crates/native/src/server_accept/accept_loop_tests.rs": {
     "decision": "no-default",
-    "digest": "6d793766dedde9263ec5888ec459c0f0857a8196e91d7338ac818f41698071d6",
-    "reason": "crates/native/src/server_accept/accept_loop_tests.rs: wave 2 — 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed."
+    "digest": "3ebc43fb61fd2a29ae96a58eb6af60b397e0ee57e14498c87db2ea26b4e74344",
+    "reason": "crates/native/src/server_accept/accept_loop_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
   },
   "file/crates/native/src/server_bridges.rs": {
     "decision": "no-default",
@@ -2116,38 +2116,38 @@
   },
   "file/crates/reference/src/mmo_client/options.rs": {
     "decision": "no-default",
-    "digest": "992d22bc8cd4eeca4da8dcfc1f711493e31b2c724e8d5d07c30d001da053082a",
-    "reason": "crates/reference/src/mmo_client/options.rs: wave 2 — 96641d08 Keep mmo-client's validated barrier, active-session count and endpoint layout in Options.; phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "198527ffccc58613a91eb3aadac1d40ecf8f6418923c1247fddb4e82bb3b1e94",
+    "reason": "crates/reference/src/mmo_client/options.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/crates/reference/src/receiver_diagnostic.rs": {
     "decision": "no-default",
-    "digest": "f8bd7ddfc6ba8671d88236d119a50e945f4bb59456a9a925705b77260d335e2c",
-    "reason": "crates/reference/src/receiver_diagnostic.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites. No shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "07c5d3080ab8ee061fc1f9cec81670ea87e62c0e2eb897a80a9116b094d23626",
+    "reason": "crates/reference/src/receiver_diagnostic.rs: phase 8 audit — c556169b Track the receiver diagnostic protocol in one state enum instead of two bools and an index. No shipped default is added or changed."
   },
   "file/crates/wasm/src/bridge/session_io.rs": {
     "decision": "no-default",
-    "digest": "30fd26713f71a3ad4a27d23c4926a19482cd9138d4741552cafa6f03e2b42971",
-    "reason": "crates/wasm/src/bridge/session_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; dab285fa Write each outbound WASM destination straight into the transmit buffer. No shipped default is added or changed."
+    "digest": "7cfba75c45249db6c17df36266ad9c435512afb944947adf5a6fb3839eb109c5",
+    "reason": "crates/wasm/src/bridge/session_io.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/close.rs": {
     "decision": "no-default",
-    "digest": "a80aba112cb3b88bc019505ced5e204dfc5ec10b307b297dbe032e1702c31d9b",
-    "reason": "crates/wasm/src/endpoint/close.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "d57621f7f82f3339b4832dde414f48de9e065afaded00b492be6e47396ee3fb1",
+    "reason": "crates/wasm/src/endpoint/close.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/closing.rs": {
     "decision": "no-default",
-    "digest": "88a9d830a8d1f30f57fb64fa2cfef470d26d2156db3927009bc6d660bd99e2a7",
-    "reason": "crates/wasm/src/endpoint/closing.rs: wave 2 — 4185f0bd Poll every WASM connection's transmits into one endpoint scratch buffer. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "a241827707afe1872289bca083b090a2d63dde4c8847536c0fa83c53c3301a95",
+    "reason": "crates/wasm/src/endpoint/closing.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_flow.rs": {
     "decision": "no-default",
-    "digest": "aebaccba8a1ecb7482a38fec0ec49e22101a14f352b2311093d8c9c898735ca6",
-    "reason": "crates/wasm/src/endpoint/stream_flow.rs: wave 2 — fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set; 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "4aaeb8ea286f1d3a1feb979208fc0786b36f850b90518abbc6296feae14a5fea",
+    "reason": "crates/wasm/src/endpoint/stream_flow.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other; 1bfea7a2 Emit WASM session flow grants by walking the session's fields in place instead of collecting the live sessions into a Vec on every drive. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_io.rs": {
     "decision": "no-default",
-    "digest": "0483e245f926bfe242678f36a5e65cf683916bca9bdbe0413eb8b588170e7cb6",
-    "reason": "crates/wasm/src/endpoint/stream_io.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "cb4450d341d6510eb74cb60f1785f3f4def81ad5ac7632ad597b4f3872935cf4",
+    "reason": "crates/wasm/src/endpoint/stream_io.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/stream_finished.rs": {
     "decision": "no-default",
@@ -2246,8 +2246,8 @@
   },
   "file/crates/reference/src/g6_sharding_tests.rs": {
     "decision": "no-default",
-    "digest": "41cbe8581fa549dd7d1d1c6e1fad916dca33030de06dec21fe1a9e6db86da7aa",
-    "reason": "crates/reference/src/g6_sharding_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "adf360e1f76e7a1aece597abdc80791903f7bcc6c34b99bd52b78ff07fa7fb10",
+    "reason": "crates/reference/src/g6_sharding_tests.rs: phase 8 audit — 740f399b Build mmo-client DCID plans only through a validating constructor so draw() always terminates. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/reports.rs": {
     "decision": "no-default",
@@ -2261,8 +2261,8 @@
   },
   "file/crates/reference/src/mmo_client/run_report.rs": {
     "decision": "no-default",
-    "digest": "7187e32ab03152275ae906d28e26c83cb1f31dc77faae5364f8a8d15c7f65783",
-    "reason": "crates/reference/src/mmo_client/run_report.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "5c718867f3b5d422d9956e2fdaed8eb2d7889cec3e98f9f1ace0e2de7630de37",
+    "reason": "crates/reference/src/mmo_client/run_report.rs: phase 8 audit — 1103c94f Escape the mmo-client startedAt value like every other report string. No shipped default is added or changed."
   },
   "file/crates/reference/src/mmo_client/session_drive.rs": {
     "decision": "no-default",
@@ -2286,8 +2286,8 @@
   },
   "file/crates/reference/src/receiver_diagnostic_tests.rs": {
     "decision": "no-default",
-    "digest": "0de261d670f171c10d83b1d7e026ceff9f29061b1917edf4809225140e8e179e",
-    "reason": "crates/reference/src/receiver_diagnostic_tests.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "d774ab300d78e6d1952ee3714ee7889d218c25191d5687a8c70fd1a02cb1c2c6",
+    "reason": "crates/reference/src/receiver_diagnostic_tests.rs: phase 8 audit — c556169b Track the receiver diagnostic protocol in one state enum instead of two bools and an index. No shipped default is added or changed."
   },
   "file/crates/wasm/Cargo.toml": {
     "decision": "no-default",
@@ -2406,8 +2406,8 @@
   },
   "file/tools/bench/mirror-send/fanout/src/lib.rs": {
     "decision": "no-default",
-    "digest": "ade274090a800fbeaba7d162f96bef8f52bc2e62ad7a42086df911522814fbf9",
-    "reason": "tools/bench/mirror-send/fanout/src/lib.rs: phase 6 tool crates — 9e34592b reformats under rustfmt style edition 2024 (import order, single-line if/else); formatting only, no constant or behaviour changes. No shipped default is added or changed."
+    "digest": "a654a77a3a51fa367245324630d590e7fcc8fb65eb7d9fe76de71c0c8c069422",
+    "reason": "tools/bench/mirror-send/fanout/src/lib.rs: phase 8 audit — a62aa330 Check the fanout bench's dense key arithmetic so groups cannot overflow or share keys. The 1,000,000-key group span was already the bench's key layout; it is a bench constant, not a shipped default. No shipped default is added or changed."
   },
   "file/Cargo.lock": {
     "decision": "no-default",
@@ -2453,5 +2453,35 @@
     "decision": "no-default",
     "digest": "538095e6e8b0c3fa762073572065e5ba4e19e159af25ab20d469c8092a24fbc0",
     "reason": "package.json: no shipped default is added or changed; phase 7 enforcement — adds the check:rust script, the local Rust gate (fmt, strict clippy, lint policy, fast repo gates); no shipped default is added or changed"
+  },
+  "file/crates/native/src/client/tls_pinning.rs": {
+    "decision": "no-default",
+    "digest": "92f561d294916043153360d84d8fc0ef7b08c019e1b2c234eb14848035a5dabc",
+    "reason": "crates/native/src/client/tls_pinning.rs: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+  },
+  "file/crates/native/src/close_info.rs": {
+    "decision": "no-default",
+    "digest": "7ea51cf7eab4aa0717d7e1efcbacaa08a3aa82325a149f86d88a2434fcbe48e8",
+    "reason": "crates/native/src/close_info.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_server/admission.rs": {
+    "decision": "no-default",
+    "digest": "3805ecab9152178387f5ccff675d67d3b19a981366da31e6ad2956132d49a76d",
+    "reason": "crates/reference/src/g6_server/admission.rs: phase 8 audit — 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. The 1024-entry sweep threshold bounds the reference g6-server's prefix map; it is a test instrument, not a shipped default. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_server/options.rs": {
+    "decision": "no-default",
+    "digest": "5937499be236ca655ca92619c6448e898660a7d155be499cb97cc1425423f023",
+    "reason": "crates/reference/src/g6_server/options.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_server/state.rs": {
+    "decision": "no-default",
+    "digest": "93928f3e81a54fd94df1c9486e51943e9c3b8464f57ce9fc6dfee9da74f4602e",
+    "reason": "crates/reference/src/g6_server/state.rs: phase 8 audit — 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/governor/budget_streams.rs": {
+    "decision": "no-default",
+    "digest": "60c9d35d6adca3ff8d3d2735842c468c5f1119a32ffb0d87ca453ad74a8208af",
+    "reason": "crates/wasm/src/governor/budget_streams.rs: phase 8 audit — 4b951ccc Return the per-session stream cap refusal as a static string because a peer can reach it once per stream open. No shipped default is added or changed."
   }
 }
