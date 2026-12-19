@@ -4113,16 +4113,16 @@
   ],
   "2401": [
     "crates/wasm/src/endpoint/events.rs",
-    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
-    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS - 1 {",
+    "if !ev.is_close() && self.events.len() >= MAX_PENDING_EVENTS {",
+    "if !ev.is_close() && self.events.len() >= MAX_PENDING_EVENTS - 1 {",
     "wasm",
     "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
     "event 65536 must be admitted"
   ],
   "2402": [
     "crates/wasm/src/endpoint/events.rs",
-    "if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
-    "if !is_close && self.events.len() > MAX_PENDING_EVENTS {",
+    "if !ev.is_close() && self.events.len() >= MAX_PENDING_EVENTS {",
+    "if !ev.is_close() && self.events.len() > MAX_PENDING_EVENTS {",
     "wasm",
     "endpoint::tests::budgets_limits::event_item_cap_accepts_exact_boundary_and_rejects_limit_plus_one",
     "overflow must preserve the admitted tail"
@@ -20537,16 +20537,16 @@
   ],
   "5878": [
     "crates/wasm/src/endpoint/events.rs",
-    "        if !is_close && self.events.len() >= MAX_PENDING_EVENTS {",
+    "        if !ev.is_close() && self.events.len() >= MAX_PENDING_EVENTS {",
     "        if self.events.len() >= MAX_PENDING_EVENTS {",
     "wasm",
     "endpoint::tests::close_past_event_cap::a_close_is_queued_past_a_full_event_queue_and_reaches_the_host",
     "both closes must be queued past the cap"
   ],
   "5879": [
-    "crates/wasm/src/endpoint/events.rs",
-    "        let is_close = matches!(\n",
-    "        let is_close = true || matches!(\n",
+    "crates/wasm/src/event.rs",
+    "        matches!(\n            self,\n            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }",
+    "        true || matches!(\n            self,\n            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }",
     "wasm",
     "endpoint::tests::close_past_event_cap::data_and_control_events_still_stop_at_the_cap_beside_a_queued_close",
     "an event other than a close passed the cap"
