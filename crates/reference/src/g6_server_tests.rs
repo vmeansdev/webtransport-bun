@@ -203,6 +203,27 @@ fn parses_shared_server_settings_from_cli_flags() {
     assert_eq!(options.ready_path, Some(PathBuf::from("ready.json")));
 }
 
+/// A misspelt limit must not run the server on its default while the
+/// operator believes the flag took effect.
+#[test]
+fn an_unknown_flag_is_refused_instead_of_running_on_defaults() {
+    let err = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+            "--max-session",
+            "5",
+        ]
+        .map(String::from),
+    )
+    .expect_err("an unknown flag must be refused");
+    assert_eq!(err, "g6-server: unknown flag --max-session");
+}
+
 #[test]
 fn publishes_atomic_source_owned_readiness_marker() {
     let marker = std::env::temp_dir().join(format!(
