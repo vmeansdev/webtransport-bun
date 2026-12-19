@@ -20782,5 +20782,45 @@
     "native",
     "server_napi::tests::a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again",
     "a closing server's callbacks are taken back at teardown"
+  ],
+  "5929": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "if (ASYNC_FN.test(code.slice(itemStart(code, attr.end))))",
+    "if (false)",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a #[napi] async fn, past docs and other attributes",
+    "#[napi] async fn settles through"
+  ],
+  "5930": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "for (const m of code.matchAll(UNGUARDED))",
+    "for (const m of \"\".matchAll(UNGUARDED))",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects Env::spawn_future and execute_tokio_future",
+    "spawn_future settles through"
+  ],
+  "5931": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "for (const m of code.matchAll(UNGUARDED))",
+    "for (const m of src.matchAll(UNGUARDED))",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "accepts a plain async fn, a #[napi] fn returning a promise, and mentions outside code",
+    "spawn_future settles through"
+  ],
+  "5932": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "if (code[i] !== \"#\" || code[i + 1] !== \"[\") return i;",
+    "return i;",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a #[napi] async fn, past docs and other attributes",
+    "#[napi] async fn settles through"
+  ],
+  "5933": [
+    "scripts/checks/rust-lints/napi-promises.ts",
+    "(path !== \"napi\" && !path.endsWith(\"::napi\"))",
+    "path !== \"napi\"",
+    "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
+    "rejects a #[napi] async fn, past docs and other attributes",
+    "#[napi] async fn settles through"
   ]
 }

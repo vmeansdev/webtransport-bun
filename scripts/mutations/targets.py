@@ -40,6 +40,13 @@ TARGETS = {
     5919: ('crates/native/src/client/session_handle.rs', None, 'env.spawn_settled(UNSETTLED, async move {\n            transport.gone.wait().await;\n            Ok(())\n        })'),
     5920: ('crates/native/src/read_group/napi_handle.rs', None, 'env.spawn_settled(NEXT_UNSETTLED, async move { Ok(batch.await) })'),
     5921: ('crates/native/src/server_napi/ops.rs', None, 'env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))'),
+    5922: ('crates/native/src/client_stream/bidi_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(read_outcome(core.read_inner().await))"),
+    5923: ('crates/native/src/client_stream/bidi_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(read_outcome(core.read_batch_inner(max_bytes).await))"),
+    5924: ('crates/native/src/client_stream/bidi_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.write_bytes(bytes).await))"),
+    5925: ('crates/native/src/client_stream/bidi_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.finish_wait_inner().await))"),
+    5926: ('crates/native/src/client_stream/uni_recv_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(read_outcome(core.read_inner().await))"),
+    5927: ('crates/native/src/client_stream/uni_send_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.write_bytes(bytes).await))"),
+    5928: ('crates/native/src/client_stream/uni_send_handle.rs', None, "env.spawn_settled(STREAM_UNSETTLED, async move {\n            Ok(error_reason(core.finish_wait_inner().await))"),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -59,6 +66,13 @@ ALTERNATE = {
     5919: 'env.spawn_future(async move {\n            transport.gone.wait().await;\n            Ok(())\n        })',
     5920: 'env.spawn_future(async move { Ok(batch.await) })',
     5921: 'env.spawn_future(self.rotation(f))',
+    5922: "env.spawn_future(async move {\n            Ok(read_outcome(core.read_inner().await))",
+    5923: "env.spawn_future(async move {\n            Ok(read_outcome(core.read_batch_inner(max_bytes).await))",
+    5924: "env.spawn_future(async move {\n            Ok(error_reason(core.write_bytes(bytes).await))",
+    5925: "env.spawn_future(async move {\n            Ok(error_reason(core.finish_wait_inner().await))",
+    5926: "env.spawn_future(async move {\n            Ok(read_outcome(core.read_inner().await))",
+    5927: "env.spawn_future(async move {\n            Ok(error_reason(core.write_bytes(bytes).await))",
+    5928: "env.spawn_future(async move {\n            Ok(error_reason(core.finish_wait_inner().await))",
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -143,6 +157,13 @@ ADDON = {
     5919: (HANDLE_TEARDOWN, "leaves the node process running (client-streams)", TEARDOWN_ABORT),
     5920: (HANDLE_TEARDOWN, "leaves the node process running (read-group)", TEARDOWN_ABORT),
     5921: (HANDLE_TEARDOWN, "leaves the node process running (tls)", TEARDOWN_ABORT),
+    5922: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5923: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5924: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5925: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5926: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5927: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
+    5928: (HANDLE_TEARDOWN, "leaves the node process running (streams)", TEARDOWN_ABORT),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.

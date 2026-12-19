@@ -462,7 +462,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2713 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2725 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -751,6 +751,8 @@ failure fails the suite.
 | 5910–5912 | Review of close's promise (the rust-guide-32 and core jobs): a worker torn down while its server's close drains still has that server's event callbacks taken back on its own thread (5910); and a promise settled as close settles its own rejects with the error a napi-rs `async fn` rejects with, `code` `"GenericFailure"` included (5911, an addon probe), and rejects, not hangs, when its settler is dropped unsettled (5912, an addon probe). |
 | 5913–5916 | Session promises settled through `promise_napi` (the core job, all addon probes): a Node worker terminated with its server session's operations in flight (5913) or its client session's drain wait in flight (5914) leaves the process running, where `spawn_future` aborted it; a settle after the environment's teardown finalized its function touches nothing, where calling the freed function aborted Node (5915); and a spawned operation runs its future, so its promise resolves to the value the task returned instead of rejecting unsettled (5916). |
 | 5917–5921 | Client stream, read group and TLS rotation promises settled through `promise_napi` (the core job, all addon probes): a Node worker terminated with its client session's uni (5917) or bidi (5918) stream accept or connection-closed wait (5919), its read groups' `next()` (5920) or its server's TLS rotations (5921) in flight leaves the process running, where settling through `spawn_future`, as their `async fn` did, aborted it. |
+| 5922–5928 | Stream handle promises settled through `promise_napi` (the core job, all addon probes): a Node worker terminated with a bidi stream's read (5922), readBatch (5923), write (5924) or finishWait (5925), a uni receive stream's read (5926), or a uni send stream's write (5927) or finishWait (5928) in flight leaves the process running, where settling through `spawn_future`, as their `async fn` did, aborted it. |
+| 5929–5933 | Rust lint policy gate against napi-rs promises (the rust-lint-policy job): refusing a `#[napi]` item that is an `async fn` (5929), seeing it past further attributes (5932) and under `napi_derive::napi` (5933), refusing `spawn_future` and `execute_tokio_future` in code (5930), and searching code only, so a mention in a comment or literal passes (5931) — each is killed by its test in `internal-rust-lints.test.ts`. |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -805,7 +807,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2712 detected mutations and this one equivalent case.
+The combined expected result is 2724 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence
