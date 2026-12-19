@@ -135,7 +135,7 @@ impl ReportInputs<'_> {
             concat!(
                 "{{",
                 "\"schema\":\"mmo-client/2\",",
-                "\"startedAt\":\"{}\",",
+                "\"startedAt\":{},",
                 "\"preRegistration\":{{\"id\":\"{}\",\"path\":\"{}\",\"sha256\":{}}},",
                 "\"role\":\"{}\",",
                 "\"staggerSends\":{},",
@@ -152,7 +152,7 @@ impl ReportInputs<'_> {
                 "\"acceptMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}},",
                 "\"storm\":{{\"concurrency\":{},\"cohort\":{},\"ran\":{},\"windowSec\":{},\"reconnectOk\":{},\"reconnectErr\":{},\"reconnectTotalMs\":{},\"reconnectMeanMs\":{},\"reconnectMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}}}},",
             ),
-            started_at_iso,
+            json_string(Some(started_at_iso)),
             G6_CLOSEOUT_SPEC_ID,
             G6_CLOSEOUT_SPEC_PATH,
             json_string(Some(pre_registration_sha256.as_str())),
