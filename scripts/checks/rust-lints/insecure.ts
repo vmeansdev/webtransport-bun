@@ -16,7 +16,7 @@ const SUSPECT = /insecure|dangerous|unsafe|test|dev-|mock|fake/i;
 const WASM_BUILD = "crates/wasm/build-wasm.sh";
 const NATIVE_BUILD = "scripts/build-native.ts";
 const PRODUCTION_BUILD =
-	/cargo\s+build|build-wasm\.sh\s+(dist|web)|build:wasm:(dist|web)|build:native|napi\s+build/;
+	/cargo\s+build|build-wasm\.sh\s+(dist|web)|build:wasm:(dist|web)|build:native|build-native\.ts|napi\s+build/;
 const PKG_BRANCH = 'if [ "$MODE" = "pkg" ]; then';
 
 type Toml = Record<string, unknown>;
@@ -130,7 +130,10 @@ function checkCallers(features: string[]): void {
 		string
 	>;
 	for (const [name, cmd] of Object.entries(scripts))
-		if (PRODUCTION_BUILD.test(cmd) && leak(cmd))
+		if (
+			(PRODUCTION_BUILD.test(name) || PRODUCTION_BUILD.test(cmd)) &&
+			leak(cmd)
+		)
 			report(
 				"package.json",
 				`script ${name} passes a cargo feature to a production build`,

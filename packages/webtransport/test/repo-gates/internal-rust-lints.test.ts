@@ -347,6 +347,31 @@ describe("rust lint policy gate", () => {
 			);
 		}, 25_000);
 
+		it("rejects a test-only feature in a package script that builds the addon", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"package.json",
+				'"build:native": "bun scripts/build-native.ts",',
+				'"build:native": "bun scripts/build-native.ts --features dev-insecure",',
+			);
+			expectRejected(
+				root,
+				"package.json: script build:native passes a cargo feature to a production build",
+			);
+			const renamed = copyRepo();
+			edit(
+				renamed,
+				"package.json",
+				'"build:native": "bun scripts/build-native.ts",',
+				'"build:native": "bun scripts/build-native.ts",\n\t\t"native:dev": "bun scripts/build-native.ts -F dev-insecure",',
+			);
+			expectRejected(
+				renamed,
+				"package.json: script native:dev passes a cargo feature to a production build",
+			);
+		}, 40_000);
+
 		it("rejects an unreviewed test-only feature name", () => {
 			const root = copyRepo();
 			edit(
