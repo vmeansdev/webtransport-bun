@@ -1426,6 +1426,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   session (set `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1` to see it); any
   other delivery failure is still printed.
 
+- A worker terminated while it still held native client sessions, or a native
+  server it never closed, no longer leaves them open on Deno, which does not
+  finalize the handles at a worker's teardown: the session kept its
+  connection, and the server kept accepting, until the process exited. The
+  worker's environment teardown now closes the sessions with code 0 and the
+  server as `server.close()` would. A worker terminated while a
+  `server.close()` it started was still draining no longer aborts a Node
+  process: the close's promise settled into the torn-down worker. On Bun, which
+  finalizes the server handle at teardown, the close in flight now ends as
+  promptly as one that was awaited (it used to take about a second).
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes
