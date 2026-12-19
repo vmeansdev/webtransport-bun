@@ -18840,7 +18840,7 @@
     "not sent again"
   ],
   "5662": [
-    "crates/native/src/udp_send_batch.rs",
+    "crates/native/src/udp_send_batch/send_errors.rs",
     "    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR)",
     "    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR) || error.kind() == io::ErrorKind::PermissionDenied",
     "native",
@@ -19528,7 +19528,7 @@
     "a dropped datagram is not sent again through the ring"
   ],
   "5749": [
-    "crates/native/src/udp_send_batch.rs",
+    "crates/native/src/udp_send_batch/send_errors.rs",
     "    ) || matches!(\n        error.kind(),\n        io::ErrorKind::ConnectionRefused",
     "    ) || error.raw_os_error() == Some(libc::EBADF)\n        || matches!(\n        error.kind(),\n        io::ErrorKind::ConnectionRefused",
     "native",
@@ -20504,7 +20504,7 @@
     "left: [\"\", "
   ],
   "5874": [
-    "crates/native/src/udp_send_batch.rs",
+    "crates/native/src/udp_send_batch/send_errors.rs",
     "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
     "        Some(ENOBUFS_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
     "native",
@@ -20512,7 +20512,7 @@
     "errno 1 ended the socket"
   ],
   "5875": [
-    "crates/native/src/udp_send_batch.rs",
+    "crates/native/src/udp_send_batch/send_errors.rs",
     "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)",
     "        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR)",
     "native",
@@ -20528,7 +20528,7 @@
     "left: Complete"
   ],
   "5877": [
-    "crates/native/src/udp_send_batch.rs",
+    "crates/native/src/udp_send_batch/send_errors.rs",
     "fn is_transient(error: &io::Error) -> bool {\n    matches!(",
     "fn is_transient(error: &io::Error) -> bool {\n    true || matches!(",
     "native",

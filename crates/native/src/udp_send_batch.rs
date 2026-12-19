@@ -59,59 +59,6 @@ const MAX_WAIT_US: u64 = 5000;
 // its protocol MTU is u16. Bound bytes before copying, including GSO buffers.
 const MAX_TRANSMIT_BYTES: usize = 10 * u16::MAX as usize;
 const CONTROL_POLL: Duration = Duration::from_millis(100);
-// Linux EIO. libc exposes the value on every supported target, but this
-// helper is also compiled by non-Linux unit tests where libc is not imported.
-#[cfg(any(target_os = "linux", test))]
-const EIO_RAW_OS_ERROR: i32 = 5;
-/// A datagram larger than the path or the socket allows. quinn's MTU probes
-/// meet it, and quinn-udp counts it as a lost packet, not a failed socket.
-#[cfg(unix)]
-const EMSGSIZE_RAW_OS_ERROR: i32 = libc::EMSGSIZE;
-#[cfg(windows)]
-const EMSGSIZE_RAW_OS_ERROR: i32 = 10040; // WSAEMSGSIZE
-
-fn is_oversized(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(EMSGSIZE_RAW_OS_ERROR)
-}
-
-/// Kernel buffers exhausted for the moment.
-#[cfg(unix)]
-const ENOBUFS_RAW_OS_ERROR: i32 = libc::ENOBUFS;
-#[cfg(windows)]
-const ENOBUFS_RAW_OS_ERROR: i32 = 10055; // WSAENOBUFS
-
-/// A packet filter refused this datagram (an iptables or nftables REJECT, a
-/// BPF cgroup hook): Linux reports EPERM, Windows WSAEACCES.
-#[cfg(unix)]
-const EPERM_RAW_OS_ERROR: i32 = libc::EPERM;
-#[cfg(windows)]
-const EPERM_RAW_OS_ERROR: i32 = 10013; // WSAEACCES
-
-/// The kernel would not take this datagram's arguments (a source address or
-/// control message the route rejects). A GSO batch refused this way goes to
-/// the one-at-a-time fallback first; EINVAL there drops only that segment.
-#[cfg(unix)]
-const EINVAL_RAW_OS_ERROR: i32 = libc::EINVAL;
-#[cfg(windows)]
-const EINVAL_RAW_OS_ERROR: i32 = 10022; // WSAEINVAL
-
-/// A refusal that says nothing about the socket: buffer pressure, a peer or
-/// route an ICMP error reported unreachable, a packet filter, or arguments
-/// the kernel would not take for this one datagram. quinn-udp logs these and
-/// treats the packet as lost; retransmission and timeouts recover it. Every
-/// other error still ends the endpoint.
-fn is_transient(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(ENOBUFS_RAW_OS_ERROR | EPERM_RAW_OS_ERROR | EINVAL_RAW_OS_ERROR)
-    ) || matches!(
-        error.kind(),
-        io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::HostUnreachable
-            | io::ErrorKind::NetworkUnreachable
-    )
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendEagainMode {
     Wait,
@@ -288,6 +235,7 @@ mod flusher;
 #[cfg(target_os = "linux")]
 mod linux;
 mod priority;
+mod send_errors;
 mod socket;
 mod transmit;
 
@@ -309,6 +257,11 @@ use priority::try_send_priority;
 #[cfg(any(target_os = "linux", test))]
 use priority::{PrioritySend, classify_priority_send};
 use priority::{RingEnqueue, dispatch_priority_or_ring};
+#[cfg(any(target_os = "linux", test))]
+use send_errors::EIO_RAW_OS_ERROR;
+#[cfg(test)]
+use send_errors::{EMSGSIZE_RAW_OS_ERROR, ENOBUFS_RAW_OS_ERROR};
+use send_errors::{is_oversized, is_transient};
 pub(crate) use socket::BatchedUdpSocket;
 pub(crate) use transmit::{BatchedRuntime, OwnedTransmit, wrap};
 use transmit::{OutputBudget, QueuedTransmit};
