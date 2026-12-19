@@ -376,7 +376,7 @@ test("datagram fallback checks the exact live session and logs only throttling",
 		for (const [detail, code] of [
 			["E_SESSION_CLOSED: peer does not support datagrams", "E_SESSION_CLOSED"],
 			["E_INTERNAL: datagrams are disabled locally", "E_INTERNAL"],
-		]) {
+		] as const) {
 			expect(mapDatagramSendError(host, 1, 0n, detail)).toMatchObject({
 				code,
 				message: detail,
