@@ -1,0 +1,378 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import {
+	copyFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
+const CHILD_TIMEOUT = 20_000;
+const tempRoots: string[] = [];
+
+afterEach(() => {
+	for (const root of tempRoots.splice(0))
+		rmSync(root, { recursive: true, force: true });
+});
+
+function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempRoots.push(dir);
+	return dir;
+}
+
+// Everything the gate reads: manifests, first-party Rust, clippy and cargo
+// config, the production build scripts, workflows and the policy snapshot.
+const GATE_INPUT =
+	/(^|\/)Cargo\.toml$|^(crates|tools)\/.*\.rs$|(^|\/)\.?clippy\.toml$|^package\.json$|^crates\/wasm\/build-wasm\.sh$|^scripts\/build-native\.ts$|^\.github\/workflows\/.*\.ya?ml$|^docs\/rust-lints\/policy\.json$/;
+
+function copyRepo(): string {
+	const root = tempDir("wt-rust-lints-");
+	const listed = spawnSync(
+		"git",
+		["ls-files", "--cached", "--others", "--exclude-standard"],
+		{ cwd: PROJECT_ROOT, encoding: "utf8", timeout: CHILD_TIMEOUT },
+	);
+	if (listed.status !== 0) throw new Error(`git ls-files: ${listed.stderr}`);
+	let copied = 0;
+	for (const rel of listed.stdout.split("\n")) {
+		if (!GATE_INPUT.test(rel) || rel.startsWith("vendor/")) continue;
+		const dest = join(root, rel);
+		mkdirSync(dirname(dest), { recursive: true });
+		copyFileSync(join(PROJECT_ROOT, rel), dest);
+		copied++;
+	}
+	expect(copied, "fixture copy size").toBeGreaterThan(400);
+	return root;
+}
+
+function edit(root: string, rel: string, from: string, to: string): void {
+	const path = join(root, rel);
+	const text = readFileSync(path, "utf8");
+	expect(text.split(from).length - 1, `${rel} anchor ${from}`).toBe(1);
+	writeFileSync(path, text.replace(from, to));
+}
+
+function append(root: string, rel: string, text: string): void {
+	writeFileSync(join(root, rel), readFileSync(join(root, rel), "utf8") + text);
+}
+
+function runGate(root?: string, ...args: string[]) {
+	const env = { ...process.env };
+	delete env.CHECK_RUST_LINTS_ROOT;
+	delete env.CHECK_RUST_LINTS_ROOT_UNSAFE_TEST_SEAM;
+	if (root) {
+		env.CHECK_RUST_LINTS_ROOT = root;
+		env.CHECK_RUST_LINTS_ROOT_UNSAFE_TEST_SEAM = "1";
+	}
+	const result = spawnSync(
+		process.execPath,
+		["scripts/check-rust-lints.ts", ...args],
+		{ cwd: PROJECT_ROOT, env, encoding: "utf8", timeout: CHILD_TIMEOUT },
+	);
+	if (result.error) throw result.error;
+	if (result.status === null)
+		throw new Error(`rust lint gate stopped (${result.signal})`);
+	return result;
+}
+
+function expectRejected(root: string, message: string): void {
+	const res = runGate(root);
+	expect(res.stderr, "violation diagnostic").toContain(message);
+	expect(res.status, "gate exit status").toBe(1);
+}
+
+const NATIVE_LIB = "crates/native/src/lib.rs";
+
+describe("rust lint policy gate", () => {
+	it("passes on the real repository", () => {
+		const res = runGate();
+		expect(res.stderr, "clean diagnostics").toBe("");
+		expect(res.status, res.stderr).toBe(0);
+		expect(res.stdout).toContain("1 reviewed #[ignore]");
+	}, 25_000);
+
+	it("passes on an unmodified copy of its inputs", () => {
+		const res = runGate(copyRepo());
+		expect(res.stderr, "clean diagnostics").toBe("");
+		expect(res.status, res.stderr).toBe(0);
+	}, 25_000);
+
+	it("rejects a weakened shared lint table", () => {
+		const root = copyRepo();
+		edit(root, "Cargo.toml", 'unwrap_used = "deny"', 'unwrap_used = "warn"');
+		expectRejected(
+			root,
+			'Cargo.toml: [workspace.lints.clippy] unwrap_used is "warn"; the shared table only denies or forbids',
+		);
+		expectRejected(
+			root,
+			"Cargo.toml: lint table differs from the reviewed snapshot",
+		);
+	}, 25_000);
+
+	it("keeps the guide floor even when the snapshot is regenerated", () => {
+		const root = copyRepo();
+		edit(root, "Cargo.toml", 'expect_used = "deny"\n', "");
+		expect(runGate(root, "--update").status, "snapshot update").toBe(0);
+		expectRejected(
+			root,
+			"Cargo.toml: [workspace.lints.clippy] must set expect_used; it is part of the guide's floor",
+		);
+	}, 25_000);
+
+	it("rejects a standalone crate table below parity", () => {
+		const root = copyRepo();
+		edit(root, "crates/wasm/Cargo.toml", 'panic = "deny"\n', "");
+		expectRejected(
+			root,
+			'crates/wasm/Cargo.toml: [lints.clippy] panic is missing; parity with [workspace.lints] needs "deny" or stronger',
+		);
+	}, 25_000);
+
+	it("rejects a workspace member that opts out of the shared table", () => {
+		const root = copyRepo();
+		edit(root, "crates/native/Cargo.toml", "[lints]\nworkspace = true\n", "");
+		expectRejected(
+			root,
+			"crates/native/Cargo.toml: must opt into the shared lint table with exactly `[lints] workspace = true`",
+		);
+	}, 25_000);
+
+	it("rejects a nested clippy.toml", () => {
+		const root = copyRepo();
+		writeFileSync(join(root, "crates/native/clippy.toml"), "msrv = '1.80'\n");
+		expectRejected(
+			root,
+			"crates/native/clippy.toml: only the root clippy.toml may configure clippy",
+		);
+	}, 25_000);
+
+	it("rejects #[allow] and #[warn], including through cfg_attr", () => {
+		const root = copyRepo();
+		append(root, NATIVE_LIB, "\n#[allow(clippy::unwrap_used)]\nfn a() {}\n");
+		expectRejected(
+			root,
+			'#[allow(clippy::unwrap_used)] lowers a lint level; fix the code or use #[expect(lint, reason = "...")] with a ledger row',
+		);
+		const nested = copyRepo();
+		append(
+			nested,
+			NATIVE_LIB,
+			"\n#[cfg_attr(test, warn(dead_code))]\nfn b() {}\n",
+		);
+		expectRejected(nested, "#[warn(dead_code)] lowers a lint level");
+	}, 25_000);
+
+	it("ignores attribute text in comments and string literals", () => {
+		const root = copyRepo();
+		append(
+			root,
+			NATIVE_LIB,
+			'\n// #[allow(dead_code)]\n/* #[ignore] */\nconst _S: &str = "#[allow(x)]";\nconst _R: &str = r#"#[expect(x)]"#;\n',
+		);
+		const res = runGate(root);
+		expect(res.stderr, "no diagnostics").toBe("");
+		expect(res.status).toBe(0);
+	}, 25_000);
+
+	it("rejects #[expect] without a reason", () => {
+		const root = copyRepo();
+		append(root, NATIVE_LIB, "\n#[expect(\n    dead_code\n)]\nfn c() {}\n");
+		expectRejected(
+			root,
+			'#[expect(dead_code)] needs at least one lint and a non-empty reason = "..."',
+		);
+		const empty = copyRepo();
+		append(
+			empty,
+			NATIVE_LIB,
+			'\n#[expect(dead_code, reason = " ")]\nfn d() {}\n',
+		);
+		expectRejected(empty, "needs at least one lint and a non-empty reason");
+	}, 25_000);
+
+	it("rejects an #[ignore] outside the reviewed allowlist", () => {
+		const root = copyRepo();
+		append(
+			root,
+			NATIVE_LIB,
+			'\n#[cfg(test)]\nmod slow {\n    #[test]\n    #[ignore = "slow"]\n    fn new_slow() {}\n}\n',
+		);
+		expectRejected(
+			root,
+			"#[ignore] on new_slow is not in the reviewed ignoredTests allowlist",
+		);
+	}, 25_000);
+
+	it("rejects losing a pinned #![forbid(unsafe_code)]", () => {
+		const root = copyRepo();
+		edit(root, "crates/adversary/src/main.rs", "#![forbid(unsafe_code)]\n", "");
+		expectRejected(
+			root,
+			"crates/adversary/src/main.rs: lost #![forbid(unsafe_code)]",
+		);
+	}, 25_000);
+
+	describe("insecure test feature leakage", () => {
+		it("rejects dev-insecure in the wasm default features", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"crates/wasm/Cargo.toml",
+				"default = []",
+				'default = ["dev-insecure"]',
+			);
+			expectRejected(
+				root,
+				"crates/wasm/Cargo.toml: feature default enables the test-only feature dev-insecure by default",
+			);
+		}, 25_000);
+
+		it("rejects dev-insecure in the production wasm build", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"crates/wasm/build-wasm.sh",
+				"build --release --target wasm32-unknown-unknown\n",
+				"build --release --target wasm32-unknown-unknown --features dev-insecure\n",
+			);
+			expectRejected(
+				root,
+				"enables a test-only feature outside the pkg (test) build; dist and web builds must not",
+			);
+		}, 25_000);
+
+		it("rejects losing the shipped-build compile_error guard", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"crates/wasm/src/lib.rs",
+				'#[cfg(all(feature = "dev-insecure", wt_ship_production))]',
+				'#[cfg(all(feature = "dev-insecure", wt_ship_production, any()))]',
+			);
+			expectRejected(
+				root,
+				'crates/wasm/src/lib.rs: lost the #[cfg(all(feature = "dev-insecure", wt_ship_production))] compile_error! guard',
+			);
+		}, 25_000);
+
+		it("rejects features passed to the addon release build", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"scripts/build-native.ts",
+				'"--platform",',
+				'"--platform",\n\t\t"--features",\n\t\t"dev-insecure",',
+			);
+			expectRejected(
+				root,
+				"scripts/build-native.ts: the addon release build must not pass cargo features",
+			);
+		}, 25_000);
+
+		it("rejects an unreviewed test-only feature name", () => {
+			const root = copyRepo();
+			edit(
+				root,
+				"crates/native/Cargo.toml",
+				"default = []",
+				"default = []\ntest-hooks = []",
+			);
+			expectRejected(
+				root,
+				"crates/native/Cargo.toml: feature test-hooks looks test-only",
+			);
+		}, 25_000);
+	});
+});
+
+// The gate keeps the table; this proves the table itself rejects real code.
+// A standalone fixture crate gets the reviewed shared table and clippy.toml,
+// so no tree file is edited and no dependency is fetched.
+function tomlEntry(value: unknown): string {
+	if (typeof value === "string") return JSON.stringify(value);
+	const { level, priority } = value as { level: string; priority: number };
+	return `{ level = ${JSON.stringify(level)}, priority = ${priority} }`;
+}
+
+function fixtureCrate(lib: string): string {
+	const root = tempDir("wt-rust-lints-crate-");
+	const policy = JSON.parse(
+		readFileSync(join(PROJECT_ROOT, "docs/rust-lints/policy.json"), "utf8"),
+	) as {
+		manifests: Record<
+			string,
+			Record<string, Record<string, Record<string, unknown>>>
+		>;
+	};
+	const shared = policy.manifests["Cargo.toml"]?.["workspace.lints"] ?? {};
+	const tables = Object.entries(shared).map(
+		([tool, lints]) =>
+			`[lints.${tool}]\n${Object.entries(lints)
+				.map(([name, v]) => `${name} = ${tomlEntry(v)}`)
+				.join("\n")}`,
+	);
+	expect(tables.length, "shared lint tools").toBe(2);
+	writeFileSync(
+		join(root, "Cargo.toml"),
+		`[package]\nname = "lint_fixture"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[workspace]\n\n${tables.join("\n\n")}\n`,
+	);
+	copyFileSync(join(PROJECT_ROOT, "clippy.toml"), join(root, "clippy.toml"));
+	mkdirSync(join(root, "src"));
+	writeFileSync(join(root, "src/lib.rs"), lib);
+	return root;
+}
+
+function clippy(root: string) {
+	const toolchain = /channel\s*=\s*"([^"]+)"/.exec(
+		readFileSync(join(PROJECT_ROOT, "rust-toolchain.toml"), "utf8"),
+	)?.[1];
+	const result = spawnSync(
+		"cargo",
+		["clippy", "--offline", "--all-targets", "--", "-D", "warnings"],
+		{
+			cwd: root,
+			encoding: "utf8",
+			timeout: 100_000,
+			env: {
+				...process.env,
+				RUSTUP_TOOLCHAIN: process.env.RUSTUP_TOOLCHAIN ?? toolchain,
+				CARGO_TARGET_DIR: join(root, "target"),
+			},
+		},
+	);
+	if (result.error) throw result.error;
+	if (result.status === null)
+		throw new Error(`cargo clippy stopped (${result.signal})`);
+	return result;
+}
+
+const TEST_MODULE =
+	"\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn first_of_one() {\n        assert_eq!(super::first(&[1]).unwrap(), 1);\n    }\n}\n";
+
+describe("the reviewed lint table under clippy -D warnings", () => {
+	it("rejects an unwrap in production code and accepts one in a test", () => {
+		const clean = clippy(
+			fixtureCrate(
+				`pub fn first(v: &[u8]) -> Option<u8> {\n    v.first().copied()\n}\n${TEST_MODULE}`,
+			),
+		);
+		expect(clean.status, clean.stderr).toBe(0);
+		const dirty = clippy(
+			fixtureCrate(
+				`pub fn first(v: &[u8]) -> Option<u8> {\n    Some(*v.first().unwrap())\n}\n${TEST_MODULE}`,
+			),
+		);
+		expect(dirty.stderr, "clippy diagnostic").toContain(
+			"used `unwrap()` on an `Option` value",
+		);
+		expect(dirty.stderr).toContain("-D clippy::unwrap-used");
+		expect(dirty.status, "clippy exit status").toBe(101);
+	}, 220_000);
+});

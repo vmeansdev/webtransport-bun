@@ -1,0 +1,81 @@
+#!/usr/bin/env bun
+/**
+ * Rust lint policy gate. Keeps the lint configuration from being weakened
+ * without a reviewed diff:
+ *  1. Every first-party manifest's lint table matches the snapshot in
+ *     docs/rust-lints/policy.json, as does the root clippy.toml. The shared
+ *     table keeps the guide's floor and only denies or forbids.
+ *  2. Root workspace members set exactly `[lints] workspace = true`; the
+ *     standalone crates carry their own table at parity, minus reviewed
+ *     exceptions. No nested clippy.toml or lint-lowering rustflags.
+ *  3. First-party Rust has no #[allow]/#[warn], every #[expect] has a reason,
+ *     #[ignore] only on reviewed tests, and pinned #![forbid(unsafe_code)]
+ *     attributes stay.
+ *  4. Test-only features (dev-insecure) stay out of default features,
+ *     non-dev dependencies and the production wasm and addon builds, and the
+ *     compile_error! guard against a shipped dev-insecure build stays.
+ *
+ *   bun scripts/check-rust-lints.ts           check
+ *   bun scripts/check-rust-lints.ts --update  accept the current lint tables
+ */
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+	POLICY_PATH,
+	ROOT,
+	read,
+	readPolicy,
+	rootOverride,
+	violations,
+} from "./checks/rust-lints/context.ts";
+import { checkInsecureFeatures } from "./checks/rust-lints/insecure.ts";
+import {
+	checkClippyConfig,
+	checkManifests,
+	updatedManifests,
+} from "./checks/rust-lints/manifests.ts";
+import { checkSources } from "./checks/rust-lints/sources.ts";
+
+if (process.env.CHECK_RUST_LINTS_ROOT && rootOverride === undefined) {
+	console.error(
+		"check-rust-lints: ignoring CHECK_RUST_LINTS_ROOT (set CHECK_RUST_LINTS_ROOT_UNSAFE_TEST_SEAM=1 to honor it in tests)",
+	);
+}
+
+const policy = readPolicy();
+if (process.argv.includes("--update")) {
+	policy.manifests = updatedManifests();
+	policy.clippyToml = Bun.TOML.parse(read("clippy.toml")) as Record<
+		string,
+		unknown
+	>;
+	writeFileSync(
+		resolve(ROOT, POLICY_PATH),
+		`${JSON.stringify(policy, null, "\t")}\n`,
+	);
+	// Keep the snapshot in the repository's formatting so an update shows
+	// only the policy change in review.
+	const format = Bun.spawnSync(
+		[process.execPath, "x", "--bun", "biome", "format", "--write", POLICY_PATH],
+		{ cwd: ROOT, stdout: "ignore", stderr: "inherit" },
+	);
+	if (!format.success) process.exit(format.exitCode || 1);
+	console.log(
+		`rust lint policy: wrote ${Object.keys(policy.manifests).length} lint tables to ${POLICY_PATH}`,
+	);
+	process.exit(0);
+}
+
+const manifests = checkManifests(policy);
+checkClippyConfig(policy);
+const stats = checkSources(policy);
+checkInsecureFeatures(policy);
+
+if (violations.length > 0) {
+	for (const v of violations) console.error(`${v.location}: ${v.message}`);
+	console.error(`rust lint policy failed (${violations.length} violation(s))`);
+	process.exit(1);
+}
+console.log(
+	`rust lint policy passed: ${manifests} manifests, ${stats.files} Rust files, ${stats.expects} #[expect] with reasons, ${stats.ignored} reviewed #[ignore]`,
+);
