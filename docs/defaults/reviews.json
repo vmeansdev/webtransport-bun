@@ -66,8 +66,8 @@
   },
   "file/crates/reference/src/g6_server_tests.rs": {
     "decision": "no-default",
-    "digest": "8df3d10c4c9ddcaac15c7c9c45b1d87b6135913b8eaf0ba295f49e6a7b3cbdf1",
-    "reason": "crates/reference/src/g6_server_tests.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default; 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed.; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new tests for the clean join, a panicked session reported in the summary, a rejector panic, the abort at the deadline and reaping on spawn. Test code only; no shipped default is added or changed."
+    "digest": "96abaef420f7662aed26360293cd5b156a742d4854ccc7d17bb9cf66da96ae0a",
+    "reason": "crates/reference/src/g6_server_tests.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default; 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed.; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new tests for the clean join, a panicked session reported in the summary, a rejector panic, the abort at the deadline and reaping on spawn. Test code only; no shipped default is added or changed; phase 8 review — 0726d237 Tests a late connection closed and joined and the grace counted from the close. Test code only; no default."
   },
   "file/crates/reference/src/latency_probe_tests.rs": {
     "decision": "no-default",
@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "b306888975f42ec39aebb9f0542247865211fda603cc312e0a3ea424459e1dee",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed."
+    "digest": "a56d2d860ac05d94ad70b223e456d8a6313f92bf22a38997d404a3a1a277ce02",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed; phase 8 review — f5f27774 Tests a failed bridge start before and after the claim. Test code only; no default."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -1216,8 +1216,8 @@
   },
   "file/crates/native/src/client_stream/bidi_lifecycle.rs": {
     "decision": "no-default",
-    "digest": "8ae66ac73bf2c5e96d7a9b28cc15a39a57ee35f80caea98c5cf55de82a53800b",
-    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "467a80432a38d804081a1821296e93323267c1ba7fe3bf2cc8e419ae32f3e385",
+    "reason": "crates/native/src/client_stream/bidi_lifecycle.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Materializes the read budget before the bridge claim and marks the readable half consumed when a bridge fails after it. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_read.rs": {
     "decision": "no-default",
@@ -1281,8 +1281,8 @@
   },
   "file/crates/native/src/client_stream/uni_recv_init.rs": {
     "decision": "no-default",
-    "digest": "2de6faf895f199619f24e1424d568225d9b4f8a67876dc4c63ff4ce994801ae1",
-    "reason": "crates/native/src/client_stream/uni_recv_init.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "585ba13ad068bfb82c8168d56fa46bd7e8c95cc01bf5a8a786db0ff6a4ed9a59",
+    "reason": "crates/native/src/client_stream/uni_recv_init.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end. No shipped default is added or changed.; phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8 review — f5f27774 Same bridge rollback as the bidi handle. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/uni_recv_read.rs": {
     "decision": "no-default",
@@ -1621,8 +1621,8 @@
   },
   "file/crates/reference/src/g6_server/run.rs": {
     "decision": "no-default",
-    "digest": "19ed2ad30c3d7ad3b0dd872e8827330397606caa9331cce2bc394b79abf877e1",
-    "reason": "crates/reference/src/g6_server/run.rs: No shipped default value changes. Commits: Stop the g6 emitter by flag and join the server tasks; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: the acceptor owns each per-connection task in a SessionTasks join set and shutdown joins it within the existing 100 ms close grace, which stays a floor. The 100 ms grace is a reference-instrument timing, not a shipped default; no shipped default is added or changed."
+    "digest": "b4b588d8c554db6b7759008506cc3d2b305e22236975403f5f30472558e81c5d",
+    "reason": "crates/reference/src/g6_server/run.rs: No shipped default value changes. Commits: Stop the g6 emitter by flag and join the server tasks; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: the acceptor owns each per-connection task in a SessionTasks join set and shutdown joins it within the existing 100 ms close grace, which stays a floor. The 100 ms grace is a reference-instrument timing, not a shipped default; no shipped default is added or changed; phase 8 review — 0726d237 Closes connections after the acceptor stops and counts the existing 100 ms close grace from the close. The grace value is unchanged; no shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/sys.rs": {
     "decision": "no-default",
@@ -1751,8 +1751,8 @@
   },
   "file/crates/wasm/src/endpoint/datagrams.rs": {
     "decision": "no-default",
-    "digest": "53cd3e98d68c22f832ac9c70ab203bfa98a47e567b259b6ffd842799978aed94",
-    "reason": "crates/wasm/src/endpoint/datagrams.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed.; phase 8 WASM decisions — f53d405a Report a datagram send on a connection without QUIC datagrams (UnsupportedByPeer, Disabled) as E_SESSION_CLOSED, as native does, instead of E_QUEUE_FULL. An error code mapping only; no shipped default is added or changed."
+    "digest": "89deda0c651d1ea62c49cc3c2fc89a0311be1f7e374c14016fc170eb521ff737",
+    "reason": "crates/wasm/src/endpoint/datagrams.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text. No shipped default is added or changed.; phase 8 WASM decisions — f53d405a Report a datagram send on a connection without QUIC datagrams (UnsupportedByPeer, Disabled) as E_SESSION_CLOSED, as native does, instead of E_QUEUE_FULL. An error code mapping only; no shipped default is added or changed; phase 8 review — b246cc57 Reports a send refused as Disabled with E_INTERNAL instead of E_SESSION_CLOSED. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/drive.rs": {
     "decision": "no-default",
@@ -2456,8 +2456,8 @@
   },
   "file/crates/native/src/client/tls_pinning.rs": {
     "decision": "no-default",
-    "digest": "d600fdb11241d97e322e55166274337619245802fe06179d1577b40b91b93777",
-    "reason": "crates/native/src/client/tls_pinning.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "d533354d1aa2b3014d261762f95a20b34ce5a739226ec0e47f0ab58bf32eb2bf",
+    "reason": "crates/native/src/client/tls_pinning.rs: phase 8 maintainer decisions — cff27dbe Make ClientTrust an enum that refuses mixed trust inputs so a direct addon caller cannot silently lose a CA or a pin; 3aa29594 Give the addon's certificate-hash refusals stable codes so a direct caller can tell an unsupported algorithm from a malformed pin. Earlier: phase 8 audit — 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed; phase 8 review — e24c1a73 Corrects the certificate-hash parser's doc comment (codes and check order match the facade, wording differs). Comment only; no default."
   },
   "file/crates/native/src/close_info.rs": {
     "decision": "no-default",
@@ -2511,13 +2511,13 @@
   },
   "file/crates/native/src/event_batcher.rs": {
     "decision": "registered",
-    "digest": "73642f6aa9e0a2401b4d90e6e84e71ce3478016bee6b34f95834edb58daa30f8",
-    "reason": "crates/native/src/event_batcher.rs: phase 8 core and IO — 01331c2e Pauses the event batcher while a JS callback holds tsfn_backlog_limit untaken batches; the limit is derived from the existing channel capacity and batch size and registered as native.tsfn_backlog_limit."
+    "digest": "b4be37c60067c2396416bdc507e5b41b0526329e9b79d5cb75f7a0d855cfad0d",
+    "reason": "crates/native/src/event_batcher.rs: phase 8 core and IO — 01331c2e Pauses the event batcher while a JS callback holds tsfn_backlog_limit untaken batches; the limit is derived from the existing channel capacity and batch size and registered as native.tsfn_backlog_limit; phase 8 review — d3aa1bd8 Removes the unreachable post-loop flush; native.tsfn_backlog_limit and the batcher's capacity, batch and flush values are unchanged."
   },
   "file/crates/native/src/event_batcher_tests.rs": {
     "decision": "no-default",
-    "digest": "f1fcc2a1503048b82e6189c2dc80bc4f269f865b8796f2e2602e6045656490c0",
-    "reason": "crates/native/src/event_batcher_tests.rs: phase 8 core and IO — 01331c2e, 07532063 and d4b96cf3 Test the backlog bound under a stalled consumer, delivery order after resume, release on a finalized callback and on a refused call, and the derived limit values. Test code only; no default."
+    "digest": "b356ea9c506cbb944c71d069b2b849a13117a90bb4b92fe586d5725dd0d0b704",
+    "reason": "crates/native/src/event_batcher_tests.rs: phase 8 core and IO — 01331c2e, 07532063 and d4b96cf3 Test the backlog bound under a stalled consumer, delivery order after resume, release on a finalized callback and on a refused call, and the derived limit values. Test code only; no default; phase 8 review — d3aa1bd8 Tests that the final batch waits for room in a full backlog. Test code only; no default."
   },
   "id/native.tsfn_backlog_limit": {
     "decision": "registered",
@@ -2536,13 +2536,13 @@
   },
   "file/crates/wasm/src/endpoint_tests/close_past_event_cap.rs": {
     "decision": "no-default",
-    "digest": "951895fdf67cd284c76fec290b52643d7f3ef85315412d0f9153727685fa65fc",
-    "reason": "crates/wasm/src/endpoint_tests/close_past_event_cap.rs: phase 8 WASM decisions — 834d6a83 new tests that a session or connection close is queued past the 65,536-event cap and every other event is still refused; the session ids and close codes are test inputs, not defaults."
+    "digest": "2452717923eda87fd19c016a8531a31b83f03d7f94865b3f57c64e87c9da4477",
+    "reason": "crates/wasm/src/endpoint_tests/close_past_event_cap.rs: phase 8 WASM decisions — 834d6a83 new tests that a session or connection close is queued past the 65,536-event cap and every other event is still refused; the session ids and close codes are test inputs, not defaults; phase 8 review — f4f12314 Tests that a repeated close past the event cap queues nothing more. Test code only; no default."
   },
   "file/crates/wasm/src/endpoint_tests/datagram_unsupported.rs": {
     "decision": "no-default",
-    "digest": "f1007272ad7aeaa394435c73db54da9986fcd41d8a1f5606193ece0938cc51b6",
-    "reason": "crates/wasm/src/endpoint_tests/datagram_unsupported.rs: phase 8 WASM decisions — f53d405a new tests that a datagram send on a connection without QUIC datagrams reports E_SESSION_CLOSED. Test code only; no shipped default is added or changed."
+    "digest": "b2ab31b05cb6d58b596aae88aba9eb5f588dbac8e6ee816a88304ebef68a8343",
+    "reason": "crates/wasm/src/endpoint_tests/datagram_unsupported.rs: phase 8 WASM decisions — f53d405a new tests that a datagram send on a connection without QUIC datagrams reports E_SESSION_CLOSED. Test code only; no shipped default is added or changed; phase 8 review — b246cc57 Expects E_INTERNAL for datagrams disabled locally. Test code only; no default."
   },
   "file/crates/wasm/src/event.rs": {
     "decision": "no-default",
@@ -2551,7 +2551,12 @@
   },
   "file/crates/reference/src/g6_server/session_tasks.rs": {
     "decision": "no-default",
-    "digest": "c2ec382c2571f17a2ff007883b876339b4be8351c4eb85632ff09f396fde2fcb",
-    "reason": "crates/reference/src/g6_server/session_tasks.rs: phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new SessionTasks join set and helper join that re-raises a rejector panic. No shipped default is added or changed."
+    "digest": "081d934ff25d34af6b1e5040454495da04a2f5165b87d05d228bfa1fa5e804b1",
+    "reason": "crates/reference/src/g6_server/session_tasks.rs: phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new SessionTasks join set and helper join that re-raises a rejector panic. No shipped default is added or changed; phase 8 review — 0726d237 Adds close_and_join (acceptor joined, close, then the grace from the close). No shipped default is added or changed."
+  },
+  "id/wasm.MAX_PENDING_EVENTS": {
+    "decision": "registered",
+    "digest": "cdd10456ddbb93e5ad9a585a7ba133f06bedf258706afaed7a223a2ee2c9d2b3",
+    "reason": "Phase 8 review f4f12314: the justification now records that SessionClosed and ConnectionClosed are queued past the cap and that a session or connection closes once, so the overflow is bounded by what is live; the value 65536 is unchanged."
   }
 }

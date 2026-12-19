@@ -364,7 +364,7 @@
     "sha256": "08d89d7a5233712642dddf8e8c01ed06c765136a037f01d7c5993e4cb9c74e39"
   },
   "crates/native/src/client/tls_pinning.rs": {
-    "sha256": "ffd761f4470f1d7e3976075ca3014fca5a31c2c5e8215f159386b9d54342172e",
+    "sha256": "d0a5442bee46248005f719f191f0d0bebebbcf7718c99e10baf747845d273b84",
     "candidates": [
       "pub(super) const MAX_PINNED_CERT_VALIDITY_SECS: i64 = 14 * 24 * 60 * 60;",
       ".unwrap_or(false);",
@@ -450,7 +450,7 @@
     ]
   },
   "crates/native/src/client_stream/bidi_lifecycle.rs": {
-    "sha256": "dc564beac35eba9ee6fa17e876c42d0bd7c1356b8044de2f69ddfec60ced463e",
+    "sha256": "6e809358547ca8f115aea9a96a40899480623821ed5b2dcc52aed42bd8d8ec51",
     "candidates": [
       ".unwrap_or_else(std::sync::PoisonError::into_inner);"
     ]
@@ -542,7 +542,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "92aea3edd2d7fcbd9409f718fe410b7d209459ed8ca075df16dfb3f7e1693bcb",
+    "sha256": "830de087cf87786aa96ddbd62eaf97e9571740cde9fba736909034ae0e422817",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -752,7 +752,7 @@
     "sha256": "b564a3d1972d95f93fe34913a3e2652a67557cd94cb4735cd8c87ba816ffea13"
   },
   "crates/native/src/client_stream/uni_recv_init.rs": {
-    "sha256": "e773416ebfe914450e021a0da2674c4b1b8563117094dcfa7b7d4602d981e5a8",
+    "sha256": "d2180651376704f2c2b4c46f626c7568c3a64103896db619483980c6eca78a4c",
     "candidates": [
       "deferred_terminal: TerminalLatch::default(),",
       "read_hold: ReadHold::default(),",
@@ -1054,20 +1054,21 @@
     "sha256": "282345bacb41fd5610e99cb3c8c6f21aeb5c72f22fd1edb9811f855fe62d1d78"
   },
   "crates/native/src/event_batcher.rs": {
-    "sha256": "a6d471612ad26626304271dfd78c6b3d34cf471dce58e7f23835c7970f92b5ff",
+    "sha256": "148ef343967b8697fc637bf1f701670b114a886d1880f0c8852642d7ea4c1331",
     "candidates": [
       "let mut batch = Vec::with_capacity(max_batch);",
       "batch = Vec::with_capacity(max_batch);"
     ]
   },
   "crates/native/src/event_batcher_tests.rs": {
-    "sha256": "636d3d681f925c7549ddb620ccc9476acde0a9368dc2b7ccaacab9e31f92fe9f",
+    "sha256": "0f757d28138ceb2a32e1f0c5bd5187a5ff5d2fbef52b75f77b0d2e96f7bacd17",
     "candidates": [
       "let delivered: Delivered = Arc::default();",
       ".unwrap_or_else(|_| panic!(\"timed out waiting for {what}\"));",
       "const CAPACITY: usize = 8;",
       "const MAX_BATCH: usize = 2;",
       "const EVENTS: u32 = 100;",
+      "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
       "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();",
       "let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();"
     ]
@@ -2712,7 +2713,7 @@
     ]
   },
   "crates/reference/src/g6_server/run.rs": {
-    "sha256": "5b381be5a0ddfeb6b14344a677ed239e577a3f1f2abdf770c4827d1d66320c95",
+    "sha256": "0bd16fb5d2d11264675fa501a86414bc9ab93ca6788581f965733b94e9a9b29b",
     "candidates": [
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
@@ -2721,7 +2722,7 @@
     ]
   },
   "crates/reference/src/g6_server/session_tasks.rs": {
-    "sha256": "5c7aacb42c8541e8de7b3af615621c509e08978f3919e653e72e14a754743a14",
+    "sha256": "93584852c6394bb6875e3080e171cf3801a4aee9a1379b2ff207ee36a215dff1",
     "candidates": [
       "report: SessionTaskReport::default(),"
     ]
@@ -2780,7 +2781,7 @@
     ]
   },
   "crates/reference/src/g6_server_tests.rs": {
-    "sha256": "a9269bca7426c2c07a66a01c38e527f00c2caa5f8319aaad703d8716648e69df",
+    "sha256": "e96a0880006054ac12b9b42c317c8d03c6884dce736c62e6ce10b076d7c050c7",
     "candidates": [
       "intended_ns: 123,",
       "lag_ns: 0,",
@@ -2816,7 +2817,9 @@
       "let mut counters = ServerCounters::default();",
       "&ServerCounters::default(),",
       "RawConnectionStats::default(),",
-      "&MeasurementState::default(),"
+      "&MeasurementState::default(),",
+      "let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();",
+      "let registry = std::sync::Arc::default();"
     ]
   },
   "crates/reference/src/g6_sharding.rs": {
@@ -3790,7 +3793,7 @@
     ]
   },
   "crates/wasm/src/endpoint/datagrams.rs": {
-    "sha256": "3657f0f191df86b3f80b1b0325898dd7192067caabce50d46b99e9743403b136"
+    "sha256": "91ad55cfd5fcece4368b9646698083f605be9e6451f786a7c4401ea7d4736224"
   },
   "crates/wasm/src/endpoint/drive.rs": {
     "sha256": "eb5fc02fcd919bf020c24f6487fb6735ebceaf76d5ad9f2464d4a1669b0f384e"
@@ -4014,7 +4017,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/close_past_event_cap.rs": {
-    "sha256": "0dcd583b4833f1510c974b6571cb73efbf4809d113fa769f952bbd3d2b9e9c65",
+    "sha256": "f31ad99c289ec6ec37fe571cbfc98b91cf6663d630eea1293dda65794eef13c0",
     "candidates": [
       "session_id: 0,",
       "code: 7,",
@@ -4077,7 +4080,7 @@
     ]
   },
   "crates/wasm/src/endpoint_tests/datagram_unsupported.rs": {
-    "sha256": "43a900de36ed399c2eb00bec268ad938351952d07a697cdcdefcaf78ce1d37c3"
+    "sha256": "7fd6b873eeb9705ff71e16b381a93e036717520460d880d3bef1d1291670d114"
   },
   "crates/wasm/src/endpoint_tests/datagrams.rs": {
     "sha256": "e2f0ca30efc8e8d012ab28378237b40988990be1bdc630e12c6aafa6dd822852",
