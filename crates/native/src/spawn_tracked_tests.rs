@@ -448,3 +448,89 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
         drop(survivor);
     }
 }
+
+/// A panic inside quinn poisons the connection's mutex, so the session's
+/// teardown close and its eviction read panic too, while the first panic
+/// unwinds. Both are contained: the process survives, JavaScript hears the
+/// session ended and its counters are released. A panic escaping that drop
+/// would abort the process, so the scenario runs in a child.
+#[test]
+fn a_teardown_whose_quinn_calls_panic_still_releases_the_session() {
+    const CHILD: &str = "WT_TEARDOWN_PANIC_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env(CHILD, "1");
+        let name = std::thread::current().name().unwrap().to_owned();
+        crate::lib_tests::run_exact_child(command, &name, Duration::from_secs(30)).unwrap_or_else(
+            |reason| panic!("a panicking teardown took the process down: {reason}"),
+        );
+        return;
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(teardown_with_panicking_quinn_calls());
+}
+
+async fn teardown_with_panicking_quinn_calls() {
+    use crate::SessionEvent;
+    use crate::client::insecure_loopback_client_config;
+    use crate::server_spawn::{ShutdownOnDrop, spawn_server_instance};
+
+    let bound = Duration::from_secs(5);
+    let server_id = u64::MAX - 64;
+    let metrics = Arc::new(ServerMetrics::default());
+    let (session_tx, mut events) = tokio::sync::mpsc::channel(8);
+    let (shutdown_tx, port) = spawn_server_instance(crate::server_spawn::ServerSpawn {
+        session_tx: Some(session_tx),
+        ..crate::server_spawn::ServerSpawn::local(
+            server_id,
+            Arc::clone(&metrics),
+            crate::server_tls::build_default_dev_resolver().expect("resolver"),
+        )
+    })
+    .expect("server start");
+    let _shutdown = ShutdownOnDrop(Some(shutdown_tx));
+    let endpoint =
+        wtransport::Endpoint::client(insecure_loopback_client_config().expect("client cfg"))
+            .expect("client endpoint");
+    crate::panic_guard::PANIC_POINTS.lock().unwrap().extend([
+        (server_id, "receive"),
+        (server_id, "teardown close"),
+        (server_id, "teardown stats"),
+    ]);
+    let doomed = tokio::time::timeout(
+        bound,
+        endpoint.connect(&format!("https://127.0.0.1:{port}/")),
+    )
+    .await
+    .expect("the connect settles");
+    let event = tokio::time::timeout(bound, events.recv()).await;
+    let Ok(Some(SessionEvent::Accepted(accepted))) = event else {
+        panic!("expected the session, got {event:?}");
+    };
+    let event = tokio::time::timeout(bound, events.recv()).await;
+    let Ok(Some(SessionEvent::Closed { id, .. })) = event else {
+        panic!("JavaScript must hear the session ended, got {event:?}");
+    };
+    assert_eq!(id, accepted.id);
+    let deadline = tokio::time::Instant::now() + bound;
+    while metrics.sessions_active.load(Ordering::SeqCst) != 0 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the panicked session kept its counters"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        crate::panic_guard::PANIC_POINTS
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(owner, _)| *owner != server_id),
+        "both teardown calls panicked"
+    );
+    drop(doomed);
+}

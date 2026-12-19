@@ -13,6 +13,8 @@ use std::sync::Arc;
 /// `close()`, the only caller that aborts.
 pub(super) struct SessionEnd {
     pub(super) conn: wtransport::Connection,
+    /// The server, for a test's panic points.
+    owner: u64,
     counters: SessionCounters,
     session_metrics: Arc<session_registry::SessionMetrics>,
     events: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
@@ -34,6 +36,18 @@ enum EndState {
 
 impl SessionEnd {
     fn settle(&mut self, code: Option<u32>) {
+        self.settle_with(code, |conn| {
+            Some(conn.quic_connection().stats().datagrams_dropped)
+        });
+    }
+
+    /// Folds the connection's evictions, if `dropped` can read them, then
+    /// records the close and releases the counters whatever it returned.
+    fn settle_with(
+        &mut self,
+        code: Option<u32>,
+        dropped: impl FnOnce(&wtransport::Connection) -> Option<u64>,
+    ) {
         if self.state != EndState::Open {
             return;
         }
@@ -41,12 +55,37 @@ impl SessionEnd {
         let metrics = &self.counters.metrics;
         // The last read of this connection's evictions: the server total keeps
         // them once the session leaves the registry.
-        metrics.fold_transport_buffer_drops(
-            &self.session_metrics.datagrams_evicted_counted,
-            self.conn.quic_connection().stats().datagrams_dropped,
-        );
+        if let Some(dropped) = dropped(&self.conn) {
+            metrics.fold_transport_buffer_drops(
+                &self.session_metrics.datagrams_evicted_counted,
+                dropped,
+            );
+        }
         metrics.record_session_close(code);
         self.counters.release();
+    }
+
+    /// The end of a task that panicked. A panic inside quinn leaves the
+    /// connection's mutex poisoned, so every later quinn call panics too, and a
+    /// second panic escaping this drop while it unwinds would abort the
+    /// process. Each quinn call is contained on its own: the counters are
+    /// released even when the eviction count cannot be read.
+    fn settle_after_panic(&mut self) {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let owner = self.owner;
+        let conn = &self.conn;
+        // A close that panics leaves nothing to undo.
+        let _closed = catch_unwind(AssertUnwindSafe(|| {
+            panic_guard::panic_point(owner, "teardown close");
+            conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
+        }));
+        self.settle_with(None, |conn| {
+            catch_unwind(AssertUnwindSafe(|| {
+                panic_guard::panic_point(owner, "teardown stats");
+                conn.quic_connection().stats().datagrams_dropped
+            }))
+            .ok()
+        });
     }
 
     pub(super) async fn finish(&mut self, code: Option<u32>, reason: Option<String>, label: &str) {
@@ -82,9 +121,7 @@ impl Drop for SessionEnd {
             self.settle(None);
             return;
         }
-        self.conn
-            .close(wtransport::VarInt::from_u32(0), b"panic teardown");
-        self.settle(None);
+        self.settle_after_panic();
         let Some(tx) = self.events.take().filter(|_| self.announced) else {
             return;
         };
@@ -144,6 +181,7 @@ pub(super) async fn drive_accepted_session(
     );
     let mut end = SessionEnd {
         conn: connection.clone(),
+        owner: owner_server_id,
         counters: session_counters,
         session_metrics: Arc::clone(&session_metrics),
         events: stx,
