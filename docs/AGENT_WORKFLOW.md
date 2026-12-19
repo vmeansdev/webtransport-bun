@@ -39,6 +39,16 @@ On macOS, the mutation runner passes `-C strip=none` to the final disposable add
 - Before a timing-sensitive local run (loop reproducers, soak, fairness or latency numbers) run `bash scripts/check-load.sh`; it fails when the 1-minute load exceeds twice the core count, and a number taken above that measures the machine. Give any CPU-stress helper its own time limit so it ends even if its cleanup never runs.
 - When verifying browser/IWA or interop gates locally, prefer an installed local Chrome/Chromium when available, and build and run the local proof rather than stopping at missing build artifacts.
 
+## Rust lint exceptions
+
+The shared `[workspace.lints]` table and the standalone crates' tables deny the guide's lints; `scripts/check-rust-lints.ts` pins them to `docs/rust-lints/policy.json`. When clippy or rustc rejects code, in this order:
+
+1. Fix the code.
+2. If the lint must stay (an FFI `unsafe` module, an infallible trait method), add the narrowest `#[expect(lint, reason = "...")]` and a ledger row. An unfulfilled expectation fails the build, so it cannot go stale.
+3. Never use `#[allow]` or `#[warn]`, never lower or drop a table entry, and never `#[ignore]` a test without a reviewed `ignoredTests` entry. A real policy change edits the manifest and runs `bun scripts/check-rust-lints.ts --update` in the same reviewed diff.
+
+Run `bun run check:rust` before reporting Rust work done: it runs fmt, strict clippy for the workspace and the WASM crate (default, all features, wasm32), the lint policy gate and the fast repository gates.
+
 ## Source layout
 
 `packages/webtransport/src` is grouped by engine, then by domain:

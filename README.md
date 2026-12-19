@@ -565,7 +565,8 @@ From repository root:
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace -- -D clippy::all
+cargo clippy --locked --workspace --all-targets -- -D warnings
+bun run check:rust
 cargo test --workspace
 bun run typecheck
 bun test packages/

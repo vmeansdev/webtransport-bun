@@ -17,7 +17,9 @@ Access-control probes alone cannot establish rendering safety.
 
 ### Rust quality gates
 - `cargo fmt --check`
-- `cargo clippy --workspace -- -D clippy::all`
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`
+- `bun scripts/check-rust-lints.ts` (lint tables, `#[allow]`/`#[expect]`/`#[ignore]`, test-only features)
+- `bun run check:rust` runs both plus fmt, WASM clippy and the fast repository gates
 - `cargo test --workspace`
 
 ### Test requirements
