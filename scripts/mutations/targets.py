@@ -29,6 +29,8 @@ TARGETS = {
     5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
     5894: ('crates/native/src/event_batcher.rs', None, 'taken.await'),
     5909: ('crates/native/src/event_batcher.rs', None, 'self.callback.tsfn.release()'),
+    5911: ('crates/native/src/promise_napi.rs', None, 'Ok(JsError::from(napi::Error::from_reason(reason)).into_unknown(*env))'),
+    5912: ('crates/native/src/promise_napi.rs', None, 'self.send(Err(self.unsettled.to_string()))'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -37,6 +39,8 @@ ALTERNATE = {
     5867: 'false',
     5894: 'std::future::pending::<()>().await',
     5909: '()',
+    5911: 'env.create_error(napi::Error::from_reason(reason)).map(JsObject::into_unknown)',
+    5912: '()',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -98,6 +102,12 @@ ADDON = {
     5909: ("native/server/server-unreferenced-lifetime.test.ts",
            "a closed server lets the process exit while its handle is still held",
            ["child did not exit within 10000ms"]),
+    5911: ("native/internals/native-promise-settle.test.ts",
+           "rejects with the error an async fn method rejects with",
+           ['Expected: "GenericFailure"', "Received: undefined"]),
+    5912: ("native/internals/native-promise-settle.test.ts",
+           "rejects when its settler is dropped unsettled",
+           ["timeout after 3000ms: unsettled rejects"]),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.

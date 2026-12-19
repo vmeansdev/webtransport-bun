@@ -20681,11 +20681,11 @@
   ],
   "5897": [
     "crates/native/src/server_napi/ops.rs",
-    "        teardown::forget(self.core.server_id);\n        let close_log",
-    "        let close_log",
+    "            teardown::forget(core.server_id);\n",
+    "",
     "native",
     "server_napi::tests::a_closed_or_finalized_server_is_not_closed_again_at_teardown",
-    "close forgets it"
+    "close forgets it once drained"
   ],
   "5898": [
     "crates/native/src/server_napi.rs",
@@ -20713,16 +20713,16 @@
   ],
   "5901": [
     "crates/native/src/server_napi/ops.rs",
-    "        teardown::forget(self.core.server_id);\n        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })",
-    "        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move {\n            teardown::forget(core.server_id);\n            core.drain(close_log, CloseDrainTiming::production()).await\n        })",
+    "        self.core.closing.store(true, Ordering::Release);\n",
+    "",
     "native",
-    "server_napi::tests::close_takes_its_first_step_before_it_returns_and_outlives_its_handle",
-    "forgotten when close() returns"
+    "server_napi::tests::a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again",
+    "the teardown closed a closing server again"
   ],
   "5902": [
     "crates/native/src/server_napi/ops.rs",
-    "        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })",
-    "        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let close_log = core.begin_close();\n            core.drain(close_log, CloseDrainTiming::production()).await\n        })",
+    "        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let outcome = core.drain(close_log, CloseDrainTiming::production()).await;",
+    "        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let close_log = core.begin_close();\n            let outcome = core.drain(close_log, CloseDrainTiming::production()).await;",
     "native",
     "server_napi::tests::close_takes_its_first_step_before_it_returns_and_outlives_its_handle",
     "the accept loop is told to stop when close() returns"
@@ -20774,5 +20774,13 @@
     "native",
     "client::client_tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
     "forgotten when taken after it ended"
+  ],
+  "5910": [
+    "crates/native/src/server_napi/teardown.rs",
+    "            for callback in &core.callbacks {\n                callback.abandon();\n            }\n            // Its own close is draining: a second would only race it.\n            if core.closing.swap(true, Ordering::AcqRel) {\n                continue;\n            }\n",
+    "            // Its own close is draining: a second would only race it.\n            if core.closing.swap(true, Ordering::AcqRel) {\n                continue;\n            }\n            for callback in &core.callbacks {\n                callback.abandon();\n            }\n",
+    "native",
+    "server_napi::tests::a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_again",
+    "a closing server's callbacks are taken back at teardown"
   ]
 }

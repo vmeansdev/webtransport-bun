@@ -131,7 +131,9 @@ from split_shards import SPLITS
 # probe 5894, which runs in core. The server environment-teardown decision
 # adds six native probes (5895-5900), which open rust-guide-30. Its review
 # fixes add eight native probes: 5901-5906 open rust-guide-31 and 5907-5908
-# open rust-guide-32; the addon probe 5909 runs in core.
+# open rust-guide-32; the addon probe 5909 runs in core. The review of close's
+# promise adds the native probe 5910, which joins rust-guide-32, and addon
+# probes 5911-5912, which run in core; 5897 moves to the drain's end.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
@@ -191,7 +193,7 @@ def kind(number):
         return "rust-guide-ref-e"
     if 5895 <= number <= 5900:
         return "rust-guide-30"
-    if 5901 <= number <= 5908:
+    if 5901 <= number <= 5910 and number != 5909:
         return "rust-guide-31" if number <= 5906 else "rust-guide-32"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"
