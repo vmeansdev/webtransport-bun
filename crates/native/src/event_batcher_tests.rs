@@ -177,7 +177,8 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
             }
         }
     });
-    until("the backlog to fill", || backlog.pending() == limit).await;
+    // At least: a batcher that ignored the limit would sail past it.
+    until("the backlog to fill", || backlog.pending() >= limit).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(backlog.pending(), limit, "a stalled loop gets no more");
     assert_eq!(queue.lock().unwrap().len(), limit);
