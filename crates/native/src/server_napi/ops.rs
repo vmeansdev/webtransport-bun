@@ -8,51 +8,24 @@ impl ServerHandle {
         f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
     ) -> Result<T> {
         panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            let mut state =
+                self.core.state.lock().map_err(|_| {
+                    napi::Error::from_reason("E_INTERNAL: server state lock poisoned")
+                })?;
             f(&mut state)
         })
     }
 
-    /// Locks poisoned by an earlier panic are used as they are: the flag, the
-    /// shutdown sender and the event senders are each set in one step, and a
-    /// server that refused to close could never be stopped.
+    /// The registry entry goes first, so the environment's teardown never
+    /// closes a server a second time once its close has begun.
     pub(super) async fn close_impl(&self) -> Result<()> {
-        let close_log = panic_guard::catch_panic(|| {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(tx) = state.shutdown_tx.take() {
-                let _ = tx.send(());
-            }
-            crate::rate_limit::cleanup_server_entries(self.server_id);
-            crate::datagram_reflector::clear_owner(self.server_id);
-            crate::session_registry::close_all_for_owner(
-                self.server_id,
-                crate::SERVER_CLOSING_CLOSE_CODE,
-                crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-            );
-            self.session_tx
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            // Kept until the drain ends so its one socket note can be heard;
-            // the channel still closes before this close resolves.
-            Ok(self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take())
-        })?;
-        let metrics = Arc::clone(&self.metrics);
-        let close_err = wait_for_server_drain(
-            &metrics,
-            self.server_id,
-            CloseDrainTiming::production(),
-            &close_log,
-        )
-        .await;
-        drop(close_log);
-        // Sessions that were still draining re-created bucket entries for this
-        // server after the first cleanup; nothing can add more once drained.
-        crate::rate_limit::cleanup_server_entries(self.server_id);
-        if let Some(msg) = close_err {
+        teardown::forget(self.core.server_id);
+        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
+        if let Some(msg) = self
+            .core
+            .drain(close_log, CloseDrainTiming::production())
+            .await
+        {
             return Err(napi::Error::from_reason(msg));
         }
         Ok(())
@@ -60,24 +33,25 @@ impl ServerHandle {
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
         panic_guard::catch_panic(|| {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            let state =
+                self.core.state.lock().map_err(|_| {
+                    napi::Error::from_reason("E_INTERNAL: server state lock poisoned")
+                })?;
             // First, so the counters read below include the live sessions'
             // receive-buffer evictions it folds in.
-            let quic = crate::session_registry::owner_quic_aggregate(self.server_id);
+            let quic = crate::session_registry::owner_quic_aggregate(self.core.server_id);
             let mut snapshot = self
+                .core
                 .metrics
                 .snapshot(Some(state.tls_resolver.metrics_snapshot()));
             snapshot.native_session_registry_entries =
-                crate::session_registry::owner_entry_count(self.server_id) as u32;
+                crate::session_registry::owner_entry_count(self.core.server_id) as u32;
             snapshot.native_tracked_tasks =
-                crate::spawn_tracked::server_task_count(self.server_id) as u32;
+                crate::spawn_tracked::server_task_count(self.core.server_id) as u32;
             snapshot.native_rate_limit_entries =
-                crate::rate_limit::owner_entry_count(self.server_id) as u32;
+                crate::rate_limit::owner_entry_count(self.core.server_id) as u32;
             snapshot.native_async_ops_pending =
-                crate::async_ops::owner_pending(self.server_id).min(u32::MAX as u64) as u32;
+                crate::async_ops::owner_pending(self.core.server_id).min(u32::MAX as u64) as u32;
             let (bidi, uni_send, uni_recv) = crate::client_stream::live_native_stream_handles();
             snapshot.native_bidi_handles_live = bidi as u32;
             snapshot.native_uni_send_handles_live = uni_send as u32;
@@ -125,7 +99,7 @@ impl ServerHandle {
                 }
             },
         };
-        crate::datagram_reflector::set_rule(self.server_id, compiled).map_err(|error| {
+        crate::datagram_reflector::set_rule(self.core.server_id, compiled).map_err(|error| {
             wt_from_reason(format!(
                 "E_INTERNAL: cannot start datagram reflector: {error}"
             ))

@@ -229,6 +229,7 @@ export const __TESTING__ = {
 		native?.nativeStreamHandlesSnapshot?.(),
 	nativeAwaitProbeSnapshotForTests: () => native?.nativeAwaitProbeSnapshot?.(),
 	nativeEventBatchersLiveForTests: () => native?.nativeEventBatchersLive?.(),
+	nativeUnclosedServersForTests: () => native?.nativeUnclosedServers?.(),
 	pacerStatsForwardsForTests: pacerStatsForwards,
 	nativeErrorCodes: KNOWN_ERROR_CODES,
 	extractMessageErrorCodeForTests: extractMessageErrorCode,

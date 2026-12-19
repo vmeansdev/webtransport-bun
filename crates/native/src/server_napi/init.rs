@@ -15,12 +15,14 @@ impl ServerHandle {
         state: ServerRuntimeState,
     ) -> Self {
         Self {
-            server_id,
             port,
-            metrics,
-            session_tx: Mutex::new(None),
-            log_tx: Mutex::new(None),
-            state: Mutex::new(state),
+            core: Arc::new(ServerCore {
+                server_id,
+                metrics,
+                session_tx: Mutex::new(None),
+                log_tx: Mutex::new(None),
+                state: Mutex::new(state),
+            }),
         }
     }
 
@@ -29,7 +31,7 @@ impl ServerHandle {
         reason = "takes the JS ServerHandle constructor arguments unchanged, as napi passes them"
     )]
     pub(super) fn new_impl(
-        _env: Env,
+        mut env: Env,
         port: u32,
         host: String,
         debug: bool,
@@ -40,6 +42,8 @@ impl ServerHandle {
         on_session: JsFunction,
         log_fn: JsFunction,
     ) -> Result<Self> {
+        // Before the server exists, so a refused hook refuses the create.
+        let env_key = super::teardown::watch_env(&mut env)?;
         panic_guard::catch_panic(|| {
             let session_sink = session_callback_bridge(&on_session)?;
             let log_sink = crate::log_callback_bridge(&log_fn)?;
@@ -129,10 +133,8 @@ impl ServerHandle {
                 }
             }
 
-            Ok(Self {
+            let core = Arc::new(ServerCore {
                 server_id,
-                // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.
-                port: u32::from(bound_port),
                 metrics,
                 session_tx: Mutex::new(session_tx),
                 log_tx: Mutex::new(log_tx),
@@ -142,6 +144,12 @@ impl ServerHandle {
                     explicit_default_cert: !tls_config.default_cert_pem.trim().is_empty()
                         && !tls_config.default_key_pem.trim().is_empty(),
                 }),
+            });
+            super::teardown::note_open(&core, env_key, crate::RUNTIME.handle().clone());
+            Ok(Self {
+                // Prefer OS-reported bind port so port:0 surfaces a real listen port to JS.
+                port: u32::from(bound_port),
+                core,
             })
         })
     }

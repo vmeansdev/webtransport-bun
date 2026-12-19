@@ -247,6 +247,9 @@ export interface NativeAddon {
 	/** Event batcher tasks still running, server and client (absent on older
 	 * prebuilt addons). Diagnostic only. */
 	nativeEventBatchersLive?: () => number;
+	/** Open servers a JS environment's teardown would still close (absent on
+	 * older prebuilt addons). Diagnostic only. */
+	nativeUnclosedServers?: () => number;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;

@@ -61,6 +61,13 @@ pub fn native_event_batchers_live() -> u32 {
     crate::live_event_batchers() as u32
 }
 
+/// Open servers a JavaScript environment's teardown would still close: each
+/// one from its create until it is closed or finalized. Diagnostic only.
+#[napi]
+pub fn native_unclosed_servers() -> u32 {
+    crate::server_napi::unclosed_servers() as u32
+}
+
 /// Which delivery path payloads actually took this process: `"arraybuffer"`
 /// (default) or `"buffer-copy"` (the `WEBTRANSPORT_PAYLOAD_DELIVERY` escape
 /// hatch). Read-only — it reports the already-resolved decision and neither

@@ -322,6 +322,20 @@ Streams are exposed as Node streams implemented in JS:
      and its handle) are not counted as work `close()` waits for; a close
      that reaches its abort phase aborts them after the session sweep, and
      each aborted bridge resets or stops its stream
+   - a server whose JavaScript environment (a worker, say) is torn down
+     without `close()` is closed by that environment's cleanup hook through
+     the same steps, because a runtime need not finalize the server's handle
+     at teardown (Deno 2.9.3 does not, and the server kept accepting). Each
+     server is noted under its environment at create and forgotten when
+     `close()` begins or its handle is finalized, so the hook never closes a
+     server twice and one hook per environment serves all its servers. The
+     hook runs on the environment's JS thread, so it only starts the close:
+     stopping the accept loop, closing every session and ending session
+     events never wait, and the drain runs on the server runtime's handle
+     taken at create, within `close()`'s own grace, abort and socket bounds.
+     Nothing in JavaScript is left to settle; a drain that times out is
+     reported on stderr. The client's environment hook
+     (`client/env_teardown.rs`) shares the bookkeeping in `env_teardown.rs`.
 2. Session close:
    - stop read/write tasks
    - resolve/reject pending datagram send Promises

@@ -20,12 +20,14 @@ static SERVER_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 #[napi]
 pub struct ServerHandle {
-    server_id: u64,
     port: u32,
-    metrics: Arc<ServerMetrics>,
-    session_tx: Mutex<Option<tokio::sync::mpsc::Sender<SessionEvent>>>,
-    log_tx: Mutex<Option<tokio::sync::mpsc::Sender<LogEvent>>>,
-    state: Mutex<ServerRuntimeState>,
+    core: Arc<ServerCore>,
+}
+
+impl Drop for ServerHandle {
+    fn drop(&mut self) {
+        teardown::forget(self.core.server_id);
+    }
 }
 
 // The constructor has an impl of its own because napi emits each method twice
@@ -101,10 +103,10 @@ impl ServerHandle {
         // different bytes. Keep the copy.
         let payload = payload.as_ref().to_vec();
         crate::session::send_datagram_mirror_for_owner(
-            self.server_id,
+            self.core.server_id,
             &targets,
             &payload,
-            &self.metrics,
+            &self.core.metrics,
         )
         .into_napi()
     }
@@ -124,10 +126,10 @@ impl ServerHandle {
         payload: Uint8Array,
     ) -> crate::datagram_mirror::DatagramMirrorAdmission {
         crate::session::send_datagram_mirror_paced_for_owner(
-            self.server_id,
+            self.core.server_id,
             targets,
             payload.to_vec(),
-            &self.metrics,
+            &self.core.metrics,
         )
         .map(crate::datagram_mirror::MirrorOutcome::into_admission_napi)
         .unwrap_or_else(crate::datagram_mirror::DatagramMirrorAdmission::unpaced)
@@ -139,7 +141,7 @@ impl ServerHandle {
         max: Option<u32>,
     ) -> Vec<crate::datagram_mirror::MirrorReportEntry> {
         let max = max.unwrap_or(u32::MAX) as usize;
-        crate::egress_pacer::drain_reports(self.server_id, max)
+        crate::egress_pacer::drain_reports(self.core.server_id, max)
             .into_iter()
             .map(|(target, code)| crate::datagram_mirror::MirrorReportEntry { target, code })
             .collect()
@@ -283,6 +285,10 @@ fn send_path_diagnostics_control(phase: Option<&str>) -> napi::Result<String> {
 
 mod init;
 mod ops;
+mod teardown;
+
+use teardown::ServerCore;
+pub(crate) use teardown::unclosed_servers;
 
 #[cfg(test)]
 #[path = "server_napi_tests.rs"]
