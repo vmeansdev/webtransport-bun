@@ -1061,7 +1061,7 @@
     ]
   },
   "crates/native/src/event_batcher_tests.rs": {
-    "sha256": "b4eaed540e0c21ea68017c5b1662fa1f20bce2522f1675b6a879f5e0cffe36a6",
+    "sha256": "636d3d681f925c7549ddb620ccc9476acde0a9368dc2b7ccaacab9e31f92fe9f",
     "candidates": [
       "let delivered: Delivered = Arc::default();",
       ".unwrap_or_else(|_| panic!(\"timed out waiting for {what}\"));",

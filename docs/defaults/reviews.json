@@ -2516,8 +2516,8 @@
   },
   "file/crates/native/src/event_batcher_tests.rs": {
     "decision": "no-default",
-    "digest": "9cde55d66035be1fea3d8b905804881e08b2508bccf7c7ac302b247eda397b2d",
-    "reason": "crates/native/src/event_batcher_tests.rs: phase 8 core and IO — 01331c2e and 07532063 Test the backlog bound under a stalled consumer, delivery order after resume, release on a finalized callback and on a refused call, and the derived limit values. Test code only; no default."
+    "digest": "f1fcc2a1503048b82e6189c2dc80bc4f269f865b8796f2e2602e6045656490c0",
+    "reason": "crates/native/src/event_batcher_tests.rs: phase 8 core and IO — 01331c2e, 07532063 and d4b96cf3 Test the backlog bound under a stalled consumer, delivery order after resume, release on a finalized callback and on a refused call, and the derived limit values. Test code only; no default."
   },
   "id/native.tsfn_backlog_limit": {
     "decision": "registered",
