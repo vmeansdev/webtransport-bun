@@ -85,6 +85,24 @@ function skipNonCode(src: string, i: number): number | undefined {
 	return undefined;
 }
 
+/** `src` with every comment and literal blanked, newlines and offsets kept,
+ * so a search of it finds only code. */
+export function codeOnly(src: string): string {
+	let out = "";
+	let i = 0;
+	while (i < src.length) {
+		const skipped = skipNonCode(src, i);
+		if (skipped === undefined) {
+			out += src[i];
+			i++;
+			continue;
+		}
+		out += src.slice(i, skipped).replace(/[^\n]/g, " ");
+		i = skipped;
+	}
+	return out;
+}
+
 export function findAttributes(src: string): Attribute[] {
 	const out: Attribute[] = [];
 	let line = 1;

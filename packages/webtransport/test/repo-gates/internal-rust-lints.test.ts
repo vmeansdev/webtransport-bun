@@ -281,6 +281,58 @@ describe("rust lint policy gate", () => {
 		);
 	}, 25_000);
 
+	describe("addon promises settle through promise_napi", () => {
+		const ASYNC_FN =
+			"#[napi] async fn settles through napi-rs's unguarded threadsafe function";
+		const lines = (root: string) =>
+			readFileSync(join(root, NATIVE_LIB), "utf8").split("\n").length;
+
+		it("rejects a #[napi] async fn, past docs and other attributes", () => {
+			const root = copyRepo();
+			const at = lines(root) + 1;
+			append(
+				root,
+				NATIVE_LIB,
+				'\n#[napi(ts_args_type = "chunk: [Buffer]")]\n/// Reads.\n#[expect(clippy::unused_async, reason = "x")]\npub(crate) async fn read() {}\n',
+			);
+			expectRejected(root, `${NATIVE_LIB}:${at}: ${ASYNC_FN}`);
+			const bare = copyRepo();
+			append(bare, NATIVE_LIB, "\n#[napi_derive::napi]\nasync fn wait() {}\n");
+			expectRejected(bare, ASYNC_FN);
+		}, 25_000);
+
+		it("rejects Env::spawn_future and execute_tokio_future", () => {
+			const root = copyRepo();
+			const at = lines(root) + 1;
+			append(
+				root,
+				NATIVE_LIB,
+				"\nfn a(env: napi::Env) { let _ = env.spawn_future(async { Ok(()) }); }\nfn b() { napi::bindgen_prelude::execute_tokio_future(); }\n",
+			);
+			expectRejected(
+				root,
+				`${NATIVE_LIB}:${at}: spawn_future settles through napi-rs's unguarded threadsafe function; use env.spawn_settled`,
+			);
+			expectRejected(
+				root,
+				`${NATIVE_LIB}:${at + 1}: execute_tokio_future settles through`,
+			);
+		}, 25_000);
+
+		it("accepts a plain async fn, a #[napi] fn returning a promise, and mentions outside code", () => {
+			const root = copyRepo();
+			append(
+				root,
+				NATIVE_LIB,
+				'\npub async fn helper() {}\n#[napi]\npub fn read(env: napi::Env) -> napi::Result<napi::JsObject> { todo!() }\n// env.spawn_future and #[napi] async fn\nconst _S: &str = "#[napi] async fn execute_tokio_future";\n#[napi]\nimpl X {}\n',
+			);
+			const res = runGate(root);
+			expect(res.stderr, "no diagnostics").toBe("");
+			expect(res.status).toBe(0);
+			expect(res.stdout).toContain("#[napi] items with no async fn");
+		}, 25_000);
+	});
+
 	it("rejects losing a pinned #![forbid(unsafe_code)]", () => {
 		const root = copyRepo();
 		edit(root, "crates/adversary/src/main.rs", "#![forbid(unsafe_code)]\n", "");

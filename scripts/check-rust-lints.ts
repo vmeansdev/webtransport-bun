@@ -18,6 +18,9 @@
  *  5. Test-only features (dev-insecure) stay out of default features,
  *     non-dev dependencies and the production wasm and addon builds, and the
  *     compile_error! guard against a shipped dev-insecure build stays.
+ *  6. The addon settles every promise through promise_napi: no #[napi]
+ *     async fn and no Env::spawn_future or execute_tokio_future in
+ *     crates/native/src (a terminated Node worker aborted on them).
  *
  *   bun scripts/check-rust-lints.ts           check
  *   bun scripts/check-rust-lints.ts --update  accept the current lint tables
@@ -40,6 +43,7 @@ import {
 	checkManifests,
 	updatedManifests,
 } from "./checks/rust-lints/manifests.ts";
+import { checkNapiPromises } from "./checks/rust-lints/napi-promises.ts";
 import { checkSources } from "./checks/rust-lints/sources.ts";
 
 if (process.env.CHECK_RUST_LINTS_ROOT && rootOverride === undefined) {
@@ -81,6 +85,7 @@ checkLintFlags();
 checkCiSteps();
 const stats = checkSources(policy);
 checkInsecureFeatures(policy);
+const napiItems = checkNapiPromises();
 
 if (violations.length > 0) {
 	for (const v of violations) console.error(`${v.location}: ${v.message}`);
@@ -88,5 +93,5 @@ if (violations.length > 0) {
 	process.exit(1);
 }
 console.log(
-	`rust lint policy passed: ${manifests} manifests, ${stats.files} Rust files, ${stats.expects} #[expect] with reasons, ${stats.ignored} reviewed #[ignore]`,
+	`rust lint policy passed: ${manifests} manifests, ${stats.files} Rust files, ${stats.expects} #[expect] with reasons, ${stats.ignored} reviewed #[ignore], ${napiItems} #[napi] items with no async fn`,
 );

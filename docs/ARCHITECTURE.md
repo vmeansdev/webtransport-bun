@@ -361,7 +361,9 @@ Streams are exposed as Node streams implemented in JS:
      and sink waits settle the same way: each handle keeps its state in an
      `Arc` core, and every call's future owns a clone of it, so a handle
      finalized with a call in flight (the finalizer still marks the stream
-     abandoned) leaves the call's state intact. A stream write copies its chunk on the JS thread as the
+     abandoned) leaves the call's state intact. No `#[napi] async fn`,
+     `Env::spawn_future` or `execute_tokio_future` remains in the addon, and
+     `scripts/check-rust-lints.ts` refuses one. A stream write copies its chunk on the JS thread as the
      arguments are read: a napi-rs `Buffer` argument dropped by the write's
      future on a runtime thread is released through the environment that
      loaded the addon first, which crashed a worker that wrote. The client's environment
