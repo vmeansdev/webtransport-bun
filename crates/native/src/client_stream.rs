@@ -29,6 +29,7 @@ mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
 mod write_admit;
+mod write_error;
 mod write_gate;
 
 #[cfg(test)]

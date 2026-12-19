@@ -3,7 +3,8 @@
 use super::send_admission::Turn;
 use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
-use super::write_gate::{WriteError, WriteTurn, note_write_timeout, optional};
+use super::write_error::WriteError;
+use super::write_gate::{WriteTurn, note_write_timeout, optional};
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};

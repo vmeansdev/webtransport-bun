@@ -14,7 +14,7 @@ TARGETS = {
     166: ('crates/native/src/client_stream/uni_recv_init.rs', None, '!self.released.swap(true, Ordering::AcqRel)'),
     286: ('crates/native/src/read_group/shared.rs', None, 'rejected.is_none()'),
     295: ('crates/native/src/read_group/shared.rs', None, 'credit.available.load(Ordering::Acquire) > 0'),
-    356: ('crates/native/src/server_accept/session_driver.rs', None, 'tx\n                .send(SessionEvent::Closed { id, code, reason })\n                .await\n                .is_err()'),
+    356: ('crates/native/src/server_accept/session_end.rs', None, 'tx\n                .send(SessionEvent::Closed { id, code, reason })\n                .await\n                .is_err()'),
     357: ('crates/native/src/server_accept/datagram_loop.rs', None, '!datagram_reflector::any_installed()'),
     360: ('crates/native/src/server_accept/datagram_loop.rs', None, 'server_metrics::ServerMetrics::session_queue_cannot_fit(\n                    &sm_dgram.queued_bytes,\n                    lim_dgram.max_queued_bytes_per_session,\n                    lim_dgram.max_datagram_size as u64,\n                )'),
     367: ('crates/native/src/server_accept/session_driver.rs', 'if arrival == session_registry::Arrival::EarlyData {', 'arrival == session_registry::Arrival::EarlyData'),

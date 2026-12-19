@@ -18528,7 +18528,7 @@
     "the other session must survive"
   ],
   "5623": [
-    "crates/native/src/server_accept/session_driver.rs",
+    "crates/native/src/server_accept/session_end.rs",
     "            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");",
     "            let _ = conn.quic_connection();",
     "native",
@@ -18536,7 +18536,7 @@
     "the peer must see the close"
   ],
   "5624": [
-    "crates/native/src/server_accept/session_driver.rs",
+    "crates/native/src/server_accept/session_end.rs",
     ".filter(|_| self.announced)",
     ".filter(|_| false)",
     "native",
@@ -20264,7 +20264,7 @@
     "script build:wasm:dist passes a cargo feature to a production build"
   ],
   "5843": [
-    "crates/native/src/server_accept/session_driver.rs",
+    "crates/native/src/server_accept/session_end.rs",
     "            catch_unwind(AssertUnwindSafe(|| {\n                panic_guard::panic_point(owner, \"teardown stats\");\n                conn.quic_connection().stats().datagrams_dropped\n            }))\n            .ok()\n",
     "            Some({\n                panic_guard::panic_point(owner, \"teardown stats\");\n                conn.quic_connection().stats().datagrams_dropped\n            })\n",
     "native",
@@ -20272,7 +20272,7 @@
     "a panicking teardown took the process down"
   ],
   "5844": [
-    "crates/native/src/server_accept/session_driver.rs",
+    "crates/native/src/server_accept/session_end.rs",
     "        let _closed = catch_unwind(AssertUnwindSafe(|| {\n            panic_guard::panic_point(owner, \"teardown close\");\n            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");\n        }));\n",
     "        {\n            panic_guard::panic_point(owner, \"teardown close\");\n            conn.close(wtransport::VarInt::from_u32(0), b\"panic teardown\");\n        }\n",
     "native",

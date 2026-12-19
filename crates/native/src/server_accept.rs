@@ -5,6 +5,7 @@ mod datagram_loop;
 mod handshake;
 mod session_counters;
 mod session_driver;
+mod session_end;
 mod stream_accept;
 mod stream_create;
 

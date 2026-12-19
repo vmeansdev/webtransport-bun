@@ -4,14 +4,13 @@
 
 use super::state::{SendAbort, session_closed_error};
 use super::write_admit::WriteTarget;
-use crate::stream_fault::{E_SESSION_CLOSED, StreamFault};
+use super::write_error::{E_BACKPRESSURE_TIMEOUT, WriteError};
+use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::Instant;
-
-const E_BACKPRESSURE_TIMEOUT: &str = "E_BACKPRESSURE_TIMEOUT";
 
 /// The RESET_STREAM code for a half a failed write left truncated: the one
 /// the JS layer resets with after a write fails with a local error.
@@ -132,26 +131,6 @@ impl WriteGate {
         };
         *self.fin() = FinState::FinQueued;
         Ok(held)
-    }
-}
-
-/// Why a write stopped admitting pieces.
-pub(super) enum WriteError {
-    /// A timeout or the session's end: the half keeps it as its fault when
-    /// the write was cut short after a prefix.
-    Fault(StreamFault),
-    /// Reported to this write only.
-    Only(napi::Error),
-}
-
-impl WriteError {
-    pub(super) const TIMEOUT: Self = Self::Fault(StreamFault::Code(E_BACKPRESSURE_TIMEOUT));
-    pub(super) const SESSION_CLOSED: Self = Self::Fault(StreamFault::Code(E_SESSION_CLOSED));
-}
-
-impl From<napi::Error> for WriteError {
-    fn from(error: napi::Error) -> Self {
-        Self::Only(error)
     }
 }
 

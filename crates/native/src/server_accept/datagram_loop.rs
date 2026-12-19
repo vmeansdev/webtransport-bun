@@ -1,6 +1,6 @@
 //! Server-side datagram receive loop, reflector fast-path, and session close emission.
 
-use super::session_driver::SessionEnd;
+use super::session_end::SessionEnd;
 use crate::close_info::{extract_close_info, resolve_close_info};
 use crate::{
     datagram_reflector, panic_guard, rate_limit, server_metrics, session, session_registry,
