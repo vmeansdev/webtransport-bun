@@ -27,14 +27,14 @@ TARGETS = {
     794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
     5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
     5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
-    5894: ('crates/native/src/event_batcher.rs', None, 'self.0.close()'),
+    5894: ('crates/native/src/event_batcher.rs', None, 'taken.await'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
 ALTERNATE = {
     5800: '0',
     5867: 'false',
-    5894: '()',
+    5894: 'std::future::pending::<()>().await',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.

@@ -1,8 +1,10 @@
 /**
  * A native server's event batcher stops draining while its JS callback holds
  * a full backlog of untaken batches. A worker torn down with that backlog
- * still ends the batcher: the runtime finalizes the callback with the
- * environment, which releases the wait, so nothing outlives the worker.
+ * still ends the batcher, so nothing outlives the worker: the runtime either
+ * runs the queued conversions as it tears the environment down (Bun 1.4.5
+ * does, taking every batch) or finalizes the callback, and either one
+ * releases the wait.
  */
 import { describe, expect, it } from "bun:test";
 import {
