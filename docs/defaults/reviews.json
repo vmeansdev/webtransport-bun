@@ -271,8 +271,8 @@
   },
   "file/crates/reference/src/load_client/deadline.rs": {
     "decision": "no-default",
-    "digest": "ab16eacb9c19edc53f36b88951c139290811d07290899cb95f9436d2b1963395",
-    "reason": "crates/reference/src/load_client/deadline.rs: phase 8 audit — 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
+    "digest": "ead6096313c5a28ae170cead9306ed82a56715c10fca647f242396d2879dd362",
+    "reason": "crates/reference/src/load_client/deadline.rs: phase 8 audit — cb594236 Share load-client's reused-buffer datagram helpers so session.rs fits the 300-line structure cap; 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/classify.rs": {
     "decision": "no-default",
@@ -296,8 +296,8 @@
   },
   "file/crates/wasm/src/endpoint/state.rs": {
     "decision": "no-default",
-    "digest": "3b377f501468f0d3b0a2905b9bf4bbfce0a837e9f4172fddcdb9a1a3d1e2d566",
-    "reason": "crates/wasm/src/endpoint/state.rs: phase 8 audit — b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other; 1bfea7a2 Emit WASM session flow grants by walking the session's fields in place instead of collecting the live sessions into a Vec on every drive. No shipped default is added or changed."
+    "digest": "78323c93c86b88315c7536bd3e42d031879a079dee52e54e7b230edffedf7a88",
+    "reason": "crates/wasm/src/endpoint/state.rs: phase 8 audit — 5308adc5 Move the WASM InStream type into in_stream.rs so endpoint/state.rs fits the 300-line structure cap; b555bc39 Hold a WASM peer stream's request or WebTransport state in one role enum so the fields of one role cannot be set on the other; 1bfea7a2 Emit WASM session flow grants by walking the session's fields in place instead of collecting the live sessions into a Vec on every drive. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/stream_dispatch.rs": {
     "decision": "no-default",
@@ -376,8 +376,8 @@
   },
   "file/crates/native/src/client_stream/write_admit.rs": {
     "decision": "no-default",
-    "digest": "bf16d552597b3c3026708a832adcc3ab2e22f911cd3735c8fc5e968145869931",
-    "reason": "crates/native/src/client_stream/write_admit.rs: phase 8 audit — 293ef9b1 Cut a stream write into pieces from one shared buffer so a write larger than one reservation is not copied again; b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
+    "digest": "6f3cf383fdc486a95456e058353a0413668e5df2e3cf6848723f200040446b76",
+    "reason": "crates/native/src/client_stream/write_admit.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap; 293ef9b1 Cut a stream write into pieces from one shared buffer so a write larger than one reservation is not copied again; b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/session_lifecycle/closing.rs": {
     "decision": "no-default",
@@ -501,8 +501,8 @@
   },
   "file/crates/reference/src/load_client/session.rs": {
     "decision": "no-default",
-    "digest": "d225a56e09844f4125176e462e33b39ab46019cd0d43c6d01ab18f6e632c54c9",
-    "reason": "crates/reference/src/load_client/session.rs: phase 8 audit — 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
+    "digest": "14a7661f5fe35b35e28d489cad07710b50eca7e58a4d69cb4b097dc5a7ff2aa0",
+    "reason": "crates/reference/src/load_client/session.rs: phase 8 audit — cb594236 Share load-client's reused-buffer datagram helpers so session.rs fits the 300-line structure cap; 5f5c3db9 Reuse one buffer per load-client session for datagram payload text. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/congestion/bbr/bw_estimation.rs": {
     "decision": "no-default",
@@ -731,8 +731,8 @@
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
-    "digest": "6cc10dc7e0f88d440e70f7ca99f9adc9b073f848b287f4ac6e3f4504546cb407",
-    "reason": "Threads the same Option and splits the coarse probe phase into datagram/uni/bidi/bidi-reset/stop-sending with distinct open vs opening marks (those names cover only the two await windows; the operation phase is re-marked right after the opening resolves); probe_timeout() and every probe deadline untouched; marks are free relaxed-atomic stores, no I/O, no allocation."
+    "digest": "2ac38be3da8e905c049a363d21718da771f5f172573ba9365d180e09d799ecc9",
+    "reason": "crates/reference/src/load_client/probes.rs: phase 8 audit — cb594236 Share load-client's reused-buffer datagram helpers so session.rs fits the 300-line structure cap. No shipped default is added or changed."
   },
   "file/crates/reference/src/load_client/stats.rs": {
     "decision": "no-default",
@@ -1201,8 +1201,8 @@
   },
   "file/crates/native/src/client_stream.rs": {
     "decision": "no-default",
-    "digest": "a8d41cde6688b60c19eeb8a6a03faee861d5a0a0dbff3f1fddd33e233471bb37",
-    "reason": "crates/native/src/client_stream.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field; aca032d3 Take a stopped bridge's queue back at its start and hold write_tx through dispose's lazy-send end.; review fixes — 7547616f Report an aborted stream bridge as a closed session, not a contained panic. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "a87e386dfb027a14ab53a8fee7090fbb58690a824a2c63f2833e3f15764e86e3",
+    "reason": "crates/native/src/client_stream.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bidi_handle.rs": {
     "decision": "no-default",
@@ -1411,13 +1411,13 @@
   },
   "file/crates/native/src/server_accept.rs": {
     "decision": "no-default",
-    "digest": "c1fe337749867ff5932f282e86cb7121ab1251141171de744eb6be92bf5b6f3d",
-    "reason": "crates/native/src/server_accept.rs: wave 2 — 3e7c6d2c Record the worker-thread environment reads that stay as exceptions; 802be3a4 End the accept loop when its endpoint is lost; 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "b1cf43c18c096f22d9931e69429edd775e6a2ceb7c7b9c53fbf9c57277b085ee",
+    "reason": "crates/native/src/server_accept.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
-    "digest": "f5a0683b134600fc4ec8f95ee4f0afaefb0e0f31d4bac254fedaf06d3bebfd89",
-    "reason": "crates/native/src/server_accept/datagram_loop.rs: No shipped default value changes. Commits: Pass one session context to the server's per-session loops instead of eight loose arguments; Wake datagram sends when stream data frees the global budget so none waits for its deadline; Confine a connection's panic to its own session so one bad peer cannot end every session on the server; Ignore failed stderr writes in native reports so a closed log pipe cannot skip a panic's teardown; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "818411bad472fe4c563c14de50943a12314b9cf4e9062b322f4bab2c53534c31",
+    "reason": "crates/native/src/server_accept/datagram_loop.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/handshake_tests.rs": {
     "decision": "no-default",
@@ -1431,8 +1431,8 @@
   },
   "file/crates/native/src/server_accept/session_driver.rs": {
     "decision": "no-default",
-    "digest": "c7ccdee044047e6b4252d53bd4a27db2d78824d279b7fcea31a09fbbc04900cc",
-    "reason": "crates/native/src/server_accept/session_driver.rs: phase 8 audit — 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process; 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently; 0c3e4370 Track a server session's end as one Open, Settled or Finished state instead of two booleans so an impossible pair cannot be written. No shipped default is added or changed."
+    "digest": "010a297d4dc828847fef9b66e750f7523e16526c1c9d7dd35b5a859943283709",
+    "reason": "crates/native/src/server_accept/session_driver.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process; 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently; 0c3e4370 Track a server session's end as one Open, Settled or Finished state instead of two booleans so an impossible pair cannot be written. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/stream_accept.rs": {
     "decision": "no-default",
@@ -1731,8 +1731,8 @@
   },
   "file/crates/wasm/src/endpoint.rs": {
     "decision": "no-default",
-    "digest": "6263dab0015b94ef20d3e009c46d8dcd78ab4358f37aefc7f674dfc6b1e4b5a2",
-    "reason": "crates/wasm/src/endpoint.rs: phase 8 audit — eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
+    "digest": "41a20e4d51b05e047950c4a4e73efa733c2b7e5e6075dc594e71b77058917e39",
+    "reason": "crates/wasm/src/endpoint.rs: phase 8 audit — 5308adc5 Move the WASM InStream type into in_stream.rs so endpoint/state.rs fits the 300-line structure cap; eaa176ea Write WASM transmits into the host buffer straight from the scratch packet so each packet is not first copied into its own Vec. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint/build.rs": {
     "decision": "no-default",
@@ -1971,8 +1971,8 @@
   },
   "file/crates/native/src/client_stream/write_gate.rs": {
     "decision": "no-default",
-    "digest": "4c5549f70d62c3361158f37cb5be992887ac233b57903f3210cb1852a28cd17a",
-    "reason": "crates/native/src/client_stream/write_gate.rs: phase 8 audit — b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
+    "digest": "ee82af6c51d20dff694ce2b39da2702b2ee44cdd75b00c3f110c44789db939e9",
+    "reason": "crates/native/src/client_stream/write_gate.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap; b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_gate_tests.rs": {
     "decision": "no-default",
@@ -2483,5 +2483,20 @@
     "decision": "no-default",
     "digest": "60c9d35d6adca3ff8d3d2735842c468c5f1119a32ffb0d87ca453ad74a8208af",
     "reason": "crates/wasm/src/governor/budget_streams.rs: phase 8 audit — 4b951ccc Return the per-session stream cap refusal as a static string because a peer can reach it once per stream open. No shipped default is added or changed."
+  },
+  "file/crates/native/src/client_stream/write_error.rs": {
+    "decision": "no-default",
+    "digest": "64e33f554bca1297744716f3b0291abc2ad181351938cd83657b851689f07604",
+    "reason": "crates/native/src/client_stream/write_error.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_accept/session_end.rs": {
+    "decision": "no-default",
+    "digest": "ddf10f363ddaab6b5a818edc7033e8462f802244a5a188e5d16f47f0778005be",
+    "reason": "crates/native/src/server_accept/session_end.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
+  },
+  "file/crates/wasm/src/endpoint/in_stream.rs": {
+    "decision": "no-default",
+    "digest": "9d174fdbaddd514cd79ee212b42f89392b5f3159253cdcf4b72b3dac33776fed",
+    "reason": "crates/wasm/src/endpoint/in_stream.rs: phase 8 audit — 5308adc5 Move the WASM InStream type into in_stream.rs so endpoint/state.rs fits the 300-line structure cap. No shipped default is added or changed."
   }
 }
