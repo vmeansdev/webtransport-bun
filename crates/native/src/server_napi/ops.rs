@@ -1,19 +1,52 @@
 //! ServerHandle lifecycle, TLS rotation, metrics snapshot, and datagram reflector helpers.
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+
+/// What a TLS rotation's promise rejects with when its task ends without
+/// settling it.
+const ROTATION_UNSETTLED: &str = "E_INTERNAL: server TLS rotation ended unsettled";
+
+fn with_core_state<T>(
+    core: &ServerCore,
+    f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
+) -> Result<T> {
+    panic_guard::catch_panic(|| {
+        let mut state = core
+            .state
+            .lock()
+            .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+        f(&mut state)
+    })
+}
 
 impl ServerHandle {
     pub(super) fn with_state<T>(
         &self,
         f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
     ) -> Result<T> {
-        panic_guard::catch_panic(|| {
-            let mut state =
-                self.core.state.lock().map_err(|_| {
-                    napi::Error::from_reason("E_INTERNAL: server state lock poisoned")
-                })?;
-            f(&mut state)
-        })
+        with_core_state(&self.core, f)
+    }
+
+    /// A TLS rotation, run on the N-API runtime as an `async fn` method ran
+    /// it. Its task owns the core, not the handle, and its promise settles
+    /// through promise_napi, so a worker torn down with a rotation in flight
+    /// leaves both intact.
+    pub(super) fn rotate(
+        &self,
+        env: &Env,
+        f: impl FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+    ) -> Result<JsObject> {
+        env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))
+    }
+
+    /// The rotation's task: owns the core, so it can outlive the handle.
+    pub(super) fn rotation<F>(&self, f: F) -> impl Future<Output = Result<()>> + Send + use<F>
+    where
+        F: FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+    {
+        let core = Arc::clone(&self.core);
+        async move { with_core_state(&core, f) }
     }
 
     /// Close's first step, on the JS thread before `close()` returns, and the

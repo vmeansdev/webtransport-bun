@@ -40,7 +40,10 @@ async fn refused_opens_keep_their_messages() {
         limits,
         None,
     );
-    let _bidi = bounded("first bidi", handle.create_bidi_stream_inner())
+    // The open owns its request queue, not the handle: the handle it came
+    // from is gone before it is awaited.
+    let opening = handle.clone().create_bidi_stream_inner();
+    let _bidi = bounded("first bidi", opening)
         .await
         .expect("first bidi is within the cap");
     let _uni = bounded("first uni", handle.create_uni_stream_inner())
@@ -64,6 +67,11 @@ async fn refused_opens_keep_their_messages() {
     let after_end = bounded("open after end", handle.create_bidi_stream_inner()).await;
     assert_eq!(
         after_end.err().expect("session ended").reason,
+        "E_SESSION_CLOSED"
+    );
+    let accept_after_end = bounded("accept after end", handle.accept_uni_stream_inner()).await;
+    assert_eq!(
+        accept_after_end.err().expect("session ended").reason,
         "E_SESSION_CLOSED"
     );
 }

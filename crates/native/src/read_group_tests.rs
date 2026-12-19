@@ -403,6 +403,39 @@ impl ObservedWake {
     }
 }
 
+/// `next()`'s wait owns the group's shared state: a wait still parked when
+/// its handle is finalized (a worker torn down with `next()` pending) wakes
+/// on the group, where an `async fn(&self)` read the freed handle.
+#[test]
+fn a_pending_next_outlives_its_handle() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let group = StreamReadGroup::new();
+    let shared = lookup_group(group.id()).unwrap();
+    let observed = Arc::new(ObservedWake::default());
+    let waker = Waker::from(observed.clone());
+    let mut cx = Context::from_waker(&waker);
+    group.prepare(3, 1).unwrap();
+    let mut next = Box::pin(group.wait_next(1));
+    drop(group);
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    let credit = shared.credit(3).unwrap();
+    shared.push_fed(3, &credit, GroupPayload::End);
+    assert!(observed.take(), "the entry wakes the orphaned wait");
+    assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(Some(_))));
+
+    let mut closed = Box::pin(next_after_close());
+    assert!(matches!(closed.as_mut().poll(&mut cx), Poll::Ready(None)));
+}
+
+fn next_after_close() -> impl std::future::Future<Output = Option<GroupBatch>> {
+    let group = StreamReadGroup::new();
+    let wait = group.wait_next(1);
+    group.close();
+    wait
+}
+
 #[test]
 fn accepted_feeder_entry_wakes_a_waiting_consumer() {
     use std::future::Future;
@@ -413,7 +446,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
     let observed = Arc::new(ObservedWake::default());
     let waker = Waker::from(observed.clone());
     let mut cx = Context::from_waker(&waker);
-    let mut next = std::pin::pin!(group.next(1));
+    let mut next = std::pin::pin!(group.wait_next(1));
     assert!(next.as_mut().poll(&mut cx).is_pending());
 
     group.prepare(7, 1).unwrap();
@@ -425,7 +458,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
 
     // A late completion after cancellation must neither queue nor wake.
     group.cancel(7);
-    let mut waiting = std::pin::pin!(group.next(1));
+    let mut waiting = std::pin::pin!(group.wait_next(1));
     assert!(waiting.as_mut().poll(&mut cx).is_pending());
     shared.push_fed(7, &credit, GroupPayload::End);
     assert!(!observed.take(), "rejected entry must not wake next");

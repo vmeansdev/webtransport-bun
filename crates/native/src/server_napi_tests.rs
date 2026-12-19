@@ -1,6 +1,9 @@
 use super::ServerHandle;
 use crate::panic_guard::poison;
-use crate::server::ServerRuntimeState;
+use crate::server::{
+    ServerRuntimeState, remove_sni_cert_state, replace_sni_certs_state, rotate_default_cert,
+    rotate_tls_config, set_unknown_sni_policy_state, upsert_sni_cert_state,
+};
 use crate::server_metrics::ServerMetrics;
 use crate::server_tls::build_default_dev_resolver;
 use std::sync::Arc;
@@ -45,7 +48,10 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
     );
     assert_eq!(handle.port(), 9);
     handle
-        .update_cert(cert_pem.clone(), key_pem.clone())
+        .rotation({
+            let (cert_pem, key_pem) = (cert_pem.clone(), key_pem.clone());
+            move |s| rotate_default_cert(s, &cert_pem, &key_pem)
+        })
         .await
         .expect("update_cert");
     let tls_json = format!(
@@ -53,22 +59,28 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         serde_json::to_string(&cert_pem).unwrap(),
         serde_json::to_string(&key_pem).unwrap()
     );
-    handle.update_tls(tls_json).await.expect("update_tls");
+    handle
+        .rotation(move |s| rotate_tls_config(s, &tls_json))
+        .await
+        .expect("update_tls");
     let sni_json = format!(
         r#"[{{"serverName":"x.example","certPem":{},"keyPem":{}}}]"#,
         serde_json::to_string(&cert_pem).unwrap(),
         serde_json::to_string(&key_pem).unwrap()
     );
     handle
-        .replace_sni_certs(sni_json)
+        .rotation(move |s| replace_sni_certs_state(s, &sni_json))
         .await
         .expect("replace_sni");
     handle
-        .upsert_sni_cert("y.example".into(), cert_pem.clone(), key_pem.clone())
+        .rotation({
+            let (cert_pem, key_pem) = (cert_pem.clone(), key_pem.clone());
+            move |s| upsert_sni_cert_state(s, "y.example", &cert_pem, &key_pem)
+        })
         .await
         .expect("upsert");
     handle
-        .set_unknown_sni_policy("default".into())
+        .rotation(|s| set_unknown_sni_policy_state(s, "default"))
         .await
         .expect("policy");
     let snap = handle.tls_snapshot().expect("tls snap");
@@ -84,7 +96,7 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         .unwrap_or(0);
     assert_eq!(handle.server_udp_send_buffer_bytes(), requested);
     handle
-        .remove_sni_cert("x.example".into())
+        .rotation(|s| remove_sni_cert_state(s, "x.example"))
         .await
         .expect("remove");
     let after_remove = handle.tls_snapshot().expect("snapshot after removal");
@@ -93,7 +105,7 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
     let _ = handle.metrics_snapshot().expect("metrics");
     close(&handle).await;
     let after_close = handle
-        .remove_sni_cert("y.example".into())
+        .rotation(|s| remove_sni_cert_state(s, "y.example"))
         .await
         .expect_err("a closed server refuses rotation");
     assert!(
@@ -101,6 +113,50 @@ async fn server_handle_for_test_covers_tls_close_and_snapshots() {
         "a closed server refuses rotation: {}",
         after_close.reason
     );
+}
+
+/// A rotation's task owns the server's core: one still pending when its
+/// handle is finalized (a worker torn down mid-rotation) runs against the
+/// server intact, where an `async fn(&self)` read the freed handle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rotation_outlives_its_handle() {
+    let (cert_pem, key_pem) = self_signed_pem();
+    let (shutdown_tx, _shutdown_rx) = watch::channel(());
+    let handle = ServerHandle::for_test(
+        u64::MAX - 33,
+        9,
+        Arc::default(),
+        ServerRuntimeState {
+            shutdown_tx: Some(shutdown_tx),
+            tls_resolver: build_default_dev_resolver().expect("resolver"),
+            explicit_default_cert: true,
+        },
+    );
+    let core = Arc::downgrade(&handle.core);
+    let rotation =
+        handle.rotation(move |s| upsert_sni_cert_state(s, "z.example", &cert_pem, &key_pem));
+    drop(handle);
+    assert!(
+        core.upgrade().is_some(),
+        "the pending rotation holds the core"
+    );
+    rotation
+        .await
+        .expect("the rotation runs after its handle is gone");
+    assert!(core.upgrade().is_none(), "and lets the core go when done");
+    let refused = ServerHandle::for_test(
+        u64::MAX - 34,
+        9,
+        Arc::default(),
+        ServerRuntimeState {
+            shutdown_tx: Some(watch::channel(()).0),
+            tls_resolver: build_default_dev_resolver().expect("resolver"),
+            explicit_default_cert: true,
+        },
+    )
+    .rotation(|s| remove_sni_cert_state(s, "absent.example"))
+    .await;
+    assert!(refused.is_err(), "a failing rotation still rejects");
 }
 
 /// A panic under one of the server's locks must not leave a server that can

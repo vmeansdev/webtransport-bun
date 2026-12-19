@@ -1,11 +1,12 @@
 //! N-API ClientSessionHandle struct and thin binding surface.
 
+use super::session_ops::UNSETTLED;
 use super::{
     AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine, OpenBiReq, OpenUniReq,
     SessionTransport, effective_max_datagram_size,
 };
-use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::WtResult;
+use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
 use napi::{Env, JsObject, Result};
 use napi_derive::napi;
@@ -96,9 +97,13 @@ impl ClientSessionHandle {
     /// Resolves once the session's QUIC connection has closed (at most
     /// `CONNECTION_GONE_WAIT` after the session ended): from then on its
     /// stream handles can be disposed without anything reaching the wire.
-    #[napi]
-    pub async fn connection_closed(&self) {
-        self.transport.gone.wait().await;
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn connection_closed(&self, env: Env) -> Result<JsObject> {
+        let transport = Arc::clone(&self.transport);
+        env.spawn_settled(UNSETTLED, async move {
+            transport.gone.wait().await;
+            Ok(())
+        })
     }
 
     #[napi]
@@ -172,29 +177,35 @@ impl ClientSessionHandle {
         self.metrics_snapshot_inner()
     }
 
-    #[napi]
-    pub async fn create_bidi_stream(&self) -> Either<ClientBidiStreamHandle, String> {
-        match self.create_bidi_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason),
-        }
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | string>")]
+    pub fn create_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.create_bidi_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(handle) => Either::A(handle),
+                Err(error) => Either::B(error.reason),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn create_uni_stream(&self) -> Either<ClientUniSendHandle, String> {
-        match self.create_uni_stream_inner().await {
-            Ok(handle) => Either::A(handle),
-            Err(error) => Either::B(error.reason),
-        }
+    #[napi(ts_return_type = "Promise<ClientUniSendHandle | string>")]
+    pub fn create_uni_stream(&self, env: Env) -> Result<JsObject> {
+        let opened = self.create_uni_stream_inner();
+        env.spawn_settled(UNSETTLED, async move {
+            Ok(match opened.await {
+                Ok(handle) => Either::A(handle),
+                Err(error) => Either::B(error.reason),
+            })
+        })
     }
 
-    #[napi]
-    pub async fn accept_bidi_stream(&self) -> Result<Option<ClientBidiStreamHandle>> {
-        self.accept_bidi_stream_inner().await
+    #[napi(ts_return_type = "Promise<ClientBidiStreamHandle | null>")]
+    pub fn accept_bidi_stream(&self, env: Env) -> Result<JsObject> {
+        env.spawn_settled(UNSETTLED, self.accept_bidi_stream_inner())
     }
 
-    #[napi]
-    pub async fn accept_uni_stream(&self) -> Result<Option<ClientUniRecvHandle>> {
-        self.accept_uni_stream_inner().await
+    #[napi(ts_return_type = "Promise<ClientUniRecvHandle | null>")]
+    pub fn accept_uni_stream(&self, env: Env) -> Result<JsObject> {
+        env.spawn_settled(UNSETTLED, self.accept_uni_stream_inner())
     }
 }

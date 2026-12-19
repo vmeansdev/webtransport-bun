@@ -352,9 +352,12 @@ Streams are exposed as Node streams implemented in JS:
      (`promise_napi::SpawnSettled`, run on the N-API runtime where
      `Env::spawn_future` ran them): their futures own what they read, never
      the handle, a value is made into JS on the JS thread, and a task that
-     ends unsettled rejects with `E_INTERNAL`. The other async methods, the
-     TLS rotations, the client session's stream methods and the stream
-     handles, still settle the napi-rs way. A stream write copies its chunk on the JS thread as the
+     ends unsettled rejects with `E_INTERNAL`. The client session's stream
+     opens and accepts and its connection-closed wait, the TLS rotations and
+     the read group's `next()` settle the same way, with futures that own the
+     queue, the server core or the group rather than the handle (they were
+     `async fn(&self)`, which read a handle finalized at the worker's
+     teardown). The stream handles still settle the napi-rs way. A stream write copies its chunk on the JS thread as the
      arguments are read: a napi-rs `Buffer` argument dropped by the write's
      future on a runtime thread is released through the environment that
      loaded the addon first, which crashed a worker that wrote. The client's environment

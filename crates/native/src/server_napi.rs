@@ -230,51 +230,50 @@ impl ServerHandle {
 }
 
 #[napi]
-#[expect(
-    clippy::unused_async,
-    reason = "each rotation is a JS Promise API that napi-rs returns only from an async fn; close() settles its own promise through promise_napi instead"
-)]
 impl ServerHandle {
     // Exception (A5): the four rotation calls below parse PEM (up to
-    // MAX_SNI_ENTRIES SNI entries) inside `with_state`, on the N-API runtime
+    // MAX_SNI_ENTRIES SNI entries) inside `rotate`, on the N-API runtime
     // and under the server state lock. Spec 3.12 Rev2 kept rotation as it is;
     // it runs at operator rate, handshakes resolve through the resolver's own
     // lock, and MAX_SNI_ENTRIES bounds one parse. Expires on a measured stall
     // of per-datagram N-API work during rotation, or a rotation API that takes
     // more than MAX_SNI_ENTRIES.
-    #[napi]
-    pub async fn update_cert(&self, cert_pem: String, key_pem: String) -> Result<()> {
-        self.with_state(|s| rotate_default_cert(s, &cert_pem, &key_pem))
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn update_cert(&self, env: Env, cert_pem: String, key_pem: String) -> Result<JsObject> {
+        self.rotate(&env, move |s| rotate_default_cert(s, &cert_pem, &key_pem))
     }
 
-    #[napi]
-    pub async fn update_tls(&self, tls_config_json: String) -> Result<()> {
-        self.with_state(|s| rotate_tls_config(s, &tls_config_json))
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn update_tls(&self, env: Env, tls_config_json: String) -> Result<JsObject> {
+        self.rotate(&env, move |s| rotate_tls_config(s, &tls_config_json))
     }
 
-    #[napi]
-    pub async fn replace_sni_certs(&self, sni_json: String) -> Result<()> {
-        self.with_state(|s| replace_sni_certs_state(s, &sni_json))
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn replace_sni_certs(&self, env: Env, sni_json: String) -> Result<JsObject> {
+        self.rotate(&env, move |s| replace_sni_certs_state(s, &sni_json))
     }
 
-    #[napi]
-    pub async fn upsert_sni_cert(
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn upsert_sni_cert(
         &self,
+        env: Env,
         server_name: String,
         cert_pem: String,
         key_pem: String,
-    ) -> Result<()> {
-        self.with_state(|s| upsert_sni_cert_state(s, &server_name, &cert_pem, &key_pem))
+    ) -> Result<JsObject> {
+        self.rotate(&env, move |s| {
+            upsert_sni_cert_state(s, &server_name, &cert_pem, &key_pem)
+        })
     }
 
-    #[napi]
-    pub async fn remove_sni_cert(&self, server_name: String) -> Result<()> {
-        self.with_state(|s| remove_sni_cert_state(s, &server_name))
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn remove_sni_cert(&self, env: Env, server_name: String) -> Result<JsObject> {
+        self.rotate(&env, move |s| remove_sni_cert_state(s, &server_name))
     }
 
-    #[napi]
-    pub async fn set_unknown_sni_policy(&self, policy: String) -> Result<()> {
-        self.with_state(|s| set_unknown_sni_policy_state(s, &policy))
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn set_unknown_sni_policy(&self, env: Env, policy: String) -> Result<JsObject> {
+        self.rotate(&env, move |s| set_unknown_sni_policy_state(s, &policy))
     }
 }
 

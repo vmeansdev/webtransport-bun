@@ -5,6 +5,9 @@
 )]
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+use napi::{Env, JsObject};
+use std::future::Future;
 
 /// The result of one `next()`: drained on the JS thread at resolution, so it
 /// carries everything queued by then rather than what was queued at wake.
@@ -75,6 +78,24 @@ impl ToNapiValue for GroupBatch {
     }
 }
 
+/// What a `next()` promise rejects with when its task ends without settling it.
+const NEXT_UNSETTLED: &str = "E_INTERNAL: read group next ended unsettled";
+
+async fn next_batch(shared: Arc<GroupShared>, max_entries: usize) -> Option<GroupBatch> {
+    loop {
+        if shared.is_closed() {
+            return None;
+        }
+        if shared.has_ready() {
+            return Some(GroupBatch {
+                shared,
+                max_entries,
+            });
+        }
+        shared.ready.notified().await;
+    }
+}
+
 /// A process-level receive queue shared by many streams (see module docs).
 #[napi]
 pub struct StreamReadGroup {
@@ -125,22 +146,22 @@ impl StreamReadGroup {
     }
 
     /// Resolve with up to `max_entries` queued entries once at least one is
-    /// queued (or `wake` was called); null once the group is closed. Never
-    /// rejects.
-    #[napi]
-    pub async fn next(&self, max_entries: u32) -> Option<GroupBatch> {
-        loop {
-            if self.shared.is_closed() {
-                return None;
-            }
-            if self.shared.has_ready() {
-                return Some(GroupBatch {
-                    shared: self.shared.clone(),
-                    max_entries: max_entries as usize,
-                });
-            }
-            self.shared.ready.notified().await;
-        }
+    /// queued (or `wake` was called); null once the group is closed. Rejects
+    /// only if its task ends without settling it. The wait owns the group's
+    /// shared state, never the handle, and settles through promise_napi, so
+    /// a worker torn down with a `next()` pending leaves both intact.
+    #[napi(ts_return_type = "Promise<Array<number | Uint8Array | string | null> | null>")]
+    pub fn next(&self, env: Env, max_entries: u32) -> Result<JsObject> {
+        let batch = self.wait_next(max_entries);
+        env.spawn_settled(NEXT_UNSETTLED, async move { Ok(batch.await) })
+    }
+
+    /// `next()`'s wait, owning the group's shared state.
+    pub(crate) fn wait_next(
+        &self,
+        max_entries: u32,
+    ) -> impl Future<Output = Option<GroupBatch>> + Send + use<> {
+        next_batch(Arc::clone(&self.shared), max_entries as usize)
     }
 
     /// Return `bytes` of credit to stream `key`'s feeder. A key with no live

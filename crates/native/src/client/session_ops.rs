@@ -10,13 +10,14 @@ use crate::error::{AcceptRefusal, WtResult, from_upstream_error as wt_from_upstr
 use crate::promise_napi::SpawnSettled;
 use napi::bindgen_prelude::{Buffer, Uint8Array};
 use napi::{Env, JsObject, Result};
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
-/// What a datagram or drain promise rejects with when its task ends without
+/// What a client session promise rejects with when its task ends without
 /// settling it.
-const UNSETTLED: &str = "E_INTERNAL: client session operation ended unsettled";
+pub(super) const UNSETTLED: &str = "E_INTERNAL: client session operation ended unsettled";
 
 impl ClientSessionHandle {
     pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
@@ -188,69 +189,60 @@ impl ClientSessionHandle {
         })
     }
 
-    pub(super) async fn create_bidi_stream_inner(&self) -> Result<ClientBidiStreamHandle> {
-        let (resp_tx, resp_rx) = oneshot::channel();
-        self.stream_open_bi_tx
-            .send(resp_tx)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        let handle = resp_rx
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(napi::Error::from)?;
-        handle.mark_delivered();
-        Ok(handle)
-    }
-
-    pub(super) async fn create_uni_stream_inner(&self) -> Result<ClientUniSendHandle> {
-        let (resp_tx, resp_rx) = oneshot::channel();
-        self.stream_open_uni_tx
-            .send(resp_tx)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        let handle = resp_rx
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(napi::Error::from)?;
-        handle.mark_delivered();
-        Ok(handle)
-    }
-
-    pub(super) async fn accept_bidi_stream_inner(&self) -> Result<Option<ClientBidiStreamHandle>> {
-        let (resp_tx, resp_rx) = oneshot::channel();
-        self.stream_accept_bi_tx
-            .send(resp_tx)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        match resp_rx
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-        {
-            Ok(h) => {
-                h.mark_delivered();
-                Ok(Some(h))
-            }
-            Err(AcceptRefusal::Ended) => Ok(None),
-            Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
+    // The stream requests own a clone of their queue's sender, never the
+    // handle: the promise awaiting one can outlive the handle (a worker torn
+    // down with the request in flight finalizes it).
+    pub(super) fn create_bidi_stream_inner(
+        &self,
+    ) -> impl Future<Output = Result<ClientBidiStreamHandle>> + Send + use<> {
+        let reply = request(&self.stream_open_bi_tx);
+        async move {
+            let handle = reply.await?.map_err(napi::Error::from)?;
+            handle.mark_delivered();
+            Ok(handle)
         }
     }
 
-    pub(super) async fn accept_uni_stream_inner(&self) -> Result<Option<ClientUniRecvHandle>> {
-        let (resp_tx, resp_rx) = oneshot::channel();
-        self.stream_accept_uni_tx
-            .send(resp_tx)
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        match resp_rx
-            .await
-            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-        {
-            Ok(h) => {
-                h.mark_delivered();
-                Ok(Some(h))
+    pub(super) fn create_uni_stream_inner(
+        &self,
+    ) -> impl Future<Output = Result<ClientUniSendHandle>> + Send + use<> {
+        let reply = request(&self.stream_open_uni_tx);
+        async move {
+            let handle = reply.await?.map_err(napi::Error::from)?;
+            handle.mark_delivered();
+            Ok(handle)
+        }
+    }
+
+    pub(super) fn accept_bidi_stream_inner(
+        &self,
+    ) -> impl Future<Output = Result<Option<ClientBidiStreamHandle>>> + Send + use<> {
+        let reply = request(&self.stream_accept_bi_tx);
+        async move {
+            match reply.await? {
+                Ok(h) => {
+                    h.mark_delivered();
+                    Ok(Some(h))
+                }
+                Err(AcceptRefusal::Ended) => Ok(None),
+                Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
             }
-            Err(AcceptRefusal::Ended) => Ok(None),
-            Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
+        }
+    }
+
+    pub(super) fn accept_uni_stream_inner(
+        &self,
+    ) -> impl Future<Output = Result<Option<ClientUniRecvHandle>>> + Send + use<> {
+        let reply = request(&self.stream_accept_uni_tx);
+        async move {
+            match reply.await? {
+                Ok(h) => {
+                    h.mark_delivered();
+                    Ok(Some(h))
+                }
+                Err(AcceptRefusal::Ended) => Ok(None),
+                Err(AcceptRefusal::Failed(e)) => Err(wt_from_upstream_error(e)),
+            }
         }
     }
 
@@ -272,5 +264,24 @@ impl ClientSessionHandle {
             note_closing_connection(&conn, endpoint.as_ref());
             conn.close_session(code, &reason);
         }
+    }
+}
+
+/// Queues a reply slot on a stream task's request queue and waits for the
+/// reply; a task that is gone, before or after taking the slot, is
+/// `E_SESSION_CLOSED`.
+fn request<R: Send + 'static>(
+    requests: &mpsc::Sender<oneshot::Sender<R>>,
+) -> impl Future<Output = Result<R>> + Send + use<R> {
+    let requests = requests.clone();
+    async move {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        requests
+            .send(reply_tx)
+            .await
+            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
+        reply_rx
+            .await
+            .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))
     }
 }
