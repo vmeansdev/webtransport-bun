@@ -2,6 +2,7 @@
 
 use crate::close_info::LogEvent;
 use crate::runtime_events::report_tsfn_status;
+use crate::tsfn_slot::{Abandon, TsfnSlot};
 use napi::threadsafe_function::{
     ErrorStrategy, ThreadSafeCallContext, ThreadsafeFunction, ThreadsafeFunctionCallMode,
 };
@@ -88,23 +89,55 @@ impl Drop for BacklogTaker {
     }
 }
 
+/// The callback and its backlog, shared with the cleanup hook of the
+/// environment the callback belongs to.
+pub(crate) struct SinkCallback<T: 'static> {
+    tsfn: TsfnSlot<ThreadsafeFunction<Vec<T>, ErrorStrategy::Fatal>>,
+    backlog: Arc<TsfnBacklog>,
+}
+
+impl<T: 'static> Abandon for SinkCallback<T> {
+    /// Nothing is taken once the environment is gone, so a batcher waiting
+    /// for room stops waiting too.
+    fn abandon(&self) {
+        self.tsfn.take_back();
+        self.backlog.close();
+    }
+}
+
 /// A JS callback that receives each batch as one array argument.
 pub(crate) struct TsfnSink<T: 'static> {
-    tsfn: ThreadsafeFunction<Vec<T>, ErrorStrategy::Fatal>,
-    backlog: Arc<TsfnBacklog>,
+    callback: Arc<SinkCallback<T>>,
+}
+
+impl<T: 'static> TsfnSink<T> {
+    /// What the callback's environment takes back at its teardown.
+    pub(crate) fn abandon_handle(&self) -> Arc<dyn Abandon> {
+        Arc::clone(&self.callback) as Arc<dyn Abandon>
+    }
+}
+
+impl<T: 'static> Drop for TsfnSink<T> {
+    /// Released with the batcher, even while the cleanup hook still holds
+    /// the slot: an unreleased callback keeps the host's event loop alive.
+    fn drop(&mut self) {
+        self.callback.tsfn.release();
+    }
 }
 
 impl<T: Send + 'static> EventSink<T> for TsfnSink<T> {
     fn deliver(&mut self, batch: Vec<T>) {
-        let status = hand_over(&self.backlog, || {
-            self.tsfn
-                .call(batch, ThreadsafeFunctionCallMode::NonBlocking)
+        let status = hand_over(&self.callback.backlog, || {
+            self.callback
+                .tsfn
+                .with(|tsfn| tsfn.call(batch, ThreadsafeFunctionCallMode::NonBlocking))
+                .unwrap_or(napi::Status::Closing)
         });
         report_tsfn_status("event batch", status);
     }
 
     fn room(&self, limit: usize) -> impl Future<Output = ()> + Send + '_ {
-        self.backlog.room(limit)
+        self.callback.backlog.room(limit)
     }
 }
 
@@ -142,7 +175,12 @@ pub(crate) fn tsfn_sink<T: 'static>(
                 "E_INTERNAL: failed to create {what} callback bridge: {e}"
             ))
         })?;
-    Ok(TsfnSink { tsfn, backlog })
+    Ok(TsfnSink {
+        callback: Arc::new(SinkCallback {
+            tsfn: TsfnSlot::new(tsfn),
+            backlog,
+        }),
+    })
 }
 
 /// The JS side of a log callback, server or client: each batch arrives as an

@@ -149,6 +149,7 @@ pub mod spawn_tracked;
 pub(crate) mod stream_fault;
 pub mod stream_sink;
 pub mod transport_memory;
+mod tsfn_slot;
 pub mod udp_send_batch;
 pub mod zero_rtt;
 

@@ -10,6 +10,7 @@
 use super::*;
 use crate::env_teardown::EnvTeardown;
 use crate::runtime_events::report_stderr;
+use crate::tsfn_slot::Abandon;
 use once_cell::sync::Lazy;
 use std::sync::Weak;
 
@@ -24,6 +25,8 @@ pub(super) struct ServerCore {
     /// The runtime the drain runs on, taken at create: neither close nor the
     /// teardown hook reaches for the runtime statics.
     pub(super) runtime: tokio::runtime::Handle,
+    /// The event callbacks, which the environment's teardown takes back.
+    pub(super) callbacks: Vec<Arc<dyn Abandon>>,
 }
 
 /// Held weakly, so a server JS drops unclosed still stops when its handle is
@@ -57,8 +60,9 @@ pub(crate) fn unclosed_servers() -> usize {
 }
 
 /// The environment is gone. Runs on its JS thread during teardown, so it only
-/// starts each close: the drain runs on the server's runtime, within the same
-/// bounds as `close()`, and nothing is left to settle in JavaScript.
+/// starts each close: the event callbacks are taken back here, so no runtime
+/// thread releases them while the host tears them down, and the drain runs on
+/// the server's runtime within the same bounds as `close()`.
 pub(super) fn release_env(env_key: usize) {
     // A panic must not unwind into the host's teardown.
     let _ = panic_guard::catch_panic(|| {
@@ -66,6 +70,9 @@ pub(super) fn release_env(env_key: usize) {
             let Some(core) = core.upgrade() else {
                 continue;
             };
+            for callback in &core.callbacks {
+                callback.abandon();
+            }
             let log = core.begin_close();
             let runtime = core.runtime.clone();
             runtime.spawn(async move {

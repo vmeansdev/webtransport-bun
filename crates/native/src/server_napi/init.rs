@@ -23,6 +23,7 @@ impl ServerHandle {
                 log_tx: Mutex::new(None),
                 state: Mutex::new(state),
                 runtime: tokio::runtime::Handle::current(),
+                callbacks: Vec::new(),
             }),
         }
     }
@@ -48,6 +49,7 @@ impl ServerHandle {
         panic_guard::catch_panic(|| {
             let session_sink = session_callback_bridge(&on_session)?;
             let log_sink = crate::log_callback_bridge(&log_fn)?;
+            let callbacks = vec![session_sink.abandon_handle(), log_sink.abandon_handle()];
 
             let session_tx = Some(crate::spawn_event_batcher(
                 crate::RUNTIME.handle(),
@@ -146,6 +148,7 @@ impl ServerHandle {
                         && !tls_config.default_key_pem.trim().is_empty(),
                 }),
                 runtime: crate::RUNTIME.handle().clone(),
+                callbacks,
             });
             super::teardown::note_open(&core, env_key);
             Ok(Self {

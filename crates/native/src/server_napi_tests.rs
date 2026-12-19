@@ -4,6 +4,7 @@ use crate::server::ServerRuntimeState;
 use crate::server_metrics::ServerMetrics;
 use crate::server_tls::build_default_dev_resolver;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::watch;
 
 /// Closes as `close()` does, minus the promise.
@@ -186,6 +187,16 @@ fn a_diagnostics_control_refusal_carries_one_internal_code() {
     );
 }
 
+/// Counts what the environment's teardown takes back from a server.
+#[derive(Default)]
+struct Callback(AtomicUsize);
+
+impl crate::tsfn_slot::Abandon for Callback {
+    fn abandon(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// A server under test with live channels, noted under `env_key` as a create
 /// in that environment would note it.
 struct NotedServer {
@@ -193,12 +204,14 @@ struct NotedServer {
     shutdown_rx: watch::Receiver<()>,
     sessions: tokio::sync::mpsc::Receiver<crate::SessionEvent>,
     logs: tokio::sync::mpsc::Receiver<crate::LogEvent>,
+    callback: Arc<Callback>,
 }
 
 fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> NotedServer {
     let (shutdown_tx, shutdown_rx) = watch::channel(());
     let (session_tx, sessions) = tokio::sync::mpsc::channel(1);
     let (log_tx, logs) = tokio::sync::mpsc::channel(1);
+    let callback = Arc::new(Callback::default());
     let handle = ServerHandle {
         port: 9,
         core: Arc::new(super::ServerCore {
@@ -212,6 +225,7 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
                 explicit_default_cert: true,
             }),
             runtime: tokio::runtime::Handle::current(),
+            callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
         }),
     };
     super::teardown::note_open(&handle.core, env_key);
@@ -220,6 +234,7 @@ fn noted_server(server_id: u64, env_key: usize, metrics: Arc<ServerMetrics>) -> 
         shutdown_rx,
         sessions,
         logs,
+        callback,
     }
 }
 
@@ -254,6 +269,16 @@ async fn an_environment_teardown_closes_the_servers_it_never_closed() {
     assert!(
         !super::teardown::is_noted(u64::MAX - 33),
         "forgotten once closed"
+    );
+    assert_eq!(
+        server.callback.0.load(Ordering::SeqCst),
+        1,
+        "its event callbacks are taken back on the teardown's thread"
+    );
+    assert_eq!(
+        other_env.callback.0.load(Ordering::SeqCst),
+        0,
+        "another environment keeps its callbacks"
     );
     assert!(
         super::teardown::is_noted(u64::MAX - 34),
@@ -335,4 +360,10 @@ async fn close_takes_its_first_step_before_it_returns_and_outlives_its_handle() 
     assert!(matches!(err, Ok(None)), "the drain ends cleanly: {err:?}");
     let logs = tokio::time::timeout(bound, server.logs.recv()).await;
     assert!(matches!(logs, Ok(None)), "log events end with the drain");
+    super::teardown::release_env(env_key);
+    assert_eq!(
+        server.callback.0.load(Ordering::SeqCst),
+        0,
+        "a closing server keeps its callbacks at teardown"
+    );
 }
