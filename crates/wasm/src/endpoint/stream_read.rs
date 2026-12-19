@@ -11,7 +11,7 @@ impl WtEndpoint {
             };
             let Some(id) = id else { break };
             if let Some(s) = self.sessions.get_mut(&h) {
-                s.in_streams.entry(id).or_insert(InStream {
+                s.in_streams.entry(id).or_insert_with(|| InStream {
                     kind: None,
                     is_bidi: dir == Dir::Bi,
                     wt_session_id: None,

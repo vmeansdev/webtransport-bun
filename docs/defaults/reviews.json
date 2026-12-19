@@ -306,8 +306,8 @@
   },
   "file/crates/wasm/src/endpoint/stream_read.rs": {
     "decision": "no-default",
-    "digest": "0f66c4e8dc086af23a7ee5be27375244c9a9e29c0322663de2ccea3d5d797dae",
-    "reason": "crates/wasm/src/endpoint/stream_read.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed."
+    "digest": "a88b12a8c1f425776b3b165250ea01241436f0a7b935ad0d152700535f4e80dc",
+    "reason": "crates/wasm/src/endpoint/stream_read.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; fb013b13 Hold a WASM stream's unread session id as wt_session_id None and check it without a set. No shipped default is added or changed; phase 7 wasm — accept_streams builds a new InStream only when the entry is vacant (or_insert_with); no shipped default is added or changed"
   },
   "file/crates/wasm/src/endpoint/stream_read_one.rs": {
     "decision": "no-default",

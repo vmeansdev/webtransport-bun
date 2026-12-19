@@ -3852,7 +3852,7 @@
     "sha256": "16b5e1703e971ea09194796af6b9ca11d11a2721901731b70a5aea8429600137"
   },
   "crates/wasm/src/endpoint/stream_read.rs": {
-    "sha256": "6b144e4b8b8c1c26c7cbbb9357e9ba67c02f646dc52d7418245c438a31f2598c",
+    "sha256": "85be5f37e8085653cf03279a88617cf6d087dec1cca0bc9527fa0d58d4d18685",
     "candidates": [
       "connect_admitted: false,",
       "request_headers_seen: false,",
