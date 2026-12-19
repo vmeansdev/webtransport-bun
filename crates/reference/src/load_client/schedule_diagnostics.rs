@@ -61,22 +61,24 @@ impl Diagnostics {
                 == c.streams_err.load(Ordering::Acquire)
     }
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "mirrors the CLI workload options the diagnostic applies to"
-)]
+/// The diagnostic accounts only for the uniform timer workload: refuse any
+/// other run before it starts. `reader` is set when LOAD_READER_TOKEN is.
 pub(super) fn validate(
-    mode: ClientMode,
-    arrival: ArrivalProfile,
-    stamp: bool,
-    payload: usize,
-    dg: u64,
-    streams: u64,
-    duration: Duration,
-    ramp: Duration,
-    skip_probes: bool,
+    options: &super::RunOptions<'_>,
     reader: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let &super::RunOptions {
+        mode,
+        arrival,
+        latency_stamp: stamp,
+        payload_bytes: payload,
+        datagrams_per_sec: dg,
+        streams_per_sec: streams,
+        duration,
+        ramp,
+        skip_probes,
+        ..
+    } = options;
     if mode != ClientMode::Load
         || arrival != ArrivalProfile::Uniform
         || stamp

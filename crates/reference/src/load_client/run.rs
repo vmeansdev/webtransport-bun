@@ -10,6 +10,13 @@ use wtransport::Endpoint;
 pub(super) use super::reap::reap;
 
 pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let counters = Arc::new(Counters::for_run());
+    if counters.diagnostics.is_some() {
+        super::schedule_diagnostics::validate(
+            &options,
+            std::env::var_os("LOAD_READER_TOKEN").is_some(),
+        )?;
+    }
     let RunOptions {
         mode,
         url,
@@ -28,21 +35,6 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     } = options;
     let config = super::socket::client_config();
     let endpoint = Arc::new(Endpoint::client(config)?);
-    let counters = Arc::new(Counters::for_run());
-    if counters.diagnostics.is_some() {
-        super::schedule_diagnostics::validate(
-            mode,
-            arrival,
-            latency_stamp,
-            payload_bytes,
-            datagrams_per_sec,
-            streams_per_sec,
-            duration,
-            ramp,
-            skip_probes,
-            std::env::var_os("LOAD_READER_TOKEN").is_some(),
-        )?;
-    }
     let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));
     // One anchor for the whole run, captured before any session exists. In tick
     // mode every session lands on this same grid — that is the thundering herd.
