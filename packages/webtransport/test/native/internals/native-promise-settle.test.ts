@@ -39,7 +39,11 @@ async function asyncFnRejection() {
 	const proto = getNativeOrThrow().ServerHandle.prototype;
 	const original = proto.updateCert;
 	let raw: Promise<void> | undefined;
-	proto.updateCert = function (this: NativeServerHandle, cert, key) {
+	proto.updateCert = function (
+		this: NativeServerHandle,
+		cert: string,
+		key: string,
+	) {
 		raw = original.call(this, cert, key);
 		return raw;
 	};
