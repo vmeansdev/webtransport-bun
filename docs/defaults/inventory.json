@@ -536,7 +536,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "9c769ce7a6eb199b235f2e8016a14d29de015d57f9811698fec571568d6679a0",
+    "sha256": "256aac66969b8eb88ccf0edefee0f352e6a14d31b240e2b84e07105b800feebb",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -570,6 +570,8 @@
       "let (tx, rx) = mpsc::channel(1);",
       "let (_read_tx, read_rx) = mpsc::channel(1);",
       "let (stop_tx, _stop_rx) = oneshot::channel();",
+      "counters: Arc::default(),",
+      "buffer_ref: Arc::default(),",
       "counters: Arc::default(),",
       "buffer_ref: Arc::default(),",
       "ClientBidiStreamHandle::new(mpsc::channel(1).1, mpsc::channel(1).0, oneshot::channel().0);",
@@ -2137,7 +2139,7 @@
     "sha256": "30a0be8b16170de049ae79cc41a9d44fb35a87b187d1d6ce2c6f75459f7013e5"
   },
   "crates/native/src/spawn_tracked_tests.rs": {
-    "sha256": "de8ee028ebc14a848adc6e84a6b14612715b938acdc03130c85595f1f19abd1d",
+    "sha256": "818687158839f55e967775bab0049679d59934a97fe5ff5de5c777c0ec38bf28",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
@@ -4597,7 +4599,7 @@
     ]
   },
   "crates/wasm/src/governor/rate_limiter.rs": {
-    "sha256": "304a3d73df4551cacc72e54ce76c996dbca2bfa0f3bddc1561f023111b0c6b26",
+    "sha256": "0285a8ec58554f4505600a58bcd2ae4c90b28c8ca49ff882a1094ebdb0569067",
     "candidates": [
       "rate_limited_handshake_count: 0,",
       "rate_limited_stream_open_count: 0,",
@@ -4613,7 +4615,7 @@
     ]
   },
   "crates/wasm/src/governor_tests.rs": {
-    "sha256": "83c3e65e90052913492a0d5b9289994dad51d94485c0576c07a04099207e1cf6",
+    "sha256": "0b97d2da2eb7bcd414474fc5d3041271072b671ee82d72945b8c04da2c84697f",
     "candidates": [
       "let limits = WasmLimits::default();",
       "let limits = WasmRateLimits::default();",
@@ -4810,6 +4812,7 @@
       "handshakes_burst: 1,",
       "..WasmRateLimits::default()",
       "&WasmLimits::default(),",
+      "let mut owned = PeerBucket::new_aggregate(now, &WasmRateLimits::default());",
       "handshakes_per_sec: 2,",
       "handshakes_burst: 2,",
       "stream_opens_per_sec: 2,",

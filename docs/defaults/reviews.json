@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "80f6e4e5caa78f094ad11da2f90a801349cf1d6b65a8974adf9e8b528f8dc137",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError; 436efcda Abort server stream bridges at the close abort phase; 1ee9fe87 Return the receive bridge's error slot by value and drop the handles' dead slot field. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "2b36530c52631327aa9713fe19be44ce5ec023e8d98404c994ac099c3d22170e",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -466,8 +466,8 @@
   },
   "file/crates/wasm/src/governor_tests.rs": {
     "decision": "no-default",
-    "digest": "2218fcee2681f8b8c8a477df813a6190f611dd2e53a1172151a19cf49e329b65",
-    "reason": "crates/wasm/src/governor_tests.rs: wave 2 — 5ec143c9 Give WASM rate-limit refusals static text; f4862714 Hold a WASM reservation as armed or spent. No shipped default is added or changed.; phase 6 wasm edition 2024 — ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "9f11f74e0a83be88808f5fff74950be81704ef8cf7d446064f1e94a8ce75ce23",
+    "reason": "crates/wasm/src/governor_tests.rs: phase 8 audit — ebe1b418 Ensure both WASM rate-limit buckets exist before a connection owns either so a refused attach pins nothing. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/bridges_read.rs": {
     "decision": "no-default",
@@ -1521,8 +1521,8 @@
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "d95534f43a63b6cd1c3e97c2186589cc2b460657b727f89fbc13e4c3d787eb29",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 audit — 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process. No shipped default is added or changed."
+    "digest": "d65f03d8530a04cbecce8d256f7bf110229e7756f097c254948d3f316c111e80",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 audit — 3156562c Report only the child's exit status when the teardown-panic test fails so the mutation runner sees a failed test, not an abort; 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process. No shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
@@ -1891,8 +1891,8 @@
   },
   "file/crates/wasm/src/governor/rate_limiter.rs": {
     "decision": "no-default",
-    "digest": "74814cb10d2325cee11eb3aec0a786eb169504487016ffc9f3cc6ae2d188b7b5",
-    "reason": "crates/wasm/src/governor/rate_limiter.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 9a9cd485 Stop re-validating limits in the WASM endpoint builder.; review fixes — 20f0c847 Give the rate limiter's limit re-validation exception its own expiry. No shipped default is added or changed; phase 7 wasm — check_peer reaches both rate buckets through the entry API instead of expect(); no shipped default is added or changed"
+    "digest": "a6d05ebd331b95ab02904547602d2de00449866fd5641438ab74f6476c5cc3f0",
+    "reason": "crates/wasm/src/governor/rate_limiter.rs: phase 8 audit — ebe1b418 Ensure both WASM rate-limit buckets exist before a connection owns either so a refused attach pins nothing. No shipped default is added or changed."
   },
   "file/crates/wasm/src/governor/rate_limiter_ops.rs": {
     "decision": "no-default",
