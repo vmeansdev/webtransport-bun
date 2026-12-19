@@ -20414,5 +20414,45 @@
     "native",
     "client::close_flush::tests::a_pooled_close_does_not_wait_on_an_unrelated_session",
     "a pooled close waited on the other session its endpoint carries"
+  ],
+  "5862": [
+    "crates/native/src/client_stream/bridges_read.rs",
+    "        ReadOwnershipState::DirectReadActive => Err(napi::Error::from_reason(\"E_SINK_READ_ACTIVE\")),",
+    "        ReadOwnershipState::DirectReadActive => Ok(()),",
+    "native",
+    "client_stream::client_stream_tests::a_read_racing_a_direct_read_in_flight_reports_read_active",
+    "left: \"E_STREAM_RESET\""
+  ],
+  "5863": [
+    "crates/native/src/client_stream/bidi_lifecycle.rs",
+    "            return bridge_claim_refused(self.read_ownership.state());",
+    "            return Ok(());",
+    "native",
+    "client_stream::client_stream_tests::a_read_racing_a_direct_read_in_flight_reports_read_active",
+    "left: \"E_STREAM_RESET\""
+  ],
+  "5864": [
+    "crates/native/src/client_stream/uni_recv_init.rs",
+    "            return bridge_claim_refused(self.read_ownership.state());",
+    "            return Ok(());",
+    "native",
+    "client_stream::client_stream_tests::a_read_racing_a_direct_read_in_flight_reports_read_active",
+    "left: \"E_STREAM_RESET\""
+  ],
+  "5865": [
+    "crates/native/src/client_stream/bidi_lifecycle.rs",
+    "        if let Err(state) = self.read_ownership.begin_bridge() {",
+    "        if let Err(state) = Ok::<(), crate::read_ownership::ReadOwnershipState>(()) {",
+    "native",
+    "client_stream::client_stream_tests::a_bridge_never_takes_a_stream_claimed_by_a_direct_read",
+    "a bidi bridge took a stream a direct read had claimed"
+  ],
+  "5866": [
+    "crates/native/src/client_stream/uni_recv_init.rs",
+    "        if let Err(state) = self.read_ownership.begin_bridge() {",
+    "        if let Err(state) = Ok::<(), crate::read_ownership::ReadOwnershipState>(()) {",
+    "native",
+    "client_stream::client_stream_tests::a_bridge_never_takes_a_stream_claimed_by_a_direct_read",
+    "a uni bridge took a stream a direct read had claimed"
   ]
 }

@@ -118,7 +118,9 @@ from split_shards import SPLITS
 # probes (5843-5847), which fill rust-guide-25, and six reference probes
 # (5848-5853) in rust-guide-ref-c; the WASM probe 5854 fills rust-guide-wasm-c.
 # The phase 8 maintainer decisions on the native client add seven native
-# probes: 5855-5860 fill rust-guide-26 and 5861 opens rust-guide-27.
+# probes: 5855-5860 fill rust-guide-26 and 5861 opens rust-guide-27. Those on
+# native streams add five native probes (5862-5866), which fill rust-guide-27,
+# and the addon probe 5867, which runs in core.
 def guide_suite(first, last, suite):
     return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
 
@@ -160,7 +162,7 @@ def kind(number):
         return "rust-guide-25" if harness.CASES[number][3] == "native" else "rust-guide-ref-c"
     if number == 5854:
         return "rust-guide-wasm-c"
-    if 5855 <= number <= 5861:
+    if 5855 <= number <= 5866:
         return "rust-guide-26" if number <= 5860 else "rust-guide-27"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"

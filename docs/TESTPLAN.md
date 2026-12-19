@@ -462,7 +462,7 @@ cannot split a result line. A diagnostic must follow a panic in either stream,
 or libtest's note that a `should_panic` test returned. The fixture shard
 requires the repository WASM build prerequisites. Timeouts fail the run.
 
-The manifest in `scripts/mutations/targets.py` selects 2653 probes from the
+The manifest in `scripts/mutations/targets.py` selects 2659 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Rust test identity and outcome come from
@@ -741,6 +741,7 @@ failure fails the suite.
 | 5848–5853 | Reference binaries, phase 8 audit fixes (the rust-guide-ref-c job): the g6-server sweeps refilled handshake prefix buckets and keeps exhausted ones (5848, 5849), g6-server and load-client refuse unknown flags (5850, 5851), load-client refuses a stream rate whose timer period rounds to zero (5852), and an MMO client DCID plan cannot target a slot outside its shard count (5853). |
 | 5854 | WASM rate limiter, phase 8 audit fix (the rust-guide-wasm-c job): a connection refused because the prefix table is full of owned prefixes leaves its per-IP bucket unowned, so the bucket stays evictable. |
 | 5855–5861 | Native client, phase 8 maintainer decisions (the rust-guide-26 and rust-guide-27 jobs): an unknown `congestionControl` refused by the addon is `E_INVALID_ARGUMENT` (5855); a certificate hash with another algorithm is `E_UNSUPPORTED_ARGUMENT` and a malformed one `E_INVALID_ARGUMENT` (5856, 5857); `tls.caPem` with `tls.insecureSkipVerify`, pins with `tls.caPem`, and pins with `tls.insecureSkipVerify` are each refused rather than one silently winning, on a direct connect and the 0-RTT vault (5858–5860); and a pooled session's close is witnessed by its own session, so it settles while another session on the same endpoint stays open (5861). |
+| 5862–5867 | Native streams, phase 8 maintainer decisions: a read racing a direct read in flight reports `E_SINK_READ_ACTIVE`, not `E_STREAM_RESET`, through the refusal map (5862) and the empty-slot check of the bidi and uni bridge migrations (5863, 5864); the bidi and uni migrations claim the parked stream with a CAS, so neither takes a stream a direct read has claimed (5865, 5866, the rust-guide-27 job); and the addon's `openReadSink` refuses a view over a detachable `ArrayBuffer` with `E_SINK_BAD_BUFFER` (5867, an addon probe in the core job). |
 | 2003 | An extra bound UDP socket must fail the client cleanup census while stream handles remain referenced. |
 | 1941–1948 | Detect prohibited HTTP/3 frames on both CONNECT directions, including read-boundary promotion. |
 | 1949–1955 | Check steering capability, exact stream deadline, wake transfer and causal loss during blocked writes. |
@@ -795,7 +796,7 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 2652 detected mutations and this one equivalent case.
+The combined expected result is 2658 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Warmup traffic and latency evidence

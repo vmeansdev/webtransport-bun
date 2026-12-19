@@ -26,11 +26,13 @@ TARGETS = {
     792: ('crates/wasm/src/governor/budget_tokens.rs', None, 'candidate == start'),
     794: ('crates/wasm/src/governor/budget_tokens.rs', None, '*value <= bytes'),
     5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
+    5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
 ALTERNATE = {
     5800: '0',
+    5867: 'false',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -83,6 +85,9 @@ ADDON = {
     5800: ("native/session/backpressure.test.ts",
            "server sendDatagramBatch is refused at the call when its bytes would pass the session cap behind a parked send",
            ["error: a batch past the session cap must be refused at the call", 'Received: "pending"']),
+    5867: ("sink/sink-native-raw-binding.test.ts",
+           "openReadSink refuses a detachable ArrayBuffer and gives the stream back",
+           ["error: a detachable ArrayBuffer must be refused"]),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.
