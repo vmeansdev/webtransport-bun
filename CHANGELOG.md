@@ -1437,6 +1437,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   finalizes the server handle at teardown, the close in flight now ends as
   promptly as one that was awaited (it used to take about a second).
 
+- A worker (Node `worker_threads`, a Bun or Deno `Worker`) that writes to a
+  native stream no longer crashes the process. Each written chunk held a
+  reference into the worker that the addon released from the main thread
+  (V8 `Check failed: node->IsInUse()`, a segmentation fault, or a Bun trap);
+  the chunk is now copied when the write is made, as it was copied before
+  sending anyway.
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes

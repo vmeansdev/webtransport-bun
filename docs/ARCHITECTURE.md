@@ -326,14 +326,15 @@ Streams are exposed as Node streams implemented in JS:
      without `close()` is closed by that environment's cleanup hook through
      the same steps, because a runtime need not finalize the server's handle
      at teardown (Deno 2.9.3 does not, and the server kept accepting). Each
-     server is noted under its environment at create and forgotten by
-     `close()` on the JS thread before it returns, or when its handle is
-     finalized, so the hook never closes a server twice and one hook per
-     environment serves all its servers. The hook runs on the environment's
-     JS thread, so it only starts the close: it takes the server's event
-     callbacks back and aborts them there, so no runtime thread releases
-     them while the host tears them down, and stopping the accept loop,
-     closing every session and ending session events never wait. The drain
+     server is noted under its environment at create and forgotten once its
+     `close()` has drained or its handle is finalized; `close()` marks it
+     closing on the JS thread before it returns, so the hook never closes a
+     server twice, and one hook per environment serves all its servers. The
+     hook runs on the environment's JS thread, so it only starts the close:
+     it takes the event callbacks of every server still noted back and
+     aborts them there, a closing server's included, so no runtime thread
+     releases them while the host tears them down, and stopping the accept
+     loop, closing every session and ending session events never wait. The drain
      runs on the server runtime's handle taken at create, within `close()`'s
      own grace, abort and socket bounds; a drain that times out is reported
      on stderr. `close()` takes the same first step on the JS thread before
@@ -343,8 +344,14 @@ Streams are exposed as Node streams implemented in JS:
      finalizes at teardown, so a close still draining when its worker is
      terminated settles nothing: napi-rs's own `async fn` promises settle
      through a callback with no finalizer, and Node aborted the process when
-     one settled after the worker was gone. The other async server methods
-     (the TLS rotations) still settle that way. The client's environment
+     one settled after the worker was gone. It rejects with the error an
+     `async fn` rejects with (`code` `"GenericFailure"`), and rejects rather
+     than throws when its first step fails. The other async methods, the
+     TLS rotations and the session and stream methods, still settle the
+     napi-rs way. A stream write copies its chunk on the JS thread as the
+     arguments are read: a napi-rs `Buffer` argument dropped by the write's
+     future on a runtime thread is released through the environment that
+     loaded the addon first, which crashed a worker that wrote. The client's environment
      hook (`client/env_teardown.rs`) shares the bookkeeping in
      `env_teardown.rs`, and closes every session the environment still
      holds, taken or not, with code 0, after taking back its callbacks.
