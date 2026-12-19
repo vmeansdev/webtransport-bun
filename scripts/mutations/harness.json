@@ -20665,8 +20665,8 @@
   ],
   "5895": [
     "crates/native/src/server_napi/teardown.rs",
-    "        for (_, (core, runtime)) in UNCLOSED.release(env_key) {",
-    "        for (_, (core, runtime)) in Vec::<(u64, Unclosed)>::new() {",
+    "        for (_, core) in UNCLOSED.release(env_key) {",
+    "        for (_, core) in Vec::<(u64, Unclosed)>::new() {",
     "native",
     "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
     "the accept loop stops"
@@ -20710,5 +20710,69 @@
     "native",
     "env_teardown::tests::a_released_environment_is_hooked_again_when_its_key_returns",
     "a reused key is hooked again"
+  ],
+  "5901": [
+    "crates/native/src/server_napi/ops.rs",
+    "        teardown::forget(self.core.server_id);\n        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })",
+    "        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move {\n            teardown::forget(core.server_id);\n            core.drain(close_log, CloseDrainTiming::production()).await\n        })",
+    "native",
+    "server_napi::tests::close_takes_its_first_step_before_it_returns_and_outlives_its_handle",
+    "forgotten when close() returns"
+  ],
+  "5902": [
+    "crates/native/src/server_napi/ops.rs",
+    "        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;\n        let core = Arc::clone(&self.core);\n        Ok(async move { core.drain(close_log, CloseDrainTiming::production()).await })",
+    "        let core = Arc::clone(&self.core);\n        Ok(async move {\n            let close_log = core.begin_close();\n            core.drain(close_log, CloseDrainTiming::production()).await\n        })",
+    "native",
+    "server_napi::tests::close_takes_its_first_step_before_it_returns_and_outlives_its_handle",
+    "the accept loop is told to stop when close() returns"
+  ],
+  "5903": [
+    "crates/native/src/server_napi/teardown.rs",
+    "            for callback in &core.callbacks {\n                callback.abandon();\n            }\n",
+    "",
+    "native",
+    "server_napi::tests::an_environment_teardown_closes_the_servers_it_never_closed",
+    "its event callbacks are taken back on the teardown's thread"
+  ],
+  "5904": [
+    "crates/native/src/tsfn_slot.rs",
+    "        if let Some(tsfn) = tsfn {\n            tsfn.abort();\n        }",
+    "        drop(tsfn);",
+    "native",
+    "tsfn_slot::tests::an_abandoned_function_is_aborted_once_and_never_called_or_released",
+    "aborted"
+  ],
+  "5905": [
+    "crates/native/src/client/env_teardown.rs",
+    "        } else if let Some(close) = session.close.upgrade() {\n            let _ = close.send((0, String::new()));\n        }",
+    "        }",
+    "native",
+    "client::client_tests::an_environment_teardown_closes_every_session_it_still_holds",
+    "the taken session is told to close"
+  ],
+  "5906": [
+    "crates/native/src/client/env_teardown.rs",
+    "        for callback in &session.callbacks {\n            callback.abandon();\n        }\n",
+    "",
+    "native",
+    "client::client_tests::an_environment_teardown_closes_every_session_it_still_holds",
+    "untaken callbacks taken back"
+  ],
+  "5907": [
+    "crates/native/src/client/registry.rs",
+    "    if !untaken {\n        super::env_teardown::forget(handle_id);\n    }",
+    "    let _ = untaken;",
+    "native",
+    "client::client_tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
+    "forgotten when it ends taken"
+  ],
+  "5908": [
+    "crates/native/src/client/connect_napi.rs",
+    "    if ended {\n        super::env_teardown::forget(&handle_id);\n    }",
+    "    let _ = ended;",
+    "native",
+    "client::client_tests::a_session_is_forgotten_once_it_has_ended_and_been_taken",
+    "forgotten when taken after it ended"
   ]
 }

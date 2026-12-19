@@ -28,6 +28,7 @@ TARGETS = {
     5800: ('crates/native/src/session_napi/ops.rs', 'crate::session::begin_datagram_batch(&id, charge)', 'charge'),
     5867: ('crates/native/src/client_stream/sink_ref.rs', 'Ok(detachable)', 'detachable'),
     5894: ('crates/native/src/event_batcher.rs', None, 'taken.await'),
+    5909: ('crates/native/src/event_batcher.rs', None, 'self.callback.tsfn.release()'),
 }
 
 # Values, not conditions: the probe swaps in this expression for the target.
@@ -35,6 +36,7 @@ ALTERNATE = {
     5800: '0',
     5867: 'false',
     5894: 'std::future::pending::<()>().await',
+    5909: '()',
 }
 
 # (test name, required failure fragments). One explicit equivalent case.
@@ -93,6 +95,9 @@ ADDON = {
     5894: ("native/server/server-worker-teardown-backlog.test.ts",
            "ends the server's event batchers with the worker",
            ["waitFor timed out after 5000ms: the batchers end with the worker"]),
+    5909: ("native/server/server-unreferenced-lifetime.test.ts",
+           "a closed server lets the process exit on its own",
+           ["child did not exit within 10000ms"]),
 }
 
 # Each ID has exactly one source anchor and one independently named oracle.
