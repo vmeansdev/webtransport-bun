@@ -96,12 +96,18 @@ function hold(session: ServerSession | ClientSession, extra: () => void) {
 }
 
 /** Calls `start` on every turn until the worker is terminated, and reports
- * once it has run `rounds` times. */
+ * once it has run `rounds` times, with how many of each method's promises
+ * are pending then. */
 function keepGoing(rounds: number, start: () => void) {
 	let round = 0;
 	const tick = () => {
 		start();
-		if (++round === rounds) post({ ready: true, pending: [...pending.keys()] });
+		if (++round === rounds)
+			post({
+				ready: true,
+				pending: [...pending.keys()],
+				depth: Object.fromEntries(pending),
+			});
 		setImmediate(tick);
 	};
 	tick();
@@ -137,6 +143,28 @@ if (side === "client-streams") {
 	handle.acceptBidiStream().catch(quiet);
 	handle.acceptUniStream().catch(quiet);
 	handle.connectionClosed().catch(quiet);
+	// The peer reads nothing, so 3 MiB over twelve streams (a 256 KiB stream
+	// window each) uses up its 2 MiB connection window. A stream opened after
+	// that waits for credit to write its header, the opens asked for behind
+	// it wait in the open queue, and all of them settle only when the
+	// teardown ends the session, after the worker is gone.
+	type Filler = { write(chunk: Buffer): Promise<unknown> };
+	const fillers: Filler[] = [];
+	for (let i = 0; i < 12; i++) {
+		const filler = await withTimeout(
+			handle.createUniStream(),
+			10_000,
+			"filler stream",
+		);
+		if (!filler || typeof filler === "string")
+			throw new Error(`filler stream: ${filler}`);
+		fillers.push(filler as Filler);
+	}
+	const chunk = Buffer.alloc(64 * 1024, 7);
+	for (const filler of fillers)
+		for (let i = 0; i < 4; i++) filler.write(chunk).catch(quiet);
+	Object.assign(globalThis, { fillers });
+	await new Promise((resolve) => setTimeout(resolve, 100));
 	keepGoing(200, () => {
 		handle.createBidiStream().catch(quiet);
 		handle.createUniStream().catch(quiet);
@@ -248,14 +276,17 @@ if (side === "client-streams") {
 		tls: { certPem, keyPem },
 		onSession: quiet,
 	});
-	// Each rotation parses every entry's key under the server's lock, so the
-	// ones asked for last still run, and settle, after the worker is gone.
+	// Each rotation parses every entry's key under the server's lock, so
+	// they queue far faster than they run, and the ones asked for last still
+	// run, and settle, after the worker is gone. With 50 rounds Node outlived
+	// the old `async fn` rotations in some runs; 200 rounds leave well over a
+	// hundred queued, which the test checks.
 	const sni = Array.from({ length: 64 }, (_, i) => ({
 		serverName: `n${i}.example.test`,
 		certPem: sniCertPem,
 		keyPem: sniKeyPem,
 	}));
-	keepGoing(50, () => {
+	keepGoing(200, () => {
 		server.replaceSniCerts(sni).catch(quiet);
 		server.updateCert({ certPem, keyPem }).catch(quiet);
 		server.setUnknownSniPolicy("reject").catch(quiet);

@@ -43,6 +43,15 @@ const PENDING: Record<Exclude<TeardownSide, "server" | "client">, string[]> = {
 	],
 };
 
+/** Calls that must be queued in numbers when the worker is terminated: a
+ * backlog that drained first would let a settle through napi-rs's
+ * threadsafe function pass. The opens wait behind a stream that cannot write
+ * its header, the rotations behind each other. */
+const DEPTH: Partial<Record<keyof typeof PENDING, Record<string, number>>> = {
+	"client-streams": { createBidiStream: 100, createUniStream: 100 },
+	tls: { replaceSniCerts: 100 },
+};
+
 describe("a worker terminated with handle promises in flight", () => {
 	for (const runtime of ["node", "bun"] as const) {
 		for (const side of Object.keys(PENDING) as (keyof typeof PENDING)[]) {
@@ -59,6 +68,10 @@ describe("a worker terminated with handle promises in flight", () => {
 				expect([...(result?.pending ?? [])].sort()).toEqual(
 					expect.arrayContaining(PENDING[side]),
 				);
+				for (const [method, least] of Object.entries(DEPTH[side] ?? {}))
+					expect(result?.depth?.[method] ?? 0, method).toBeGreaterThanOrEqual(
+						least,
+					);
 			}, 45_000);
 		}
 	}

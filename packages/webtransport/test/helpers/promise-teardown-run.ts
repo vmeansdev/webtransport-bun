@@ -1,8 +1,9 @@
 /**
  * Runs promise-teardown-child.ts for one side under Bun or Node and returns
  * how the process ended: its exit code, its stderr, and the `__RESULT__`
- * line it printed (whether it outlived the worker, and which native methods
- * had a promise pending when the worker was terminated).
+ * line it printed (whether it outlived the worker, which native methods
+ * had a promise pending when the worker was terminated and, for a side that
+ * reports it, how many of each).
  */
 import { fileURLToPath } from "node:url";
 
@@ -41,7 +42,13 @@ export async function runTeardownChild(
 ): Promise<{
 	exitCode: number;
 	stderr: string;
-	result: { survived?: boolean; pending?: string[] } | undefined;
+	result:
+		| {
+				survived?: boolean;
+				pending?: string[];
+				depth?: Record<string, number>;
+		  }
+		| undefined;
 }> {
 	const proc = Bun.spawn([...RUNTIMES[runtime](), side], {
 		cwd: PACKAGE,

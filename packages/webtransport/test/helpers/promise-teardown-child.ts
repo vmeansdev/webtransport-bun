@@ -128,7 +128,10 @@ async function feed(groups: number[]): Promise<() => void> {
 	};
 }
 
-const pending = await new Promise<string[]>((resolve, reject) => {
+const { pending, depth } = await new Promise<{
+	pending: string[];
+	depth?: Record<string, number>;
+}>((resolve, reject) => {
 	worker.on("error", reject);
 	worker.on("message", async (message) => {
 		if (message.port) {
@@ -144,7 +147,7 @@ const pending = await new Promise<string[]>((resolve, reject) => {
 			});
 			worker.postMessage({ fed: true });
 		}
-		if (message.ready) resolve(message.pending);
+		if (message.ready) resolve(message);
 	});
 });
 clearTimeout(deadline);
@@ -155,5 +158,5 @@ await sleep(1500);
 session?.close();
 await Promise.race([server?.close(), sleep(3000)]);
 for (const cert of certs) cert.cleanup();
-console.log(`__RESULT__${JSON.stringify({ survived: true, pending })}`);
+console.log(`__RESULT__${JSON.stringify({ survived: true, pending, depth })}`);
 process.exit(0);
