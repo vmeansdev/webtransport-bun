@@ -66,8 +66,8 @@
   },
   "file/crates/reference/src/g6_server_tests.rs": {
     "decision": "no-default",
-    "digest": "2f44f1ff7eac90a794ad0ddca26d582994d65f69cb4e47fcaea235af515c0c63",
-    "reason": "crates/reference/src/g6_server_tests.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default; 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed."
+    "digest": "8df3d10c4c9ddcaac15c7c9c45b1d87b6135913b8eaf0ba295f49e6a7b3cbdf1",
+    "reason": "crates/reference/src/g6_server_tests.rs: phase 8 audit — 212cec85 Refuse unknown g6-server flags so a misspelt limit cannot run on its default; 108a1df9 Sweep refilled handshake prefix buckets in g6-server so spoofed sources cannot grow the map without bound. No shipped default is added or changed.; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new tests for the clean join, a panicked session reported in the summary, a rejector panic, the abort at the deadline and reaping on spawn. Test code only; no shipped default is added or changed."
   },
   "file/crates/reference/src/latency_probe_tests.rs": {
     "decision": "no-default",
@@ -1611,8 +1611,8 @@
   },
   "file/crates/reference/src/g6_server.rs": {
     "decision": "no-default",
-    "digest": "4c13bdd1e92925f03850f9b3e5ab5e67a2599b5542ce5b565565942b74772f24",
-    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed"
+    "digest": "99de8e8e5bbbf061746cfa0be014697c8e968f916b94b0bc759f9aedafc37e1a",
+    "reason": "crates/reference/src/g6_server.rs: No shipped default value changes. Commits: State why each reference lint allow is needed, and drop the one that was not; phase 7 — the shared latency_probe and g6_protocol modules move into the reference library; no shipped default is added or changed; phase 7 — shared [workspace.lints] enforcement: reference opts in, and its remaining exceptions are narrow reasoned #[expect] attributes; no shipped default is added or changed; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: declares the session_tasks module. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/emitter.rs": {
     "decision": "no-default",
@@ -1621,8 +1621,8 @@
   },
   "file/crates/reference/src/g6_server/run.rs": {
     "decision": "no-default",
-    "digest": "026334ba1a29bb2066989a71bd9799d5b14ec39ff41bc6f9d4fdef58c9e6d196",
-    "reason": "crates/reference/src/g6_server/run.rs: No shipped default value changes. Commits: Stop the g6 emitter by flag and join the server tasks"
+    "digest": "19ed2ad30c3d7ad3b0dd872e8827330397606caa9331cce2bc394b79abf877e1",
+    "reason": "crates/reference/src/g6_server/run.rs: No shipped default value changes. Commits: Stop the g6 emitter by flag and join the server tasks; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: the acceptor owns each per-connection task in a SessionTasks join set and shutdown joins it within the existing 100 ms close grace, which stays a floor. The 100 ms grace is a reference-instrument timing, not a shipped default; no shipped default is added or changed."
   },
   "file/crates/reference/src/g6_server/sys.rs": {
     "decision": "no-default",
@@ -2241,8 +2241,8 @@
   },
   "file/crates/reference/src/g6_server/summary.rs": {
     "decision": "no-default",
-    "digest": "0d1479b5b004417348dbdec3f0627a8372ac1fdf8c5779fc3ff93c0a16fb6dc5",
-    "reason": "crates/reference/src/g6_server/summary.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed."
+    "digest": "55bfbc6828604ac22662a4b49d91332188f0dc0012c5a044bab3b15425e1c34d",
+    "reason": "crates/reference/src/g6_server/summary.rs: phase 6 edition 2024 — 33de5328 Reformat reference and adversary under rustfmt style edition 2024. No shipped default is added or changed.; phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: adds server.sessionTasks (joined, panicked, aborted) to the summary JSON. No shipped default is added or changed."
   },
   "file/crates/reference/src/g6_sharding_tests.rs": {
     "decision": "no-default",
@@ -2548,5 +2548,10 @@
     "decision": "no-default",
     "digest": "2c44774685fc3aa5eda523bd77eb486358b49d144b1dfb11b48f6e6e497bae28",
     "reason": "crates/wasm/src/event.rs: phase 8 WASM decisions — 75271498 adds WtEvent::is_close, the close classification the event item cap exempts. No shipped default is added or changed."
+  },
+  "file/crates/reference/src/g6_server/session_tasks.rs": {
+    "decision": "no-default",
+    "digest": "c2ec382c2571f17a2ff007883b876339b4be8351c4eb85632ff09f396fde2fcb",
+    "reason": "crates/reference/src/g6_server/session_tasks.rs: phase 8 g6-server decision — cdfca489 Own the g6-server session tasks in join sets so none outlives the run and a panicked session reaches the summary: new SessionTasks join set and helper join that re-raises a rejector panic. No shipped default is added or changed."
   }
 }

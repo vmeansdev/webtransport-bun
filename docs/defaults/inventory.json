@@ -2645,7 +2645,7 @@
     ]
   },
   "crates/reference/src/g6_server.rs": {
-    "sha256": "06cbafae5f906dcfa49310deb4969dc55bb42f29943485017bc29028deae41c6",
+    "sha256": "01242a631e2975726a1cc19605f93d8f125912fe374292e2a644b4071f276ebe",
     "candidates": [
       ".worker_threads(2)"
     ]
@@ -2712,12 +2712,18 @@
     ]
   },
   "crates/reference/src/g6_server/run.rs": {
-    "sha256": "dc00b5bd1481ef9299710e0ca6d7a7b2b1ab1a5bfd1fd89d08a9d43a3182e389",
+    "sha256": "5b381be5a0ddfeb6b14344a677ed239e577a3f1f2abdf770c4827d1d66320c95",
     "candidates": [
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())",
       ".unwrap_or_else(|poisoned| poisoned.into_inner())"
+    ]
+  },
+  "crates/reference/src/g6_server/session_tasks.rs": {
+    "sha256": "5c7aacb42c8541e8de7b3af615621c509e08978f3919e653e72e14a754743a14",
+    "candidates": [
+      "report: SessionTaskReport::default(),"
     ]
   },
   "crates/reference/src/g6_server/sessions.rs": {
@@ -2758,7 +2764,7 @@
     ]
   },
   "crates/reference/src/g6_server/summary.rs": {
-    "sha256": "2596ad6efc422386ab61e7b9a6570c6871d72df0571bf27aa617dfdd64c07c78",
+    "sha256": "164b16e157c3a971452c8ba7b68899042620699ab8616315023488a7268541c2",
     "candidates": [
       "let mut totals = RawConnectionStats::default();",
       ".unwrap_or_else(|| \"null\".to_string()),",
@@ -2774,7 +2780,7 @@
     ]
   },
   "crates/reference/src/g6_server_tests.rs": {
-    "sha256": "bc142dd160c23463de3bf8de8269020d86519e14793e0e1ec939c95b1dc0a329",
+    "sha256": "a9269bca7426c2c07a66a01c38e527f00c2caa5f8319aaad703d8716648e69df",
     "candidates": [
       "intended_ns: 123,",
       "lag_ns: 0,",
@@ -2807,7 +2813,10 @@
       "echo_actual_ns: 0,",
       "hold_ns: 0,",
       "version: 3,",
-      "let mut counters = ServerCounters::default();"
+      "let mut counters = ServerCounters::default();",
+      "&ServerCounters::default(),",
+      "RawConnectionStats::default(),",
+      "&MeasurementState::default(),"
     ]
   },
   "crates/reference/src/g6_sharding.rs": {
