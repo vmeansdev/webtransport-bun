@@ -73,7 +73,7 @@
     "sha256": "6adbaa9d7b32c2b4f29c20fab2c0f48d128a26cb7a4ea11efe1b16ba7c63c05a"
   },
   "crates/native/src/client/client_tests.rs": {
-    "sha256": "1fbeac1341e6e6d1a6d004959a621822cafef30f3bea2351bfb1b8a6806e7f52",
+    "sha256": "6a6824b44efcb3f2a0a5d09177b1a94d23c55e5cc3f6ba094bd23517ff58a25f",
     "candidates": [
       "const BOUND: Duration = Duration::from_secs(1);",
       "const TEARDOWN_BOUND: Duration = Duration::from_secs(5);",
@@ -252,10 +252,7 @@
     ]
   },
   "crates/native/src/client/env_teardown.rs": {
-    "sha256": "393e02bfb4dd6897b9b3b0a7c43840a27c60f5bb9bc19c27e73ad6f400c47479",
-    "candidates": [
-      ".unwrap_or_else(|poisoned| poisoned.into_inner())"
-    ]
+    "sha256": "286b0ee5a39a7c1186955352c386c2b6da462589e32b54d01b5d8b64e962b34d"
   },
   "crates/native/src/client/metrics.rs": {
     "sha256": "acce091737656e25d9bbb67adc1a1ce6d785a450e32be7d24df500de02148cca"
@@ -1031,6 +1028,22 @@
       "let achieved = apply_priority(&PriorityRequest::default());"
     ]
   },
+  "crates/native/src/env_teardown.rs": {
+    "sha256": "4aae38759bb3192d792e1aa0382073782dc6acb8f12190afac1487dcfbf2da1b",
+    "candidates": [
+      ".unwrap_or_else(|poisoned| poisoned.into_inner())",
+      "fn default() -> Self {",
+      "hooked: Mutex::default(),",
+      "noted: Mutex::default(),"
+    ]
+  },
+  "crates/native/src/env_teardown_tests.rs": {
+    "sha256": "aa91aa6d06683db1e8ed1458b52929a98ee89f753efefa8b155ce490808e5503",
+    "candidates": [
+      "let teardown = EnvTeardown::<u64, &str>::default();",
+      "let teardown = EnvTeardown::<u64, ()>::default();"
+    ]
+  },
   "crates/native/src/error.rs": {
     "sha256": "cd653d65e5e2656b0ddb7aea8c9b4cd29e7a637786e81e5043ebbde2642d2ebf",
     "candidates": [
@@ -1087,7 +1100,7 @@
     ]
   },
   "crates/native/src/lib.rs": {
-    "sha256": "808d5c2407c089d2b666e70ac3db6cf213d599f9f5602cc19af0041be05ea1ec",
+    "sha256": "783a2303ee2b73c9cbc63d909be5f5bc385a00e269f5a63faad8f81ba913f901",
     "candidates": [
       "pub(crate) const DEFAULT_SERVER_WORKER_THREADS: usize = 2;",
       "\"webtransport-native: warning: {message}; ignoring it and using the default ({default})\"",
@@ -1174,7 +1187,7 @@
     ]
   },
   "crates/native/src/napi_diagnostics.rs": {
-    "sha256": "0e53b260a15d309231d0634516107cece1e34d0193476daaa89f93b70df36818",
+    "sha256": "9aa3817245c8f5ef7c42e1756f1bc701949b19cdd2fa3718b4e376b5b992d0ad",
     "candidates": [
       ".unwrap_or_else(|_| \"webtransport-native (panic recovered)\".to_string())",
       "panic_guard::catch_panic(|| Ok(RUNTIME.metrics().num_workers() as u32)).unwrap_or(0)",
@@ -1641,7 +1654,7 @@
     ]
   },
   "crates/native/src/server_napi.rs": {
-    "sha256": "c3d2c1fa2b221cbc080c40b231a94be6d18a44104d32a302ca4a364f56b31aef",
+    "sha256": "e3246aa973ce3ba4c83dffe9174bc9ae35d325f56d33c206502a2fd77a7fe4d1",
     "candidates": [
       "panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)",
       "panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))",
@@ -1658,7 +1671,7 @@
     ]
   },
   "crates/native/src/server_napi/init.rs": {
-    "sha256": "e6cda2aae0e72e89c0dfa8be902b0dd8caf8baf7536a73d8ca5b41a09d71db8d",
+    "sha256": "95750f680d0405ec2b2396580b36c9d916495c5068bfe59410b51d2652f95f86",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());"
     ]
@@ -1673,15 +1686,18 @@
     ]
   },
   "crates/native/src/server_napi/ops.rs": {
-    "sha256": "fc9a7db164739e9ab176554a9a7666bbae98468842aa54afb71bc85891ca12db",
+    "sha256": "38fffdf2f5cd91770e6977d8ae6297bfde6d6892196fef8cc55ef35e1e3b3f2e"
+  },
+  "crates/native/src/server_napi/teardown.rs": {
+    "sha256": "4f086bb80952ff4a6642d132d8a4ea55dbc002d2bf3a0ddb8747ff4934f3f771",
     "candidates": [
       "let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());",
       ".unwrap_or_else(|e| e.into_inner())",
-      "Ok(self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take())"
+      "self.log_tx.lock().unwrap_or_else(|e| e.into_inner()).take()"
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "950e6394bd04d818ce47dfecdf87eaa5692b16fe31288cb98bb95a108397450e",
+    "sha256": "86fda05541410355d2bdb0a7c1d87a8d959d7f254f8000708b33f3d3856e1250",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -1691,7 +1707,16 @@
       "let (session_tx, mut sessions) = tokio::sync::mpsc::channel(1);",
       "let (log_tx, mut logs) = tokio::sync::mpsc::channel(1);",
       "Arc::default(),",
-      "explicit_default_cert: true,"
+      "explicit_default_cert: true,",
+      "let (shutdown_tx, shutdown_rx) = watch::channel(());",
+      "let (session_tx, sessions) = tokio::sync::mpsc::channel(1);",
+      "let (log_tx, logs) = tokio::sync::mpsc::channel(1);",
+      "explicit_default_cert: true,",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "let other_env = noted_server(u64::MAX - 34, 0x5e4e_0003, Arc::default());",
+      "let closed = noted_server(u64::MAX - 35, env_key, Arc::default());",
+      "let finalized = noted_server(u64::MAX - 36, env_key, Arc::default());",
+      "let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);"
     ]
   },
   "crates/native/src/server_spawn.rs": {
@@ -5185,7 +5210,7 @@
     "sha256": "42c66d509c558235c30944b72d296f954521d3adad33d402b5019bd5db1a3bb3"
   },
   "packages/webtransport/src/index.ts": {
-    "sha256": "3a9b62095804ee9ddc71249d543da89a420393a1c2f65cf9fb6722bbf03c29b2"
+    "sha256": "6ebafe6502351dd7cfd667f26de96e8b3a3ceca48ba59aa09c1b65e2966d9a31"
   },
   "packages/webtransport/src/internal.ts": {
     "sha256": "bc7e910f18768562e721a6a72dee404506d268792d9b8c89ab82eb4afedbf457"
@@ -5194,7 +5219,7 @@
     "sha256": "1312678349407b9850de5cee13869861ff158f4bb5a8094a69fc1fd5e8d3ead1"
   },
   "packages/webtransport/src/native/addon-types.ts": {
-    "sha256": "81e8e4eb4df50c156b9452042f63ebf8d18b5074957a96bb35d4790453c90881"
+    "sha256": "1b52c656de894819deabc757a50d34d4892dedf1fafb73def9dac74a9b5439b5"
   },
   "packages/webtransport/src/native/addon.ts": {
     "sha256": "4fd6e1c37638a90234281b7e8448c73778c7b4a3d9fec1cbe2b4886a8bfb634a",

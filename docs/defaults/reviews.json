@@ -591,8 +591,8 @@
   },
   "file/packages/webtransport/src/native/addon-types.ts": {
     "decision": "no-default",
-    "digest": "210e1c3883cd7695d950a42ccb90879a1bb0c702eb10eac352c9e88817800627",
-    "reason": "Expose the internal retry accounting bit only to the native adapter."
+    "digest": "47f025a4bfa9aaf277dc44ed68684f8aca147cae19c15d3a2cfa03f0fabfdf41",
+    "reason": "Expose the internal retry accounting bit only to the native adapter; phase 8e server environment teardown — types the optional nativeUnclosedServers diagnostic. No shipped default is added or changed."
   },
   "file/packages/webtransport/src/native/session/server-session-streams.ts": {
     "decision": "no-default",
@@ -811,8 +811,8 @@
   },
   "file/crates/native/src/client/client_tests.rs": {
     "decision": "no-default",
-    "digest": "27313b734914f5559187f61004441c5431bb2f313d6ff2fa7c9ff7f166792ebc",
-    "reason": "crates/native/src/client/client_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level; 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them; 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed."
+    "digest": "59f22aa2ccb1ec4e47cc61eea88991c945c66925cb28d2334cba0a90b0d36487",
+    "reason": "crates/native/src/client/client_tests.rs: phase 8 audit — 59d2fac3 Keep a log event's level as LogLevel instead of a String so each event skips an allocation and cannot carry an unknown level; 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them; 777e51e8 Parse a client connect's trust options and URL once so connect, the pool key and the 0-RTT vault cannot disagree. No shipped default is added or changed; phase 8e server environment teardown — register_once test imports the shared module. No shipped default is added or changed."
   },
   "file/crates/native/src/client/datagram_read.rs": {
     "decision": "no-default",
@@ -1321,8 +1321,8 @@
   },
   "file/crates/native/src/lib.rs": {
     "decision": "no-default",
-    "digest": "8a00baf350b9f9daf979f3d677fdfa1451920aea7f1647fde61d6fe09880c518",
-    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — 01331c2e Re-exports the event sink types in place of deliver_to_tsfn. No shipped default is added or changed."
+    "digest": "483a7c9463e76fd3aa8eaa8fcd6d61a20acd9a52e6b058ce02d8d59fed0dbaa5",
+    "reason": "crates/native/src/lib.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it; 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — 01331c2e Re-exports the event sink types in place of deliver_to_tsfn. No shipped default is added or changed; phase 8e server environment teardown — declares the shared env_teardown module. No shipped default is added or changed."
   },
   "file/crates/native/src/limits.rs": {
     "decision": "no-default",
@@ -1331,8 +1331,8 @@
   },
   "file/crates/native/src/napi_diagnostics.rs": {
     "decision": "no-default",
-    "digest": "42b6f57f6fdd26fac9289e91b07d30b8d336891a0332fee0a2f55c702865ba18",
-    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "618a1a226e9b640aecbb59c094b6221953124853b959fe9f43e0ccd8bc750d4a",
+    "reason": "crates/native/src/napi_diagnostics.rs: wave 2 — 6d5592a9 Return a Relief enum from allocator relief; 0579bb50 Store QUIC windows as a clamped QuicWindow. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — adds the nativeUnclosedServers diagnostic. No shipped default is added or changed."
   },
   "file/crates/native/src/panic_guard.rs": {
     "decision": "no-default",
@@ -1441,23 +1441,23 @@
   },
   "file/crates/native/src/server_napi.rs": {
     "decision": "no-default",
-    "digest": "33317269e98d550b5bf6e95fcaeb483cb27632b0ea4108b6d7a5c4c1554545bc",
-    "reason": "crates/native/src/server_napi.rs: phase 8 audit — 17d193a2 Restore why sendDatagramMirror copies its payload so the copy is not removed as an accidental allocation. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Drops the threadsafe-function imports the session callback no longer needs here. No shipped default is added or changed."
+    "digest": "29cf5434482a0189d1a5ebba5770114d2778bd7cbb96386fe5c2a68266c77915",
+    "reason": "crates/native/src/server_napi.rs: phase 8 audit — 17d193a2 Restore why sendDatagramMirror copies its payload so the copy is not removed as an accidental allocation. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Drops the threadsafe-function imports the session callback no longer needs here. No shipped default is added or changed; phase 8e server environment teardown — ServerHandle holds an Arc<ServerCore> and forgets its teardown entry when finalized. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/init.rs": {
     "decision": "no-default",
-    "digest": "bdbcef682c3a323f7ab5c8011f803afe9547a5195ad39bfdadcf1535ef5838f4",
-    "reason": "crates/native/src/server_napi/init.rs: phase 8 audit — 4e01d772 Move the server's limits, rate limits and host into its spawn instead of cloning them because nothing reads them afterwards. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Builds the session and log callbacks as backlog-counted sinks; the 512/64/5 and 512/128/10 batcher arguments are unchanged."
+    "digest": "578a193295df721f751d715778d8fb7749eee6120a5f8fc84fba2e199e97d40c",
+    "reason": "crates/native/src/server_napi/init.rs: phase 8 audit — 4e01d772 Move the server's limits, rate limits and host into its spawn instead of cloning them because nothing reads them afterwards. No shipped default is added or changed.; phase 8 core and IO — 01331c2e Builds the session and log callbacks as backlog-counted sinks; the 512/64/5 and 512/128/10 batcher arguments are unchanged; phase 8e server environment teardown — create hooks the environment and notes the server for its teardown. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "20e73d9bfb33c0cc2a1260728682009c6e70e1dac2d42f93163f05fb30f2b71b",
-    "reason": "crates/native/src/server_napi/ops.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running"
+    "digest": "ed4a0bea5e46a94861adc67cf06807eb0bd3003ebd8a7ec54d4dd09bb4a66e4d",
+    "reason": "crates/native/src/server_napi/ops.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running; phase 8e server environment teardown — close() forgets the teardown entry and runs ServerCore's close steps. No shipped default is added or changed."
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "ac9b5502e688a60a9d75be4b37753f61a51f6f0afb49d6f1f007eb6fa2b84c67",
-    "reason": "crates/native/src/server_napi_tests.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "ceb9c48abd1cc7781772c305c96b42254127b954baa26eab6ceabce015aeaca5",
+    "reason": "crates/native/src/server_napi_tests.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — Rust tests of the server environment-teardown hook. No shipped default is added or changed."
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
@@ -2341,8 +2341,8 @@
   },
   "file/crates/native/src/client/env_teardown.rs": {
     "decision": "no-default",
-    "digest": "d291a0b2bbb58995397936a2c586885f3d2fa5e01e5c7c53d0269d1f22c6970f",
-    "reason": "crates/native/src/client/env_teardown.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "06d95f3e8c2b58ec920d0983fe69ef8b78abf245a0032dc3a73240582f28bc8d",
+    "reason": "crates/native/src/client/env_teardown.rs: phase 6 native edition 2024 — 29dce022 Move the native crate and the root workspace to edition 2024 with resolver 3 and collapse nested ifs into let chains; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — client environment hook now uses the shared EnvTeardown bookkeeping, behaviour unchanged. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/send_budget_tests.rs": {
     "decision": "no-default",
@@ -2558,5 +2558,25 @@
     "decision": "registered",
     "digest": "cdd10456ddbb93e5ad9a585a7ba133f06bedf258706afaed7a223a2ee2c9d2b3",
     "reason": "Phase 8 review f4f12314: the justification now records that SessionClosed and ConnectionClosed are queued past the cap and that a session or connection closes once, so the overflow is bounded by what is live; the value 65536 is unchanged."
+  },
+  "file/crates/native/src/env_teardown.rs": {
+    "decision": "no-default",
+    "digest": "87383cde6902a139f026bde0db055fbde8c2906c5fc6e1f2e2697af07de4338d",
+    "reason": "crates/native/src/env_teardown.rs: phase 8e server environment teardown — new shared environment-teardown bookkeeping (EnvTeardown: hook once per environment, note, forget, release); its poison recovery is lock handling, not a default. No shipped default is added or changed."
+  },
+  "file/crates/native/src/env_teardown_tests.rs": {
+    "decision": "no-default",
+    "digest": "0cb4aa2edc3a2856e3ea5688dcb804910f27f9b3224044c4ea68bb7c04bedb7c",
+    "reason": "crates/native/src/env_teardown_tests.rs: phase 8e server environment teardown — new Rust tests of the shared environment-teardown bookkeeping. No shipped default is added or changed."
+  },
+  "file/crates/native/src/server_napi/teardown.rs": {
+    "decision": "no-default",
+    "digest": "33babc757eee441485de24fa8176ed00ba1c0f2fd770d8b311c92c5be2d6ce41",
+    "reason": "crates/native/src/server_napi/teardown.rs: phase 8e server environment teardown — new server environment cleanup hook and ServerCore; close's first step moved here unchanged and the drain uses CloseDrainTiming::production(), the bounds close() already used. No shipped default is added or changed."
+  },
+  "file/packages/webtransport/src/index.ts": {
+    "decision": "no-default",
+    "digest": "99c9cf3192ae1a9a0c1ce71c5d025de07a9abd091b79949bea986f5843ef2cf8",
+    "reason": "packages/webtransport/src/index.ts: phase 8e server environment teardown — exposes nativeUnclosedServersForTests in __TESTING__. No shipped default is added or changed."
   }
 }
