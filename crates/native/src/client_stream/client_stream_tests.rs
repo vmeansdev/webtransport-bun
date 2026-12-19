@@ -2818,3 +2818,115 @@ async fn check_session_gone_collision(discard: bool) {
     .await
     .expect("bounded session-gone collision checks");
 }
+
+/// A second read while the first parks on an empty stream holding it: both
+/// read methods are refused with the read-active code and leave the first
+/// read, and the reads after it, untouched.
+async fn race_a_parked_direct_read<H: read_single::ReadHandle>(
+    handle: &H,
+    ownership: &crate::read_ownership::ReadOwnership,
+    peer: &mut wtransport::SendStream,
+) {
+    use crate::read_ownership::ReadOwnershipState;
+    let first = read_single::read_single(handle);
+    tokio::pin!(first);
+    assert!(poll_once(first.as_mut()).is_none());
+    assert_eq!(ownership.state(), ReadOwnershipState::DirectReadActive);
+    let racing = read_single::read_single(handle)
+        .await
+        .err()
+        .expect("a read racing a direct read in flight was not refused");
+    assert_eq!(racing.reason, "E_SINK_READ_ACTIVE");
+    let racing = read_single::read_batch(handle, 64)
+        .await
+        .err()
+        .expect("a batch racing a direct read in flight was not refused");
+    assert_eq!(racing.reason, "E_SINK_READ_ACTIVE");
+    assert_eq!(ownership.state(), ReadOwnershipState::DirectReadActive);
+
+    peer.write_all(&[2]).await.expect("peer write");
+    let delivered = tokio::time::timeout(std::time::Duration::from_secs(5), first)
+        .await
+        .expect("the first read completes")
+        .expect("read")
+        .expect("data");
+    assert_eq!(delivered.as_ref(), &[2]);
+    assert_eq!(ownership.state(), ReadOwnershipState::Deferred);
+    peer.write_all(&[3]).await.expect("peer write");
+    let next = read_single::read_single(handle)
+        .await
+        .expect("read")
+        .expect("data");
+    assert_eq!(next.as_ref(), &[3]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_racing_a_direct_read_in_flight_reports_read_active() {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let lb = loopback_pair().await;
+        let (_slot, bidi, mut bidi_peer, _peer_recv) = accepted_server_bidi(&lb).await;
+        race_a_parked_direct_read(&bidi, &bidi.read_ownership, &mut bidi_peer).await;
+        assert!(bidi.read_rx.lock().unwrap().is_none(), "no bidi bridge");
+        bidi.dispose().unwrap();
+
+        let mut uni_peer = lb.client.open_uni().await.unwrap().await.unwrap();
+        uni_peer.write_all(&[1]).await.unwrap();
+        let recv = lb.server.accept_uni().await.unwrap();
+        let (_uni_slot, guard) = server_slot(false);
+        let uni = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
+        let announced = uni.read_inner().await.expect("read").expect("data");
+        assert_eq!(announced.as_ref(), &[1]);
+        race_a_parked_direct_read(&uni, &uni.read_ownership, &mut uni_peer).await;
+        assert!(uni.read_rx.lock().unwrap().is_none(), "no uni bridge");
+    })
+    .await
+    .expect("bounded");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_never_takes_a_stream_claimed_by_a_direct_read() {
+    use crate::read_ownership::ReadOwnershipState;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let lb = loopback_pair().await;
+        let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        let mut peer = lb.client.open_uni().await.unwrap().await.unwrap();
+        peer.write_all(&[0x42]).await.unwrap();
+        let recv = lb.server.accept_uni().await.unwrap();
+        let (_uni_slot, guard) = server_slot(false);
+        let uni = ClientUniRecvHandle::new_deferred(recv, guard, None, 0);
+
+        // Claimed but not yet taken out of the slot: the window the bridge's
+        // own claim has to close.
+        assert!(bidi.read_ownership.begin_direct_read());
+        assert!(uni.read_ownership.begin_direct_read());
+        let err = bidi
+            .ensure_deferred_read_bridge()
+            .await
+            .expect_err("a bidi bridge took a stream a direct read had claimed");
+        assert_eq!(err.reason, "E_SINK_READ_ACTIVE");
+        let err = uni
+            .ensure_deferred_read_bridge()
+            .await
+            .expect_err("a uni bridge took a stream a direct read had claimed");
+        assert_eq!(err.reason, "E_SINK_READ_ACTIVE");
+        assert!(bidi.deferred_recv.lock().unwrap().is_some());
+        assert!(uni.deferred_recv.lock().unwrap().is_some());
+        assert!(bidi.read_rx.lock().unwrap().is_none());
+        assert!(uni.read_rx.lock().unwrap().is_none());
+
+        bidi.read_ownership.end_direct_read_keep();
+        uni.read_ownership.end_direct_read_keep();
+        bidi.ensure_deferred_read_bridge()
+            .await
+            .expect("bidi bridge");
+        uni.ensure_deferred_read_bridge().await.expect("uni bridge");
+        assert_eq!(bidi.read_ownership.state(), ReadOwnershipState::Bridged);
+        assert_eq!(uni.read_ownership.state(), ReadOwnershipState::Bridged);
+        assert!(bidi.read_rx.lock().unwrap().is_some());
+        let chunk = uni.read_inner().await.expect("read").expect("data");
+        assert_eq!(chunk.as_ref(), &[0x42]);
+        bidi.dispose().unwrap();
+    })
+    .await
+    .expect("bounded");
+}

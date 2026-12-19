@@ -2,7 +2,8 @@
  * The raw addon stream handle, called the way a direct addon caller would
  * call it rather than through the package (which always passes a fresh
  * SharedArrayBuffer and serializes reads). The sink must refuse a buffer
- * that can be detached under it.
+ * that can be detached under it, and a read racing a direct read in flight
+ * must report the read-active code, not a reset.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -171,6 +172,39 @@ describe("native stream handle called directly", () => {
 			expect(await pair.raw.sinkWaitExit(5000)).toBe(true);
 			expect(pair.raw.sinkReleaseBuffer()).toBe(true);
 			expect(addon.sinkBufferRefsLiveForTests()).toBe(baseline);
+		} finally {
+			await pair.close();
+		}
+	}, 20_000);
+
+	it("a read racing a direct read in flight reports E_SINK_READ_ACTIVE", async () => {
+		const pair = await rawStreamPair();
+		try {
+			// Nothing is pending, so whichever read claims the stream first
+			// parks holding it, and the other one is refused.
+			const reads = [
+				boundedRead(pair.raw, "first racing read"),
+				boundedRead(pair.raw, "second racing read"),
+			];
+			const refused = await withTimeout(
+				Promise.race(
+					reads.map((read, at) => read.then((value) => ({ at, value }))),
+				),
+				5000,
+				"racing read",
+			);
+			expect(refused.value).toBe("E_SINK_READ_ACTIVE");
+			const inFlight = reads[1 - refused.at] as Promise<unknown>;
+
+			// The read in flight is unaffected, and a later read is served.
+			await pair.send(Uint8Array.of(7));
+			expect(await withTimeout(inFlight, 5000, "read in flight")).toEqual(
+				Uint8Array.of(7),
+			);
+			await pair.send(Uint8Array.of(8));
+			expect(await boundedRead(pair.raw, "next read")).toEqual(
+				Uint8Array.of(8),
+			);
 		} finally {
 			await pair.close();
 		}

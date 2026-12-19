@@ -250,7 +250,10 @@ deferred reads temporarily take the RecvStream out and put it back (client_strea
   `Deferred | DirectReadActive | Bridged | Sink | Consumed`. `openReadSink` CASes
   `Deferred → Sink` and errors in-band otherwise (`E_SINK_READ_ACTIVE` for
   DirectReadActive/Bridged, `E_SINK_ALREADY_OPEN` for native Sink). `streamByteOffset` starts at bytes
-  already consumed by prior direct reads.
+  already consumed by prior direct reads. A receive bridge claims the parked stream with the
+  same kind of CAS (`Deferred → Bridged`) before taking it out of the slot, so a read racing a
+  direct read in flight sees `DirectReadActive` and reports `E_SINK_READ_ACTIVE` instead of
+  finding an empty slot and reporting `E_STREAM_RESET`.
 
 **Open path.** Sync napi `open_read_sink(sab_view: Uint8Array, opts) -> Either<SinkOpenInfo,
 String>` (never-reject: all failures are in-band strings). The TS wrapper allocates the SAB
@@ -331,6 +334,7 @@ production. **Shape parity, not latency parity.**
 | Consumer dead, drop-newest | drops counted, DROPGAP records with `streamByteOffset` resync anchor; optional `idleTimeoutMs`; resources freed at stream/session close |
 | Consumer alive but slow | never killed (heartbeat ≠ progress); block mode throttles sender instead |
 | Native sink opened twice / after read active | in-band `E_SINK_ALREADY_OPEN` / `E_SINK_READ_ACTIVE` (tri-state CAS) |
+| Raw handle: second read while a direct read is in flight | in-band `E_SINK_READ_ACTIVE` (bridge claim CAS) |
 | `read()`/facade use after sink | in-band `E_SINK_ACTIVE`; Node Readable destroyed; W3C readable = errored stream |
 | Stream reset mid-frame | RESET terminal, app code in `aux`, `pendingPartialBytes` in stats |
 | Session close / dispose | Notify → terminal → EXITED → ref release after observed exit |

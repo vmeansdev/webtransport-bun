@@ -72,7 +72,7 @@ pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
 
-use bridges_read::spawn_recv_bridge_on_with_permit;
+use bridges_read::{bridge_claim_refused, spawn_recv_bridge_on_with_permit};
 use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{RecvReserveOutcome, reserve_for_recv};
 use chunk::{ReadHold, poll_once, resolve_batch_budget};

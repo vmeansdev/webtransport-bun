@@ -146,11 +146,15 @@ impl ClientUniRecvHandle {
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
             .is_some();
         if !has_pending {
-            return Ok(());
+            return bridge_claim_refused(self.read_ownership.state());
         }
 
         let permit =
             acquire_deferred_read_bridge_permit(&self.read_abort, &self.read_aborted).await?;
+        if let Err(state) = self.read_ownership.begin_bridge() {
+            drop(permit);
+            return bridge_claim_refused(state);
+        }
         let pending = self
             .deferred_recv
             .lock()
@@ -171,7 +175,6 @@ impl ClientUniRecvHandle {
             Some(permit),
         );
         install_read_bridge(self.read_bridge_slots(), parts)?;
-        self.read_ownership.mark_bridged();
         Ok(())
     }
 

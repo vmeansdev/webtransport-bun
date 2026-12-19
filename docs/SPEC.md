@@ -1901,8 +1901,10 @@ in the document named:
   Called directly on the addon's stream handle, `openReadSink` refuses a
   view whose buffer is not a `SharedArrayBuffer` with `E_SINK_BAD_BUFFER` (a
   plain or resizable `ArrayBuffer` can be detached while the sink writes into
-  it). The package always passes a fresh `SharedArrayBuffer`, so the refusal
-  is not reachable through it.
+  it), and a read issued while another direct read on the same handle is in
+  flight resolves `E_SINK_READ_ACTIVE` instead of `E_STREAM_RESET`. The
+  package always passes a fresh `SharedArrayBuffer` and serializes reads, so
+  neither refusal is reachable through it.
 - **Error messages are not stable**: match on `.code` (and `.name` under
   `strictW3CErrors`), never on `.message`. The two engines word the same
   refusal differently (a bare code, a code repeated as a prefix, a wrapper code
