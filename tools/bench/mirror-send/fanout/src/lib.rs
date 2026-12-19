@@ -106,11 +106,34 @@ pub struct MirrorBitset {
     pub ok: Uint8Array,
 }
 
+/// Dense keys give each group a block of this many; a larger group would
+/// share keys with the next one.
+const GROUP_KEY_SPAN: u32 = 1_000_000;
+
+/// The dense key of member `i` of `group`, refused when it would collide
+/// with another group's or not fit a `u32`.
+fn member_key(group: u32, i: u32) -> Result<u32> {
+    if i >= GROUP_KEY_SPAN {
+        return Err(napi::Error::from_reason(format!(
+            "group members are limited to {GROUP_KEY_SPAN}"
+        )));
+    }
+    group
+        .checked_mul(GROUP_KEY_SPAN)
+        .and_then(|base| base.checked_add(i))
+        .ok_or_else(|| napi::Error::from_reason(format!("group {group} has no u32 keys left")))
+}
+
 /// Build a group of `n` targets; returns its group id. Ids are `s-<i>`, the
 /// dense keys are `0..n`, and every target is also in `REGISTRY` and `KEYS`.
 #[napi]
-pub fn register_group(n: u32) -> u32 {
-    let group = NEXT_GROUP.fetch_add(1, Ordering::Relaxed) as u32;
+pub fn register_group(n: u32) -> Result<u32> {
+    let group = u32::try_from(NEXT_GROUP.fetch_add(1, Ordering::Relaxed))
+        .map_err(|_| napi::Error::from_reason("group ids exhausted"))?;
+    // Refuse before registering anything, so a failure leaves no half group.
+    if n > 0 {
+        member_key(group, n - 1)?;
+    }
     let mut members = Vec::with_capacity(n as usize);
     for i in 0..n {
         let t = Arc::new(Target {
@@ -118,11 +141,11 @@ pub fn register_group(n: u32) -> u32 {
             closed: AtomicBool::new(false),
         });
         REGISTRY.insert(format!("g{group}-s{i}"), Arc::clone(&t));
-        KEYS.insert(group * 1_000_000 + i, Arc::clone(&t));
+        KEYS.insert(member_key(group, i)?, Arc::clone(&t));
         members.push(t);
     }
     GROUPS.insert(group, Arc::new(members));
-    group
+    Ok(group)
 }
 
 #[napi]
@@ -131,8 +154,11 @@ pub fn group_ids(group: u32, n: u32) -> Vec<String> {
 }
 
 #[napi]
-pub fn group_keys(group: u32, n: u32) -> Uint32Array {
-    Uint32Array::new((0..n).map(|i| group * 1_000_000 + i).collect())
+pub fn group_keys(group: u32, n: u32) -> Result<Uint32Array> {
+    let keys = (0..n)
+        .map(|i| member_key(group, i))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Uint32Array::new(keys))
 }
 
 /// Mark every `fail_every`-th member closed, so the envelope shapes have real
