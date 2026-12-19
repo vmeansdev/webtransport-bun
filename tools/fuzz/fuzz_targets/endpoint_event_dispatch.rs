@@ -45,45 +45,35 @@ fn maybe_release_host_token(endpoint: &mut WtEndpoint, encoded: &[u8]) {
     let Some(tag_value) = encoded.first().copied() else {
         return;
     };
+    // Both events end in a length-prefixed payload and the host token; only
+    // the header before the payload differs (event.rs `encode`).
     let mut offset = 1_usize;
     match tag_value {
+        // conn, session_id
         tag::DATAGRAM => {
             let _ = take_varint(encoded, &mut offset);
-            let Some(length) =
-                take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
-            else {
-                return;
-            };
-            offset = offset.saturating_add(length).min(encoded.len());
-            let Some(token) =
-                take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            if token != 0 {
-                let _ = endpoint.release_host_token(token);
-            }
+            let _ = take_varint(encoded, &mut offset);
         }
+        // conn, stream, fin byte
         tag::STREAM_DATA => {
             let _ = take_varint(encoded, &mut offset);
             let _ = take_varint(encoded, &mut offset);
             offset = offset.saturating_add(1).min(encoded.len());
-            let Some(length) =
-                take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
-            else {
-                return;
-            };
-            offset = offset.saturating_add(length).min(encoded.len());
-            let Some(token) =
-                take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
-            else {
-                return;
-            };
-            if token != 0 {
-                let _ = endpoint.release_host_token(token);
-            }
         }
-        _ => {}
+        _ => return,
+    }
+    let Some(length) =
+        take_varint(encoded, &mut offset).and_then(|value| usize::try_from(value).ok())
+    else {
+        return;
+    };
+    offset = offset.saturating_add(length).min(encoded.len());
+    let Some(token) = take_varint(encoded, &mut offset).and_then(|value| u32::try_from(value).ok())
+    else {
+        return;
+    };
+    if token != 0 {
+        let _ = endpoint.release_host_token(token);
     }
 }
 
