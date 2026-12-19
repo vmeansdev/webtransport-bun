@@ -191,15 +191,12 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
     let (tx, mut rx) = tokio::sync::mpsc::channel::<T>(capacity);
     let backlog_limit = tsfn_backlog_limit(capacity, max_batch);
     let live = LiveEventBatcher::new();
+    // Each pass delivers its batch before it reads again, so a closed channel
+    // leaves either nothing or the batch the inner loop was still collecting.
     let run = async move {
         let mut batch = Vec::with_capacity(max_batch);
-        loop {
-            if batch.is_empty() {
-                match rx.recv().await {
-                    Some(e) => batch.push(e),
-                    None => break,
-                }
-            }
+        while let Some(first) = rx.recv().await {
+            batch.push(first);
             let deadline =
                 tokio::time::Instant::now() + tokio::time::Duration::from_millis(flush_ms);
             loop {
@@ -220,17 +217,11 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
                     _ = tokio::time::sleep_until(deadline) => break,
                 }
             }
-            if !batch.is_empty() {
-                // While the JS side has a backlog, stop draining: the channel
-                // fills and its producers meet their own bound instead.
-                sink.room(backlog_limit).await;
-                sink.deliver(std::mem::take(&mut batch));
-                batch = Vec::with_capacity(max_batch);
-            }
-        }
-        if !batch.is_empty() {
+            // While the JS side has a backlog, stop draining: the channel
+            // fills and its producers meet their own bound instead.
             sink.room(backlog_limit).await;
-            sink.deliver(batch);
+            sink.deliver(std::mem::take(&mut batch));
+            batch = Vec::with_capacity(max_batch);
         }
     };
     runtime.spawn(async move {

@@ -204,6 +204,46 @@ async fn a_stalled_js_loop_holds_the_backlog_at_its_limit_and_then_gets_every_ev
     producer.await.unwrap();
 }
 
+/// The batch still being collected when the last sender goes is the final
+/// one, and it waits for room like any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_final_batch_waits_for_room_in_a_full_backlog() {
+    let backlog = TsfnBacklog::new();
+    let taker = BacklogTaker(Arc::clone(&backlog));
+    let queue = Arc::<Mutex<VecDeque<Vec<u32>>>>::default();
+    // Full batches of two fill a backlog of two; the flush interval is far
+    // away, so a fifth event is still being collected when the channel closes.
+    let tx = spawn_event_batcher(
+        &tokio::runtime::Handle::current(),
+        4,
+        2,
+        10_000,
+        StalledJs {
+            backlog: Arc::clone(&backlog),
+            queue: Arc::clone(&queue),
+        },
+    );
+    for n in 0..4 {
+        tx.try_send(n).unwrap();
+    }
+    until("the backlog to fill", || backlog.pending() == 2).await;
+    tx.try_send(4).unwrap();
+    drop(tx);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        queue.lock().unwrap().len(),
+        2,
+        "the final batch went past a full backlog"
+    );
+
+    queue.lock().unwrap().pop_front();
+    taker.0.taken();
+    until("the final batch", || {
+        queue.lock().unwrap().back() == Some(&vec![4])
+    })
+    .await;
+}
+
 /// Once napi finalizes the callback nothing will take the backlog, so the
 /// batcher must not wait for it: it flushes and ends.
 #[tokio::test]
