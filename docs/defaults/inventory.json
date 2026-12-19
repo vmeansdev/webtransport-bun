@@ -259,7 +259,7 @@
     "sha256": "acce091737656e25d9bbb67adc1a1ce6d785a450e32be7d24df500de02148cca"
   },
   "crates/native/src/client/open_reply_tests.rs": {
-    "sha256": "cef617f50855b65cbc30dbf0540f6e27ea56842432b6f47461cce27d45816d62",
+    "sha256": "8ca4bf8ddea06bfb3c6da6304582efd3ceb04602d21f61701906f33a61db39e7",
     "candidates": [
       "out.unwrap_or_else(|_| panic!(\"timed out: {what}\"))",
       "max_streams_per_session_bidi: 1,",
@@ -305,20 +305,17 @@
     ]
   },
   "crates/native/src/client/session_handle.rs": {
-    "sha256": "ccd54508295be1be9e5c6b269c7ff9d9b7e2a66337c09c7d5641eec40beddbb6",
+    "sha256": "3dec3e6f34a1308a4901fa672cb04efd62e842790fcb6c32d181b13af71a347f",
     "candidates": [
       "self.initiate_close(code.unwrap_or(0), reason.unwrap_or_default());"
     ]
   },
   "crates/native/src/client/session_ops.rs": {
-    "sha256": "017428d8310ac7ae84a2c1c6707a5a399062f83f3366283b309e6acf34464df6",
+    "sha256": "6b1ec090b09df4ab6ef8ca514787c5f9b25a2fe1bd6e5c04dfbecc2832fac7fe",
     "candidates": [
-      "const UNSETTLED: &str = \"E_INTERNAL: client session operation ended unsettled\";",
+      "pub(super) const UNSETTLED: &str = \"E_INTERNAL: client session operation ended unsettled\";",
       "let elapsed = u64::from(elapsed_ms.unwrap_or(0));",
-      "let (resp_tx, resp_rx) = oneshot::channel();",
-      "let (resp_tx, resp_rx) = oneshot::channel();",
-      "let (resp_tx, resp_rx) = oneshot::channel();",
-      "let (resp_tx, resp_rx) = oneshot::channel();"
+      "let (reply_tx, reply_rx) = oneshot::channel();"
     ]
   },
   "crates/native/src/client/session_streams.rs": {
@@ -1326,9 +1323,10 @@
     "sha256": "ad91ab3d0f458c9786fbc3ed3a31bc67a67aa688e893b44e28406e9f52f65313"
   },
   "crates/native/src/read_group/napi_handle.rs": {
-    "sha256": "c1800376732c18e7bdc85b34c1ab1005a5346c7e93c057b0caac84e89b93ae91",
+    "sha256": "a9cfb8943f008258db829a08aec613bd3bf6bd2e8fba8140db3530f3f3bfca00",
     "candidates": [
       "let mut taken = CrossingTally::default();",
+      "const NEXT_UNSETTLED: &str = \"E_INTERNAL: read group next ended unsettled\";",
       "fn default() -> Self {",
       ".unwrap_or(0)"
     ]
@@ -1352,7 +1350,7 @@
     ]
   },
   "crates/native/src/read_group_tests.rs": {
-    "sha256": "a48f7f479d8e370caebd46b4798578e404518ed77385674e8df20079909076ec",
+    "sha256": "9fcbe82c2d4794db45125e44c69c75167f44f6a33d39d447c26c63ffa9a4c706",
     "candidates": [
       "let next = script.next().unwrap_or_else(|| data(1));",
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
@@ -1365,6 +1363,7 @@
       "let mut next = CrossingTally::default();",
       "let mut one = CrossingTally::default();",
       "let mut tiny = CrossingTally::default();",
+      "let observed = Arc::new(ObservedWake::default());",
       "let observed = Arc::new(ObservedWake::default());",
       "let observed = Arc::new(ObservedWake::default());",
       "let mut queue = GroupQueue::default();",
@@ -1666,7 +1665,7 @@
     ]
   },
   "crates/native/src/server_napi.rs": {
-    "sha256": "00ef9c4fe40c8dd196590231e5d5cab8cfe0f83e40ec8980c9d7ab0b43efcdd8",
+    "sha256": "d77f4a3def61fbdf55ad9cd343d8924bc07c91e0b7c3d49c1cbdb83cfb072f4d",
     "candidates": [
       "panic_guard::catch_panic(|| Ok(self.port)).unwrap_or(0)",
       "panic_guard::catch_panic(|| Ok(crate::server_udp_send_buffer_bytes().unwrap_or(0) as u32))",
@@ -1700,7 +1699,10 @@
     ]
   },
   "crates/native/src/server_napi/ops.rs": {
-    "sha256": "50f93c5dfe34d34b38af01681a576fbc66d7b05eb031737913ad8a279e3af2a4"
+    "sha256": "c438da0f91bb81b71c9d195da1f32a1cd088fe30acc1cf2baa0a545eb2a79d42",
+    "candidates": [
+      "const ROTATION_UNSETTLED: &str = \"E_INTERNAL: server TLS rotation ended unsettled\";"
+    ]
   },
   "crates/native/src/server_napi/teardown.rs": {
     "sha256": "19cdaddb0026f0bcd1469d58fc4cc73027e95785bd88a13eda08a234a0ce561e",
@@ -1711,12 +1713,18 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "3d951dbc77ae157dbd00111adf905fe688c2734e8493bb3369ab74e65b6f9c72",
+    "sha256": "6b18816ffb2a189ac535cde2b02835ffc1028d579fb00e0f03d2cfaa6a6c20f4",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
       "explicit_default_cert: true,",
       ".unwrap_or(0);",
+      "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
+      "Arc::default(),",
+      "explicit_default_cert: true,",
+      "Arc::default(),",
+      "shutdown_tx: Some(watch::channel(()).0),",
+      "explicit_default_cert: true,",
       "let (shutdown_tx, mut shutdown_rx) = watch::channel(());",
       "let (session_tx, mut sessions) = tokio::sync::mpsc::channel(1);",
       "let (log_tx, mut logs) = tokio::sync::mpsc::channel(1);",
@@ -6839,7 +6847,7 @@
       "candidate: externalCandidate ?? head,",
       "const shuffleSeed = Number(process.env.H7_FLOOR_SEED ?? \"20260815\");",
       "summarizeArm(arm.name, arm.batchSize, samples.get(arm.name) ?? []),",
-      "`\u2014 measured ${condition.measured ?? \"nothing\"}`,"
+      "`— measured ${condition.measured ?? \"nothing\"}`,"
     ]
   },
   "tools/bench/datagram-throughput.ts": {
@@ -8023,7 +8031,7 @@
     "candidates": [
       "const SUB_BITS = 8;",
       "const SUB = 1 << SUB_BITS; // 256",
-      "const MAX_OCTAVE = 45; // 2^45 ns \u2248 9.8 hours",
+      "const MAX_OCTAVE = 45; // 2^45 ns ≈ 9.8 hours",
       "const BUCKETS = (MAX_OCTAVE - SUB_BITS + 1) * SUB + SUB;",
       "version: 2;",
       "this.counts[i] = (this.counts[i] ?? 0) + 1;",
