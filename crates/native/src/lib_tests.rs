@@ -653,6 +653,41 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
     }
 }
 
+/// A storm of failed handshakes logs an error event each. Without the opt-in
+/// switch stderr gets the first bare line only; with it, every event's text.
+#[test]
+fn an_error_storm_prints_one_bare_line_until_the_summary_is_due() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        for _ in 0..5 {
+            crate::runtime_events::emit_log(
+                &None,
+                crate::LogText::Redacted,
+                crate::LogLevel::Error,
+                format_args!("session accept failed"),
+                None,
+                None,
+                None,
+            );
+        }
+        return;
+    }
+    for enabled in [false, true] {
+        let stderr = diagnostic_child(enabled);
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|l| l.starts_with("webtransport-native: [error]"))
+            .collect();
+        if enabled {
+            assert_eq!(
+                lines,
+                ["webtransport-native: [error] session accept failed"; 5]
+            );
+        } else {
+            assert_eq!(lines, ["webtransport-native: [error]"]);
+        }
+    }
+}
+
 /// Runs a test of this binary with a stderr whose reader is already gone, as
 /// when the host's log pipe closed. `eprintln!` panics there.
 #[cfg(unix)]

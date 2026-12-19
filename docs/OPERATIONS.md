@@ -1087,9 +1087,13 @@ from, never what it enforces. Each is read once per process, except
 time the event they govern happens, so changing them in a running process
 takes effect.
 
-Independently of these switches, every native `error`-level log event also
-writes a bare `webtransport-native: [error]` line to stderr (no message: the
-redaction policy applies, and the full event goes to your `log` hook). A
+Independently of these switches, native `error`-level log events also write
+a bare `webtransport-native: [error]` line to stderr (no message: the
+redaction policy applies, and the full event goes to your `log` hook). A peer
+that fails handshakes in a loop makes one such event per attempt, so only the
+process's first prints that line; later ones print at most one
+`webtransport-native: [error] xN (error events since the last line)` summary
+per second, counting every error event since the previous line. A
 `webtransport-native: log event dropped (queue full or closed)` line means the
 bounded log channel to your hook was full. Only the process's first dropped
 event prints that line; later drops print at most one
