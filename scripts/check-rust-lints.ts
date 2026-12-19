@@ -7,11 +7,14 @@
  *     table keeps the guide's floor and only denies or forbids.
  *  2. Root workspace members set exactly `[lints] workspace = true`; the
  *     standalone crates carry their own table at parity, minus reviewed
- *     exceptions. No nested clippy.toml or lint-lowering rustflags.
- *  3. First-party Rust has no #[allow]/#[warn], every #[expect] has a reason,
+ *     exceptions. No nested clippy.toml or .clippy.toml at any depth.
+ *  3. No lint level is lowered outside the tables: no -A/-W/--cap-lints in
+ *     a cargo config, CI RUSTFLAGS, clippy arguments or package and shell
+ *     scripts, and no CLIPPY_CONF_DIR.
+ *  4. First-party Rust has no #[allow]/#[warn], every #[expect] has a reason,
  *     #[ignore] only on reviewed tests, and pinned #![forbid(unsafe_code)]
  *     attributes stay.
- *  4. Test-only features (dev-insecure) stay out of default features,
+ *  5. Test-only features (dev-insecure) stay out of default features,
  *     non-dev dependencies and the production wasm and addon builds, and the
  *     compile_error! guard against a shipped dev-insecure build stays.
  *
@@ -28,6 +31,7 @@ import {
 	rootOverride,
 	violations,
 } from "./checks/rust-lints/context.ts";
+import { checkLintFlags } from "./checks/rust-lints/flags.ts";
 import { checkInsecureFeatures } from "./checks/rust-lints/insecure.ts";
 import {
 	checkClippyConfig,
@@ -71,6 +75,7 @@ if (process.argv.includes("--update")) {
 
 const manifests = checkManifests(policy);
 checkClippyConfig(policy);
+checkLintFlags();
 const stats = checkSources(policy);
 checkInsecureFeatures(policy);
 

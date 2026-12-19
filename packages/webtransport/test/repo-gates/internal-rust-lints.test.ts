@@ -312,6 +312,160 @@ describe("rust lint policy gate", () => {
 	});
 });
 
+function writeFile(root: string, rel: string, text: string): void {
+	mkdirSync(dirname(join(root, rel)), { recursive: true });
+	writeFileSync(join(root, rel), text);
+}
+
+const LOWERED = "lowers a lint level through rustc flags";
+const WORKFLOW = ".github/workflows/weaken.yml";
+function workflow(env: string, run: string): string {
+	return `name: weaken\non: push\n${env}jobs:\n  lint:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: ${run}\n`;
+}
+
+describe("lint levels lowered outside the lint tables", () => {
+	it("rejects a hidden .clippy.toml at any depth", () => {
+		// The reviewer's bypass: this silenced large_futures and passed the gate.
+		const root = copyRepo();
+		writeFile(
+			root,
+			"crates/native/.clippy.toml",
+			"future-size-threshold = 100000000\n",
+		);
+		expectRejected(
+			root,
+			"crates/native/.clippy.toml: only the root clippy.toml may configure clippy",
+		);
+		const outside = copyRepo();
+		writeFile(outside, "crates/.clippy.toml", "msrv = '1.80'\n");
+		expectRejected(
+			outside,
+			"crates/.clippy.toml: only the root clippy.toml may configure clippy",
+		);
+	}, 25_000);
+
+	it("rejects lint-lowering rustflags in a cargo config, glued or spaced", () => {
+		for (const flags of [
+			'["-Aclippy::unwrap_used"]',
+			'["--cap-lints", "warn"]',
+			'"-W clippy::panic"',
+		]) {
+			const root = copyRepo();
+			writeFile(
+				root,
+				"crates/native/.cargo/config.toml",
+				`[build]\nrustflags = ${flags}\n`,
+			);
+			expectRejected(root, `crates/native/.cargo/config.toml: ${LOWERED}`);
+		}
+	}, 60_000);
+
+	it("rejects RUSTFLAGS that lower a lint in a workflow env", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			WORKFLOW,
+			workflow(
+				'env:\n  RUSTFLAGS: "-A clippy::unwrap_used"\n',
+				"cargo clippy --workspace -- -D warnings",
+			),
+		);
+		expectRejected(root, `${WORKFLOW} (RUSTFLAGS): ${LOWERED}`);
+	}, 25_000);
+
+	it("rejects lint-lowering flags in a workflow run script", () => {
+		for (const run of [
+			`echo "RUSTFLAGS=--cap-lints=allow" >> "$GITHUB_ENV"`,
+			"cargo clippy --workspace -- -D warnings -A clippy::panic",
+		]) {
+			const root = copyRepo();
+			writeFile(root, WORKFLOW, workflow("", `'${run}'`));
+			expectRejected(root, `${WORKFLOW}:1: ${LOWERED}`);
+		}
+	}, 40_000);
+
+	it("rejects CLIPPY_CONF_DIR in a workflow", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			WORKFLOW,
+			workflow(
+				"env:\n  CLIPPY_CONF_DIR: crates/native\n",
+				"cargo clippy --workspace -- -D warnings",
+			),
+		);
+		expectRejected(
+			root,
+			`${WORKFLOW} (CLIPPY_CONF_DIR): sets CLIPPY_CONF_DIR, which replaces the reviewed root clippy.toml`,
+		);
+	}, 25_000);
+
+	it("accepts linker flags and ordinary clippy runs in a workflow", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			WORKFLOW,
+			workflow(
+				'env:\n  RUSTFLAGS: "-C link-arg=-Wl,--as-needed"\n',
+				"cargo clippy --workspace --all-targets -- -D warnings",
+			),
+		);
+		const res = runGate(root);
+		expect(res.stderr, "no diagnostics").toBe("");
+		expect(res.status).toBe(0);
+	}, 25_000);
+
+	it("rejects lint-lowering flags in a package script", () => {
+		const root = copyRepo();
+		const path = join(root, "package.json");
+		const pkg = JSON.parse(readFileSync(path, "utf8"));
+		pkg.scripts["lint:loose"] = "RUSTFLAGS=-Awarnings cargo clippy";
+		writeFileSync(path, JSON.stringify(pkg, null, "\t"));
+		expectRejected(root, `package.json (script lint:loose): ${LOWERED}`);
+	}, 25_000);
+
+	it("rejects lint-lowering flags in a shell script", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			"scripts/loose.sh",
+			"#!/bin/bash\ncargo clippy -- --force-warn clippy::unwrap_used\n",
+		);
+		expectRejected(root, `scripts/loose.sh:2: ${LOWERED}`);
+	}, 25_000);
+
+	it("rejects an inner #![cfg_attr(.., allow(..))]", () => {
+		const root = copyRepo();
+		const path = join(root, NATIVE_LIB);
+		writeFileSync(
+			path,
+			`#![cfg_attr(not(test), allow(dead_code))]\n${readFileSync(path, "utf8")}`,
+		);
+		expectRejected(
+			root,
+			`${NATIVE_LIB}:1: #[allow(dead_code)] lowers a lint level`,
+		);
+	}, 25_000);
+
+	it("rejects a member [lints] override beside workspace = true", () => {
+		const root = copyRepo();
+		edit(
+			root,
+			"crates/native/Cargo.toml",
+			"[lints]\nworkspace = true\n",
+			'[lints]\nworkspace = true\nclippy = { unwrap_used = "allow" }\n',
+		);
+		expectRejected(
+			root,
+			"crates/native/Cargo.toml: must opt into the shared lint table with exactly `[lints] workspace = true`",
+		);
+		expectRejected(
+			root,
+			"crates/native/Cargo.toml: lint table differs from the reviewed snapshot",
+		);
+	}, 25_000);
+});
+
 // The gate keeps the table; this proves the table itself rejects real code.
 // A standalone fixture crate gets the reviewed shared table and clippy.toml,
 // so no tree file is edited and no dependency is fetched.

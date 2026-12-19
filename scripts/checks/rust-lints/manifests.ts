@@ -164,12 +164,6 @@ export function checkClippyConfig(policy: Policy): void {
 				rel,
 				"only the root clippy.toml may configure clippy; a nested one replaces it for that crate",
 			);
-		} else if (/(^|\/)\.cargo\/config(\.toml)?$/.test(rel)) {
-			if (/(^|["'\s])(-A|--allow|-W|--warn|--cap-lints)\b/.test(read(rel)))
-				report(
-					rel,
-					"must not lower lint levels through rustflags; change the reviewed lint table instead",
-				);
 		}
 	}
 }

@@ -52,9 +52,15 @@ const SKIP = new Set([
 	"artifacts",
 ]);
 
+// Dot entries that configure lints. Clippy reads .clippy.toml as readily as
+// clippy.toml, so both are seen at every depth; .git and every other dot
+// entry stay unwalked.
+const LINT_DOT_ENTRIES = new Set([".cargo", ".clippy.toml"]);
+
 function walk(dir: string, out: string[]): void {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
-		if (entry.name.startsWith(".") && entry.name !== ".cargo") continue;
+		if (entry.name.startsWith(".") && !LINT_DOT_ENTRIES.has(entry.name))
+			continue;
 		if (SKIP.has(entry.name) || entry.name.startsWith("target-")) continue;
 		const full = resolve(dir, entry.name);
 		if (entry.isDirectory()) walk(full, out);
