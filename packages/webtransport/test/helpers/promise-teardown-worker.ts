@@ -96,18 +96,21 @@ function hold(session: ServerSession | ClientSession, extra: () => void) {
 }
 
 /** Calls `start` on every turn until the worker is terminated, and reports
- * once it has run `rounds` times, with how many of each method's promises
- * are pending then. */
-function keepGoing(rounds: number, start: () => void) {
+ * the actual pending counts after at least `rounds` turns. A bounded
+ * warmup reports the real shortfall if the backlog never forms. */
+function keepGoing(rounds: number, start: () => void, ready = () => true) {
 	let round = 0;
+	let reported = false;
 	const tick = () => {
 		start();
-		if (++round === rounds)
+		if (!reported && ++round >= rounds && (round === rounds * 4 || ready())) {
+			reported = true;
 			post({
 				ready: true,
 				pending: [...pending.keys()],
 				depth: Object.fromEntries(pending),
 			});
+		}
 		setImmediate(tick);
 	};
 	tick();
@@ -279,19 +282,24 @@ if (side === "client-streams") {
 	// Each rotation parses every entry's key under the server's lock, so
 	// they queue far faster than they run, and the ones asked for last still
 	// run, and settle, after the worker is gone. With 50 rounds Node outlived
-	// the old `async fn` rotations in some runs; 200 rounds leave well over a
-	// hundred queued, which the test checks.
+	// the old `async fn` rotations in some runs; 200 turns left only 71 pending
+	// on hosted macOS. Wait for a measured backlog with headroom for
+	// termination, while keeping the parent’s independent depth assertion.
 	const sni = Array.from({ length: 64 }, (_, i) => ({
 		serverName: `n${i}.example.test`,
 		certPem: sniCertPem,
 		keyPem: sniKeyPem,
 	}));
-	keepGoing(200, () => {
-		server.replaceSniCerts(sni).catch(quiet);
-		server.updateCert({ certPem, keyPem }).catch(quiet);
-		server.setUnknownSniPolicy("reject").catch(quiet);
-		server.removeSniCert("absent.example.test").catch(quiet);
-	});
+	keepGoing(
+		200,
+		() => {
+			server.replaceSniCerts(sni).catch(quiet);
+			server.updateCert({ certPem, keyPem }).catch(quiet);
+			server.setUnknownSniPolicy("reject").catch(quiet);
+			server.removeSniCert("absent.example.test").catch(quiet);
+		},
+		() => (pending.get("replaceSniCerts") ?? 0) >= 120,
+	);
 } else if (side === "server") {
 	countPromises("SessionHandle");
 	const server = createServer({
