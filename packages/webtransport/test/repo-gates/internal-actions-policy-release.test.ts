@@ -1842,8 +1842,20 @@ describe("GitHub Actions release policy", () => {
 			false,
 		);
 		expect(
-			testSteps.find((step) => step.run === macosRustCommands[0])?.if,
-		).toBe("runner.os != 'macOS'");
+			testSteps.find(
+				(step) =>
+					step.run ===
+					"cargo clippy --locked --workspace --all-targets -- -D warnings",
+			)?.if,
+		).toBe("runner.os == 'Linux'");
+		expect(
+			testSteps.find(
+				(step) => step.run === "cargo clippy --workspace -- -D clippy::all",
+			)?.if,
+		).toBe("runner.os == 'Windows'");
+		expect(testSteps.some((step) => step.run === macosRustCommands[0])).toBe(
+			false,
+		);
 		expect(
 			testSteps.find((step) => step.run === macosRustCommands[3])?.if,
 		).toBe("runner.os != 'macOS'");
