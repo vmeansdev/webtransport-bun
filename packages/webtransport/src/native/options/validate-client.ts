@@ -126,8 +126,8 @@ function invalidClientOption(message: string, strictW3CErrors?: boolean) {
 /**
  * Only an omitted `serverName` or `caPem` means "none": anything present must
  * be usable, or the connect would silently fall back to the URL host or the
- * platform roots. Whether a string `serverName` is a valid name is the addon's
- * check.
+ * platform roots. Reject oversized ASCII DNS names before the handshake
+ * clock starts. The addon validates the normalized name, including IDNA.
  */
 function validateClientTls(
 	tls: ClientTls | undefined,
@@ -152,6 +152,17 @@ function validateClientTls(
 			"tls.serverName must be a non-empty string",
 			strictW3CErrors,
 		);
+	}
+	// In this ASCII subset URL normalization cannot change label lengths.
+	// Keep escaped and international names on the native normalization path.
+	if (typeof serverName === "string" && /^[a-zA-Z0-9._-]+$/.test(serverName)) {
+		const name = serverName.endsWith(".") ? serverName.slice(0, -1) : serverName;
+		if (name.length > 253 || name.split(".").some((label) => label.length > 63)) {
+			throw invalidClientOption(
+				`invalid serverName for SNI: ${serverName}`,
+				strictW3CErrors,
+			);
+		}
 	}
 	const caPem: unknown = tls?.caPem;
 	if (caPem === undefined) return;
