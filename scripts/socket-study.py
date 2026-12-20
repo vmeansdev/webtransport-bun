@@ -24,7 +24,7 @@ CONNECT = "an_unfinished_send_stream_dropped_is_counted_as_abandoned"
 DRAW = r"""
 fn observe_draw(addr: std::net::SocketAddr) -> Option<std::net::UdpSocket> {
     let mode = std::env::var("STUDY_MODE").unwrap();
-    if mode == "sibling" || mode == "quiet" { return None; }
+    if mode == "sibling" || mode == "quiet" || mode == "window" { return None; }
     let dual = mode == "dual";
     let draws = if addr.port() < 49152 || !dual { 8192 } else { 262144 };
     for trial in 1..=draws {
@@ -161,15 +161,21 @@ def build(root, revision, scenario):
                '\n    observe_client(client_endpoint.local_addr().unwrap(), port);')
         with client.open("a") as out:
             out.write(TAP)
-    elif scenario == "bind":
+    else:
         text = udp.read_text()
         start = text.index("fn " + REBIND)
         anchor = "    let addr = raw.local_addr().unwrap();"
         assert text[start:].count(anchor) == 1
-        udp.write_text(text[:start] + text[start:].replace(anchor, anchor + '\n    let _holder = observe_draw(addr);') + DRAW + STRESS)
-    else:
-        with udp.open("a") as out:
-            out.write(STRESS)
+        extra = ""
+        if scenario == "bind":
+            extra += "\n    let _holder = observe_draw(addr);"
+        if revision in (MAC_BIND, WINDOWS_BIND):
+            extra += "\n    STUDY_PORT.with(|v| v.set(addr.port()));"
+        udp.write_text(text[:start] + text[start:].replace(anchor, anchor + extra)
+                       + (DRAW if scenario == "bind" else "") + STRESS)
+        if revision in (MAC_BIND, WINDOWS_BIND):
+            with udp.open("a") as out:
+                out.write(Path(__file__).with_name("socket-window.rs").read_text())
     env = dict(os.environ, CARGO_TARGET_DIR=str(work / "target"), CARGO_PROFILE_TEST_DEBUG="0")
     result = subprocess.run(["cargo", "test", "--locked", "-p", "native", "--lib",
                              "--no-run", "--message-format=json-render-diagnostics"],
@@ -233,6 +239,7 @@ def windows_share_control():
 
 def main():
     scenario = sys.argv[1]
+    os.environ["STUDY_PYTHON"] = sys.executable
     old = {"bind": MAC_BIND, "connect": MAC_CONNECT, "windows": WINDOWS_BIND}[scenario]
     assert sys.platform == ("win32" if scenario == "windows" else "darwin")
     with tempfile.TemporaryDirectory() as tmp:
@@ -252,6 +259,8 @@ def main():
         else:
             run(binary, STREAM + "study_connect", "dual",
                 expect=("CLIENT overlap", "REPLY misdelivered", "connect in time: Elapsed"))
+        if scenario != "connect":
+            run(binary, UDP + "study_launch_window", "window")
         fixed = build(root, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), scenario)
         os.environ["STUDY_FIXED"] = "1"
         if scenario in ("windows", "bind"):
