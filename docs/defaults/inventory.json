@@ -745,19 +745,37 @@
     ]
   },
   "crates/native/src/client_stream/sink_bridge.rs": {
-    "sha256": "47c52f24413d293841c3d90e57b1af3fd4cda0996906e3e287a63df3ac7c2e2b",
+    "sha256": "017f55e41cf476f3154d81418daefce402be42b1bddc85ca07117a8077f03f31",
     "candidates": [
-      "let counters = Arc::new(SinkCounters::default());"
+      "let counters = Arc::new(SinkCounters::default());",
+      "let producer = Arc::new(producer::Producer::default());"
     ]
+  },
+  "crates/native/src/client_stream/sink_bridge/producer.rs": {
+    "sha256": "a9bcc8d1a6b591b843e59869fce2293791859ffad30e3eda1990b9b57e3391ef",
+    "candidates": [
+      ".unwrap_or_else(PoisonError::into_inner)",
+      "let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);",
+      "let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);",
+      "let producer = Arc::new(Producer::default());",
+      "let (ready, parked) = tokio::sync::oneshot::channel();",
+      "let producer = Arc::new(Producer::default());",
+      "let (entered, poll_started) = std::sync::mpsc::channel();",
+      "let producer = Arc::new(Producer::default());"
+    ]
+  },
+  "crates/native/src/client_stream/sink_bridge/teardown.rs": {
+    "sha256": "3112cc83592470ad7ccf57720f31058d9522d7c38eb61106fdd8e0055614d9fa"
   },
   "crates/native/src/client_stream/sink_ref.rs": {
     "sha256": "9d9762ec75b8809fab88a8ff6b794d0b50a0989b5953be4d2d369b47cbd61bf0"
   },
   "crates/native/src/client_stream/state.rs": {
-    "sha256": "27ab4cfc76e2ac5f23bd6494c1f9e903407b23c97844b74cc3bf7ce7e2145ef5",
+    "sha256": "cbc4c6bef57c2ff230968ffcdcc09ebd8911e0d50d1dd28ac35957b6ca6897b5",
     "candidates": [
       "const UNSET: u64 = u64::MAX;",
       "gate: Default::default(),",
+      ".unwrap_or_else(|| self.runtime.get().handle());",
       ".unwrap_or(StreamFault::Code(\"E_STREAM_RESET\"))"
     ]
   },
@@ -794,7 +812,7 @@
     ]
   },
   "crates/native/src/client_stream/write_admit_tests.rs": {
-    "sha256": "21c849c95feb10b639c12c6eeb460013dc9cf26975c4b89414b25db1c1b4ed47",
+    "sha256": "1ad38533f5dbb5056ddaef3bb40a1091807350d5135a23421cb8d514e4729528",
     "candidates": [
       "const KIB: u64 = 1024;",
       "const STEP: u64 = 16 * KIB;",

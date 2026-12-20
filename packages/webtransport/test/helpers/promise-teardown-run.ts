@@ -86,8 +86,14 @@ export async function runTeardownChild(
 		throw new Error(`${runtime} ${side} child did not exit within 40 s`);
 	}
 	const [exitCode, stdout, stderr] = outcome;
-	if (/panicked|fatal error|check failed|aborted/i.test(`${stdout}\n${stderr}`))
-		throw new Error(`${runtime} ${side}: ${stdout} ${stderr}`);
+	if (
+		exitCode !== 0 ||
+		proc.signalCode ||
+		/panicked|fatal error|check failed|aborted/i.test(`${stdout}\n${stderr}`)
+	)
+		throw new Error(
+			`${runtime} ${side} exited ${exitCode}, signal ${proc.signalCode ?? "none"}\nstdout: ${stdout}\nstderr: ${stderr}`,
+		);
 	const line = stdout
 		.split("\n")
 		.find((l) => l.startsWith("__RESULT__"))

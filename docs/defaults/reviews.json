@@ -431,8 +431,8 @@
   },
   "file/crates/native/src/client_stream/write_admit_tests.rs": {
     "decision": "no-default",
-    "digest": "09baa25a4aeebac98b1a35e54ca8f295363a903d9b6f60e50bc06cee639c58fd",
-    "reason": "crates/native/src/client_stream/write_admit_tests.rs: wave 2 — 436efcda Abort server stream bridges at the close abort phase. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "5e3a27453b42a6d3a9771bae06a0f64d2c038b6e4c47e788faadf0dc99d6ae9c",
+    "reason": "crates/native/src/client_stream/write_admit_tests.rs: Bind deferred FIN work to the fixture with the same full-channel, timeout, data and FIN assertions."
   },
   "file/vendor/quinn-proto-fork/src/packet.rs": {
     "decision": "no-default",
@@ -1266,8 +1266,8 @@
   },
   "file/crates/native/src/client_stream/sink_bridge.rs": {
     "decision": "no-default",
-    "digest": "c6ca6d03fa1eec10e6923bf399f88620783f61ec874415993e9fbc60a3c9580f",
-    "reason": "crates/native/src/client_stream/sink_bridge.rs: phase 8 maintainer decisions (native streams) — ec0295c8 Refuse a detachable ArrayBuffer in the addon's openReadSink so a direct caller cannot leave the sink writing into freed memory. No shipped default is added or changed. Earlier: wave 2 — b575eef1 Validate sink framing once into a ValidFraming. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "d3bd3980363911dd8e9ad4e9b01aed7b247a8fe9a4b3616f1ce58737a1d8f5f5",
+    "reason": "crates/native/src/client_stream/sink_bridge.rs: Fence the lifetime of the existing sink task during JS teardown without altering sink defaults."
   },
   "file/crates/native/src/client_stream/sink_ref.rs": {
     "decision": "no-default",
@@ -1966,8 +1966,8 @@
   },
   "file/crates/native/src/client_stream/state.rs": {
     "decision": "no-default",
-    "digest": "94b1e25a7e0d1df25f753ff9b11db34a40a7fff59f53c8232f1fe92f21474b1d",
-    "reason": "crates/native/src/client_stream/state.rs: phase 8 audit — b970014c Carry a stream write's timeout and session end as a typed fault so the half records it without re-reading the error text. No shipped default is added or changed."
+    "digest": "45ff7dbdd272ab94d4061597464db636cab1fb7c7dc55312e77722e5a09cca5d",
+    "reason": "crates/native/src/client_stream/state.rs: The test-only executor lets the fixture join its deferred FIN work. Production dispatch stays on the owning bridge runtime."
   },
   "file/crates/native/src/client_stream/write_gate.rs": {
     "decision": "no-default",
@@ -2683,5 +2683,15 @@
     "decision": "no-default",
     "digest": "f475e9fe54243ac166795be4675cec31ba41f290e266c34012f05a658f43c276",
     "reason": "tools/bench/qualification/parked.py: Only the benchmark schedule and acceptance intervals are specified here."
+  },
+  "file/crates/native/src/client_stream/sink_bridge/producer.rs": {
+    "decision": "no-default",
+    "digest": "329894c3d35556f8c7289500d33808059802dff974d0dc51122693f7fa6431f7",
+    "reason": "crates/native/src/client_stream/sink_bridge/producer.rs: Cancel the producer synchronously before releasing its backing store, including the pending and active poll cases."
+  },
+  "file/crates/native/src/client_stream/sink_bridge/teardown.rs": {
+    "decision": "no-default",
+    "digest": "cea241c34247772fc07c7b7cea07478e201241aac33fd633e0f0ce78fb4fe1c6",
+    "reason": "crates/native/src/client_stream/sink_bridge/teardown.rs: Keep sink pins and release callbacks under the owning environment without modifying configuration."
   }
 }
