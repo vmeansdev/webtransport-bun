@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "a0e1d4833bbbbf17dc7d85dc196542b553e7198f6eba678bc9cdc0699bfd423b",
-    "reason": ".github/workflows/test.yml: Add opt-in historical socket comparisons in separate jobs. Matrix deadlines, production bindings and all required checks are unchanged."
+    "digest": "303925cabb38b7b3429d4fa37b0f33d966122f9ee5b8d07c7bffd33b5b9c067c",
+    "reason": ".github/workflows/test.yml: Strict Windows, wasm32 and fanout lint jobs and optional candidate diagnostics leave runtime configuration unchanged."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -16,8 +16,8 @@
   },
   "file/crates/native/src/metrics.rs": {
     "decision": "no-default",
-    "digest": "274c765fa60a86f9ed401ad769f2ff519ae6d91d2b93fae4260772fb5977e757",
-    "reason": "crates/native/src/metrics.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "db7506803a35f4a794d0ed66070179c4c800ec2cca19eec20bf8b044f89fb287",
+    "reason": "crates/native/src/metrics.rs: Adds the optional internal oversized UDP counter, with no change to limits."
   },
   "file/crates/native/src/metrics_tests.rs": {
     "decision": "no-default",
@@ -41,8 +41,8 @@
   },
   "file/crates/native/src/server_metrics/snapshot.rs": {
     "decision": "no-default",
-    "digest": "f55a7f62fdabfd4892f05a999978370a41edd4b2732220d385d9f0741a5600cd",
-    "reason": "crates/native/src/server_metrics/snapshot.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed."
+    "digest": "8c2eb0c53556f95d8f68438da0e8e71fc8a0ad49a4e180d84c532a39f70544d4",
+    "reason": "crates/native/src/server_metrics/snapshot.rs: Reports the existing oversized UDP count, leaving send behavior intact."
   },
   "file/crates/native/src/server_metrics_tests.rs": {
     "decision": "no-default",
@@ -116,8 +116,8 @@
   },
   "file/packages/webtransport/src/native/server/server-internals.ts": {
     "decision": "no-default",
-    "digest": "ef9f610fdcfdeb25d83b1cfefd025ef03110ac0401732384948b41327a522b89",
-    "reason": "packages/webtransport/src/native/server/server-internals.ts: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 8 core and IO — c4e6ec04 Doc comment on udpSendBatchTransientDropped now lists EPERM and EINVAL. No shipped default is added or changed."
+    "digest": "1d4ab025444bd46101bf990375e6de328386bf5f5347fcd106fbaf29a1dc8957",
+    "reason": "packages/webtransport/src/native/server/server-internals.ts: Keeps oversized datagram accounting confined to internal diagnostic snapshots."
   },
   "file/scripts/check-defaults.py": {
     "decision": "no-default",
@@ -206,8 +206,8 @@
   },
   "file/crates/native/src/rate_limit_tests.rs": {
     "decision": "no-default",
-    "digest": "208d46bcb87fb2af88568e39bbc9eff96804e36a6d9f5bd71cecafae3e846378",
-    "reason": "Check that a denied zero-cap admission cannot leave an address or prefix key behind."
+    "digest": "4c57d0a73ab278eb2723563bf7323be5d9311fdedb93af4ff1ad036c69a74433",
+    "reason": "crates/native/src/rate_limit_tests.rs: Exercises a bounded table at capacity in the interpreter only."
   },
   "file/crates/native/src/session/datagrams_park.rs": {
     "decision": "no-default",
@@ -726,8 +726,8 @@
   },
   "file/vendor/wtransport-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "5b01bd6838780464ca540dbba66aa22a1dfc20b64eccb47a6cb57dba99c782be",
-    "reason": "vendor/wtransport-fork/VENDORED.md: wave 2 — 802be3a4 End the accept loop when its endpoint is lost. No shipped default is added or changed."
+    "digest": "3732407d75ca76ec2f03af775ab7b63a31b09da5f59e936addd0fe46ee56d574",
+    "reason": "vendor/wtransport-fork/VENDORED.md: Documents the explicit identifier width in the server example."
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
@@ -761,8 +761,8 @@
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",
-    "digest": "daa630174264943146db46eb8af04bdcae6551cff53b4761f519a22714adbd3c",
-    "reason": "crates/native/src/arm64_allocator.rs: No shipped default value changes. Commits: Document the invariant of each remaining unsafe block so a reviewer can check it where it is relied on; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed"
+    "digest": "79fff250bc4bdea193caa559560188a9c0da313d9c2902ca9c5c350d94a073ab",
+    "reason": "crates/native/src/arm64_allocator.rs: Adds the Miri-only test module without changing the allocator routing predicate."
   },
   "file/crates/native/src/native_memory.rs": {
     "decision": "no-default",
@@ -1451,13 +1451,13 @@
   },
   "file/crates/native/src/server_napi/ops.rs": {
     "decision": "no-default",
-    "digest": "cf4328f1ae7c0c7da56e9bc7041f9dc29746c1547c0994fd0dea2fcb5cd4ae5d",
-    "reason": "crates/native/src/server_napi/ops.rs: No shipped default value changes. Commits: Wait, bounded, for the UDP socket before server close resolves; Treat a server without its shutdown sender as closed instead of keeping a separate flag; Use poisoned locks on the close path so a past panic cannot leave a server running; phase 8e server environment teardown — close() forgets the teardown entry and runs ServerCore's close steps. No shipped default is added or changed.; phase 8e review fixes — close forgets the server and takes its first step before it returns; the drain owns the core and uses CloseDrainTiming::production() as before. No shipped default is added or changed; phase 8g close review fixes — close marks the server closing, forgets it when the drain ends and rejects instead of throwing once it has a promise. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: close settles a napi::Error built from the same reason. No shipped default is added or changed; phase 8h group 2 handle promises — 6cd784ea Settle client stream, TLS rotation and read group promises through spawn_settled: rotate and rotation run a rotation on the N-API runtime owning the server core; ROTATION_UNSETTLED is the E_INTERNAL rejection reason, not a default. No shipped default is added or changed"
+    "digest": "42061d3d7081ed0ecb892bcd72c4773a62471a6739435e1eeca311444607f7e3",
+    "reason": "crates/native/src/server_napi/ops.rs: Factors close completion to test promise creation and start errors, preserving the original drain policy."
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "e08c0b3224d744f9a4f78acfe79d70797f1225eded0d8c67c16e75631dac1015",
-    "reason": "crates/native/src/server_napi_tests.rs: phase 8 maintainer decisions — 89402447 Refuse an unknown congestionControl in the addon with E_INVALID_ARGUMENT so direct callers get the facade's code. Earlier: wave 2 review fixes — bd6e0cde Give a send-path diagnostics refusal one E_INTERNAL code. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 8e server environment teardown — Rust tests of the server environment-teardown hook. No shipped default is added or changed.; phase 8e review fixes — tests of close's first step before it returns and of callbacks taken back at teardown; port 9 is a test fixture. No shipped default is added or changed; phase 8g close review fixes — tests of the closing server at teardown; closing: Default::default() is the fixture's status flag. No shipped default is added or changed; phase 8h group 2 handle promises — 6cd784ea Settle client stream, TLS rotation and read group promises through spawn_settled: rotations go through rotation(); a rotation outlives its handle; the watch channel in the test is a fixture, not a default. No shipped default is added or changed"
+    "digest": "ca7cb2a0268d1a2365440476713072e52bf1fa4fbbf0c7952acdb2e8fcd69fda",
+    "reason": "crates/native/src/server_napi_tests.rs: Exercises both exceptional close paths with synthetic settlement outcomes."
   },
   "file/crates/native/src/server_spawn.rs": {
     "decision": "no-default",
@@ -2196,8 +2196,8 @@
   },
   "file/packages/webtransport/src/native/client/client-tickets.ts": {
     "decision": "no-default",
-    "digest": "c2a456d3874b6d100257d5f59c7b661f7c076e4c590b702ac14f7df40e350fa8",
-    "reason": "packages/webtransport/src/native/client/client-tickets.ts: wave 2 — 8c84cf8f Refuse an invalid exportTicketVault serverName as E_INVALID_ARGUMENT. No shipped default is added or changed."
+    "digest": "c974e40f681a50bd2206963670a827a37a5e6b167c3fcb6ac4a535fc6be542b6",
+    "reason": "packages/webtransport/src/native/client/client-tickets.ts: Maps import failures through the existing typed error mapper without changing ticket configuration."
   },
   "file/vendor/wtransport-fork/wtransport/src/endpoint.rs": {
     "decision": "no-default",
@@ -2653,5 +2653,20 @@
     "decision": "no-default",
     "digest": "692b4a446b4d077f4a1616e51c0d86245301b684d4ee61da207dbfea74c4f7cc",
     "reason": "packages/webtransport/src/native/options/validate-client.ts: Reject overlong ASCII DNS names before the handshake timer starts. Preserve IDNA handling and the existing error code."
+  },
+  "file/crates/native/src/arm64_allocator/tests/miri_checks.rs": {
+    "decision": "no-default",
+    "digest": "0d65b30d5b0409c226b6f92c7739dc6811121a465ddd5c513ed270dee7ebaafc",
+    "reason": "crates/native/src/arm64_allocator/tests/miri_checks.rs: Exercises allocation, zeroing and reallocation in interpreter-only tests."
+  },
+  "file/packages/webtransport/src/sink/sink-frame-cutter.ts": {
+    "decision": "no-default",
+    "digest": "f9541d1280cd88968c022834433f873e63fcc15824014f35d8582f61b0489a9e",
+    "reason": "packages/webtransport/src/sink/sink-frame-cutter.ts: Rejects unsafe wire lengths with exact diagnostics, preserving frame size limits."
+  },
+  "file/vendor/wtransport-fork/wtransport/examples/server.rs": {
+    "decision": "no-default",
+    "digest": "07f3b03295562647903a9c58fda5c08cf2c202bc1dbfe11895e1b1861c34e225",
+    "reason": "vendor/wtransport-fork/wtransport/examples/server.rs: Uses a u64 counter for log identifiers in the vendored example only."
   }
 }

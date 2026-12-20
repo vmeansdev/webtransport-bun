@@ -23,6 +23,85 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lifecycle-controls:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.17.0"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: cargo test --locked -p native --lib failed_close_
+      - run: bun run build:native
+      - run: bun test packages/webtransport/test/native/internals/handle-promise-worker-teardown.test.ts
+      - name: Run isolated lifecycle controls in a disposable source copy
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/lifecycle-src"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/lifecycle-src"
+          cd "$RUNNER_TEMP/lifecycle-src"
+          bun install --frozen-lockfile
+          python3 scripts/lifecycle-controls/instrument.py --apply
+          bun run build:native
+          python3 scripts/lifecycle-controls/verify.py
+
+  teardown-qualification:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        lane: [node22, node24, tsfn]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.lane == 'node22'
+        with:
+          node-version: "22.23.1"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.lane != 'node22'
+        with:
+          node-version: "24.17.0"
+      - uses: denoland/setup-deno@e95548e56dfa95d4e1a28d6f422fafe75c4c26fb
+        with:
+          deno-version: "2.9.3"
+      - run: bun install --frozen-lockfile
+      - name: Instrument only the disposable TSFN diagnostic checkout
+        if: matrix.lane == 'tsfn'
+        run: node scripts/teardown-survey/instrument.mjs
+      - run: bun run build:native
+      - run: bun run --cwd packages/webtransport build
+      - name: Check Bun and Deno wtSettle creation and finalization
+        if: matrix.lane == 'tsfn'
+        run: node scripts/teardown-survey/count.mjs
+      - name: Exercise all session and handle teardown assertions
+        if: matrix.lane != 'tsfn'
+        run: node scripts/teardown-survey/suites.mjs
+      - name: Survey Node worker termination and both exit controls
+        if: matrix.lane != 'tsfn' && runner.os != 'macOS'
+        run: node scripts/teardown-survey/survey.mjs
+
+
   miri-qualification:
     if: github.event_name == 'workflow_dispatch' && inputs.qualification
     permissions:

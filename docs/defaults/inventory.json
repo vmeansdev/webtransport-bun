@@ -3,7 +3,7 @@
     "sha256": "1df4cb1329db01a0315d3ae54ebb06c6dbb770291aa21c7e6646cbd786ce9603"
   },
   ".github/workflows/test.yml": {
-    "sha256": "7031527bcafb08e432b0b76c5d6ea47fcd640a01b6d131c7ade6f35bf729d5ce"
+    "sha256": "61e3f20559cf1c02909243027e8cad0b6f6b937bae5352f205412c5b5a21ab6d"
   },
   "Cargo.lock": {
     "sha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c"
@@ -45,7 +45,7 @@
     ]
   },
   "crates/native/src/arm64_allocator.rs": {
-    "sha256": "39d415143ffa94950b8530d28c363c6fa850f8b715dbdd04765aa7d624febf9b",
+    "sha256": "263631237407b68103b1eca3ed343861ab8759205941ca1584bc88142444ea66",
     "candidates": [
       "const BATCH: usize = 1472 * 64 * 32;",
       "const EXPECTED_BATCH: usize = 1472 * 64 * 32;",
@@ -54,6 +54,9 @@
       "const CHILD: &str = \"WT_TEST_ARM64_MAPPING\";",
       ".unwrap_or_else(|e| panic!(\"mapping release: {e}\"));"
     ]
+  },
+  "crates/native/src/arm64_allocator/tests/miri_checks.rs": {
+    "sha256": "7a25351020f00e42975a4f8473448d5f177d6e5c1825600bd0784ebc9df0eb87"
   },
   "crates/native/src/async_ops.rs": {
     "sha256": "6faf2a1a1c6392089786854d72ea678934b039d5c19572faaf2f4c70c67b87e8",
@@ -1180,7 +1183,7 @@
     ]
   },
   "crates/native/src/metrics.rs": {
-    "sha256": "7988d1ae6b3cdc9b5528fac6bd74cda9af40cd35f4c84e43fbbf35f56a1249a4"
+    "sha256": "350a6434650c2f943af3c251f4579d186861b7e43ac78f001c490b2f56ef23ac"
   },
   "crates/native/src/metrics_quic.rs": {
     "sha256": "203401fff5fcefba7e1d38fd18308cf06c3c94f184a8af207a5f189619d5b12e"
@@ -1329,7 +1332,7 @@
     ]
   },
   "crates/native/src/rate_limit_tests.rs": {
-    "sha256": "7508f12f6b41e8507f564cabeafa39fdb8bf2697dcb890b2579448401d778f2e",
+    "sha256": "4114992ccef3387cc7b4ed2d1c2d2a047e67d5b5769d828165f1d7feb73e2210",
     "candidates": [
       "const WORKERS: usize = 8;"
     ]
@@ -1633,7 +1636,7 @@
     "sha256": "ac7fe162a5d1daea84c828d1057b11ddde80525814eefac191202c44504cd2be"
   },
   "crates/native/src/server_metrics/snapshot.rs": {
-    "sha256": "8ea0f6ae76aab14921fb69ec9acc42128760dd64b5449a1605448a6fb83efdbc",
+    "sha256": "5fae1f9a9917de0b4e888efcd839e41c6dd0ec3f0c4d42a38dcf9a8fc3a78ddd",
     "candidates": [
       "let tls_metrics = tls_metrics.unwrap_or(crate::server_tls::ResolverMetricsSnapshot {",
       "sni_cert_selections: 0,",
@@ -1714,7 +1717,7 @@
     ]
   },
   "crates/native/src/server_napi/ops.rs": {
-    "sha256": "c438da0f91bb81b71c9d195da1f32a1cd088fe30acc1cf2baa0a545eb2a79d42",
+    "sha256": "305b4d3d33146ee6d6d6ecb25e271857ebd2538a166187e9b57dd333832ee071",
     "candidates": [
       "const ROTATION_UNSETTLED: &str = \"E_INTERNAL: server TLS rotation ended unsettled\";"
     ]
@@ -1728,7 +1731,7 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "6b18816ffb2a189ac535cde2b02835ffc1028d579fb00e0f03d2cfaa6a6c20f4",
+    "sha256": "a10d0493fce53a8c4d69ebe0c0eefe1c651dc5fdac08b934a8267bb3172bcf80",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -1760,7 +1763,9 @@
       "let metrics = Arc::new(ServerMetrics::default());",
       "server.shutdown_rx.has_changed().unwrap_or(true),",
       "let metrics = Arc::new(ServerMetrics::default());",
-      "let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);"
+      "let (session_tx, _sessions) = tokio::sync::mpsc::channel(1);",
+      "let (tx, rx) = tokio::sync::oneshot::channel();",
+      "let (tx, rx) = tokio::sync::oneshot::channel();"
     ]
   },
   "crates/native/src/server_spawn.rs": {
@@ -5315,7 +5320,7 @@
     ]
   },
   "packages/webtransport/src/native/client/client-tickets.ts": {
-    "sha256": "1ee4f47745572f350830bee7758f1d5c1b58299a25c5287ca3f2a7288b1ac625",
+    "sha256": "409913fd0b7a9eb13f6d5cb6d549e41e68e40a77867fd3c533c777119eb2331e",
     "candidates": [
       "insecureSkipVerify: tls.insecureSkipVerify ?? false,",
       "serverName ?? null,"
@@ -5635,7 +5640,7 @@
     "sha256": "de519090a1eb07059a732c3db56507ffa772d9d83c3aff5b10f1fd9f9a8851dc"
   },
   "packages/webtransport/src/native/server/server-internals.ts": {
-    "sha256": "b49ad0b74053bafae83c4b234649bc7a2149efc18f2aafbe6b07f317348781d3",
+    "sha256": "e9548b149a6c95f1d03f90b2285b1bae5ae44eca0b5d18fc5a0c0cfe862e94d0",
     "candidates": [
       "export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [",
       "const REGISTRY = new WeakMap<object, ServerInternals>();",
@@ -6080,10 +6085,11 @@
     ]
   },
   "packages/webtransport/src/sink/sink-frame-cutter.ts": {
-    "sha256": "9a328b821eae734c4e79e5deca416c637ff9a888df81e9e03e9b25731b1cd971",
+    "sha256": "131f1e1982d65cf028909289c6c5701de9fc808a78de03f1199ae53a3bc1b671",
     "candidates": [
       "value = value * 256 + (header[f.lengthOffset + i] ?? 0);",
       "value = value * 256 + (header[f.lengthOffset + i] ?? 0);",
+      "exact = exact * 256n + BigInt(header[index] ?? 0);",
       "this.#staging.push(chunk[cursor + i] ?? 0);",
       "for (let i = 0; i < take; i++) this.#staging.push(chunk[cursor + i] ?? 0);",
       "this.#staging.push(chunk[i] ?? 0);"
@@ -6875,7 +6881,7 @@
       "candidate: externalCandidate ?? head,",
       "const shuffleSeed = Number(process.env.H7_FLOOR_SEED ?? \"20260815\");",
       "summarizeArm(arm.name, arm.batchSize, samples.get(arm.name) ?? []),",
-      "`\u2014 measured ${condition.measured ?? \"nothing\"}`,"
+      "`— measured ${condition.measured ?? \"nothing\"}`,"
     ]
   },
   "tools/bench/datagram-throughput.ts": {
@@ -8059,7 +8065,7 @@
     "candidates": [
       "const SUB_BITS = 8;",
       "const SUB = 1 << SUB_BITS; // 256",
-      "const MAX_OCTAVE = 45; // 2^45 ns \u2248 9.8 hours",
+      "const MAX_OCTAVE = 45; // 2^45 ns ≈ 9.8 hours",
       "const BUCKETS = (MAX_OCTAVE - SUB_BITS + 1) * SUB + SUB;",
       "version: 2;",
       "this.counts[i] = (this.counts[i] ?? 0) + 1;",
@@ -10673,7 +10679,7 @@
     "sha256": "a9721013249c7d2bb4c950d90f8d85de8ce645e003a816b7a295dc4552710fec"
   },
   "vendor/wtransport-fork/VENDORED.md": {
-    "sha256": "f41536df99caf9700d4c059879dad1531498733e3535172d4f858c49e86e9842"
+    "sha256": "25a9420b1078a9e63f7d69526fcbfbbbea90b5715273dc45f6488b9e9a104b1c"
   },
   "vendor/wtransport-fork/clippy.toml": {
     "sha256": "172029cebfe934f3ddde4b29fa0a411bed15e2e7eb6a9a10def5308c7bf952f0"
@@ -10949,7 +10955,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/examples/server.rs": {
-    "sha256": "7617f9ea231cab4a04699a992ca8e7a02f5866f5206fca6f7d6541d9d928901a"
+    "sha256": "2a04b4ec9d4201001ba787061011a5d947caaeb4edb8ca6e6bc2f3c04d857826"
   },
   "vendor/wtransport-fork/wtransport/src/config.rs": {
     "sha256": "64547a59bdeb426dca7e6f0722a20759b4219f0b306fe018bf722056a6165854",
