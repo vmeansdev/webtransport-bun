@@ -2667,7 +2667,7 @@
   "file/vendor/wtransport-fork/wtransport/examples/server.rs": {
     "decision": "no-default",
     "digest": "4f553df4950f2338b3354d3942d8a1da75c400f774ab6d69ac772db10e80cf15",
-    "reason": "vendor/wtransport-fork/wtransport/examples/server.rs: Uses a u64 counter for log identifiers in the vendored example only."
+    "reason": "vendor/wtransport-fork/wtransport/examples/server.rs: Cap the example connection log sequence at u64::MAX so iteration ends before overflow. No library defaults change."
   },
   "file/tools/bench/parked-sends.ts": {
     "decision": "no-default",
