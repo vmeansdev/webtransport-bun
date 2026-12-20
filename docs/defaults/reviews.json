@@ -2581,8 +2581,8 @@
   },
   "file/crates/native/src/promise_napi.rs": {
     "decision": "no-default",
-    "digest": "b6bacf4fcbff895581ccb58b86357b1c5aa2b6a77e7ea3afedc69234a9406522",
-    "reason": "crates/native/src/promise_napi.rs: phase 8e review fixes — new promise settled through a finalized threadsafe function, so a close settling after its environment's teardown settles nothing. No shipped default is added or changed; phase 8g close review fixes — rejects through JsError (code GenericFailure) and rejects instead of failing when the settling function cannot be made. No shipped default is added or changed; phase 8h session promises — 6a418aaf Generalize promise_napi into a typed settler: Settle<T> converts on the JS thread, SpawnSettled runs on the N-API runtime, a closing settle is not released twice. No shipped default is added or changed; phase 8h group 2 settler cost — the settler is a raw threadsafe function with no JS target and a finalizer marking it gone instead of a napi-rs ThreadsafeFunction with a JS function per promise; the wtSettle name is the async resource name, not a default. No shipped default is added or changed"
+    "digest": "7348eefe942c485fd291753e965ebaa0527b7b8d281a49dcf6d0dbc3973e063d",
+    "reason": "crates/native/src/promise_napi.rs: Assert the N-API lifetime precondition in debug builds without altering release behavior or defaults."
   },
   "file/crates/native/src/tsfn_slot.rs": {
     "decision": "no-default",

@@ -155,9 +155,11 @@ const { pending, depth } = await new Promise<{
 clearTimeout(deadline);
 await worker.terminate();
 startFeeding();
+// Wake the terminated server worker’s pending reads and accepts while
+// the child is still observing late settlements.
+session?.close();
 // A settle routed into the freed environment lands within this window.
 await sleep(1500);
-session?.close();
 await Promise.race([server?.close(), sleep(3000)]);
 for (const cert of certs) cert.cleanup();
 console.log(`__RESULT__${JSON.stringify({ survived: true, pending, depth })}`);

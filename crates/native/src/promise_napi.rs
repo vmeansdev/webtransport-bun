@@ -51,6 +51,9 @@ impl<T: ToNapiValue + Send + 'static> Settle<T> {
         if *gone {
             return;
         }
+        // Check the unsafe precondition in debug builds. A stale N-API
+        // handle need not crash on every allocator or runtime.
+        debug_assert!(!*gone, "settling through a finalized threadsafe function");
         let data = Box::into_raw(Box::new(outcome));
         // SAFETY: the function is live (its finalizer has not run, and cannot
         // until the lock is released) and this is its one call.

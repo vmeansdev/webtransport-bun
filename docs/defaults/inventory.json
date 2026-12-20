@@ -1259,7 +1259,7 @@
     "sha256": "c74b9e1c47767f9dc85d9bf262f99fbd091d4206a01f08a2a3e6cb9cfeffdf90"
   },
   "crates/native/src/promise_napi.rs": {
-    "sha256": "263cc13cbd0537fabca9f1f4e766a06f58a1a91a6ef8f1f1143d684b7de0b790",
+    "sha256": "bf13b58d5ce32d68c366b167227e4aff3417992d86788108c0e6d83760380c4e",
     "candidates": [
       "let gone = settler.gone.lock().unwrap_or_else(PoisonError::into_inner);"
     ]
