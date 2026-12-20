@@ -1957,6 +1957,14 @@ fn rebind_fixture(first: u16) -> std::net::UdpSocket {
 
 #[test]
 fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
+    // Concurrent process creation in the parent can retain a duplicate
+    // socket during the close/rebind interval. Keep the one-shot check in
+    // its own process with no sibling tests spawning children.
+    const CHILD: &str = "WT_TEST_RUNTIME_REBIND";
+    if std::env::var_os(CHILD).is_none() {
+        run_batch_child(CHILD, "1", "16", "wait");
+        return;
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1979,6 +1987,14 @@ fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
 
 #[test]
 fn a_batched_socket_reads_released_only_once_every_descriptor_is_closed() {
+    // Concurrent process creation in the parent can retain a duplicate
+    // socket during the close/rebind interval. Keep the one-shot check in
+    // its own process with no sibling tests spawning children.
+    const CHILD: &str = "WT_TEST_BATCH_REBIND";
+    if std::env::var_os(CHILD).is_none() {
+        run_batch_child(CHILD, "1", "16", "wait");
+        return;
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

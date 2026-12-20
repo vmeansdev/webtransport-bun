@@ -736,19 +736,25 @@ pub(super) async fn loopback_pair_with(
     });
     let client_endpoint = Endpoint::client(
         ClientConfig::builder()
-            .with_bind_default()
+            // The peer is IPv4 loopback. Keep both endpoints on that
+            // interface and avoid platform-specific dual-stack routing.
+            .with_bind_address(([127, 0, 0, 1], 0).into())
             .with_no_cert_validation()
             .build(),
     )
     .expect("client endpoint");
-    let client = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        client_endpoint.connect(format!("https://127.0.0.1:{port}")),
-    )
-    .await
-    .expect("connect in time")
-    .expect("connect");
-    let (server_endpoint, server) = accept.await.expect("accept task");
+    // Bound the entire handshake, including the server half. Surface an
+    // accept task failure immediately instead of timing out on the client.
+    let (client, (server_endpoint, server)) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(
+                client_endpoint.connect(format!("https://127.0.0.1:{port}")),
+                async { accept.await.expect("accept task") }
+            )
+        })
+        .await
+        .expect("both loopback endpoints connect in time");
+    let client = client.expect("connect");
     Loopback {
         client,
         server,
