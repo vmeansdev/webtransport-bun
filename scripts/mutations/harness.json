@@ -20869,7 +20869,7 @@
     "        owner_notified.set(None);\n",
     "native",
     "session_registry::tests::a_parked_send_hears_only_the_wakes_that_can_free_it",
-    "held by its global, server wake"
+    "held by its global, session wake: the release wakes it"
   ],
   "5942": [
     "crates/native/src/session_registry/datagram_capacity.rs",
