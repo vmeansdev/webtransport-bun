@@ -20846,5 +20846,53 @@
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "rejects a napi async fn behind cfg_attr or with qualifiers after async",
     "#[napi] async fn settles through"
+  ],
+  "5939": [
+    "crates/native/src/client_stream/budget.rs",
+    "            self.session_metrics.capacity_notify.notify_waiters();\n",
+    "",
+    "native",
+    "session_registry::tests::a_stream_release_wakes_a_send_held_by_its_own_session",
+    "after its session's stream released"
+  ],
+  "5940": [
+    "crates/native/src/session_registry/datagram_capacity.rs",
+    "        if !matches!(refused, Some(ReserveQueuedBytes::Global)) {\n            owner_notified.set(None);\n        }\n",
+    "",
+    "native",
+    "session_registry::tests::a_parked_send_hears_only_the_wakes_that_can_free_it",
+    "held by its session, server wake"
+  ],
+  "5941": [
+    "crates/native/src/session_registry/datagram_capacity.rs",
+    "        if !matches!(refused, Some(ReserveQueuedBytes::Global)) {\n            owner_notified.set(None);\n        }\n",
+    "        owner_notified.set(None);\n",
+    "native",
+    "session_registry::tests::a_parked_send_hears_only_the_wakes_that_can_free_it",
+    "held by its global, server wake"
+  ],
+  "5942": [
+    "crates/native/src/session_registry/datagram_capacity.rs",
+    "        if !matches!(refused, Some(ReserveQueuedBytes::Global)) {",
+    "        if matches!(refused, Some(ReserveQueuedBytes::Session)) {",
+    "native",
+    "session_registry::tests::a_send_behind_the_line_ignores_the_server_wide_wake",
+    "the line holds the send behind it"
+  ],
+  "5943": [
+    "crates/native/src/server_metrics/counters.rs",
+    "        session.capacity_notify.notify_waiters();\n",
+    "",
+    "native",
+    "session_registry::tests::a_parked_send_hears_only_the_wakes_that_can_free_it",
+    "the release wakes it"
+  ],
+  "5944": [
+    "crates/native/src/server_accept/datagram_loop.rs",
+    "                    let session_notified = sm_dgram.capacity_notify.notified();",
+    "                    let session_notified = m_dgram.datagram_capacity_notify.notified();",
+    "native",
+    "session::tests::one_parked_receive_loop_counts_one_skip_however_often_it_wakes",
+    "wakes without room are the same park"
   ]
 }
