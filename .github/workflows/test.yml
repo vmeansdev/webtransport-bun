@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      qualification:
+        description: Run teardown, interpreter and candidate evidence checks
+        type: boolean
+        default: false
       socket_study:
         description: Compare socket fixtures with historical revisions
         type: boolean
@@ -19,6 +23,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  miri-qualification:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-12-20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 175
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [focused, deadlines-0, deadlines-1, deadlines-2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - run: rustup toolchain install nightly-2026-12-20 --profile minimal --component miri,rust-src --no-self-update
+      - run: cargo miri setup
+        timeout-minutes: 15
+      - run: python3 scripts/miri-qualification.py "${{ matrix.lane }}"
+        timeout-minutes: 150
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: miri-${{ matrix.lane }}
+          path: .release-evidence/miri/
+          if-no-files-found: error
+
   socket-study:
     if: github.event_name == 'workflow_dispatch' && inputs.socket_study
     runs-on: ${{ matrix.os }}

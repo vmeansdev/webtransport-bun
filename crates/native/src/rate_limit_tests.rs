@@ -549,3 +549,16 @@ fn last_release_reclaims_both_session_keys_without_discarding_live_counts() {
     assert!(!PER_IP_SESSIONS.contains_key(&(server, ip)));
     assert!(!PER_PREFIX_SESSIONS.contains_key(&(server, prefix)));
 }
+
+#[cfg(miri)]
+#[test]
+fn miri_table_crosses_capacity() {
+    assert_eq!(MAX_BUCKETS_PER_TABLE, 65_536);
+    let table = BucketTable::with_cap(16);
+    for n in 0..66_u32 {
+        let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
+        table.try_acquire(9106, ip, 0.0, 1.0);
+    }
+    assert_eq!(table.map.len(), 16);
+    assert_eq!(table.overflow.len(), 1);
+}
