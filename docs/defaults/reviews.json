@@ -1,7 +1,7 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "303925cabb38b7b3429d4fa37b0f33d966122f9ee5b8d07c7bffd33b5b9c067c",
+    "digest": "2b0e66d8799d61500d49220a34b9b0317e68a4dd8f3eb54ef5eda184c46e04fc",
     "reason": ".github/workflows/test.yml: Strict Windows, wasm32 and fanout lint jobs and optional candidate diagnostics leave runtime configuration unchanged."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
@@ -1456,7 +1456,7 @@
   },
   "file/crates/native/src/server_napi_tests.rs": {
     "decision": "no-default",
-    "digest": "ca7cb2a0268d1a2365440476713072e52bf1fa4fbbf0c7952acdb2e8fcd69fda",
+    "digest": "8944165980fe377733975ed5144169bf05aeffc053b3c9e7e2c5becc996a2147",
     "reason": "crates/native/src/server_napi_tests.rs: Exercises both exceptional close paths with synthetic settlement outcomes."
   },
   "file/crates/native/src/server_spawn.rs": {
@@ -2668,5 +2668,20 @@
     "decision": "no-default",
     "digest": "07f3b03295562647903a9c58fda5c08cf2c202bc1dbfe11895e1b1861c34e225",
     "reason": "vendor/wtransport-fork/wtransport/examples/server.rs: Uses a u64 counter for log identifiers in the vendored example only."
+  },
+  "file/tools/bench/parked-sends.ts": {
+    "decision": "no-default",
+    "digest": "3df858e84d4907da371eda0aaeec42a62cd0e6036a1c259efeeba0fc48f1082f",
+    "reason": "tools/bench/parked-sends.ts: The benchmark fills synthetic session queues and measures an independent stream without changing shipping limits."
+  },
+  "file/tools/bench/qualification/pair.ts": {
+    "decision": "no-default",
+    "digest": "e1f2fb80e110040f0116ba0b86fc70bb7fa6ea05e9ee54547378d8947b108142",
+    "reason": "tools/bench/qualification/pair.ts: Checks binding and captures independent measurement series without approving a baseline."
+  },
+  "file/tools/bench/qualification/parked.py": {
+    "decision": "no-default",
+    "digest": "f475e9fe54243ac166795be4675cec31ba41f290e266c34012f05a658f43c276",
+    "reason": "tools/bench/qualification/parked.py: Only the benchmark schedule and acceptance intervals are specified here."
   }
 }

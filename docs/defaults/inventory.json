@@ -3,7 +3,7 @@
     "sha256": "1df4cb1329db01a0315d3ae54ebb06c6dbb770291aa21c7e6646cbd786ce9603"
   },
   ".github/workflows/test.yml": {
-    "sha256": "61e3f20559cf1c02909243027e8cad0b6f6b937bae5352f205412c5b5a21ab6d"
+    "sha256": "0efc27c91f8dad17f933f0e004884f172882aebc1fce8bfdc8cc4deffb2d9346"
   },
   "Cargo.lock": {
     "sha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c"
@@ -1731,7 +1731,7 @@
     ]
   },
   "crates/native/src/server_napi_tests.rs": {
-    "sha256": "a10d0493fce53a8c4d69ebe0c0eefe1c651dc5fdac08b934a8267bb3172bcf80",
+    "sha256": "383eb5597f61fe099f78f6b558588bc259ad52fc3092c4c73951cbebdf849be5",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -6959,6 +6959,35 @@
   },
   "tools/bench/mirror-send/results-fanout-200b.json": {
     "sha256": "2295eb48ac57b9b0f4da2550f7b4e617790ba1131932fdadfb3fcf6133365d88"
+  },
+  "tools/bench/parked-sends.ts": {
+    "sha256": "f5bcb3485854d035b60acd4b25cc4b7daf9e3f6ddf4411a90cbd68b642161360",
+    "candidates": [
+      "const DGRAM = 1024;",
+      "const SESSION_CAP = 64 * KiB;",
+      "const PARK_SESSIONS = Number(process.env.PARK_SESSIONS ?? 16);",
+      "const PARK_SENDS = Number(process.env.PARK_SENDS_PER_SESSION ?? 0);",
+      "const RR_ROUNDS = Number(process.env.RR_ROUNDS ?? 5000);",
+      "const BULK_BYTES = Number(process.env.BULK_BYTES ?? 16 * 1024 * KiB);",
+      "const BULK_WRITE = 16 * KiB;",
+      "port: 0,",
+      "backpressureTimeoutMs: 600_000,",
+      "handshakesPerSec: 10_000,",
+      "handshakesBurst: 10_000,",
+      "handshakesBurstPerPrefix: 10_000,",
+      "datagramsPerSec: 1_000_000,",
+      "datagramsBurst: 1_000_000,"
+    ]
+  },
+  "tools/bench/qualification/pair.ts": {
+    "sha256": "927c50ca6dda6f3ecbc309e831e73ae73d958f5c77fd98f754670e331a2bd219",
+    "candidates": [
+      "assert.equal(data.commit, process.env.GITHUB_SHA ?? data.commit);",
+      "explicitMachineBinding: true,"
+    ]
+  },
+  "tools/bench/qualification/parked.py": {
+    "sha256": "11478378e6c4621cb15970f405483ead6b5eb4bcf7e82b188eea6ee687aaf016"
   },
   "tools/bench/stream-bulk-results.json": {
     "sha256": "bd753dc41a9717550f4c1fa8a27cb46ed9f9c5d3c6b5d71c3eff550be502d193"

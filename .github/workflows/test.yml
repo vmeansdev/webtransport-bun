@@ -23,6 +23,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  parked-sends:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:native
+      - run: python3 tools/bench/qualification/parked.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: parked-sends
+          path: .release-evidence/parked/
+          if-no-files-found: error
+
+  candidate-measurement:
+    if: github.event_name == 'workflow_dispatch' && inputs.qualification
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:native
+      - run: bun tools/bench/qualification/pair.ts
+        env:
+          WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: paired-capture
+          path: .release-evidence/paired/
+          if-no-files-found: error
+      - name: Exercise all application error codes
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path crates/wasm/Cargo.toml --lib -- --ignored --exact wt_error::tests::exhaustive_property_holds | tee "$RUNNER_TEMP/exhaustive.log"
+          grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/exhaustive.log"
+        shell: bash
+      - name: Lint the complete vendored server example and library
+        working-directory: vendor/wtransport-fork
+        run: cargo clippy --locked -p wtransport --features dangerous-configuration,self-signed,quinn --all-targets -- -D warnings
+
   lifecycle-controls:
     if: github.event_name == 'workflow_dispatch' && inputs.qualification
     permissions:
