@@ -3,7 +3,7 @@ import { createServer } from "../../packages/webtransport/dist/index.js";
 const server = createServer({
 	host: "127.0.0.1",
 	port: 0,
-	tls: { certPem: "", keyPem: "" },
+	tls: JSON.parse(process.env.WT_SURVEY_TLS),
 	onSession: () => {},
 });
 for (let i = 0; i < 100; i++)

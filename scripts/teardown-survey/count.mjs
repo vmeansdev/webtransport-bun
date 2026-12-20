@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 
+const pem = execFileSync(
+	"bun",
+	[
+		"-e",
+		`
+import {generateLocalhostCert} from "./packages/webtransport/test/helpers/certs.ts";
+const cert=generateLocalhostCert();
+try { console.log(JSON.stringify({certPem:cert.certPem,keyPem:cert.keyPem})); }
+finally { cert.cleanup(); }`,
+	],
+	{ encoding: "utf8" },
+);
+JSON.parse(pem);
 for (const [runtime, args] of [
 	["bun", []],
 	["deno", ["run", "-A"]],
@@ -11,7 +24,12 @@ for (const [runtime, args] of [
 	const child = spawnSync(
 		runtime,
 		[...args, "scripts/teardown-survey/observe.mjs"],
-		{ timeout: 45000, killSignal: "SIGKILL", encoding: "utf8" },
+		{
+			env: { ...process.env, WT_SURVEY_TLS: pem },
+			timeout: 45000,
+			killSignal: "SIGKILL",
+			encoding: "utf8",
+		},
 	);
 	if (child.error) throw child.error;
 	assert.equal(child.status, 0, child.stderr);
