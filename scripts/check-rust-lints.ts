@@ -29,6 +29,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { checkCiSteps } from "./checks/rust-lints/ci.ts";
 import {
 	POLICY_PATH,
 	ROOT,
@@ -37,7 +38,6 @@ import {
 	rootOverride,
 	violations,
 } from "./checks/rust-lints/context.ts";
-import { checkCiSteps } from "./checks/rust-lints/ci.ts";
 import { checkLintFlags } from "./checks/rust-lints/flags.ts";
 import { checkInsecureFeatures } from "./checks/rust-lints/insecure.ts";
 import {
