@@ -76,15 +76,18 @@ def verify(text, routes):
             "python -B scripts/mutations/run.py --shard ${{ matrix.shard }} --output mutation-results", "probe routing")
     upload_i, upload = find(lambda s: s.get("uses", "").startswith("actions/upload-artifact@"), "upload")
     require(upload_i > run_i and upload.get("if") == "always()" and upload["with"]["name"] ==
-            "probes-${{ runner.os }}-${{ matrix.shard }}" and upload["with"]["path"] == "mutation-results/"
+            "probes-${{ runner.os }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}" and upload["with"]["path"] == "mutation-results/"
             and upload["with"]["if-no-files-found"] == "error", "upload contract")
     require(reconcile["needs"] == "probes" and "if" not in reconcile, "reconcile dependency")
     steps = reconcile["steps"]
     checkout_i = checkout()
     download_i, download = find(lambda s: s.get("uses", "").startswith("actions/download-artifact@"), "download")
-    require(download["with"] == {"pattern": "probes-*", "path": "evidence"}, "download contract")
+    require(download["with"] == {"pattern": "probes-*", "path": "attempts"}, "download contract")
+    stage_i, stage = find(lambda s: s.get("run") == "python3 -B scripts/mutations/select_attempts.py",
+                          "stage latest attempts")
+    require("if" not in stage, "stage latest attempts")
     command_i, command = find(lambda s: "scripts/mutations/aggregate.py" in s.get("run", ""), "reconcile command")
-    require(checkout_i < download_i < command_i and "if" not in download and "if" not in command,
+    require(checkout_i < download_i < stage_i < command_i and "if" not in download and "if" not in command,
             "reconcile step order")
     lines = [line.strip() for line in command["run"].splitlines() if line.strip() and not line.lstrip().startswith("#")]
     require(len(lines) == 1 and "#" not in lines[0], "unsupported reconciliation shell")

@@ -89,6 +89,8 @@ class AggregateChecks(unittest.TestCase):
              "          # - { os: ubuntu-24.04, shard: wasm-fixtures }", "matrix routes"),
             ("--shard ${{ matrix.shard }} --output", "--shard core --output", "probe routing"),
             ("evidence/probes-Linux-rust-pool ", "# evidence/probes-Linux-rust-pool ", "reconcile artifact routes"),
+            ("-attempt-${{ github.run_attempt }}", "", "upload contract"),
+            ("select_attempts.py", "skip.py", "stage latest attempts"),
             ("    needs: probes", "    needs: other", "reconcile dependency"),
             ("ref: ${{ github.event.pull_request.head.sha || github.sha }}",
              "ref: development", "checkout revision"),
@@ -102,6 +104,26 @@ class AggregateChecks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, diagnostic):
                     verify(workflow.replace(old, new, 1), routes)
         verify(workflow, routes)
+
+    def test_attempt_selection_is_numeric_complete_and_independent_of_outcome(self):
+        from select_attempts import stage
+        root = self.directories[0]
+        dest = root.parent / "staged"
+        for shard, number, outcome in [
+            ("a", 9, "pass"), ("a", 10, "fail"),
+            ("b", 1, "fail"), ("b", 2, "pass"), ("c", 1, "pass"),
+        ]:
+            entry = root / f"probes-{shard}-attempt-{number}"
+            entry.mkdir()
+            (entry / "results.jsonl").write_text(outcome)
+        expected = {"probes-a", "probes-b", "probes-c"}
+        with self.assertRaisesRegex(ValueError, "missing shards"):
+            stage(root, dest, expected | {"probes-d"})
+        with self.assertRaisesRegex(ValueError, "unexpected shard"):
+            stage(root, dest, expected - {"probes-c"})
+        stage(root, dest, expected)
+        self.assertEqual([(dest / name / "results.jsonl").read_text()
+                          for name in sorted(expected)], ["fail", "pass", "pass"])
 
     def test_neighbors_shard_and_native_identity(self):
         import run as runner
