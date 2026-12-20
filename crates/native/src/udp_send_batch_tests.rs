@@ -1724,12 +1724,23 @@ fn an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure() {
     ));
 }
 
+// Keep the injected errors independent of the classifier under test.
+// Windows reports Winsock codes rather than POSIX errno values.
+#[cfg(unix)]
+use libc::{EBADF as TEST_EBADF, EINVAL as TEST_EINVAL, EPERM as TEST_EPERM};
+#[cfg(windows)]
+const TEST_EBADF: i32 = 10009; // WSAEBADF
+#[cfg(windows)]
+const TEST_EPERM: i32 = 10013; // WSAEACCES
+#[cfg(windows)]
+const TEST_EINVAL: i32 = 10022; // WSAEINVAL
+
 /// Refusals every send path drops as a lost packet. EINVAL is one too, but a
 /// batch sends it to the fallback first; see its own test below.
 fn transient_errors() -> [io::Error; 5] {
     [
         io::Error::from_raw_os_error(ENOBUFS_RAW_OS_ERROR),
-        io::Error::from_raw_os_error(libc::EPERM),
+        io::Error::from_raw_os_error(TEST_EPERM),
         io::ErrorKind::ConnectionRefused.into(),
         io::ErrorKind::HostUnreachable.into(),
         io::ErrorKind::NetworkUnreachable.into(),
@@ -1738,7 +1749,7 @@ fn transient_errors() -> [io::Error; 5] {
 
 /// A refusal that says nothing about the socket: EBADF does.
 fn fatal_error() -> io::Error {
-    io::Error::from_raw_os_error(libc::EBADF)
+    io::Error::from_raw_os_error(TEST_EBADF)
 }
 
 /// ENOBUFS, EPERM or an ICMP-reported unreachable peer is a lost packet, as
@@ -1776,7 +1787,7 @@ fn a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest() {
     );
     assert!(
         matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
-        if error.to_io().raw_os_error() == Some(libc::EBADF)),
+        if error.to_io().raw_os_error() == Some(TEST_EBADF)),
         "EBADF must still latch: {outcome:?}"
     );
 }
@@ -1789,7 +1800,7 @@ fn einval_in_a_batch_goes_to_the_fallback_not_a_drop() {
         3,
         SendEagainMode::Wait,
         |offset, _| match offset {
-            1 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+            1 => Err(io::Error::from_raw_os_error(TEST_EINVAL)),
             _ => Ok(1),
         },
         || panic!("nothing blocks"),
@@ -1802,7 +1813,7 @@ fn einval_in_a_batch_goes_to_the_fallback_not_a_drop() {
 #[test]
 fn eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket() {
     let owned = segmented_output();
-    for errno in [libc::EPERM, libc::EINVAL] {
+    for errno in [TEST_EPERM, TEST_EINVAL] {
         let before = stats().transient_dropped;
         let mut sent = Vec::new();
         drive_fallback(
@@ -1826,10 +1837,10 @@ fn eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket() {
     }
     let error =
         drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
-    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    assert_eq!(error.raw_os_error(), Some(TEST_EBADF));
     assert!(matches!(
         classify_priority_send(None, 9, || Err(fatal_error())),
-        PrioritySend::Error(error) if error.raw_os_error() == Some(libc::EBADF)
+        PrioritySend::Error(error) if error.raw_os_error() == Some(TEST_EBADF)
     ));
 }
 
@@ -1855,7 +1866,7 @@ fn a_transient_error_in_the_fallback_drops_one_segment_and_sends_the_rest() {
     }
     let error =
         drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
-    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    assert_eq!(error.raw_os_error(), Some(TEST_EBADF));
 }
 
 #[test]

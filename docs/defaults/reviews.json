@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "8e5d49398ce3141c6b466e09d7307a2037d87dc9473853f210c8569a6fae9e3b",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: wave 2 — 272e6860 Count a transient send error in the batched sender as one dropped packet. No shipped default is added or changed.; phase 6 native edition 2024 — f0db108d Wrap the raw waker hooks' unsafe calls in unsafe blocks; 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed; phase 7 native — [workspace.lints] repairs and opt-in for the native crate (pub(crate) narrowing, panic-free replacements for production expect, one unsafe operation per documented block, reasoned #[expect] sites); no shipped default is added or changed; phase 8 core and IO — c4e6ec04 Tests EPERM and EINVAL drops on the fallback and priority paths, the EINVAL batch fallback, and EBADF as the fatal errno. Test code only; no default."
+    "digest": "8ebdb7c364dcdbaf5d4c97b1c6d1f395fa2a6a04497da856af381d59d52f8d59",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: Inject independent POSIX or Winsock codes in test fixtures only. Production send behavior and defaults are unchanged."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",

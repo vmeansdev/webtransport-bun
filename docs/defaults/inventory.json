@@ -2596,7 +2596,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "c177842a3bda2c29dbd5945d9f31404de415845d0e6a0897ef9ef4cfde870829",
+    "sha256": "df98df81061309a64c1b27c2acaba620f08724bfdb0a87ef0556329448f22674",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",
@@ -2631,6 +2631,9 @@
       "..Default::default()",
       "let backpressure = Backpressure::default();",
       "run_flusher(rx, 2, Duration::ZERO, &Backpressure::default(), |batch| {",
+      "const TEST_EBADF: i32 = 10009; // WSAEBADF",
+      "const TEST_EPERM: i32 = 10013; // WSAEACCES",
+      "const TEST_EINVAL: i32 = 10022; // WSAEINVAL",
       ".unwrap_or_else(|error| panic!(\"errno {errno} ended the socket: {error}\"));",
       "flush(&sender, &state, &pending, &Backpressure::default()).expect(\"the socket stays usable\");",
       "let witness = Arc::<crate::socket_witness::SocketWitness>::default();",
