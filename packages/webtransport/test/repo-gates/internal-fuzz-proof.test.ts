@@ -28,13 +28,21 @@ function rejects(change: (report: Report) => void, diagnostic: string) {
 }
 
 describe("fuzz release proof", () => {
-	it("accepts both pinned Bun versions and any ordering of the required records", () => {
+	it("accepts the pinned Bun version in any ordering of the required records", () => {
 		const report = fuzzSmoke();
 		expect(fuzzReportProblems(report)).toEqual([]);
-		command(report, "bun").stdout = "bun test v1.3.14 (abcdef123)";
+		command(report, "bun").stdout = "bun test v1.5.0 (abcdef123)";
 		report.commandResults.reverse();
 		report.corpora.reverse();
 		expect(fuzzReportProblems(report)).toEqual([]);
+	});
+
+	it("rejects decoder evidence from unsupported Bun lines", () => {
+		for (const version of ["1.3.14", "1.4.5", "1.6.0"]) {
+			rejects((report) => {
+				command(report, "bun").stdout = `bun test v${version} (abcdef123)`;
+			}, "Bun decoder properties: output does not show the required completed work");
+		}
 	});
 
 	it("applies the workload proof and run provenance when the claim is imported", () => {
