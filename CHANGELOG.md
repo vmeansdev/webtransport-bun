@@ -1457,6 +1457,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   panics inside the addon now rejects with `E_INTERNAL: … ended unsettled`
   instead of the napi-rs panic message.
 
+- Datagram sends parked on a full session queue, and the datagram receive
+  loops of sessions whose application is not reading, no longer slow every
+  other stream on the server. Each of them used to wake on every stream
+  receive release of the whole server, so 1024 parked sends made a stream
+  round trip twelve times slower and cut upload throughput from 41 to under
+  1 MiB/s, and a peer could cause the same by filling its own receive queue.
+  A waiter now wakes only for what can free it: its own session's releases,
+  or the server-wide budget while that budget is what holds it.
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes
