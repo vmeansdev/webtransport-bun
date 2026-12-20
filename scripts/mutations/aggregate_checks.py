@@ -147,7 +147,8 @@ class AggregateChecks(unittest.TestCase):
 "rust-owner-a": set(range(5545, 5548)),
 "rust-owner-b": set(range(5548, 5551)),
 "rust-owner-c": set(range(5551, 5554)),
-"rust-owner-d": set(range(5554, 5557)),
+"rust-owner-d": {3405, 5554, 5555, 5556, 5564},
+            "rust-lifecycle": {2874, 2875, 3310, 3311, 3312, 3403, 3404},
             "rust-writes-a": set(range(1949, 1953)),
             "rust-writes-b": {1953, 2281, 2282, 2283},
         }
@@ -161,7 +162,7 @@ class AggregateChecks(unittest.TestCase):
             artifact = "evidence/probes-Linux-" + shard
             self.assertEqual(workflow.count(artifact + " "), 1)
             self.assertEqual(plan.count(artifact + " "), 1)
-        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)) | set(range(5565, 5597)))
+        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)) | set(range(5564, 5597)) | {2874, 2875, 3310, 3311, 3312, 3403, 3404, 3405})
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
