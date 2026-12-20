@@ -1711,7 +1711,11 @@ fn data_blocked_retransmit() {
 #[test]
 fn key_update_simple() {
     let _guard = subscribe();
-    let mut pair = Pair::default();
+    // Fix the simulated endpoints' random initial phase budgets so an
+    // automatic update cannot preempt the forced update under test.
+    let mut endpoint = EndpointConfig::default();
+    endpoint.rng_seed(Some([37; 32]));
+    let mut pair = Pair::new(Arc::new(endpoint), server_config());
     let (client_ch, server_ch) = pair.connect();
     let s = pair
         .client

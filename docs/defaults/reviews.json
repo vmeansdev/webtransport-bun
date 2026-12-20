@@ -756,8 +756,8 @@
   },
   "file/vendor/quinn-proto-fork/src/tests/mod.rs": {
     "decision": "no-default",
-    "digest": "239471fb9749d8b17fca7c751aae7bea61fad821dab3dd7b91c95e5ee38fd7e7",
-    "reason": "Allow immediate ACK transmission in the close fixture by dropping all queued server-to-client packets. Assert the intended server closes before delivery while retaining the closing ACK and ping identity checks. No transport defaults change."
+    "digest": "6324b556a9e57b96b4e1f15ffc8fa4e8c9b2a197da29f733bde478c73419704a",
+    "reason": "vendor/quinn-proto-fork/src/tests/mod.rs: Seed simulated test endpoints for a reproducible forced update, with production randomness and protocol defaults unchanged."
   },
   "file/crates/native/src/arm64_allocator.rs": {
     "decision": "no-default",

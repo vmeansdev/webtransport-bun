@@ -10323,7 +10323,7 @@
     "sha256": "126c72d2c933a8e27cb9264d6d973239fbde78620af7a91b9967a4481ec49599"
   },
   "vendor/quinn-proto-fork/src/tests/mod.rs": {
-    "sha256": "ab9dc3a7ba8be09e39ae443f4ee9b8bade80261cdebca7d71c5b7a9dd17b4b67",
+    "sha256": "d4208ff2405562bc916221a0e491da890b85f3fcb4c9d228fd6ed713aa981102",
     "candidates": [
       "let mut pair = Pair::default();",
       "let mut pair = Pair::new(Default::default(), config.clone());",
@@ -10386,7 +10386,7 @@
       "receive_window: 10u32.into(),",
       "..TransportConfig::default()",
       "let mut pair = Pair::new(Default::default(), server);",
-      "let mut pair = Pair::default();",
+      "let mut endpoint = EndpointConfig::default();",
       "const MSG1: &[u8] = b\"hello1\";",
       "const MSG2: &[u8] = b\"hello2\";",
       "let mut pair = Pair::default();",
