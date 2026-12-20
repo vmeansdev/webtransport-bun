@@ -955,7 +955,63 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # Cold MSVC builds take most of the matrix deadline. Precompile only:
+  # the matrix still runs every command and owns all release evidence.
+  windows-build-cache:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Ancestry checks for bench-regress need first-parent history beyond the tip.
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - id: cargo-cache
+        name: Cache cargo downloads, installed tools and build output
+        # Dependencies are most of every cargo step here. The key is the
+        # lockfiles and the toolchain, so a dependency or compiler change
+        # starts clean; workspace and vendored crates are always rebuilt
+        # from this checkout.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+            ${{ runner.os != 'Windows' && 'vendor/wtransport-fork/target' || '' }}
+            ${{ runner.os != 'Windows' && 'vendor/quinn-proto-fork/target' || '' }}
+            tools/fuzz/target
+          key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-test-v2-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - name: Compile Windows targets on cache miss
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: |
+          bun install --frozen-lockfile
+          cargo clippy --workspace -- -D clippy::all
+          cargo test --workspace --no-run
+          cargo build -p adversary
+          bun run build:native
+
   test:
+    needs: windows-build-cache
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
