@@ -1466,8 +1466,8 @@
   },
   "file/crates/native/src/server_spawn_tests.rs": {
     "decision": "no-default",
-    "digest": "dee3a7938e9d0fe25b7139044e7b599f4d043a5705fdd39cc73b6a718dd4dc0c",
-    "reason": "crates/native/src/server_spawn_tests.rs: wave 2 — a2ba8a7d Hold bind sharing and early data as enums. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "6f2474e60bf7f63bbf9883233681a8c206307680dc8efd8a30f6f33118e21b9d",
+    "reason": "crates/native/src/server_spawn_tests.rs: Check that the test-only reuse-port helper preserves Windows refusal kind and text, alongside the direct and exclusive binds."
   },
   "file/crates/native/src/server_tls.rs": {
     "decision": "no-default",

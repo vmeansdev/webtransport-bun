@@ -430,6 +430,10 @@ fn unsupported_reuse_port_refuses_only_opted_in_binds() {
     let addr = "127.0.0.1:0".parse().expect("loopback");
     let err = super::bind_socket_with_options(addr, SocketSharing::ReusePort, None)
         .expect_err("unsupported reusePort");
+    let helper =
+        super::bind_reuse_port_socket(addr).expect_err("helper must also refuse reusePort");
+    assert_eq!(helper.kind(), err.kind());
+    assert_eq!(helper.to_string(), err.to_string());
     assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     assert_eq!(
         err.to_string(),

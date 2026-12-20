@@ -1807,7 +1807,7 @@
     ]
   },
   "crates/native/src/server_spawn_tests.rs": {
-    "sha256": "e49a827ea2d95f3b4500e406075d8490c6def373c475f259fccde070050e7905",
+    "sha256": "49bb2a444cf5eb9db8d794cd2517c636b232b26fa2db5dba9bfde137853a42a5",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let limits = Limits::default();",
