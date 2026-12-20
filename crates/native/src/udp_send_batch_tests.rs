@@ -1961,9 +1961,17 @@ fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
     // socket during the close/rebind interval. Keep the one-shot check in
     // its own process with no sibling tests spawning children.
     const CHILD: &str = "WT_TEST_RUNTIME_REBIND";
-    if std::env::var_os(CHILD).is_none() {
-        run_batch_child(CHILD, "1", "16", "wait");
-        return;
+    match std::env::var(CHILD).as_deref() {
+        Err(std::env::VarError::NotPresent) => {
+            // The batch release token can mask a missing record_socket.
+            // Exercise the runtime with and without that second witness.
+            run_batch_child(CHILD, "plain", "0", "wait");
+            run_batch_child(CHILD, "batched", "16", "wait");
+            return;
+        }
+        Ok("plain") => assert_eq!(configured_batch(), None),
+        Ok("batched") => assert_eq!(configured_batch(), Some(16)),
+        other => panic!("unexpected runtime rebind fixture: {other:?}"),
     }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1978,7 +1986,10 @@ fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
         raw,
     )
     .unwrap();
-    assert!(!witness.released());
+    assert!(
+        !witness.released(),
+        "runtime socket reported released while live"
+    );
     drop(socket);
     assert!(witness.released());
     std::net::UdpSocket::bind(addr).expect("the port is free once released");

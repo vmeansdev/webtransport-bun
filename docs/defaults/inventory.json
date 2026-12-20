@@ -2596,7 +2596,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "11fe07b30344ffee7b31a3820c33d5cf5d5bfae19697fd17d32c4e2fe5dfeee5",
+    "sha256": "f32ea7b74781d3c728a97fe8f9f766108013c73ffc0c05f913a18e824ac017ac",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",

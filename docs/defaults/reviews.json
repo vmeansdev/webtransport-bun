@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "4cbeb7524a6892819e33955075853af04291bf507f74e7531b3862a174eb62ef",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: Run immediate one-shot rebind checks in dedicated child processes without concurrent child creation."
+    "digest": "5eaeb98b79704c12ad3d4eb8d9b6eb2c7c157b878a970cd4b0a96d3ccdbf47bf",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: Check runtime socket lifetime separately with batching disabled and enabled so a release token cannot mask a missing descriptor witness."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",

@@ -19181,7 +19181,7 @@
     "",
     "native",
     "udp_send_batch::tests::the_runtime_wrapper_records_its_socket_and_sees_it_closed",
-    "released"
+    "runtime socket reported released while live"
   ],
   "5706": [
     "crates/native/src/server/drain.rs",
