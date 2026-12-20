@@ -5,6 +5,7 @@ to the archived tests; neither the checkout nor the gate binaries are edited.
 """
 import json
 import os
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ CONNECT = "an_unfinished_send_stream_dropped_is_counted_as_abandoned"
 DRAW = r"""
 fn observe_draw(addr: std::net::SocketAddr) -> Option<std::net::UdpSocket> {
     let mode = std::env::var("STUDY_MODE").unwrap();
+    if mode == "sibling" || mode == "quiet" { return None; }
     let dual = mode == "dual";
     let draws = if addr.port() < 49152 || !dual { 8192 } else { 262144 };
     for trial in 1..=draws {
@@ -97,11 +99,19 @@ fn study_concurrent_rebind() {
     let running = AtomicBool::new(true);
     let count = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        if mode == "spawn" {
+        if mode == "spawn" || mode == "sibling" {
             scope.spawn(|| {
                 while running.load(Ordering::Acquire) {
-                    let result = std::process::Command::new("cmd.exe").args(["/D","/C","exit 0"]).output().unwrap();
-                    assert!(result.status.success());
+                    if mode == "sibling" {
+                        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+                        cmd.env("WT_TEST_DIAGNOSTIC_CHILD", "0");
+                        crate::lib_tests::run_exact_child(cmd,
+                            "udp_send_batch::socket::flusher_panic_closes_the_socket_instead_of_leaving_a_stalled_driver",
+                            std::time::Duration::from_secs(15)).unwrap();
+                    } else {
+                        let result = std::process::Command::new("cmd.exe").args(["/D","/C","exit 0"]).output().unwrap();
+                        assert!(result.status.success());
+                    }
                     count.fetch_add(1, Ordering::Relaxed);
                 }
             });
@@ -111,7 +121,7 @@ fn study_concurrent_rebind() {
             let outcome = std::panic::catch_unwind(a_batched_socket_reads_released_only_once_every_descriptor_is_closed);
             if let Err(payload) = outcome {
                 let reason = payload.downcast_ref::<String>().map(String::as_str).unwrap_or("");
-                if !reason.contains("no descriptor of the batched socket is left") || !reason.contains("10048") {
+                if !reason.contains("no descriptor of the batched socket is left") || !reason.contains("AddrInUse") {
                     running.store(false, Ordering::Release);
                     std::panic::resume_unwind(payload);
                 }
@@ -122,7 +132,9 @@ fn study_concurrent_rebind() {
         }
         running.store(false, Ordering::Release);
         eprintln!("STRESS mode={mode} limit={rounds} conflicts={failures} spawns={}", count.load(Ordering::Relaxed));
-        assert_eq!(failures, 0, "observed immediate rebind conflicts");
+        if mode != "sibling" || std::env::var_os("STUDY_FIXED").is_some() {
+            assert_eq!(failures, 0, "observed immediate rebind conflicts");
+        }
     });
 }
 """
@@ -154,7 +166,7 @@ def build(root, revision, scenario):
         start = text.index("fn " + REBIND)
         anchor = "    let addr = raw.local_addr().unwrap();"
         assert text[start:].count(anchor) == 1
-        udp.write_text(text[:start] + text[start:].replace(anchor, anchor + '\n    let _holder = observe_draw(addr);') + DRAW)
+        udp.write_text(text[:start] + text[start:].replace(anchor, anchor + '\n    let _holder = observe_draw(addr);') + DRAW + STRESS)
     else:
         with udp.open("a") as out:
             out.write(STRESS)
@@ -178,6 +190,47 @@ def run(binary, name, mode, rounds=1, expect=()):
         assert result.returncode == 0 and "1 passed; 0 failed" in result.stdout
 
 
+def windows_share_control():
+    """Separate creation of the Winsock duplicate from adoption by the parent."""
+    for phase in ("before", "between", "after"):
+        for inherit in (False, True):
+            conflicts = 0
+            for _ in range(5):
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as original:
+                    original.bind(("127.0.0.1", 0))
+                    addr = original.getsockname()
+                    assert not original.get_inheritable()
+                    if phase != "before":
+                        info = original.share(os.getpid())
+                    if phase == "after":
+                        clone = socket.fromshare(info)
+                        assert not clone.get_inheritable()
+                    child = subprocess.Popen(
+                        [sys.executable, "-c", "import sys;sys.stdin.buffer.read(1)"],
+                        stdin=subprocess.PIPE, close_fds=not inherit)
+                    if phase == "before":
+                        info = original.share(os.getpid())
+                    if phase != "after":
+                        clone = socket.fromshare(info)
+                    assert clone.getsockname() == addr
+                    clone.close()
+                try:
+                    assert child.poll() is None
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as check:
+                        try:
+                            check.bind(addr)
+                        except OSError as err:
+                            if err.winerror != 10048:
+                                raise
+                            conflicts += 1
+                finally:
+                    child.communicate(b"x", timeout=10)
+                assert child.returncode == 0
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as check:
+                    check.bind(addr)
+            print(f"SHARE phase={phase} inherit={inherit} conflicts={conflicts}/5 after_exit=0/5", flush=True)
+
+
 def main():
     scenario = sys.argv[1]
     old = {"bind": MAC_BIND, "connect": MAC_CONNECT, "windows": WINDOWS_BIND}[scenario]
@@ -186,16 +239,23 @@ def main():
         root = Path(tmp)
         binary = build(root, old, scenario)
         if scenario == "windows":
+            windows_share_control()
             run(binary, UDP + "study_concurrent_rebind", "quiet", 2000)
+            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000)
             run(binary, UDP + "study_concurrent_rebind", "spawn", 8000,
                 ("CONFLICT round=", "observed immediate rebind conflicts"))
         elif scenario == "bind":
+            run(binary, UDP + "study_concurrent_rebind", "quiet", 2000)
+            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000)
             run(binary, UDP + REBIND, "ipv4")
             run(binary, UDP + REBIND, "dual", expect=("DRAW overlap", "no descriptor of the batched socket is left", "AddrInUse"))
         else:
             run(binary, STREAM + "study_connect", "dual",
                 expect=("CLIENT overlap", "REPLY misdelivered", "connect in time: Elapsed"))
         fixed = build(root, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), scenario)
+        os.environ["STUDY_FIXED"] = "1"
+        if scenario in ("windows", "bind"):
+            run(fixed, UDP + "study_concurrent_rebind", "sibling", 200)
         if scenario == "windows":
             run(fixed, UDP + "study_concurrent_rebind", "spawn", 100)
         elif scenario == "bind":
