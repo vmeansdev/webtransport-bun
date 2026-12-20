@@ -1,7 +1,7 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "2b0e66d8799d61500d49220a34b9b0317e68a4dd8f3eb54ef5eda184c46e04fc",
+    "digest": "a1ecd48ffeda92a613704b65fea01b3cb66169e1f5eb56aa1f314bb9860c9de8",
     "reason": ".github/workflows/test.yml: Strict Windows, wasm32 and fanout lint jobs and optional candidate diagnostics leave runtime configuration unchanged."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
