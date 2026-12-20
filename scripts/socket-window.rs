@@ -11,10 +11,10 @@ fn study_launch_window() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::Duration;
-    let phase = AtomicUsize::new(0);
     let mut matched = 0;
     for _ in 0..5 {
         let (stop, recv) = channel();
+        let phase = AtomicUsize::new(0);
         let phase = &phase;
         std::thread::scope(|scope| {
             let launcher = scope.spawn(move || {
@@ -79,6 +79,7 @@ fn study_launch_window() {
                             && why.contains("AddrInUse")
                     );
                     if seen / 4 == generation && before <= 4 * generation + 1 {
+                        assert_eq!(live, cfg!(windows).then_some(10048));
                         assert_eq!(exited, None);
                         matched += 1;
                     }

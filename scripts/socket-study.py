@@ -132,9 +132,7 @@ fn study_concurrent_rebind() {
         }
         running.store(false, Ordering::Release);
         eprintln!("STRESS mode={mode} limit={rounds} conflicts={failures} spawns={}", count.load(Ordering::Relaxed));
-        if mode != "sibling" || std::env::var_os("STUDY_FIXED").is_some() {
-            assert_eq!(failures, 0, "observed immediate rebind conflicts");
-        }
+        assert_eq!(failures, 0, "observed immediate rebind conflicts");
     });
 }
 """
@@ -234,6 +232,7 @@ def windows_share_control():
                 assert child.returncode == 0
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as check:
                     check.bind(addr)
+            assert conflicts == (5 if phase == "between" and inherit else 0)
             print(f"SHARE phase={phase} inherit={inherit} conflicts={conflicts}/5 after_exit=0/5", flush=True)
 
 
@@ -248,12 +247,14 @@ def main():
         if scenario == "windows":
             windows_share_control()
             run(binary, UDP + "study_concurrent_rebind", "quiet", 2000)
-            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000)
+            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000,
+                ("CONFLICT round=", "observed immediate rebind conflicts"))
             run(binary, UDP + "study_concurrent_rebind", "spawn", 8000,
                 ("CONFLICT round=", "observed immediate rebind conflicts"))
         elif scenario == "bind":
             run(binary, UDP + "study_concurrent_rebind", "quiet", 2000)
-            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000)
+            run(binary, UDP + "study_concurrent_rebind", "sibling", 4000,
+                ("CONFLICT round=", "observed immediate rebind conflicts"))
             run(binary, UDP + REBIND, "ipv4")
             run(binary, UDP + REBIND, "dual", expect=("DRAW overlap", "no descriptor of the batched socket is left", "AddrInUse"))
         else:
@@ -262,7 +263,6 @@ def main():
         if scenario != "connect":
             run(binary, UDP + "study_launch_window", "window")
         fixed = build(root, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), scenario)
-        os.environ["STUDY_FIXED"] = "1"
         if scenario in ("windows", "bind"):
             run(fixed, UDP + "study_concurrent_rebind", "sibling", 200)
         if scenario == "windows":
