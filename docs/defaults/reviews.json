@@ -281,13 +281,13 @@
   },
   "file/crates/wasm/src/endpoint/connect_pending.rs": {
     "decision": "no-default",
-    "digest": "acacace423136025486362204f5273fbff0b29c901fc3cf41aaa7e4dd5245c08",
-    "reason": "crates/wasm/src/endpoint/connect_pending.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "3fd8609b1f01a6f80412d059949ad6ef3c60005b99d7aaba60bba288c3a4b9aa",
+    "reason": "crates/wasm/src/endpoint/connect_pending.rs: Reuse existing admitted state in WASM parsing and bucket accounting, retaining all limits and protocol defaults."
   },
   "file/crates/wasm/src/endpoint/connect_client.rs": {
     "decision": "no-default",
-    "digest": "e9b0fc5b22f0b4e66c1dcf9b50143cfadcc03f5e99d3f00790fe509b52d6e134",
-    "reason": "crates/wasm/src/endpoint/connect_client.rs: No shipped default value changes. Commits: Consume H3 frames from a cursor buffer instead of draining the front; Hold the WASM primary session in one phase enum instead of three flags"
+    "digest": "72cae99453225a0b965c88cc70e2158c90b3e50896dabccd31a8265946480602",
+    "reason": "crates/wasm/src/endpoint/connect_client.rs: Reuse existing admitted state in WASM parsing and bucket accounting, retaining all limits and protocol defaults."
   },
   "file/crates/wasm/src/endpoint/connect_server.rs": {
     "decision": "no-default",
@@ -321,8 +321,8 @@
   },
   "file/crates/wasm/src/endpoint_tests/connect_client.rs": {
     "decision": "no-default",
-    "digest": "8a26ed9e543293df9dfbac0410c4adef8b2cf9febbfa699ca137028e332204da",
-    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: wave 2 — 654f8e35 Pass the WASM stream direction as governor::StreamKind; 6e22b8f4 Keep the peer's WASM SETTINGS as one optional value. No shipped default is added or changed.; phase 6 wasm edition 2024 — 62761169 Move the wasm crate to edition 2024 and collapse nested ifs into let chains; ad6bb9e6 Reformat the wasm crate under rustfmt style edition 2024 and re-anchor probes 2458 and 678. No shipped default is added or changed."
+    "digest": "266d33186d481d3e97ec221fd44649a6734a6fde72310a7652ab97a1e4f60336",
+    "reason": "crates/wasm/src/endpoint_tests/connect_client.rs: Reuse existing admitted state in WASM parsing and bucket accounting, retaining all limits and protocol defaults."
   },
   "file/crates/wasm/src/endpoint_tests/connect_server.rs": {
     "decision": "no-default",
@@ -1891,8 +1891,8 @@
   },
   "file/crates/wasm/src/governor/rate_limiter.rs": {
     "decision": "no-default",
-    "digest": "a6d05ebd331b95ab02904547602d2de00449866fd5641438ab74f6476c5cc3f0",
-    "reason": "crates/wasm/src/governor/rate_limiter.rs: phase 8 audit — ebe1b418 Ensure both WASM rate-limit buckets exist before a connection owns either so a refused attach pins nothing. No shipped default is added or changed."
+    "digest": "5f9a2457cd59431367d6f85f460f1f7d142a06dd08fd9e1e777e5e1478aa4263",
+    "reason": "crates/wasm/src/governor/rate_limiter.rs: Reuse existing admitted state in WASM parsing and bucket accounting, retaining all limits and protocol defaults."
   },
   "file/crates/wasm/src/governor/rate_limiter_ops.rs": {
     "decision": "no-default",

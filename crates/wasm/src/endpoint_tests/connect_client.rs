@@ -962,3 +962,24 @@ fn rejected_primary_discards_buffered_data_without_capsule_delivery() {
         if *conn == conn_id && detail.contains("403"))
     );
 }
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "a handle for a stream with no session")]
+fn unrouted_stream_rejects_a_handle_before_session_assignment() {
+    let mut stream = InStream::new(None, true, FrameBuf::default());
+    stream.set_handle(1);
+}
+
+#[test]
+fn missing_secondary_response_cannot_change_the_primary() {
+    let (mut client, h, _) = client_with_established_peer(2);
+    let unknown = StreamId::new(Side::Client, Dir::Bi, 4);
+    let before = client.events.len();
+    client.parse_pending_client_connect(h, unknown);
+    let session = &client.sessions[&h];
+    assert!(session.primary.established());
+    assert!(session.pending_client_connects.is_empty());
+    assert!(!session.extra_sessions.contains(&unknown));
+    assert_eq!(client.events.len(), before);
+}

@@ -9713,24 +9713,24 @@
   ],
   "3632": [
     "crates/wasm/src/endpoint/connect_client.rs",
-    "                        .live_stream()\n                        .filter(|_| ftype == h3::frame::DATA)",
-    "                        .stream()\n                        .filter(|_| s.primary.established())\n                        .filter(|_| ftype == h3::frame::DATA)",
+    "                    .live_stream()\n                    .filter(|_| ftype == h3::frame::DATA)",
+    "                    .stream()\n                    .filter(|_| s.primary.established())\n                    .filter(|_| ftype == h3::frame::DATA)",
     "wasm",
     "endpoint::tests::connect_client::buffered_data_after_primary_close_cannot_recreate_a_session",
     "late DATA recreated assembler"
   ],
   "3633": [
     "crates/wasm/src/endpoint/connect_client.rs",
-    "let Some(s) = self.sessions.get(&h) else {",
-    "let Some(s) = self.sessions.get(&h) else { self.handle_to_id.remove(&h);",
+    "let Some(s) = self.sessions.get_mut(&h) else {",
+    "let Some(s) = self.sessions.get_mut(&h) else { self.handle_to_id.remove(&h);",
     "wasm",
     "endpoint::tests::connect_client::client_parse_after_session_removal_has_no_side_effects",
     "left == right"
   ],
   "3634": [
     "crates/wasm/src/endpoint/connect_client.rs",
-    "                        .live_stream()\n                        .filter(|_| ftype == h3::frame::DATA)",
-    "                        .stream()\n                        .filter(|_| !s.primary.established() || !s.primary.is_closed())\n                        .filter(|_| ftype == h3::frame::DATA)",
+    "                    .live_stream()\n                    .filter(|_| ftype == h3::frame::DATA)",
+    "                    .stream()\n                    .filter(|_| !s.primary.established() || !s.primary.is_closed())\n                    .filter(|_| ftype == h3::frame::DATA)",
     "wasm",
     "endpoint::tests::connect_client::rejected_primary_discards_buffered_data_without_capsule_delivery",
     "rejected CONNECT accepted a capsule"

@@ -218,18 +218,16 @@ impl PeerRateLimiter {
         self.ensure_bucket(now, peer, dimension)?;
         self.ensure_prefix_bucket(now, peer.aggregate(), dimension)?;
 
-        // Both entries exist now, so the entry API only looks them up; it
-        // holds the two disjoint borrows at once instead of looking each
-        // bucket up again to charge it.
-        let rate_limits = &self.rate_limits;
+        // Admission above has already created both entries. Borrow them
+        // together without a second insertion path that bypasses the caps.
         let peer_bucket = self
             .buckets
-            .entry(peer)
-            .or_insert_with(|| PeerBucket::new(now, rate_limits));
+            .get_mut(&peer)
+            .ok_or(RateLimitError::BucketCapacity)?;
         let prefix_bucket = self
             .prefix_buckets
-            .entry(peer.aggregate())
-            .or_insert_with(|| PeerBucket::new_aggregate(now, rate_limits));
+            .get_mut(&peer.aggregate())
+            .ok_or(RateLimitError::PrefixBucketCapacity)?;
         peer_bucket.last_touched = now;
         prefix_bucket.last_touched = now;
         let peer_ready = peer_bucket.bucket_mut(dimension).peek(now, peer_config);

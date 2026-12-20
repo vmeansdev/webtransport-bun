@@ -8,26 +8,20 @@ impl WtEndpoint {
             return;
         };
         loop {
-            let (hdr, established, closed, connect_stream) = {
-                let Some(s) = self.sessions.get(&h) else {
-                    return;
-                };
-                (
-                    decode_connect_header(
-                        &s.connect_rx,
-                        if s.primary.is_closed() {
-                            ConnectPhase::Other
-                        } else if s.primary.established() {
-                            ConnectPhase::Tunnel
-                        } else {
-                            ConnectPhase::Response
-                        },
-                    ),
-                    s.primary.established(),
-                    s.primary.is_closed(),
-                    s.primary.stream(),
-                )
+            let Some(s) = self.sessions.get_mut(&h) else {
+                return;
             };
+            let established = s.primary.established();
+            let closed = s.primary.is_closed();
+            let connect_stream = s.primary.stream();
+            let phase = if closed {
+                ConnectPhase::Other
+            } else if established {
+                ConnectPhase::Tunnel
+            } else {
+                ConnectPhase::Response
+            };
+            let hdr = decode_connect_header(&s.connect_rx, phase);
             let (header, total, ftype) = match hdr {
                 FrameHdr::Ready {
                     header,
@@ -51,15 +45,12 @@ impl WtEndpoint {
             if ftype != h3::frame::HEADERS {
                 // Post-200 DATA frames on the CONNECT stream carry session
                 // capsules (§6).
-                let capsule = self.sessions.get_mut(&h).and_then(|s| {
-                    let payload = s
-                        .primary
-                        .live_stream()
-                        .filter(|_| ftype == h3::frame::DATA)
-                        .map(|sid| (sid, s.connect_rx[header..total].to_vec()));
-                    s.connect_rx.consume(total);
-                    payload
-                });
+                let capsule = s
+                    .primary
+                    .live_stream()
+                    .filter(|_| ftype == h3::frame::DATA)
+                    .map(|sid| (sid, s.connect_rx[header..total].to_vec()));
+                s.connect_rx.consume(total);
                 if let Some((sid, payload)) = capsule {
                     self.feed_session_capsules(h, sid, &payload);
                 }
@@ -68,18 +59,11 @@ impl WtEndpoint {
             if closed {
                 // Session already failed/closed; ignore further CONNECT frames
                 // (a late 200 must not resurrect a discarded session).
-                if let Some(s) = self.sessions.get_mut(&h) {
-                    s.connect_rx.consume(total);
-                }
+                s.connect_rx.consume(total);
                 continue;
             }
-            let decode_result = self
-                .sessions
-                .get(&h)
-                .map(|s| h3::decode_field_section(&s.connect_rx[header..total], &s.qpack_decoder));
-            let Some(decode_result) = decode_result else {
-                return;
-            };
+            let decode_result =
+                h3::decode_field_section(&s.connect_rx[header..total], &s.qpack_decoder);
             let Some(headers) = self.finish_connect_header_decode(h, connect_stream, decode_result)
             else {
                 return;
