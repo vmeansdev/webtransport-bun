@@ -8,8 +8,8 @@ import sys
 import time
 
 FOCUSED = [
-    "arm64_allocator::tests::miri_zeroed_receive_layout",
-    "arm64_allocator::tests::miri_resize_across_both_routes",
+    "arm64_allocator::tests::miri_checks::miri_zeroed_receive_layout",
+    "arm64_allocator::tests::miri_checks::miri_resize_across_both_routes",
     "rate_limit::tests::miri_table_crosses_capacity",
 ]
 
