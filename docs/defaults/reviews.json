@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "5a3159d7ca9004a81ec7e33f5e81fddb5778e808165760df4f6190c6353eefd6",
-    "reason": ".github/workflows/test.yml: Pin stable Bun 1.5.x in release tooling and version fixtures without changing transport defaults."
+    "digest": "8a8cd7b6be7afe52c63be01eca51b88ba07894e64676412e48ed37cbdec0f8c5",
+    "reason": ".github/workflows/test.yml: Precompile Windows jobs for the existing matrix with unchanged gates, versions and runtime defaults."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "8ebdb7c364dcdbaf5d4c97b1c6d1f395fa2a6a04497da856af381d59d52f8d59",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: Inject independent POSIX or Winsock codes in test fixtures only. Production send behavior and defaults are unchanged."
+    "digest": "f6f4085988e8a4ace9e03cafa9c4f8a281168a32a261b450043ddc353f2455c0",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: Separate immediate-rebind test fixtures from concurrent ephemeral binds, without changing production sockets."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",

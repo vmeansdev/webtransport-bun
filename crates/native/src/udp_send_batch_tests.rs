@@ -1946,6 +1946,15 @@ fn dropping_an_idle_socket_does_not_wait_out_the_flusher_poll() {
     drop(runtime);
 }
 
+// Keep the two immediate-rebind checks out of the ephemeral port pool
+// used by concurrent tests. Only initial allocation searches for a port.
+fn rebind_fixture(first: u16) -> std::net::UdpSocket {
+    let addresses: Vec<_> = (first..first + 64)
+        .map(|port| std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .collect();
+    std::net::UdpSocket::bind(addresses.as_slice()).unwrap()
+}
+
 #[test]
 fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1954,7 +1963,7 @@ fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
         .unwrap();
     let guard = runtime.enter();
     let witness = Arc::<crate::socket_witness::SocketWitness>::default();
-    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let raw = rebind_fixture(21000);
     let addr = raw.local_addr().unwrap();
     let socket = wtransport::quinn::Runtime::wrap_udp_socket(
         &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::clone(&witness)),
@@ -1976,7 +1985,7 @@ fn a_batched_socket_reads_released_only_once_every_descriptor_is_closed() {
         .unwrap();
     let guard = runtime.enter();
     let witness = crate::socket_witness::SocketWitness::default();
-    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let raw = rebind_fixture(21100);
     raw.set_nonblocking(true).unwrap();
     let addr = raw.local_addr().unwrap();
     let inner = wtransport::quinn::Runtime::wrap_udp_socket(
