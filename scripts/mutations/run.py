@@ -171,8 +171,9 @@ def selection_shard(number):
 def kind(number):
     if 5565 <= number <= 5596:
         return "rust-pool"
-    if number == 5564:
-        return "rust-lifecycle"
+    # Share native rebuilds with the shorter owner shard.
+    if number in (3405, 5564):
+        return "rust-owner-d"
     if 5597 <= number <= 5607 or 5612 <= number <= 5616:
         return "rust-load-open"
     if 5617 <= number <= 5804 and number in harness.CASES:
@@ -322,7 +323,7 @@ def kind(number):
             return "rust-batch"
         if suite == "native" and 3330 <= number <= 3336:
             return "rust-route"
-        if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312 or 3403 <= number <= 3405):
+        if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312 or 3403 <= number <= 3404):
             return "rust-lifecycle"
         if suite == "native" and (2871 <= number <= 2873 or 3172 <= number <= 3175):
             return "rust-discard"
