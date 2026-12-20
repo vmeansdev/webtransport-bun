@@ -3,11 +3,10 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::{SendLinePlace, SessionMetrics};
-use crate::server_metrics::ServerMetrics;
+use crate::server_metrics::{ReserveQueuedBytes, ServerMetrics};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatagramCapacityError {
@@ -23,7 +22,6 @@ pub enum DatagramCapacityError {
 pub struct DatagramCapacity<'a> {
     pub metrics: &'a Arc<ServerMetrics>,
     pub session_metrics: &'a Arc<SessionMetrics>,
-    pub session_notify: &'a Arc<Notify>,
     pub lifecycle_closed: &'a Arc<AtomicBool>,
     pub limits: &'a crate::limits::Limits,
 }
@@ -47,27 +45,25 @@ pub async fn reserve_datagram_capacity(
     let DatagramCapacity {
         metrics,
         session_metrics,
-        session_notify,
         lifecycle_closed,
         limits,
     } = capacity;
     let mut joined = None;
     let mut first = !place.is_some_and(|p| p.parked_at_call);
     loop {
-        let session_notified = session_notify.notified();
+        let session_notified = session_metrics.capacity_notify.notified();
         tokio::pin!(session_notified);
         session_notified.as_mut().enable();
-        // Exception (P1, provisional): every parked send waits on the
-        // owner-wide notify, so one release wakes every parked send of the
-        // server. A global-budget release can unblock any session's sender,
-        // so that tier needs an owner-wide wake; each woken send re-checks in
-        // O(1) and re-parks. Provisional: it rests on the 3.8 benchmark with
-        // parked waiters, which has not run yet; running it is the first
-        // expiry check. Expires if that benchmark puts the wake cost above
-        // its measured uncertainty, or a profile shows wake storms at scale.
-        let owner_notified = metrics.datagram_capacity_notify.notified();
-        tokio::pin!(owner_notified);
-        owner_notified.as_mut().enable();
+        // Registered before the check like the session wake, then dropped
+        // again unless the global budget is what this send waits for: a send
+        // held by its own session or by the line can only be freed by its
+        // session, so the server-wide wake must not reach it. Parked sends
+        // held by their sessions used to wake on every stream release of the
+        // server and slowed its round trips twelvefold at 1024 of them.
+        let mut owner_notified = std::pin::pin!(Some(metrics.datagram_capacity_notify.notified()));
+        if let Some(owner) = owner_notified.as_mut().as_pin_mut() {
+            owner.enable();
+        }
 
         if lifecycle_closed.load(Ordering::Acquire) {
             return Err(DatagramCapacityError::Closed);
@@ -85,22 +81,17 @@ pub async fn reserve_datagram_capacity(
                 .fetch_add(1, Ordering::Relaxed);
             return Err(DatagramCapacityError::Timeout);
         }
-        if at_front
-            && metrics
-                .try_reserve_queued_bytes_with_session(
-                    &session_metrics.queued_bytes,
-                    reserved,
-                    limits.max_queued_bytes_global,
-                    limits.max_queued_bytes_per_session,
-                )
-                .is_ok()
-        {
+        let refused = at_front.then(|| {
+            metrics.try_reserve_queued_bytes_with_session(
+                &session_metrics.queued_bytes,
+                reserved,
+                limits.max_queued_bytes_global,
+                limits.max_queued_bytes_per_session,
+            )
+        });
+        if refused.is_some_and(|r| r.is_ok()) {
             if lifecycle_closed.load(Ordering::Acquire) {
-                metrics.release_datagram_capacity(
-                    &session_metrics.queued_bytes,
-                    session_notify,
-                    reserved,
-                );
+                metrics.release_datagram_capacity(session_metrics, reserved);
                 return Err(DatagramCapacityError::Closed);
             }
             if let Some(place) = place {
@@ -117,9 +108,7 @@ pub async fn reserve_datagram_capacity(
 
         let waiting = match place {
             Some(place) => place,
-            None => {
-                joined.get_or_insert_with(|| SendLinePlace::join(session_metrics, session_notify))
-            }
+            None => joined.get_or_insert_with(|| SendLinePlace::join(session_metrics)),
         };
         waiting.charge(reserved, limits.max_queued_bytes_per_session)?;
 
@@ -139,11 +128,20 @@ pub async fn reserve_datagram_capacity(
             return Err(DatagramCapacityError::Timeout);
         }
 
+        if !matches!(refused, Some(ReserveQueuedBytes::Global)) {
+            owner_notified.set(None);
+        }
         let remain = deadline.saturating_duration_since(now);
         if tokio::time::timeout(remain, async {
+            let owner = async {
+                match owner_notified.as_mut().as_pin_mut() {
+                    Some(owner) => owner.await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 _ = &mut session_notified => {},
-                _ = &mut owner_notified => {},
+                _ = owner => {},
             }
         })
         .await

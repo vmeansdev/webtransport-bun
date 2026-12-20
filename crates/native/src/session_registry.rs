@@ -24,6 +24,12 @@ pub struct SessionMetrics {
     pub streams_bidi_active: AtomicU64,
     pub streams_uni_active: AtomicU64,
     pub queued_bytes: AtomicU64,
+    /// Woken whenever `queued_bytes` falls, the datagram send line moves or the
+    /// session closes: what a datagram send or receive parked on this
+    /// session's budget waits on. Stream receive releases wake it too, so a
+    /// waiter blocked only by its own session never needs the server-wide
+    /// wake.
+    pub capacity_notify: Arc<Notify>,
     /// Stream bytes this session has queued for sending; see
     /// `ServerMetrics::queued_bytes_global_send`.
     pub queued_bytes_send: AtomicU64,
@@ -110,11 +116,9 @@ struct SessionState {
     pub create_uni_tx: mpsc::Sender<CreateUniReq>,
     /// Notifies waiters when stream capacity may have changed.
     pub stream_capacity_notify: Arc<Notify>,
-    /// Notifies waiters when datagram queued-byte capacity or lifecycle may have changed.
-    pub datagram_capacity_notify: Arc<Notify>,
     /// Wakes datagram readers when the session closes, and nothing else.
     ///
-    /// Deliberately not `datagram_capacity_notify`: that one fires on every
+    /// Deliberately not `session_metrics.capacity_notify`: that one fires on every
     /// send-capacity release, so a parked reader sharing it would wake and
     /// re-arm proportionally to the send rate on the datagram hot path.
     /// The notifier of `session_metrics.lifecycle`.

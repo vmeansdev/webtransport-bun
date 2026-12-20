@@ -67,7 +67,6 @@ fn try_reflect_datagram(
 pub(super) fn spawn_datagram_receive_loop(
     ctx: super::session_driver::SessionContext,
     dgram_tx: tokio::sync::mpsc::Sender<session_registry::DatagramSlot>,
-    datagram_capacity_notify: Arc<tokio::sync::Notify>,
     mut end: SessionEnd,
 ) {
     // The session's connection is `end.conn`; this loop never opens streams.
@@ -98,12 +97,11 @@ pub(super) fn spawn_datagram_receive_loop(
                     lim_dgram.max_queued_bytes_per_session,
                     lim_dgram.max_datagram_size as u64,
                 ) {
-                    let session_notified = datagram_capacity_notify.notified();
+                    // Only this session's releases make room, and each one
+                    // wakes its `capacity_notify`, stream releases included.
+                    let session_notified = sm_dgram.capacity_notify.notified();
                     tokio::pin!(session_notified);
                     session_notified.as_mut().enable();
-                    let owner_notified = m_dgram.datagram_capacity_notify.notified();
-                    tokio::pin!(owner_notified);
-                    owner_notified.as_mut().enable();
                     if server_metrics::ServerMetrics::session_queue_cannot_fit(
                         &sm_dgram.queued_bytes,
                         lim_dgram.max_queued_bytes_per_session,
@@ -116,7 +114,6 @@ pub(super) fn spawn_datagram_receive_loop(
                         tokio::select! {
                             biased;
                             _ = session_notified => {}
-                            _ = owner_notified => {}
                             close_err = conn_dgram.closed() => {
                                 let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
                                 end.finish(code, reason, "session closed").await;
@@ -185,7 +182,6 @@ pub(super) fn spawn_datagram_receive_loop(
                         let reservation = session_registry::DatagramReservation::new(
                             Arc::clone(&sm_dgram),
                             Arc::clone(&m_dgram),
-                            datagram_capacity_notify.clone(),
                             sz,
                         );
                         permit.send(reservation.into_transport_slot(dgram));

@@ -77,7 +77,6 @@ pub(crate) fn try_send_datagram_on_state(
         metrics,
         session_metrics: sm,
         limits,
-        capacity_notify: datagram_capacity_notify,
         lifecycle_closed,
     } = state;
     let sz = bytes.len();
@@ -105,7 +104,7 @@ pub(crate) fn try_send_datagram_on_state(
     // Same order as the parking path: the reservation is released whatever the
     // send does, so a failed send cannot strand budget.
     let sent = conn.send_datagram(bytes);
-    metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
+    metrics.release_datagram_capacity(sm, sz_u64);
     if let Err(error) = sent {
         return Err(SendRefusal::from_transport(&error));
     }

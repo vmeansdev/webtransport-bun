@@ -36,7 +36,6 @@ pub(super) async fn drive_accepted_session(
         create_bi_rx,
         create_uni_rx,
         session_metrics,
-        datagram_capacity_notify,
     } = session_registry::insert(
         id.to_string(),
         owner_server_id,
@@ -149,7 +148,7 @@ pub(super) async fn drive_accepted_session(
 
     // This task owns transport cleanup and the Closed event even if shutdown
     // claimed the session before its stream loops could start.
-    datagram_loop::spawn_datagram_receive_loop(ctx, dgram_tx, datagram_capacity_notify, end);
+    datagram_loop::spawn_datagram_receive_loop(ctx, dgram_tx, end);
 }
 
 /// What every loop of one accepted session shares.

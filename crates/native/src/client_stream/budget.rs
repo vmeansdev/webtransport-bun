@@ -267,10 +267,13 @@ impl StreamBudget {
         true
     }
 
-    /// Received stream bytes share the global budget that datagram sends and
-    /// receive loops of every session wait on; sent ones have their own.
+    /// Received stream bytes share the session and global budgets that
+    /// datagram sends and receive loops wait on; sent ones have their own.
+    /// Each tier wakes only the waiters it can unblock: the session's own, and
+    /// the sends parked on the global budget.
     fn wake_datagram_waiters(&self) {
         if self.direction == BudgetDirection::Receive {
+            self.session_metrics.capacity_notify.notify_waiters();
             self.server_metrics
                 .datagram_capacity_notify
                 .notify_waiters();

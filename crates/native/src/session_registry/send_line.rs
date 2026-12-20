@@ -3,7 +3,6 @@
 use super::{DatagramCapacityError, SessionMetrics};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use tokio::sync::Notify;
 
 /// The order of a session's datagram sends that may wait for budget. Only the
 /// send at the front takes budget, and a send that would not wait still goes
@@ -35,7 +34,6 @@ impl DatagramSendLine {
 /// waiters so the next send can move to the front.
 pub struct SendLinePlace {
     session_metrics: Arc<SessionMetrics>,
-    session_notify: Arc<Notify>,
     ticket: u64,
     waiting_bytes: AtomicU64,
     pub(super) parked_at_call: bool,
@@ -44,7 +42,7 @@ pub struct SendLinePlace {
 impl SendLinePlace {
     /// Joins the back of the line. Call it where the send is made, not where
     /// its future first runs, so the line keeps the caller's order.
-    pub fn join(session_metrics: &Arc<SessionMetrics>, session_notify: &Arc<Notify>) -> Self {
+    pub fn join(session_metrics: &Arc<SessionMetrics>) -> Self {
         let line = &session_metrics.datagram_send_line;
         let mut tickets = line.tickets();
         let ticket = line.next_ticket.fetch_add(1, Ordering::Relaxed);
@@ -52,7 +50,6 @@ impl SendLinePlace {
         line.len.fetch_add(1, Ordering::Release);
         Self {
             session_metrics: Arc::clone(session_metrics),
-            session_notify: Arc::clone(session_notify),
             ticket,
             waiting_bytes: AtomicU64::new(0),
             parked_at_call: false,
@@ -65,7 +62,6 @@ impl SendLinePlace {
     /// charged, so a batch larger than `cap` still goes out on an idle session.
     pub fn join_charged_batch(
         session_metrics: &Arc<SessionMetrics>,
-        session_notify: &Arc<Notify>,
         bytes: u64,
         cap: u64,
     ) -> Result<Self, DatagramCapacityError> {
@@ -78,7 +74,7 @@ impl SendLinePlace {
                 current.checked_add(bytes).filter(|next| *next <= cap)
             })
             .map_err(|_| DatagramCapacityError::QueueFull)?;
-        let place = Self::join(session_metrics, session_notify);
+        let place = Self::join(session_metrics);
         place.waiting_bytes.store(bytes, Ordering::Relaxed);
         Ok(place)
     }
@@ -160,7 +156,7 @@ impl Drop for SendLinePlace {
         };
         // Only the front's leaving lets another send move up.
         if was_front {
-            self.session_notify.notify_waiters();
+            self.session_metrics.capacity_notify.notify_waiters();
         }
     }
 }

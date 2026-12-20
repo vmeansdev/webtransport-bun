@@ -47,8 +47,7 @@ pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     if !fits_path(&state.conn, bytes.len()) {
         return DatagramSend::Settled(Err(SendRefusal::QueueFull));
     }
-    let mut place =
-        session_registry::SendLinePlace::join(&state.session_metrics, &state.capacity_notify);
+    let mut place = session_registry::SendLinePlace::join(&state.session_metrics);
     if place
         .park_at_call(
             &state.metrics,
@@ -161,7 +160,6 @@ pub(crate) fn begin_datagram_batch(
 ) -> std::result::Result<Option<session_registry::SendLinePlace>, SendRefusal> {
     let Some(session_registry::DatagramSendState {
         session_metrics: sm,
-        capacity_notify: notify,
         limits,
         ..
     }) = session_registry::get_datagram_send_state(id)
@@ -170,7 +168,6 @@ pub(crate) fn begin_datagram_batch(
     };
     session_registry::SendLinePlace::join_charged_batch(
         &sm,
-        &notify,
         charge,
         limits.max_queued_bytes_per_session,
     )
@@ -196,7 +193,6 @@ async fn send_datagram_on_state(
         metrics,
         session_metrics: sm,
         limits,
-        capacity_notify: datagram_capacity_notify,
         ..
     } = state;
     let sz = bytes.len();
@@ -223,7 +219,7 @@ async fn send_datagram_on_state(
     let result = conn
         .send_datagram(bytes)
         .map_err(|error| napi::Error::from_reason(SendRefusal::from_transport(&error).code()));
-    metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
+    metrics.release_datagram_capacity(sm, sz_u64);
     result?;
     metrics.datagram_enqueue_histogram.observe(start.elapsed());
     metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);

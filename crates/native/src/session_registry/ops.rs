@@ -41,8 +41,7 @@ pub fn owner_entry_count(owner_server_id: u64) -> usize {
 }
 
 /// The ends of a new session's queues that its tasks own, plus the session
-/// metrics and the datagram capacity notifier the ingress task captures before
-/// any teardown race.
+/// metrics the ingress task captures before any teardown race.
 pub struct InsertedSession {
     pub dgram_tx: mpsc::Sender<DatagramSlot>,
     pub bidi_accept_tx: mpsc::Sender<Box<ClientBidiStreamHandle>>,
@@ -50,7 +49,6 @@ pub struct InsertedSession {
     pub create_bi_rx: mpsc::Receiver<CreateBiReq>,
     pub create_uni_rx: mpsc::Receiver<CreateUniReq>,
     pub session_metrics: Arc<SessionMetrics>,
-    pub datagram_capacity_notify: Arc<Notify>,
 }
 
 /// Insert a new session into the registry.
@@ -70,7 +68,6 @@ pub fn insert(
     let (create_uni_tx, create_uni_rx) = mpsc::channel(64);
     let session_metrics = Arc::new(SessionMetrics::default());
     let stream_capacity_notify = Arc::new(Notify::new());
-    let datagram_capacity_notify = Arc::new(Notify::new());
     let datagram_lifecycle_notify = session_metrics.lifecycle.notifier();
     let datagram_lifecycle_closed = session_metrics.lifecycle.flag();
     let bidi_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
@@ -84,7 +81,6 @@ pub fn insert(
         create_bi_tx,
         create_uni_tx,
         stream_capacity_notify,
-        datagram_capacity_notify: Arc::clone(&datagram_capacity_notify),
         datagram_lifecycle_notify,
         datagram_lifecycle_closed,
         bidi_discard,
@@ -107,7 +103,6 @@ pub fn insert(
         create_bi_rx,
         create_uni_rx,
         session_metrics,
-        datagram_capacity_notify,
     }
 }
 
@@ -158,7 +153,6 @@ pub struct DatagramSendState {
     pub metrics: Arc<ServerMetrics>,
     pub session_metrics: Arc<SessionMetrics>,
     pub limits: crate::limits::Limits,
-    pub capacity_notify: Arc<Notify>,
     pub lifecycle_closed: Arc<AtomicBool>,
 }
 
@@ -167,7 +161,6 @@ impl DatagramSendState {
         super::DatagramCapacity {
             metrics: &self.metrics,
             session_metrics: &self.session_metrics,
-            session_notify: &self.capacity_notify,
             lifecycle_closed: &self.lifecycle_closed,
             limits: &self.limits,
         }
@@ -202,7 +195,6 @@ fn send_state_of(entry: &SessionEntry, state: &SessionState) -> DatagramSendStat
         metrics: Arc::clone(&state.metrics),
         session_metrics: Arc::clone(&state.session_metrics),
         limits: state.limits.clone(),
-        capacity_notify: Arc::clone(&state.datagram_capacity_notify),
         lifecycle_closed: Arc::clone(&state.datagram_lifecycle_closed),
     }
 }

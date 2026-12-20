@@ -248,12 +248,11 @@ impl ServerMetrics {
     /// every session competing for this server instance's global budget.
     pub fn release_datagram_capacity(
         &self,
-        session_queued: &std::sync::atomic::AtomicU64,
-        session_notify: &Notify,
+        session: &crate::session_registry::SessionMetrics,
         n: u64,
     ) {
-        Self::release_session_queued_bytes(session_queued, self, n);
-        session_notify.notify_waiters();
+        Self::release_session_queued_bytes(&session.queued_bytes, self, n);
+        session.capacity_notify.notify_waiters();
         self.datagram_capacity_notify.notify_waiters();
     }
 }

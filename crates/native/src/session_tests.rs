@@ -900,12 +900,7 @@ fn start_loopback_server(
 async fn one_parked_receive_loop_counts_one_skip_however_often_it_wakes() {
     let session = start_loopback_session(unique_registry_owner()).await;
     let state = session_registry::get_datagram_send_state(&session.id).expect("live session");
-    let (metrics, sm, limits, notify) = (
-        &state.metrics,
-        &state.session_metrics,
-        &state.limits,
-        &state.capacity_notify,
-    );
+    let (metrics, sm, limits) = (&state.metrics, &state.session_metrics, &state.limits);
     let skipped = || metrics.datagrams_skipped_queue_full.load(Ordering::Relaxed);
     let settle = || tokio::time::sleep(Duration::from_millis(30));
     for round in 1..=2 {
@@ -917,13 +912,14 @@ async fn one_parked_receive_loop_counts_one_skip_however_often_it_wakes() {
         while skipped() < round && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        // The loop parks on its session's notifier; wake it there.
         for _ in 0..5 {
-            metrics.datagram_capacity_notify.notify_waiters();
+            sm.capacity_notify.notify_waiters();
             settle().await;
         }
         assert_eq!(skipped(), round, "wakes without room are the same park");
         sm.queued_bytes.store(0, Ordering::Relaxed);
-        notify.notify_waiters();
+        sm.capacity_notify.notify_waiters();
         settle().await;
     }
 }
@@ -964,8 +960,7 @@ async fn a_payload_over_the_path_maximum_is_refused_and_the_session_keeps_sendin
     assert_eq!(mirror.sent, 0);
 
     // With no budget left a send that could never go out must not wait for it.
-    let place =
-        session_registry::SendLinePlace::join(&state.session_metrics, &state.capacity_notify);
+    let place = session_registry::SendLinePlace::join(&state.session_metrics);
     assert!(
         matches!(
             begin_datagram_send(id, &over),
@@ -1140,7 +1135,6 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
         create_bi_rx: _create_bi_rx,
         create_uni_rx: _create_uni_rx,
         session_metrics: sm,
-        datagram_capacity_notify: dgram_notify,
     } = session_registry::insert(
         queue_id.clone(),
         server_id,
@@ -1160,7 +1154,6 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
             payload.to_vec(),
             Arc::clone(&sm),
             Arc::clone(&metrics),
-            Arc::clone(&dgram_notify),
             bytes,
         ))
     };
@@ -1342,7 +1335,6 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     };
     let session_registry::InsertedSession {
         session_metrics: starved_sm,
-        datagram_capacity_notify: starved_notify,
         ..
     } = session_registry::insert(
         starved_id.clone(),
@@ -1416,7 +1408,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     );
 
     assert_eq!(starved_sm.queued_bytes.load(Ordering::Acquire), 100);
-    metrics.release_datagram_capacity(&starved_sm.queued_bytes, &starved_notify, 100);
+    metrics.release_datagram_capacity(&starved_sm, 100);
     assert_eq!(metrics.queued_bytes_global.load(Ordering::Acquire), 0);
     // Oversize stops the batch at its own index.
     let sized_id = format!("{id}-sized");
@@ -1655,7 +1647,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         create_bi_rx,
         create_uni_rx,
         session_metrics: sm,
-        datagram_capacity_notify: _dgram_notify,
     } = session_registry::insert(
         client_id.clone(),
         server_id,
@@ -1754,7 +1745,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let session_registry::InsertedSession {
         dgram_tx,
         session_metrics: sm,
-        datagram_capacity_notify: dgram_notify,
         ..
     } = session_registry::insert(
         queued_id.clone(),
@@ -1771,13 +1761,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
                 .try_reserve_queued_bytes_with_session(&sm.queued_bytes, bytes, 128, 128)
                 .is_ok()
         );
-        session_registry::DatagramSlot::new(
-            data,
-            Arc::clone(&sm),
-            Arc::clone(&metrics),
-            Arc::clone(&dgram_notify),
-            bytes,
-        )
+        session_registry::DatagramSlot::new(data, Arc::clone(&sm), Arc::clone(&metrics), bytes)
     };
     let slot = charged(b"queued".to_vec());
     assert_eq!(sm.queued_bytes.load(Ordering::Acquire), 6);
@@ -1841,7 +1825,6 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         create_bi_rx,
         create_uni_rx,
         session_metrics: _sm2,
-        datagram_capacity_notify: _dgram_notify2,
     } = session_registry::insert(
         client_id.clone(),
         server_id,
@@ -1930,7 +1913,6 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
         create_bi_rx: _cb,
         create_uni_rx: _cu,
         session_metrics: _sm,
-        datagram_capacity_notify: _notify,
     } = session_registry::insert(
         id.clone(),
         u64::MAX - 40,
@@ -1970,7 +1952,6 @@ async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
             create_bi_rx: _cb,
             create_uni_rx: _cu,
             session_metrics: _sm,
-            datagram_capacity_notify: _notify,
         } = session_registry::insert(
             id.clone(),
             server_id,
@@ -2007,7 +1988,6 @@ struct TestDatagramQueue {
     rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<session_registry::DatagramSlot>>>,
     closed: Arc<AtomicBool>,
     lifecycle_notify: Arc<Notify>,
-    capacity_notify: Arc<Notify>,
     metrics: Arc<crate::server_metrics::ServerMetrics>,
     session_metrics: Arc<SessionMetrics>,
 }
@@ -2020,7 +2000,6 @@ impl TestDatagramQueue {
             rx: Arc::new(tokio::sync::Mutex::new(rx)),
             closed: Arc::new(AtomicBool::new(false)),
             lifecycle_notify: Arc::new(Notify::new()),
-            capacity_notify: Arc::new(Notify::new()),
             metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),
             session_metrics: Arc::new(SessionMetrics::default()),
         }
@@ -2031,7 +2010,6 @@ impl TestDatagramQueue {
             data,
             Arc::clone(&self.session_metrics),
             Arc::clone(&self.metrics),
-            Arc::clone(&self.capacity_notify),
             reserved,
         )
     }
@@ -2274,7 +2252,6 @@ async fn close_while_parked_wakes_the_batch_datagram_read() {
         create_bi_rx: _cb,
         create_uni_rx: _cu,
         session_metrics: _sm,
-        datagram_capacity_notify: _notify,
     } = session_registry::insert(
         id.clone(),
         server_id,
@@ -2305,7 +2282,6 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     let session_registry::InsertedSession {
         dgram_tx: legacy_tx,
         session_metrics: legacy_sm,
-        datagram_capacity_notify: legacy_notify,
         ..
     } = session_registry::insert(
         legacy_id.clone(),
@@ -2338,8 +2314,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
                     vec![i],
                     Arc::clone(&legacy_sm),
                     Arc::clone(&session.metrics),
-                    Arc::clone(&legacy_notify),
-                    1,
+                    1
                 ))
                 .is_ok()
         );
@@ -2376,7 +2351,6 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     let session_registry::InsertedSession {
         dgram_tx: batch_tx,
         session_metrics: batch_sm,
-        datagram_capacity_notify: batch_notify,
         ..
     } = session_registry::insert(
         batch_id.clone(),
@@ -2409,8 +2383,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
                     vec![i],
                     Arc::clone(&batch_sm),
                     Arc::clone(&session.metrics),
-                    Arc::clone(&batch_notify),
-                    1,
+                    1
                 ))
                 .is_ok()
         );
@@ -2624,13 +2597,12 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     let id = session.id.clone();
     let session_registry::DatagramSendState {
         session_metrics: sm,
-        capacity_notify: notify,
         ..
     } = crate::session_registry::get_datagram_send_state_for_owner(&id, owner_id)
         .expect("live session");
     // A send waiting in the session's line: the budget is free, yet the
     // mirror must not go ahead of it.
-    let waiting = crate::session_registry::SendLinePlace::join(&sm, &notify);
+    let waiting = crate::session_registry::SendLinePlace::join(&sm);
     let outcome = send_datagram_mirror_for_owner(
         owner_id,
         std::slice::from_ref(&id),
@@ -3359,7 +3331,6 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
         let session_registry::InsertedSession {
             dgram_tx: tx,
             session_metrics: sm,
-            datagram_capacity_notify: notify,
             ..
         } = session_registry::insert(
             id.clone(),
@@ -3380,7 +3351,6 @@ async fn late_datagrams_stay_queued_after_discard_deadline() {
                 vec![tag],
                 Arc::clone(&sm),
                 Arc::clone(&session.metrics),
-                Arc::clone(&notify),
                 1,
             ))
             .unwrap()
@@ -3450,7 +3420,6 @@ async fn zero_discard_polls_ready_items_without_waiting() {
     let session_registry::InsertedSession {
         dgram_tx: tx,
         session_metrics: sm,
-        datagram_capacity_notify: notify,
         ..
     } = session_registry::insert(
         id.clone(),
@@ -3491,7 +3460,6 @@ async fn zero_discard_polls_ready_items_without_waiting() {
             vec![tag],
             Arc::clone(&sm),
             Arc::clone(&session.metrics),
-            Arc::clone(&notify),
             1,
         ))
         .unwrap();
