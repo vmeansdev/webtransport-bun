@@ -46,6 +46,8 @@ const server =
 					// The streams side reads one byte from a stream of ours.
 					if (side === "streams")
 						session.createUnidirectionalStream().then((writable) => {
+							// Keep the send half alive until worker termination.
+							Object.assign(globalThis, { teardownSender: writable });
 							writable.on("error", quiet);
 							writable.write(Buffer.from("x"));
 						}, quiet);

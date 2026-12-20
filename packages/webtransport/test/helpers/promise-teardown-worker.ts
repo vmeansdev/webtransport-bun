@@ -225,6 +225,7 @@ if (side === "client-streams") {
 	// The parent's server opens one stream and writes it one byte.
 	const recv = await open("acceptUniStream");
 	await read(recv, 10_000, "first byte");
+	Object.assign(globalThis, { teardownReceiver: recv });
 	read(recv, 60_000, "uni read").catch(quiet);
 	// The peer never reads what it is sent and its stream window is 256 KiB:
 	// 2 MiB of writes leaves the later ones waiting for room.
@@ -306,6 +307,8 @@ if (side === "client-streams") {
 		host: "127.0.0.1",
 		port: 0,
 		tls,
+		// Saturate local slots before peer credit so capacity waits stay parked.
+		limits: { maxStreamsPerSessionBidi: 4 },
 		onSession: (session) =>
 			hold(session, () => {
 				readWithTimeout(
@@ -316,11 +319,13 @@ if (side === "client-streams") {
 				(session as ServerSession & Discards)
 					.discardIncomingDatagram(60_000)
 					.catch(quiet);
-				// Past the peer's stream limit, so the rest wait for capacity.
+				// Keep the successful opens alive so their slots stay occupied.
+				const opened: unknown[] = [];
+				Object.assign(globalThis, { opened });
 				for (let i = 0; i < 400; i++)
 					session
 						.createBidirectionalStream({ waitUntilAvailable: true })
-						.catch(quiet);
+						.then((stream) => opened.push(stream), quiet);
 			}),
 	});
 	post({ port: server.address.port });
