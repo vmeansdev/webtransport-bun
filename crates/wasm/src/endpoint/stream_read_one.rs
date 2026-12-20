@@ -20,7 +20,7 @@ impl WtEndpoint {
         let is_connect_self = self
             .sessions
             .get(&h)
-            .map(|s| s.connect_self_opened && s.connect_stream == Some(id))
+            .map(|s| s.primary.is_self_opened() && s.primary.stream() == Some(id))
             .unwrap_or(false);
         if is_connect_self {
             self.read_primary_connect(h, id);
@@ -41,7 +41,7 @@ impl WtEndpoint {
         let is_extra_self = self
             .sessions
             .get(&h)
-            .is_some_and(|s| s.connect_self_opened && s.extra_sessions.contains(&id));
+            .is_some_and(|s| s.primary.is_self_opened() && s.extra_sessions.contains(&id));
         if is_extra_self {
             self.read_extra_connect(h, id);
             return;
@@ -83,7 +83,7 @@ impl WtEndpoint {
             } else {
                 PROTOCOL_READ_CHUNK
             };
-            let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));
+            let mut data = Vec::new();
             #[cfg(test)]
             PROTOCOL_READS.with_borrow_mut(|reads| {
                 // Both idle CONNECTs plus one unexpected read suffice.
@@ -91,7 +91,13 @@ impl WtEndpoint {
                     reads.push(id);
                 }
             });
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, limit);
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                limit,
+                PROTOCOL_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if made_progress {
                 match kind {
@@ -210,12 +216,18 @@ impl WtEndpoint {
                 return;
             }
             if self.qpack_read_blocked(h, id) {
-                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0);
+                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0, 0);
                 break;
             }
             let read_limit = self.in_stream_read_limit(h, id);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let mut data = Vec::new();
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                read_limit,
+                DATA_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if should_backpressure_zero_progress_read(
                 read_limit,
@@ -235,7 +247,7 @@ impl WtEndpoint {
             return;
         };
         let is_connect_stream = s.is_wt_connect(id);
-        let is_primary_connect = s.connect_stream == Some(id);
+        let is_primary_connect = s.primary.stream() == Some(id);
         match final_outcome {
             // The complete field section can still be decoded when the
             // encoder stream catches up, even if its own stream has a FIN.

@@ -4,11 +4,17 @@
 //! probe fails, so this is the only direct way to see which world the bench
 //! runner is in.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 use std::net::UdpSocket;
 
-fn main() {
-    let socket = UdpSocket::bind("0.0.0.0:0").expect("bind probe socket");
-    let state = quinn_udp::UdpSocketState::new((&socket).into()).expect("init quinn-udp state");
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let socket = UdpSocket::bind("0.0.0.0:0").map_err(|e| format!("bind probe socket: {e}"))?;
+    let state = quinn_udp::UdpSocketState::new((&socket).into())
+        .map_err(|e| format!("init quinn-udp state: {e}"))?;
 
     let gso = state.max_gso_segments();
     let gro = state.gro_segments();
@@ -24,4 +30,5 @@ fn main() {
         },
         if gro > 1 { "ACTIVE" } else { "INACTIVE" },
     );
+    Ok(())
 }

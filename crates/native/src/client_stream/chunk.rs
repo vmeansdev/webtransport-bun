@@ -2,6 +2,7 @@
 
 use super::*;
 use napi::Result;
+use std::mem::MaybeUninit;
 use std::sync::Mutex;
 
 pub struct StreamChunk {
@@ -133,10 +134,10 @@ impl ReadHold {
 
 impl Drop for StreamChunk {
     fn drop(&mut self) {
-        if self.reserved > 0 {
-            if let Some(ref b) = self.budget {
-                b.release(self.reserved);
-            }
+        if self.reserved > 0
+            && let Some(ref b) = self.budget
+        {
+            b.release(self.reserved);
         }
     }
 }
@@ -235,13 +236,16 @@ impl CoalescedChunks {
         merged
     }
 
-    pub(super) fn copy_to(&self, dst: &mut [u8]) {
+    /// Fill all of `dst`, which may be uninitialized engine memory. A short
+    /// fill would hand JavaScript whatever the engine left there, so it panics.
+    pub(super) fn copy_to(&self, dst: &mut [MaybeUninit<u8>]) {
         let mut at = 0;
         for chunk in &self.chunks {
             let bytes = chunk.as_bytes();
-            dst[at..at + bytes.len()].copy_from_slice(bytes);
+            dst[at..at + bytes.len()].write_copy_of_slice(bytes);
             at += bytes.len();
         }
+        assert_eq!(at, dst.len(), "payload shorter than its engine buffer");
     }
 
     /// The bytes as one owned allocation, for the external-handover arm. Taken
@@ -266,24 +270,29 @@ impl napi::bindgen_prelude::TypeName for CoalescedChunks {
     }
 }
 
+#[expect(unsafe_code, reason = "ToNapiValue is an unsafe trait method")]
 impl napi::bindgen_prelude::ToNapiValue for CoalescedChunks {
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
         use crate::payload_buffer::{
-            empty_payload_value, engine_owned_arraybuffer, engine_owned_buffer,
-            external_payload_to_napi_value, payload_delivery_mode, plan_delivery,
-            PayloadDeliveryPlan,
+            PayloadDeliveryPlan, empty_payload_value, engine_owned_arraybuffer,
+            engine_owned_buffer, external_payload_to_napi_value, payload_delivery_mode,
+            plan_delivery,
         };
         let len = val.len;
         match plan_delivery(len, payload_delivery_mode()) {
+            // SAFETY: napi calls `to_napi_value` with a live `env` on the JS thread.
             PayloadDeliveryPlan::Empty => unsafe { empty_payload_value(env) },
+            // SAFETY: as above; `len` is not zero here, and `copy_to` fills it all.
             PayloadDeliveryPlan::EngineOwnedArrayBuffer => unsafe {
                 engine_owned_arraybuffer(env, len, |dst| val.copy_to(dst))
             },
+            // SAFETY: as above; `len` is not zero here, and `copy_to` fills it all.
             PayloadDeliveryPlan::EngineOwnedBufferCopy => unsafe {
                 engine_owned_buffer(env, len, |dst| val.copy_to(dst))
             },
+            // SAFETY: as above; `len` is not zero here.
             PayloadDeliveryPlan::ExternalAccounted => unsafe {
-                external_payload_to_napi_value(env, val.to_contiguous(), len)
+                external_payload_to_napi_value(env, val.to_contiguous())
             },
         }
     }

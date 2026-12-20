@@ -7,6 +7,25 @@ pub(super) fn next_probe_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// `buf` refilled with `args`: one buffer serves every text datagram a
+/// session sends, instead of a `String` per datagram.
+pub(super) fn text_payload<'a>(buf: &'a mut String, args: std::fmt::Arguments<'_>) -> &'a [u8] {
+    buf.clear();
+    // Writing into a String cannot fail.
+    let _ = std::fmt::Write::write_fmt(buf, args);
+    buf.as_bytes()
+}
+
+/// Writes a fresh probe id at the front of a padded datagram, truncated to
+/// the payload as the slice fills.
+pub(super) fn stamp_probe_header(padded: &mut [u8]) {
+    let mut front = padded;
+    let _ = std::io::Write::write_fmt(
+        &mut front,
+        format_args!("load:datagram:{}:", next_probe_id()),
+    );
+}
+
 async fn read_stream_to_end(
     recv: &mut wtransport::RecvStream,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {

@@ -12,6 +12,66 @@ pub fn set_panic_log_verbose(enabled: bool) {
     PANIC_LOG_VERBOSE.store(enabled, Ordering::Relaxed);
 }
 
+/// Places where a test can make one server, or one stream bridge, panic.
+#[cfg(test)]
+pub(crate) static PANIC_POINTS: std::sync::Mutex<Vec<(u64, &'static str)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Panics once if a test armed `(owner, stage)`; nothing outside tests. The
+/// owner is a server id, or the address of a bridge's shared state.
+#[inline]
+pub(crate) fn panic_point(_owner: u64, _stage: &'static str) {
+    #[cfg(test)]
+    {
+        let mut points = PANIC_POINTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = points.iter().position(|p| *p == (_owner, _stage)) {
+            points.remove(at);
+            drop(points);
+            panic!("panic point {_stage}");
+        }
+    }
+}
+
+/// What a test names to arm a [`panic_point`]: the address of state the task
+/// shares with it.
+pub(crate) fn panic_owner<T>(shared: &T) -> u64 {
+    std::ptr::from_ref(shared).addr() as u64
+}
+
+/// Drives `task`; a panic in it is reported and gives `None` instead of ending
+/// the caller, which still has to settle what the task left open.
+pub(crate) async fn catch_task_panic<T>(
+    what: &str,
+    task: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    use std::task::Poll;
+    let mut task = std::pin::pin!(task);
+    let outcome = std::future::poll_fn(|cx| {
+        match panic::catch_unwind(AssertUnwindSafe(|| task.as_mut().poll(cx))) {
+            Ok(polled) => polled.map(Some),
+            Err(_) => Poll::Ready(None),
+        }
+    })
+    .await;
+    if outcome.is_none() {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: {what} task panicked (contained)"
+        );
+    }
+    outcome
+}
+
+/// Poisons `lock` the way a panic under its guard does.
+#[cfg(test)]
+pub(crate) fn poison<T>(lock: &std::sync::Mutex<T>) {
+    let hold = std::panic::AssertUnwindSafe(|| {
+        let _guard = lock.lock();
+        panic!("poison probe");
+    });
+    let _ = std::panic::catch_unwind(hold);
+    assert!(lock.is_poisoned());
+}
+
 /// Run a closure, catching panics and converting to `Err(E_INTERNAL: ...)`.
 /// Logs the panic for debugging.
 pub fn catch_panic<R, F>(f: F) -> Result<R>
@@ -28,9 +88,12 @@ where
                 .unwrap_or_else(|| "panic (no message)".to_string());
             let verbose = PANIC_LOG_VERBOSE.load(Ordering::Relaxed);
             if verbose {
-                eprintln!("webtransport-native: panic contained: {}", msg);
+                crate::runtime_events::report_stderr!(
+                    "webtransport-native: panic contained: {}",
+                    msg
+                );
             } else {
-                eprintln!("webtransport-native: panic contained");
+                crate::runtime_events::report_stderr!("webtransport-native: panic contained");
             }
             let out_msg = if verbose {
                 msg
@@ -67,31 +130,50 @@ where
 {
     let handle = tokio::task::spawn(fut);
     tokio::task::spawn(async move {
-        if let Err(e) = handle.await {
-            if e.is_panic() {
-                if PANIC_LOG_VERBOSE.load(Ordering::Relaxed) {
-                    eprintln!(
-                        "webtransport-native: QUIC task panicked (contained): {:?}",
-                        e
-                    );
-                } else {
-                    eprintln!("webtransport-native: QUIC task panicked (contained)");
-                }
-                match scope {
-                    PanicScope::Session(id) => {
-                        crate::session_registry::abort_session(&id, 0, b"panic teardown");
-                    }
-                    PanicScope::Server(owner) => {
-                        crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
-                    }
-                    PanicScope::Conn(conn) => {
-                        conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
-                    }
-                    PanicScope::LogOnly => {}
-                }
-            }
+        if let Err(e) = handle.await
+            && e.is_panic()
+        {
+            report_contained_panic(scope, &e);
         }
     });
+}
+
+/// Tear down what a panicked QUIC task could have corrupted, then report the
+/// panic: its payload when the server's `debug` option or
+/// `WEBTRANSPORT_VERBOSE_PANICS=1` asks for it, else a one-line notice.
+pub(crate) fn report_contained_panic(scope: PanicScope, error: &tokio::task::JoinError) {
+    match scope {
+        PanicScope::Session(id) => {
+            crate::session_registry::abort_session(&id, 0, b"panic teardown");
+        }
+        PanicScope::Server(owner) => {
+            crate::session_registry::close_all_for_owner(owner, 0, b"panic teardown");
+        }
+        PanicScope::Conn(conn) => {
+            conn.close(wtransport::VarInt::from_u32(0), b"panic teardown");
+        }
+        PanicScope::LogOnly => {}
+    }
+    if panic_payload_wanted() {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: QUIC task panicked (contained): {:?}",
+            error
+        );
+    } else {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: QUIC task panicked (contained)"
+        );
+    }
+}
+
+fn panic_payload_wanted() -> bool {
+    // Exception (A5, 4.9 sibling): read on the worker that contained the
+    // panic, so it can race a JavaScript setenv. It runs only after a
+    // contained panic, and memoizing it would change when the knob takes
+    // effect. Expiry: when the addon snapshots its environment knobs on the
+    // JavaScript thread at module load.
+    PANIC_LOG_VERBOSE.load(Ordering::Relaxed)
+        || std::env::var("WEBTRANSPORT_VERBOSE_PANICS").ok().as_deref() == Some("1")
 }
 
 /// Legacy unscoped spawn: log-only containment. Prefer `spawn_quic_task_scoped`.

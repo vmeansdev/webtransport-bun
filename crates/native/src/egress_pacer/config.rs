@@ -50,6 +50,59 @@ pub(crate) fn option_config(
     Ok(pacer_config(pps, clump, queue_ms))
 }
 
+/// The resolved pacer configuration. Its fields are private to this module so
+/// [`pacer_config`] is the only way to build one, and the clamps there are what
+/// the worker's arithmetic relies on (`clump >= 1`, `queue_ms >= 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PacerConfig {
+    pps: u64,
+    clump: usize,
+    queue_ms: u64,
+}
+
+impl PacerConfig {
+    pub(crate) fn pps(&self) -> u64 {
+        self.pps
+    }
+
+    pub(crate) fn clump(&self) -> usize {
+        self.clump
+    }
+
+    pub(crate) fn queue_ms(&self) -> u64 {
+        self.queue_ms
+    }
+
+    /// Datagrams the queue may hold before admission starts refusing.
+    ///
+    /// The knob is named in milliseconds but the bound is a **target count**,
+    /// and the conversion uses the *configured* rate. So `queue_ms` is the time
+    /// a full queue represents only while the pacer achieves `pps`: at half the
+    /// achieved rate the same 18 750 targets are 500 ms of work, not 250. Read
+    /// `queue_ms` as "milliseconds at the configured rate", and read the real
+    /// queue latency off the windowed stats as `pendingTargets ÷ achieved pps`
+    /// (`window.clumps × clump ÷ window seconds`).
+    ///
+    /// The bound is not a latency guarantee and cannot become one without
+    /// timestamping admissions, which would put a clock read on the JS thread's
+    /// per-target path to bound something the drain already bounds.
+    pub(super) fn max_pending(&self) -> u64 {
+        // At least one clump, whatever the arithmetic says: a bound that admits
+        // nothing would turn the knob into a black hole.
+        (self.pps.saturating_mul(self.queue_ms) / 1_000).max(self.clump as u64)
+    }
+
+    pub(super) fn interval(&self) -> Duration {
+        Duration::from_nanos(
+            (self.clump as u64)
+                .saturating_mul(1_000_000_000)
+                .checked_div(self.pps)
+                .unwrap_or(0)
+                .max(1),
+        )
+    }
+}
+
 /// A configuration with the same clamps and defaults whichever source it came
 /// from. `pps` must be non-zero.
 pub(crate) fn pacer_config(pps: u64, clump: Option<u64>, queue_ms: Option<u64>) -> PacerConfig {

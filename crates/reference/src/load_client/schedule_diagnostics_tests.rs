@@ -50,29 +50,40 @@ fn disabled_and_unsupported_shapes() {
     disabled.cleanup_complete();
     assert!(disabled.report.is_none());
     let check = |mode, arrival, dg, st, stamp, ramp, reader| {
-        validate(
+        let options = super::super::RunOptions {
             mode,
-            arrival,
-            stamp,
-            0,
-            dg,
-            st,
-            Duration::from_secs(1),
+            url: "https://127.0.0.1:4433/",
+            num_sessions: 1,
             ramp,
-            true,
-            reader,
-        )
+            duration: Duration::from_secs(1),
+            datagrams_per_sec: dg,
+            streams_per_sec: st,
+            reconnect_hold: Duration::ZERO,
+            skip_probes: true,
+            payload_bytes: 0,
+            arrival,
+            tick_hz: 0,
+            latency_stamp: stamp,
+            budgets: super::super::ErrorBudgets {
+                max_session_errors: 0,
+                max_datagram_errors: 0,
+                max_stream_errors: 0,
+            },
+        };
+        validate(&options, reader)
     };
-    assert!(check(
-        ClientMode::Load,
-        ArrivalProfile::Uniform,
-        80,
-        8,
-        false,
-        Duration::ZERO,
-        false
-    )
-    .is_ok());
+    assert!(
+        check(
+            ClientMode::Load,
+            ArrivalProfile::Uniform,
+            80,
+            8,
+            false,
+            Duration::ZERO,
+            false
+        )
+        .is_ok()
+    );
     for (mode, arrival, dg, st, stamp, ramp, reader) in [
         (
             ClientMode::Reconnect,
@@ -375,11 +386,11 @@ pub(crate) struct TestStreamGate {
     release: tokio::sync::Notify,
 }
 pub(crate) async fn test_gate(counters: &Counters, point: GatePoint) {
-    if let Some(gate) = &counters.test_stream_gate {
-        if gate.point == point {
-            gate.reached.notify_one();
-            gate.release.notified().await;
-        }
+    if let Some(gate) = &counters.test_stream_gate
+        && gate.point == point
+    {
+        gate.reached.notify_one();
+        gate.release.notified().await;
     }
 }
 async fn connected() -> (wtransport::Connection, wtransport::Connection) {

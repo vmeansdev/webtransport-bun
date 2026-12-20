@@ -49,11 +49,11 @@
 //! it off); the group is created lazily on the first accepted stream, and
 //! nothing creates one when the knob is off.
 
-use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
 use napi::Result;
+use napi::bindgen_prelude::{Null, ToNapiValue, TypeName};
 use napi_derive::napi;
 use once_cell::sync::Lazy;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::Notify;
@@ -113,14 +113,6 @@ impl Credit {
     }
 }
 
-#[derive(Default)]
-struct GroupQueue {
-    entries: VecDeque<GroupEntry>,
-    /// Set by `wake`: the pending `next` resolves even with nothing queued,
-    /// so the JS pump can observe that it has no streams left and stop.
-    woken: bool,
-}
-
 /// Prepared and feeding keys' credits: exactly the keys JavaScript may still
 /// cancel, so the map is bounded by live streams and nothing else.
 #[derive(Default)]
@@ -153,10 +145,12 @@ pub(crate) struct GroupShared {
 }
 
 mod napi_handle;
+mod queue;
 mod shared;
+use queue::GroupQueue;
 
 pub use napi_handle::{GroupBatch, StreamReadGroup};
-pub(crate) use shared::{lookup_group, run_feeder, CrossingTally, GROUP_CROSSING_MAX_BYTES};
+pub(crate) use shared::{CrossingTally, GROUP_CROSSING_MAX_BYTES, lookup_group, run_feeder};
 use shared::{GROUPS, NEXT_GROUP_ID};
 
 #[cfg(test)]

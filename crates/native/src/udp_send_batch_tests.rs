@@ -16,14 +16,18 @@ fn repoll_replaces_the_waker_and_ready_removes_registration() {
     let replacement = Arc::new(WakeCounter(0.into()));
     let old_waker = Waker::from(Arc::clone(&old));
     let new_waker = Waker::from(Arc::clone(&replacement));
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&old_waker))
-        .is_pending());
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&new_waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&old_waker))
+            .is_pending()
+    );
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&new_waker))
+            .is_pending()
+    );
     backpressure.drained();
     assert_eq!(old.0.load(Ordering::SeqCst), 0);
     assert_eq!(replacement.0.load(Ordering::SeqCst), 1);
@@ -90,6 +94,10 @@ fn drain_refill_and_stale_full_mark_leave_current_waiters_armed() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test needs a raw Waker whose clone hook drains the ring"
+)]
 fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refill() {
     struct DrainOnClone {
         backpressure: Arc<Backpressure>,
@@ -97,7 +105,10 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
         fired: AtomicBool,
     }
     unsafe fn clone_hook(data: *const ()) -> std::task::RawWaker {
-        let state = std::mem::ManuallyDrop::new(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: `data` came from `Arc::into_raw` of an `Arc<DrainOnClone>`
+        // that the waker still owns; ManuallyDrop leaves its count alone.
+        let state =
+            std::mem::ManuallyDrop::new(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
         if !state.fired.swap(true, Ordering::SeqCst) {
             state.backpressure.drained();
             if state.refill {
@@ -107,11 +118,13 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
         std::task::RawWaker::new(Arc::into_raw(Arc::clone(&state)).cast(), &VTABLE)
     }
     unsafe fn wake(data: *const ()) {
-        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: waking by value consumes the waker's own reference.
+        drop(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
     }
     unsafe fn wake_by_ref(_data: *const ()) {}
     unsafe fn drop_hook(data: *const ()) {
-        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+        // SAFETY: dropping the waker gives back the reference it owns.
+        drop(unsafe { Arc::<DrainOnClone>::from_raw(data.cast()) });
     }
     const VTABLE: std::task::RawWakerVTable =
         std::task::RawWakerVTable::new(clone_hook, wake, wake_by_ref, drop_hook);
@@ -126,6 +139,8 @@ fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refil
                 refill,
                 fired: false.into(),
             });
+            // SAFETY: the waker owns the one `Arc<DrainOnClone>` reference
+            // passed in, and every VTABLE entry treats `data` as exactly that.
             let waker = unsafe {
                 Waker::from_raw(std::task::RawWaker::new(
                     Arc::into_raw(state).cast(),
@@ -180,10 +195,12 @@ fn drain_wakes_outside_the_registry_lock() {
     ));
     let waker = Waker::from(Arc::clone(&probe));
     let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
     backpressure.drained();
     assert_eq!(probe.1.load(Ordering::SeqCst), 1);
 }
@@ -443,10 +460,11 @@ where
     let socket = Arc::new(BatchedUdpSocket {
         inner,
         direct_socket: raw,
-        tx,
+        tx: Some(tx),
         backpressure,
         budget: OutputBudget::new(2),
         flusher: Some(flusher),
+        release: Arc::default(),
     });
     drop(guard);
     (runtime, socket)
@@ -569,10 +587,12 @@ fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
     socket.try_send(&segmented_output().as_transmit()).unwrap();
     control.block(control.generation());
     let mut poller = Arc::clone(&socket).create_io_poller();
-    assert!(poller
-        .as_mut()
-        .poll_writable(&mut Context::from_waker(&waker))
-        .is_pending());
+    assert!(
+        poller
+            .as_mut()
+            .poll_writable(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
     drop(waker);
     drop(socket);
     release_tx.send(()).unwrap();
@@ -586,6 +606,10 @@ fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test needs a raw Waker that observes where it is dropped"
+)]
 fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
     struct Probe {
         control: Arc<Backpressure>,
@@ -593,18 +617,22 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
         locked_drops: AtomicU64,
     }
     unsafe fn clone_probe(data: *const ()) -> std::task::RawWaker {
-        Arc::increment_strong_count(data.cast::<Probe>());
+        // SAFETY: `data` is a live `Arc<Probe>` pointer owned by the waker
+        // being cloned; the clone takes its own count.
+        unsafe { Arc::increment_strong_count(data.cast::<Probe>()) };
         std::task::RawWaker::new(data, &VTABLE)
     }
     unsafe fn drop_probe(data: *const ()) {
-        let probe = Arc::from_raw(data.cast::<Probe>());
+        // SAFETY: dropping the waker gives back the reference it owns.
+        let probe = unsafe { Arc::from_raw(data.cast::<Probe>()) };
         probe.drops.fetch_add(1, Ordering::SeqCst);
         if probe.control.recv_waker.try_lock().is_err() {
             probe.locked_drops.fetch_add(1, Ordering::SeqCst);
         }
     }
     unsafe fn wake_probe(data: *const ()) {
-        drop_probe(data);
+        // SAFETY: waking by value hands over the same owned reference.
+        unsafe { drop_probe(data) };
     }
     unsafe fn wake_by_ref_probe(_: *const ()) {}
     const VTABLE: std::task::RawWakerVTable =
@@ -656,6 +684,8 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
             drops: AtomicU64::new(0),
             locked_drops: AtomicU64::new(0),
         });
+        // SAFETY: the waker owns the cloned `Arc<Probe>` reference passed in,
+        // and every VTABLE entry treats `data` as exactly that.
         let waker = unsafe {
             Waker::from_raw(std::task::RawWaker::new(
                 Arc::into_raw(Arc::clone(&probe)).cast(),
@@ -748,7 +778,7 @@ fn batch_zero_runtime_returns_the_stock_quinn_socket_and_poller() {
     let guard = runtime.enter();
     let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let socket = wtransport::quinn::Runtime::wrap_udp_socket(
-        &BatchedRuntime::new(wtransport::quinn::TokioRuntime),
+        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::default()),
         raw,
     )
     .unwrap();
@@ -885,9 +915,11 @@ fn queued_output_diagnostics_keep_residence_separate_from_socket_wait_and_storag
     assert_eq!(queue_hist["count"], 1);
     assert_eq!(queue_hist["crossedPhase"], 1);
     assert_eq!(queue_hist["rejected"], 1);
-    assert!(queue_hist["buckets"].as_array().unwrap()[..13]
-        .iter()
-        .all(|n| n == 0));
+    assert!(
+        queue_hist["buckets"].as_array().unwrap()[..13]
+            .iter()
+            .all(|n| n == 0)
+    );
     assert_eq!(snap["phases"][1]["intervals"][3]["histogram"]["count"], 1);
     assert_eq!(snap["gauges"][1]["gauge"]["current"], 1);
     assert_eq!(snap["gauges"][2]["gauge"]["phaseHighWater"][1], 6);
@@ -1052,18 +1084,20 @@ fn direct_would_block_restores_for_ring_full_but_clears_after_ring_accepts() {
 #[test]
 fn direct_success_and_error_never_enter_the_ring() {
     let queued = std::cell::Cell::new(0);
-    assert!(dispatch_priority_or_ring(
-        true,
-        || PrioritySend::Sent,
-        || {
-            queued.set(queued.get() + 1);
-            RingEnqueue::Accepted
-        },
-        || {},
-        || {},
-        || {},
-    )
-    .is_ok());
+    assert!(
+        dispatch_priority_or_ring(
+            true,
+            || PrioritySend::Sent,
+            || {
+                queued.set(queued.get() + 1);
+                RingEnqueue::Accepted
+            },
+            || {},
+            || {},
+            || {},
+        )
+        .is_ok()
+    );
     assert_eq!(queued.get(), 0);
     let error = dispatch_priority_or_ring(
         true,
@@ -1595,4 +1629,355 @@ fn prefilled_flusher_emits_full_batches_then_the_ordered_tail() {
             vec![vec![4]]
         ]
     );
+}
+
+fn emsgsize() -> io::Error {
+    io::Error::from_raw_os_error(EMSGSIZE_RAW_OS_ERROR)
+}
+
+/// An MTU probe larger than the path is a lost packet, as quinn-udp treats it,
+/// not the end of the socket: the messages around it still go out.
+#[test]
+fn an_oversized_message_in_a_batch_is_skipped_and_the_rest_sent() {
+    let before = stats().oversized;
+    let mut calls = Vec::new();
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, remaining| {
+            calls.push((offset, remaining));
+            match offset {
+                1 => Err(emsgsize()),
+                _ => Ok(1),
+            }
+        },
+        || panic!("nothing blocks"),
+    );
+    assert_eq!(outcome, SendBatchOutcome::Complete { sent: 3 });
+    assert_eq!(calls, [(0, 3), (1, 2), (2, 1)]);
+    assert!(
+        stats().oversized > before,
+        "counted apart from sent messages"
+    );
+
+    // Any other refusal still ends the socket.
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(io::ErrorKind::PermissionDenied.into()),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert!(
+        matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
+        if error.kind == io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[test]
+fn an_oversized_segment_in_the_fallback_is_skipped_and_the_rest_sent() {
+    let owned = segmented_output();
+    let mut sent = Vec::new();
+    drive_fallback(
+        &owned,
+        |segment| {
+            if segment.contents == [2, 3] {
+                return Err(emsgsize());
+            }
+            sent.push(segment.contents.to_vec());
+            Ok(())
+        },
+        || panic!("nothing blocks"),
+    )
+    .unwrap();
+    assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+}
+
+#[test]
+fn an_oversized_priority_send_is_a_skip_not_a_send_or_a_failure() {
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(emsgsize())),
+        PrioritySend::Oversized
+    ));
+    let mut enqueued = false;
+    let result = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::Oversized,
+        || {
+            enqueued = true;
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    );
+    assert!(result.is_ok());
+    assert!(
+        !enqueued,
+        "a skipped datagram is not sent again through the ring"
+    );
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(io::ErrorKind::PermissionDenied.into())),
+        PrioritySend::Error(_)
+    ));
+}
+
+/// Refusals every send path drops as a lost packet. EINVAL is one too, but a
+/// batch sends it to the fallback first; see its own test below.
+fn transient_errors() -> [io::Error; 5] {
+    [
+        io::Error::from_raw_os_error(ENOBUFS_RAW_OS_ERROR),
+        io::Error::from_raw_os_error(libc::EPERM),
+        io::ErrorKind::ConnectionRefused.into(),
+        io::ErrorKind::HostUnreachable.into(),
+        io::ErrorKind::NetworkUnreachable.into(),
+    ]
+}
+
+/// A refusal that says nothing about the socket: EBADF does.
+fn fatal_error() -> io::Error {
+    io::Error::from_raw_os_error(libc::EBADF)
+}
+
+/// ENOBUFS, EPERM or an ICMP-reported unreachable peer is a lost packet, as
+/// quinn-udp treats it, not the end of the endpoint. EBADF still ends it.
+#[test]
+fn a_transient_error_in_a_batch_drops_one_message_and_sends_the_rest() {
+    for transient in transient_errors() {
+        let before = stats().transient_dropped;
+        let mut transient = Some(transient);
+        let mut sent = Vec::new();
+        let outcome = drive_send_batch(
+            3,
+            SendEagainMode::Wait,
+            |offset, _| match offset {
+                1 => Err(transient.take().expect("one refusal")),
+                _ => {
+                    sent.push(offset);
+                    Ok(1)
+                }
+            },
+            || panic!("nothing blocks"),
+        );
+        assert_eq!(outcome, SendBatchOutcome::Complete { sent: 3 });
+        assert_eq!(sent, [0, 2], "the messages around the refusal are sent");
+        assert!(stats().transient_dropped > before, "transient drop counted");
+    }
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(fatal_error()),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert!(
+        matches!(outcome, SendBatchOutcome::Error { sent: 1, remaining: 2, error }
+        if error.to_io().raw_os_error() == Some(libc::EBADF)),
+        "EBADF must still latch: {outcome:?}"
+    );
+}
+
+/// EINVAL on a batch is how the kernel refuses GSO, so the batch goes to the
+/// one-at-a-time fallback instead of losing the datagram.
+#[test]
+fn einval_in_a_batch_goes_to_the_fallback_not_a_drop() {
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, _| match offset {
+            1 => Err(io::Error::from_raw_os_error(libc::EINVAL)),
+            _ => Ok(1),
+        },
+        || panic!("nothing blocks"),
+    );
+    assert_eq!(outcome, SendBatchOutcome::Fallback { sent: 1, offset: 1 });
+}
+
+/// EPERM (a packet filter) and EINVAL (arguments refused for one datagram)
+/// skip that segment and keep the socket; a fatal errno still ends it.
+#[test]
+fn eperm_and_einval_in_the_fallback_drop_one_segment_and_keep_the_socket() {
+    let owned = segmented_output();
+    for errno in [libc::EPERM, libc::EINVAL] {
+        let before = stats().transient_dropped;
+        let mut sent = Vec::new();
+        drive_fallback(
+            &owned,
+            |segment| {
+                if segment.contents == [2, 3] {
+                    return Err(io::Error::from_raw_os_error(errno));
+                }
+                sent.push(segment.contents.to_vec());
+                Ok(())
+            },
+            || panic!("nothing blocks"),
+        )
+        .unwrap_or_else(|error| panic!("errno {errno} ended the socket: {error}"));
+        assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+        assert!(stats().transient_dropped > before, "errno {errno} counted");
+        assert!(matches!(
+            classify_priority_send(None, 9, || Err(io::Error::from_raw_os_error(errno))),
+            PrioritySend::TransientDropped
+        ));
+    }
+    let error =
+        drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(fatal_error())),
+        PrioritySend::Error(error) if error.raw_os_error() == Some(libc::EBADF)
+    ));
+}
+
+#[test]
+fn a_transient_error_in_the_fallback_drops_one_segment_and_sends_the_rest() {
+    let owned = segmented_output();
+    for transient in transient_errors() {
+        let mut transient = Some(transient);
+        let mut sent = Vec::new();
+        drive_fallback(
+            &owned,
+            |segment| {
+                if segment.contents == [2, 3] {
+                    return Err(transient.take().expect("one refusal"));
+                }
+                sent.push(segment.contents.to_vec());
+                Ok(())
+            },
+            || panic!("nothing blocks"),
+        )
+        .expect("a transient refusal is not a socket failure");
+        assert_eq!(sent, vec![vec![0, 1], vec![4]]);
+    }
+    let error =
+        drive_fallback(&owned, |_| Err(fatal_error()), || panic!("nothing blocks")).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+}
+
+#[test]
+fn a_transient_priority_send_is_a_drop_not_a_send_or_a_failure() {
+    for transient in transient_errors() {
+        assert!(matches!(
+            classify_priority_send(None, 9, || Err(transient)),
+            PrioritySend::TransientDropped
+        ));
+    }
+    let mut enqueued = false;
+    let result = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::TransientDropped,
+        || {
+            enqueued = true;
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    );
+    assert!(
+        result.is_ok(),
+        "a transient drop must not fail the endpoint"
+    );
+    assert!(
+        !enqueued,
+        "a dropped datagram is not sent again through the ring"
+    );
+    assert!(matches!(
+        classify_priority_send(None, 9, || Err(fatal_error())),
+        PrioritySend::Error(_)
+    ));
+}
+
+/// The real kernel refusal: a datagram over the UDP size limit between two
+/// that fit.
+#[test]
+fn a_flush_delivers_both_datagrams_around_an_oversized_one() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let state = wtransport::quinn::udp::UdpSocketState::new((&sender).into()).unwrap();
+    let queued = |contents: &[u8]| {
+        let transmit = Transmit {
+            destination: receiver.local_addr().unwrap(),
+            ecn: None,
+            contents,
+            segment_size: None,
+            src_ip: None,
+        };
+        QueuedTransmit::new(&transmit, None)
+    };
+    let pending = [queued(&[1]), queued(&vec![0; 70_000]), queued(&[2])];
+    flush(&sender, &state, &pending, &Backpressure::default()).expect("the socket stays usable");
+    let mut buf = [0; 8];
+    for expected in [1, 2] {
+        let len = receiver.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..len], &[expected]);
+    }
+}
+
+#[test]
+fn dropping_an_idle_socket_does_not_wait_out_the_flusher_poll() {
+    let (runtime, socket) = local_socket();
+    let socket = Arc::into_inner(socket).expect("sole owner");
+    // Let the flusher reach its wait for the next transmit.
+    std::thread::sleep(Duration::from_millis(50));
+    let started = std::time::Instant::now();
+    drop(socket);
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(30), "drop took {took:?}");
+    drop(runtime);
+}
+
+#[test]
+fn the_runtime_wrapper_records_its_socket_and_sees_it_closed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let witness = Arc::<crate::socket_witness::SocketWitness>::default();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let addr = raw.local_addr().unwrap();
+    let socket = wtransport::quinn::Runtime::wrap_udp_socket(
+        &BatchedRuntime::new(wtransport::quinn::TokioRuntime, Arc::clone(&witness)),
+        raw,
+    )
+    .unwrap();
+    assert!(!witness.released());
+    drop(socket);
+    assert!(witness.released());
+    std::net::UdpSocket::bind(addr).expect("the port is free once released");
+    drop(guard);
+}
+
+#[test]
+fn a_batched_socket_reads_released_only_once_every_descriptor_is_closed() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let witness = crate::socket_witness::SocketWitness::default();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    raw.set_nonblocking(true).unwrap();
+    let addr = raw.local_addr().unwrap();
+    let inner = wtransport::quinn::Runtime::wrap_udp_socket(
+        &wtransport::quinn::TokioRuntime,
+        raw.try_clone().unwrap(),
+    )
+    .unwrap();
+    witness.record_socket(&inner);
+    let socket = super::wrap(inner, raw, &witness).unwrap();
+    assert!(!witness.released());
+    drop(socket);
+    assert!(witness.released());
+    std::net::UdpSocket::bind(addr).expect("no descriptor of the batched socket is left");
+    drop(guard);
 }

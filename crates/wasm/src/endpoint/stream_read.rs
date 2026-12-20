@@ -11,16 +11,9 @@ impl WtEndpoint {
             };
             let Some(id) = id else { break };
             if let Some(s) = self.sessions.get_mut(&h) {
-                s.in_streams.entry(id).or_insert(InStream {
-                    kind: None,
-                    is_bidi: dir == Dir::Bi,
-                    sid_read: false,
-                    wt_session_id: None,
-                    handle: None,
-                    connect_admitted: false,
-                    request_headers_seen: false,
-                    buf: Vec::new(),
-                });
+                s.in_streams
+                    .entry(id)
+                    .or_insert_with(|| InStream::new(None, dir == Dir::Bi, FrameBuf::default()));
             }
         }
     }
@@ -30,7 +23,7 @@ impl WtEndpoint {
         self.sessions
             .get(&h)
             .and_then(|s| s.in_streams.get(&id))
-            .and_then(|st| st.handle)
+            .and_then(InStream::handle)
             .is_some_and(|handle| self.paused.contains(&handle))
     }
 
@@ -38,6 +31,8 @@ impl WtEndpoint {
     /// are processed LAST: a FIN on the primary ends the connection session
     /// (emitting Closed), and any WT stream data co-arriving in the same flight
     /// must be surfaced first so a final payload is not dropped behind Closed.
+    // Visits every non-paused stream per drive: see the exception (proposal-p4
+    // 4.61) on `poll_transmits` in events.rs.
     pub(super) fn read_streams(&mut self, h: ConnectionHandle, now: Instant) {
         let connect_ids: HashSet<StreamId> = self
             .sessions
@@ -53,7 +48,7 @@ impl WtEndpoint {
                 .iter()
                 .filter(|(id, st)| {
                     !connect_ids.contains(id)
-                        && st.handle.is_none_or(|hd| !self.paused.contains(&hd))
+                        && st.handle().is_none_or(|hd| !self.paused.contains(&hd))
                 })
                 .map(|(id, _)| *id)
                 .collect();
@@ -123,7 +118,7 @@ impl WtEndpoint {
         let established = self
             .sessions
             .get(&h)
-            .map(|s| s.established)
+            .map(|s| s.primary.established())
             .unwrap_or(false);
         if is_primary_connect && !established {
             self.fail_session_before_establish(
@@ -136,11 +131,15 @@ impl WtEndpoint {
     }
 }
 
+/// Read up to `max_bytes` into `out`. Room for `max_bytes.min(buf_cap)` is
+/// reserved when the first payload chunk arrives, so a stream with nothing
+/// readable costs no allocation.
 pub(super) fn read_stream(
     conn: Option<&mut Connection>,
     id: StreamId,
     out: &mut Vec<u8>,
     max_bytes: usize,
+    buf_cap: usize,
 ) -> ReadOutcome {
     let Some(conn) = conn else {
         return ReadOutcome::Open;
@@ -173,6 +172,9 @@ pub(super) fn read_stream(
                 if !chunk_carries_payload(chunk.bytes.len()) {
                     break;
                 }
+                if out.capacity() == 0 {
+                    out.reserve(max_bytes.min(buf_cap));
+                }
                 out.extend_from_slice(&chunk.bytes);
             }
             Ok(None) => {
@@ -203,8 +205,14 @@ impl WtEndpoint {
                 return;
             }
             let read_limit = self.stream_bytes_available(conn, handle);
-            let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
+            let mut data = Vec::new();
+            let outcome = read_stream(
+                self.conns.get_mut(&h),
+                id,
+                &mut data,
+                read_limit,
+                DATA_READ_BUF_CAP,
+            );
             let made_progress = !data.is_empty();
             if should_backpressure_zero_progress_read(
                 read_limit,

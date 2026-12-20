@@ -1,8 +1,11 @@
 use super::*;
-use crate::latency_probe::{read_stamp, CLASS_ACK, CLASS_RAID};
+use crate::latency_probe::{CLASS_ACK, CLASS_RAID, read_stamp};
 use std::sync::atomic::Ordering;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "records against the same window state sync_send_window takes, passed through unchanged"
+)]
 pub(super) fn record_reconnect_failure(
     shared: &Shared,
     shard: Option<&ShardStats>,

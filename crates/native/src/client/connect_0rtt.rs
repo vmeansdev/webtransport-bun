@@ -2,10 +2,10 @@
 
 use super::resolver::StaticSocketResolver;
 use super::{
-    build_quic_transport_config, client_bind_config, connect_destination_ip, map_connecting_error,
-    CongestionControlMode, RunConnectResult,
+    RunConnectResult, build_quic_transport_config, client_bind_config, map_connecting_error,
 };
 use crate::CLIENT_RUNTIME;
+use crate::error::{WtCode, WtError};
 use std::sync::Arc;
 
 /// 0-RTT connect path. Differs from the plain path in exactly two ways bound
@@ -20,25 +20,29 @@ use std::sync::Arc;
 /// confirmation is tracked by a watcher task whose future resolves at
 /// handshake completion or connection loss, both bounded by the idle timeout,
 /// so no timer waits on a weaker event than it did before.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_connect_0rtt(
     id: String,
     connect_url: &str,
     custom_resolver: Option<StaticSocketResolver>,
-    insecure_skip_verify: bool,
-    ca_pem: Option<&str>,
-    pinned_hashes: &[[u8; 32]],
-    server_name: Option<&str>,
-    congestion_control: CongestionControlMode,
-    idle_timeout_ms: u64,
-    keep_alive_interval_ms: u64,
+    destination_ip: Option<std::net::IpAddr>,
+    options: &super::config::ClientTransportOptions<'_>,
     handshake_timeout_ms: u64,
-    qpack_max_table_capacity: u64,
-    limits: &crate::limits::Limits,
-) -> std::result::Result<RunConnectResult, Box<dyn std::error::Error + Send + Sync>> {
+) -> std::result::Result<RunConnectResult, WtError> {
+    let super::config::ClientTransportOptions {
+        insecure_skip_verify,
+        ca_pem,
+        pinned_hashes,
+        congestion_control,
+        idle_timeout_ms,
+        keep_alive_interval_ms,
+        qpack_max_table_capacity,
+        limits,
+    } = *options;
     let key = crate::zero_rtt::TlsIdentityKey::new(insecure_skip_verify, ca_pem, pinned_hashes);
-    let (tls_config, store) = crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
-        .map_err(std::io::Error::other)?;
+    let (mut tls_config, store) =
+        crate::zero_rtt::shared_tls_for_identity(&key, ca_pem, pinned_hashes)
+            .map_err(WtError::from_wire)?;
+    let tickets = crate::zero_rtt::ConnectTickets::attach(&mut tls_config, store);
 
     let transport_config = build_quic_transport_config(
         congestion_control,
@@ -46,7 +50,6 @@ pub(super) async fn run_connect_0rtt(
         keep_alive_interval_ms,
         limits,
     );
-    let destination_ip = connect_destination_ip(connect_url, custom_resolver.as_ref());
     let mut config = wtransport::ClientConfig::builder()
         .with_bind_config(client_bind_config(destination_ip))
         .with_custom_tls_and_transport(tls_config, transport_config)
@@ -57,33 +60,16 @@ pub(super) async fn run_connect_0rtt(
         config.set_dns_resolver(resolver);
     }
 
-    // The name rustls sees is the SNI host: an explicit serverName override,
-    // else the URL host of the (possibly rewritten) connect URL.
-    let sni_host = match server_name {
-        Some(sni) if !sni.is_empty() => sni.to_string(),
-        _ => url::Url::parse(connect_url)
-            .ok()
-            .and_then(|u| u.host_str().map(String::from))
-            .unwrap_or_default(),
-    };
-    let sni_name = rustls::pki_types::ServerName::try_from(sni_host.clone()).ok();
-
-    let endpoint = wtransport::Endpoint::client(config)?;
-    let early_takes_before = sni_name
-        .as_ref()
-        .map(|n| store.early_take_count(n))
-        .unwrap_or(0);
+    let endpoint = wtransport::Endpoint::client(config)
+        .map_err(|error| WtError::foreign(error.to_string()))?;
     let conn = tokio::time::timeout(
         tokio::time::Duration::from_millis(handshake_timeout_ms),
         endpoint.connect_0rtt(connect_url),
     )
     .await
-    .map_err(|_| "E_HANDSHAKE_TIMEOUT")?
+    .map_err(|_| WtError::bare(WtCode::EHandshakeTimeout))?
     .map_err(map_connecting_error)?;
-    let has_0rtt = sni_name
-        .as_ref()
-        .map(|n| store.early_take_count(n) > early_takes_before)
-        .unwrap_or(false);
+    let has_0rtt = tickets.offered_early_data();
 
     let accepted: Arc<std::sync::OnceLock<bool>> = Arc::new(std::sync::OnceLock::new());
     // A connection that sent no early data (no ticket, or 0-RTT refused
@@ -115,13 +101,13 @@ pub(super) async fn run_connect_0rtt(
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
 
-    Ok((
+    Ok(RunConnectResult {
         id,
         peer_ip,
         peer_port,
         conn,
-        Some(Arc::new(endpoint)),
-        None,
-        Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
-    ))
+        endpoint: Some(Arc::new(endpoint)),
+        release_guard: None,
+        zero_rtt: Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
+    })
 }

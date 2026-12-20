@@ -28,7 +28,7 @@ fn a_connect_failure_is_reported_once_with_its_code_and_no_detail_without_debug(
     });
     let events = drain(&mut rx);
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].level, "warn");
+    assert_eq!(events[0].level, crate::LogLevel::Warn);
     assert_eq!(events[0].msg, "connect failed: E_TLS");
     assert_eq!(
         (
@@ -69,7 +69,9 @@ fn session_events_name_the_session_and_peer_only_with_debug() {
     for debug in [false, true] {
         let (chan, mut rx) = channel(debug);
         let log = chan.for_session("client-1", "10.0.0.7", 4433);
-        log.emit(ClientLogEvent::StreamLimit { bidi: true });
+        log.emit(ClientLogEvent::StreamLimit(
+            crate::client_stream::StreamKind::Bidi,
+        ));
         let events = drain(&mut rx);
         assert_eq!(
             events[0].msg,
@@ -97,8 +99,12 @@ fn each_kind_is_latched_once_per_session_independently_of_the_others() {
     let (chan, mut rx) = channel(false);
     let log = chan.for_session("client-1", "10.0.0.7", 4433);
     for _ in 0..1000 {
-        log.emit(ClientLogEvent::StreamLimit { bidi: true });
-        log.emit(ClientLogEvent::StreamLimit { bidi: false });
+        log.emit(ClientLogEvent::StreamLimit(
+            crate::client_stream::StreamKind::Bidi,
+        ));
+        log.emit(ClientLogEvent::StreamLimit(
+            crate::client_stream::StreamKind::Uni,
+        ));
         log.emit(ClientLogEvent::BackpressureTimeout(
             BackpressureOp::DatagramSend,
         ));
@@ -124,7 +130,9 @@ fn each_kind_is_latched_once_per_session_independently_of_the_others() {
     );
     // A second session has latches of its own.
     chan.for_session("client-2", "10.0.0.7", 4433)
-        .emit(ClientLogEvent::StreamLimit { bidi: true });
+        .emit(ClientLogEvent::StreamLimit(
+            crate::client_stream::StreamKind::Bidi,
+        ));
     assert_eq!(drain(&mut rx).len(), 1);
 }
 
@@ -134,14 +142,14 @@ fn only_idle_timeouts_and_server_refusals_end_a_session_with_an_event() {
     assert_eq!(
         ended(Some("E_SESSION_IDLE_TIMEOUT")),
         Some((
-            "info",
+            LogLevel::Info,
             "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)".to_string()
         ))
     );
     assert_eq!(
         ended(Some("E_LIMIT_EXCEEDED")),
         Some((
-            "warn",
+            LogLevel::Warn,
             "session refused by the server: E_LIMIT_EXCEEDED".to_string()
         ))
     );
@@ -151,7 +159,7 @@ fn only_idle_timeouts_and_server_refusals_end_a_session_with_an_event() {
     );
     assert_eq!(
         ended(Some("E_SERVER_CLOSING")).map(|(l, _)| l),
-        Some("info")
+        Some(LogLevel::Info)
     );
     // An application's own reason is peer-chosen text: never echoed.
     assert_eq!(ended(Some("bye, see https://x.test/?token=1")), None);
@@ -171,7 +179,7 @@ fn an_unreported_session_end_does_not_use_up_its_latch() {
     });
     let events = drain(&mut rx);
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].level, "info");
+    assert_eq!(events[0].level, crate::LogLevel::Info);
     assert_eq!(
         events[0].msg,
         "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)"
@@ -242,7 +250,9 @@ fn the_batcher_ends_and_releases_the_callback_when_the_connect_and_session_drop_
         .expect("the batcher released its callback");
     });
     assert_eq!(*delivered.lock().unwrap(), vec![ABANDONED_STREAM_WARNING]);
-    session.emit(ClientLogEvent::StreamLimit { bidi: true });
+    session.emit(ClientLogEvent::StreamLimit(
+        crate::client_stream::StreamKind::Bidi,
+    ));
     assert_eq!(delivered.lock().unwrap().len(), 1);
 }
 

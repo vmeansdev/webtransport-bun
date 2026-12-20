@@ -13,18 +13,23 @@ impl WtEndpoint {
         finished: bool,
         now: Instant,
     ) {
-        let mut wt_context: Option<(HashSet<u64>, bool)> = None;
+        let mut wt_context: Option<bool> = None;
         let mut route = 'route: {
             let Some(s) = self.sessions.get_mut(&h) else {
                 return;
             };
-            let known_session_ids: HashSet<u64> =
-                if s.in_streams.get(&id).is_some_and(|st| !st.sid_read) {
-                    s.live_connect_streams().map(u64::from).collect()
-                } else {
-                    HashSet::new()
-                };
-            let unlatched_connects = count_unlatched_connect_streams(s);
+            // The O(streams) count is read only by the admission of a request
+            // stream (bidi, HEADERS or not yet typed, not yet admitted); any
+            // other stream skips it on every packet.
+            let unlatched_connects = if s.in_streams.get(&id).is_some_and(|st| {
+                st.is_bidi
+                    && !st.connect_admitted()
+                    && st.kind.is_none_or(|k| k == h3::frame::HEADERS)
+            }) {
+                count_unlatched_connect_streams(s)
+            } else {
+                0
+            };
             let active_wt = s.active_wt_count();
             let connect_cap = self.wt_max_sessions.max(1) as usize;
             let multi_session_peer = self.wt_max_sessions > 1
@@ -53,7 +58,7 @@ impl WtEndpoint {
                     } else {
                         st.kind = Some(k);
                         if !(k == h3::frame::HEADERS && st.is_bidi) {
-                            st.buf.drain(..n);
+                            st.buf.consume(n);
                         }
                     }
                 } else {
@@ -68,7 +73,7 @@ impl WtEndpoint {
                         InStreamRoute::Control
                     }
                     PeerStreamClass::ServerConnect => {
-                        if !st.connect_admitted {
+                        if !st.connect_admitted() {
                             let occupied = unlatched_connects + active_wt;
                             if occupied >= connect_cap {
                                 st.buf.clear();
@@ -79,7 +84,7 @@ impl WtEndpoint {
                                     code: VarInt::from_u32(0),
                                 };
                             }
-                            st.connect_admitted = true;
+                            st.admit_connect();
                         }
                         if st.buf.len() > MAX_H3_FRAME_SIZE as usize {
                             st.buf.clear();
@@ -102,7 +107,7 @@ impl WtEndpoint {
                         InStreamRoute::QpackDecoder
                     }
                     PeerStreamClass::WebTransport => {
-                        wt_context = Some((known_session_ids, multi_session_peer));
+                        wt_context = Some(multi_session_peer);
                         InStreamRoute::None
                     }
                     PeerStreamClass::Ignore => {
@@ -114,15 +119,8 @@ impl WtEndpoint {
             }
         };
 
-        if let Some((known_session_ids, multi_session_peer)) = wt_context {
-            route = self.route_wt_in_stream(
-                h,
-                id,
-                &known_session_ids,
-                multi_session_peer,
-                finished,
-                now,
-            );
+        if let Some(multi_session_peer) = wt_context {
+            route = self.route_wt_in_stream(h, id, multi_session_peer, finished, now);
         }
 
         match route {

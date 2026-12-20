@@ -370,6 +370,18 @@ test("datagram fallback checks the exact live session and logs only throttling",
 		expect(mapDatagramSendError(host, 1, 0n, "").code).toBe("E_QUEUE_FULL");
 		expect(mapDatagramSendError(host, 1, 4n, "").code).toBe("E_SESSION_CLOSED");
 		expect(mapDatagramSendError(host, 2, 0n, "").code).toBe("E_SESSION_CLOSED");
+		// A connection without QUIC datagrams: the engine's code wins over the
+		// live session's queue-full fallback, as on native. Disabled locally is
+		// an engine fault, since every transport it builds enables them.
+		for (const [detail, code] of [
+			["E_SESSION_CLOSED: peer does not support datagrams", "E_SESSION_CLOSED"],
+			["E_INTERNAL: datagrams are disabled locally", "E_INTERNAL"],
+		] as const) {
+			expect(mapDatagramSendError(host, 1, 0n, detail)).toMatchObject({
+				code,
+				message: detail,
+			});
+		}
 		expect(logs).toEqual([]);
 		const detail = "E_LIMIT_EXCEEDED: send refused";
 		expect(mapDatagramSendError(host, 1, 0n, detail).code).toBe(

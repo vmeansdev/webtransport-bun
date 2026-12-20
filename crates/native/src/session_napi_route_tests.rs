@@ -1,9 +1,8 @@
 use super::*;
 use std::collections::BTreeSet;
 use syn::{
-    parse_quote,
+    Expr, ExprMethodCall, ImplItemFn, Meta, ReturnType, Stmt, Token, Type, Visibility, parse_quote,
     visit::{self, Visit},
-    Expr, ExprMethodCall, ImplItemFn, Meta, ReturnType, Stmt, Token, Type, Visibility,
 };
 
 fn annotation(method: &ImplItemFn, exported: bool) -> Result<Option<String>, String> {
@@ -117,7 +116,7 @@ impl<'ast> Visit<'ast> for Body<'ast> {
                 if p.path
                     .segments
                     .first()
-                    .is_some_and(|s| s.ident == "AsyncOpKind") =>
+                    .is_some_and(|s| s.ident == "AsyncOpKind" || s.ident == "StreamKind") =>
             {
                 self.operations
                     .push(p.path.segments.last().unwrap().ident.to_string());
@@ -201,12 +200,12 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
             return Err("batch limit forwarding".into());
         }
         if rust == OBJECT
-            && route != "env.spawn_future"
+            && route != "env.spawn_settled"
             && call.args.first() != Some(&parse_quote!(env))
         {
             return Err("environment forwarding".into());
         }
-        if (route.starts_with("self.spawn_") || route == "env.spawn_future")
+        if (route.starts_with("self.spawn_") || route == "env.spawn_settled")
             && !matches!(call.args.last(), Some(Expr::Async(_)))
         {
             return Err("missing direct future".into());
@@ -217,7 +216,7 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
         && method.block
             != parse_quote!({
                 let guard = AsyncOpGuard::new(&self.ops, kind);
-                env.spawn_future(async move {
+                env.spawn_settled(UNSETTLED, async move {
                     let _guard = guard;
                     fut.await
                 })
@@ -346,11 +345,11 @@ impl<'ast> Visit<'ast> for Forwarding {
             {
                 "create_bidi_stream_for_session" => parse_quote!(create_bidi_stream_for_session(
                     &id,
-                    already_refused.unwrap_or(false)
+                    OpenAttempt::from_js(already_refused)
                 )),
                 "create_uni_stream_for_session" => parse_quote!(create_uni_stream_for_session(
                     &id,
-                    already_refused.unwrap_or(false)
+                    OpenAttempt::from_js(already_refused)
                 )),
                 "discard_datagram_for_session" => {
                     parse_quote!(discard_datagram_for_session(&id, timeout))

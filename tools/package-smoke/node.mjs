@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import dgram from "node:dgram";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { workerTeardown } from "./worker-teardown.mjs";
 
 // The addon-free subpaths must be importable without loading the native addon
 // (browser/worker consumers rely on it). Count Node-API loads while importing
@@ -17,8 +18,15 @@ process.dlopen = function (...args) {
 const portable = await import("@webtransport-bun/webtransport/portable");
 const sinkReader = await import("@webtransport-bun/webtransport/sink-reader");
 const addonLoadsBeforeRoot = addonLoads;
-const { connect, createServer, E_INTERNAL, WebTransport, WebTransportError } =
-	await import("@webtransport-bun/webtransport");
+const {
+	__TESTING__,
+	connect,
+	createServer,
+	E_INTERNAL,
+	openReadSink,
+	WebTransport,
+	WebTransportError,
+} = await import("@webtransport-bun/webtransport");
 const addonObservable = addonLoads > addonLoadsBeforeRoot;
 process.dlopen = originalDlopen;
 const wasm = await import("@webtransport-bun/webtransport/wasm");
@@ -178,6 +186,41 @@ async function bidiRoundTrip(client, payload) {
 	return response;
 }
 
+// The addon refuses a ring it cannot tell from a detachable ArrayBuffer, so
+// this runs the package's sink in every runtime: one that took the package's
+// SharedArrayBuffer for an ArrayBuffer would refuse every sink.
+async function sinkRoundTrip(client, payload) {
+	const bidi = await timeout(
+		client.createBidirectionalStream(),
+		"client sink bidi open",
+	);
+	const sink = openReadSink(bidi, { ringBytes: 65536 });
+	const reader = new sinkReader.SinkReader(sink.descriptor, sink.buffer, {
+		copy: true,
+	});
+	await timeout(
+		new Promise((resolve, reject) => {
+			bidi.end(payload, (error) => (error ? reject(error) : resolve()));
+		}),
+		"client sink bidi write",
+	);
+	const chunks = [];
+	const deadline = Date.now() + TIMEOUT_MS;
+	let last;
+	while (reader.state === "active" && Date.now() < deadline) {
+		const record = reader.next(20);
+		if (record) {
+			last = record.type;
+			if (record.type === "data") chunks.push(Buffer.from(record.payload));
+		}
+		// The ring is filled natively; yield so the echo's own work runs.
+		await delay(1);
+	}
+	assert.equal(last, "eof", "the sink must end with the echo's EOF");
+	await timeout(sink.close(), "client sink close");
+	return Buffer.concat(chunks);
+}
+
 async function uniRoundTrip(client, payload) {
 	const incoming = client
 		.incomingUnidirectionalStreams()
@@ -263,11 +306,15 @@ export async function main(runtime = "node") {
 
 		const uniPayload = Buffer.from("exact-tarball-uni-echo");
 		assert.deepEqual(await uniRoundTrip(client, uniPayload), uniPayload);
+
+		const sinkPayload = Buffer.from("exact-tarball-sink-echo");
+		assert.deepEqual(await sinkRoundTrip(client, sinkPayload), sinkPayload);
 		assert.deepEqual(serverErrors, []);
 	} finally {
 		client?.close();
 		await timeout(server.close(), "server shutdown");
 	}
+	await workerTeardown(connect, createServer, __TESTING__);
 	console.log(
 		`${runtime} exact-package import + datagram + uni + bidi smoke OK`,
 	);

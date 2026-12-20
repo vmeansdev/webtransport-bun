@@ -9,9 +9,7 @@ fn data(len: usize) -> Result<Option<FeedChunk>> {
 
 fn drain(shared: &GroupShared) -> Vec<(u32, &'static str, usize)> {
     let mut queue = shared.queue.lock().unwrap();
-    queue
-        .entries
-        .drain(..)
+    std::iter::from_fn(|| queue.pop_front())
         .map(|e| match e.payload {
             GroupPayload::Data(b) => (e.key, "data", b.len()),
             GroupPayload::End => (e.key, "end", 0),
@@ -72,7 +70,7 @@ async fn feeder_forwards_the_error_code_and_stops() {
     .await;
     assert_eq!(calls, 1);
     let mut queue = shared.queue.lock().unwrap();
-    match &queue.entries.pop_front().unwrap().payload {
+    match &queue.pop_front().unwrap().payload {
         GroupPayload::Error(code) => assert_eq!(code, "E_STREAM_RESET"),
         _ => panic!("expected the error entry"),
     }
@@ -195,9 +193,11 @@ async fn late_cancels_of_finished_feeders_leave_nothing_behind() {
     let shared = Arc::new(GroupShared::new());
     for key in 0..5000 {
         shared.prepare(key, 1).unwrap();
-        assert!(run_feeder(shared.clone(), key, || async { Ok(None) })
-            .await
-            .is_none());
+        assert!(
+            run_feeder(shared.clone(), key, || async { Ok(None) })
+                .await
+                .is_none()
+        );
         assert_eq!(shared.live_keys(), 0);
         shared.cancel(key);
     }
@@ -403,6 +403,39 @@ impl ObservedWake {
     }
 }
 
+/// `next()`'s wait owns the group's shared state: a wait still parked when
+/// its handle is finalized (a worker torn down with `next()` pending) wakes
+/// on the group, where an `async fn(&self)` read the freed handle.
+#[test]
+fn a_pending_next_outlives_its_handle() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let group = StreamReadGroup::new();
+    let shared = lookup_group(group.id()).unwrap();
+    let observed = Arc::new(ObservedWake::default());
+    let waker = Waker::from(observed.clone());
+    let mut cx = Context::from_waker(&waker);
+    group.prepare(3, 1).unwrap();
+    let mut next = Box::pin(group.wait_next(1));
+    drop(group);
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+    let credit = shared.credit(3).unwrap();
+    shared.push_fed(3, &credit, GroupPayload::End);
+    assert!(observed.take(), "the entry wakes the orphaned wait");
+    assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(Some(_))));
+
+    let mut closed = Box::pin(next_after_close());
+    assert!(matches!(closed.as_mut().poll(&mut cx), Poll::Ready(None)));
+}
+
+fn next_after_close() -> impl std::future::Future<Output = Option<GroupBatch>> {
+    let group = StreamReadGroup::new();
+    let wait = group.wait_next(1);
+    group.close();
+    wait
+}
+
 #[test]
 fn accepted_feeder_entry_wakes_a_waiting_consumer() {
     use std::future::Future;
@@ -413,7 +446,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
     let observed = Arc::new(ObservedWake::default());
     let waker = Waker::from(observed.clone());
     let mut cx = Context::from_waker(&waker);
-    let mut next = std::pin::pin!(group.next(1));
+    let mut next = std::pin::pin!(group.wait_next(1));
     assert!(next.as_mut().poll(&mut cx).is_pending());
 
     group.prepare(7, 1).unwrap();
@@ -425,7 +458,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
 
     // A late completion after cancellation must neither queue nor wake.
     group.cancel(7);
-    let mut waiting = std::pin::pin!(group.next(1));
+    let mut waiting = std::pin::pin!(group.wait_next(1));
     assert!(waiting.as_mut().poll(&mut cx).is_pending());
     shared.push_fed(7, &credit, GroupPayload::End);
     assert!(!observed.take(), "rejected entry must not wake next");
@@ -435,7 +468,7 @@ fn accepted_feeder_entry_wakes_a_waiting_consumer() {
 #[test]
 fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
     use std::cell::Cell;
-    use std::future::{ready, Future};
+    use std::future::{Future, ready};
     use std::task::{Context, Poll, Waker};
 
     let group = StreamReadGroup::new();
@@ -481,4 +514,64 @@ fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
         drain(&shared).is_empty(),
         "cancel must purge the queued byte"
     );
+}
+
+#[test]
+fn a_purge_keeps_both_the_purged_and_the_kept_entries_in_queue_order() {
+    let mut queue = GroupQueue::default();
+    let tagged = [
+        (2, "a"),
+        (1, "b"),
+        (3, "c"),
+        (1, "d"),
+        (2, "e"),
+        (4, "f"),
+        (1, "g"),
+    ];
+    for (key, tag) in tagged {
+        queue.push_back(GroupEntry {
+            key,
+            payload: GroupPayload::Error(tag.into()),
+        });
+    }
+    let tags = |entries: &mut dyn Iterator<Item = &GroupEntry>| -> Vec<String> {
+        entries
+            .map(|e| match &e.payload {
+                GroupPayload::Error(tag) => tag.clone(),
+                _ => unreachable!("every entry is tagged"),
+            })
+            .collect()
+    };
+    let purged = queue.purge(1);
+    assert_eq!(tags(&mut purged.iter()), ["b", "d", "g"]);
+    assert_eq!(
+        tags(&mut queue.iter()),
+        ["a", "c", "e", "f"],
+        "the kept entries must stay in queue order"
+    );
+    assert_eq!(queue.counts(), HashMap::from([(2, 2), (3, 1), (4, 1)]));
+}
+
+#[test]
+fn the_queue_counts_entries_per_key_and_purges_only_a_key_that_has_some() {
+    let mut queue = GroupQueue::default();
+    for key in [1, 2, 1, 3] {
+        queue.push_back(GroupEntry {
+            key,
+            payload: GroupPayload::End,
+        });
+    }
+    assert_eq!(queue.counts(), HashMap::from([(1, 2), (2, 1), (3, 1)]));
+    // A key with nothing queued leaves the queue alone.
+    assert!(queue.purge(9).is_empty());
+    assert_eq!(queue.len(), 4);
+    let purged = queue.purge(1);
+    assert_eq!(purged.iter().map(|e| e.key).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(queue.iter().map(|e| e.key).collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(queue.counts(), HashMap::from([(2, 1), (3, 1)]));
+    // Popping a key's last entry forgets the key, so the map stays bounded.
+    assert_eq!(queue.pop_front().map(|e| e.key), Some(2));
+    assert_eq!(queue.counts(), HashMap::from([(3, 1)]));
+    queue.clear();
+    assert!(queue.counts().is_empty() && queue.is_empty());
 }

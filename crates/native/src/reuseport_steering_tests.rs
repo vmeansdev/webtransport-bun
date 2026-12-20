@@ -27,9 +27,11 @@ fn full_option_parses() {
 
 #[test]
 fn shape_errors_are_specific() {
-    assert!(parse(r#"{"reusePortSteering": 7}"#)
-        .unwrap_err()
-        .contains("must be an object"));
+    assert!(
+        parse(r#"{"reusePortSteering": 7}"#)
+            .unwrap_err()
+            .contains("must be an object")
+    );
     assert!(
         parse(r#"{"reusePortSteering": {"key": 0}}"#)
             .unwrap_err()
@@ -75,6 +77,10 @@ fn install_refuses_off_linux() {
 /// refuses a duplicate slot, and verify a wrong-type pin is refused.
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test creates and pins a real sockarray through raw bpf(2) calls"
+)]
 fn live_sockarray_insert_and_noexist_refusal() {
     if std::env::var("WEBTRANSPORT_TEST_BPF").as_deref() != Ok("1") {
         eprintln!("skipping live BPF test (set WEBTRANSPORT_TEST_BPF=1 on a rig with CAP_BPF)");
@@ -106,6 +112,7 @@ fn live_sockarray_insert_and_noexist_refusal() {
         max_entries: 4,
         map_flags: 0,
     };
+    // SAFETY: `create` is a live, fully initialised attr of the size passed.
     let map_fd = unsafe {
         libc::syscall(
             libc::SYS_bpf,
@@ -129,6 +136,8 @@ fn live_sockarray_insert_and_noexist_refusal() {
         bpf_fd: map_fd as u32,
         file_flags: 0,
     };
+    // SAFETY: `pin` is a live, fully initialised attr of the size passed, and
+    // `c_path` outlives the call.
     let pinned = unsafe {
         libc::syscall(
             libc::SYS_bpf,
@@ -171,6 +180,7 @@ fn live_sockarray_insert_and_noexist_refusal() {
 
     drop(socket);
     drop(second);
+    // SAFETY: the test owns `map_fd` and closes it once.
     unsafe { libc::close(map_fd as libc::c_int) };
     let _ = std::fs::remove_file(&pin_path);
     let _ = std::fs::remove_dir(&pin_dir);

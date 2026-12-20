@@ -1,11 +1,11 @@
 //! One clock per generator for tiny, high-rate uniform datagrams. Tokio's
 //! millisecond timers cannot reliably deliver a 1 ms period. Only nonblocking
 //! datagram submission runs here. Stream and receive work stays on Tokio.
-use super::{record_datagram, ArrivalProfile, Counters, DatagramSchedule};
+use super::{ArrivalProfile, Counters, DatagramSchedule, record_datagram};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,18 +30,26 @@ struct State {
     outstanding: u64,
 }
 
+/// Lane counters stay consistent between statements, so a clock thread that
+/// panicked while holding one leaves nothing to refuse: `Driver::finish`
+/// already reports that panic, and recovering here keeps it from cascading
+/// into every session and from aborting in `Registration::drop`.
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[derive(Default)]
 pub(super) struct Registration(Arc<Mutex<State>>, Arc<Counters>);
 
 impl Registration {
     pub(super) fn sent(&self) -> u64 {
-        self.0.lock().unwrap().sent
+        lock(&self.0).sent
     }
     pub(super) fn complete(self) -> u64 {
         self.stop()
     }
     fn stop(&self) -> u64 {
-        let mut state = self.0.lock().unwrap();
+        let mut state = lock(&self.0);
         state.stopped = true;
         let tail = std::mem::take(&mut state.outstanding);
         if tail != 0 {
@@ -68,7 +76,7 @@ struct Lane {
 
 impl Lane {
     fn drive(&mut self, counters: &Counters, mut now: impl FnMut() -> Instant) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock(&self.state);
         let at = now();
         if state.stopped || at >= self.end {
             return false;
@@ -145,12 +153,18 @@ impl Clock {
         sender: wtransport::Connection,
         token: Option<String>,
     ) -> Option<Registration> {
+        // One buffer for the session's datagrams: this runs on the load clock's
+        // thread once per datagram.
+        let mut payload = String::new();
         self.register_rate(schedule, end, rate, move |sequence| {
-            let payload = match &token {
-                Some(id) => format!("{id}:{sequence}"),
-                None => format!("load:datagram:{}", super::next_probe_id()),
+            let bytes = match &token {
+                Some(id) => super::text_payload(&mut payload, format_args!("{id}:{sequence}")),
+                None => super::text_payload(
+                    &mut payload,
+                    format_args!("load:datagram:{}", super::next_probe_id()),
+                ),
             };
-            sender.send_datagram(payload.as_bytes()).is_ok()
+            sender.send_datagram(bytes).is_ok()
         })
     }
 
@@ -165,8 +179,7 @@ impl Clock {
         let first = schedule.deadline();
         // A truncated period can add an extra slot before cutoff.
         let window_ns = end.saturating_duration_since(first).as_nanos();
-        reg.0.lock().unwrap().outstanding =
-            (window_ns * u128::from(rate)).div_ceil(1_000_000_000) as u64;
+        lock(&reg.0).outstanding = (window_ns * u128::from(rate)).div_ceil(1_000_000_000) as u64;
         let lane = Lane {
             eligible: first,
             schedule,
@@ -224,7 +237,9 @@ impl Driver {
                                     if !park.is_zero() {
                                         continue;
                                     }
-                                    let ((_, id), mut lane) = queue.pop_first().unwrap();
+                                    let Some(((_, id), mut lane)) = queue.pop_first() else {
+                                        continue;
+                                    };
                                     if lane.drive(&counters, Instant::now) {
                                         queue.insert((lane.eligible, id), lane);
                                     }

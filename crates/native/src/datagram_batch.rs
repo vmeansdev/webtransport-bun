@@ -84,6 +84,14 @@ fn prepare_payloads(data: &[impl AsRef<[u8]>]) -> PreparedBatch {
     }
 }
 
+/// Bytes a batch with these element lengths will copy: only the prefix one
+/// native call carries.
+pub(crate) fn batch_charge(lens: impl Iterator<Item = usize>) -> u64 {
+    lens.take(DATAGRAM_BATCH_MAX as usize)
+        .map(|len| len as u64)
+        .sum()
+}
+
 /// How much of a caller's array one native call may carry, and what to report
 /// about the rest.
 fn split_at_cap(len: usize) -> (usize, Option<String>) {

@@ -39,27 +39,17 @@ pub(super) fn apply_encoder_instruction(
         let Some((idx, n)) = qpack_int_parse(buf, 6)? else {
             return Ok(None);
         };
-        let name = if static_table {
-            qpack_static(idx).ok_or(QpackError::Invalid)?.0.to_string()
-        } else {
-            let abs = decoder
-                .table
-                .insert_count()
-                .checked_sub(idx)
-                .ok_or(QpackError::Invalid)?;
-            decoder
-                .table
-                .get_absolute(abs)
-                .ok_or(QpackError::Invalid)?
-                .0
-                .to_string()
-        };
+        // Resolve the reference before waiting for the value, so a bad index
+        // fails at once, but copy the name only once the value is complete:
+        // a partial delivery must not copy it again on every packet.
+        let name = referenced_name(&decoder.table, static_table, idx)?;
         let Some((huffman, start, end)) = qpack_string_span(&buf[n..], MAX_QPACK_STRING_LEN)?
         else {
             return Ok(None);
         };
         let value =
             decode_qpack_bytes(&buf[n + start..n + end], huffman).ok_or(QpackError::Invalid)?;
+        let name = name.to_owned();
         decoder.table.insert(name, value)?;
         Ok(Some(n + end))
     } else if first & 0x40 != 0 {
@@ -105,6 +95,12 @@ pub(super) fn apply_encoder_instruction(
             .insert_count()
             .checked_sub(idx)
             .ok_or(QpackError::Invalid)?;
+        // Exception (P1, proposal-p4 4.67): the table stores owned strings and a
+        // duplicate is a new entry, so the copy is inherent. One copy is bounded
+        // by the dynamic table capacity this engine advertises (0 unless dynamic
+        // QPACK is on) and arrives on a flow-controlled encoder stream. Expires
+        // if WASM enables dynamic QPACK by default or a decoder profile shows
+        // duplicate copies.
         let (name, value) = decoder
             .table
             .get_absolute(abs)
@@ -113,6 +109,21 @@ pub(super) fn apply_encoder_instruction(
         decoder.table.insert(name, value)?;
         Ok(Some(n))
     }
+}
+
+/// The name an Insert With Name Reference points at: static entry `idx`, or
+/// the dynamic entry `idx` places before the insert count.
+fn referenced_name(table: &DynamicTable, static_table: bool, idx: u64) -> Result<&str, QpackError> {
+    let entry = if static_table {
+        qpack_static(idx)
+    } else {
+        let abs = table
+            .insert_count()
+            .checked_sub(idx)
+            .ok_or(QpackError::Invalid)?;
+        table.get_absolute(abs)
+    };
+    entry.map(|(name, _)| name).ok_or(QpackError::Invalid)
 }
 
 /// Encode a Section Acknowledgement decoder instruction (RFC 9204 §4.4.1).

@@ -1,3 +1,7 @@
+#![expect(
+    unsafe_code,
+    reason = "tests play the JS consumer over the shared-memory ring through raw pointers and init rings over their own buffers; each block is one documented operation"
+)]
 use super::*;
 
 /// Aligned test buffer standing in for a SAB backing store.
@@ -38,14 +42,29 @@ impl RefConsumer {
             data_capacity,
         }
     }
+    fn at(&self, off: usize) -> *mut u8 {
+        // SAFETY: every offset the consumer reads lies inside the buffer behind `base`.
+        unsafe { self.base.add(off) }
+    }
     fn atomic_u32(&self, off: usize) -> &AtomicU32 {
-        unsafe { &*(self.base.add(off) as *const AtomicU32) }
+        // SAFETY: header words are 4-aligned in the 8-aligned buffer and only accessed atomically.
+        unsafe { &*self.at(off).cast::<AtomicU32>() }
     }
     fn read_u32(&self, pos: u32, off: usize) -> u32 {
-        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u32).read_unaligned() }
+        // SAFETY: the published record header lies inside the data region.
+        unsafe {
+            self.at(DATA_OFFSET + pos as usize + off)
+                .cast::<u32>()
+                .read_unaligned()
+        }
     }
     fn read_u64(&self, pos: u32, off: usize) -> u64 {
-        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u64).read_unaligned() }
+        // SAFETY: the published record header lies inside the data region.
+        unsafe {
+            self.at(DATA_OFFSET + pos as usize + off)
+                .cast::<u64>()
+                .read_unaligned()
+        }
     }
     fn next(&mut self) -> Option<RefRecord> {
         loop {
@@ -70,7 +89,8 @@ impl RefConsumer {
                 (32..=remaining.min(published)).contains(&rec_len) && rec_len.is_multiple_of(8),
                 "invalid record extent"
             );
-            let kind = unsafe { self.base.add(DATA_OFFSET + pos as usize + 4).read() };
+            // SAFETY: the published record header lies inside the data region.
+            let kind = unsafe { self.at(DATA_OFFSET + pos as usize + 4).read() };
             if kind == RecordType::Wrap as u8 {
                 assert_eq!(rec_len, remaining, "WRAP must reach the ring boundary");
                 self.atomic_u32(OFF_HEAD)
@@ -83,14 +103,10 @@ impl RefConsumer {
                 "payload exceeds published record"
             );
             let mut payload = vec![0u8; payload_len];
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.base
-                        .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES),
-                    payload.as_mut_ptr(),
-                    payload_len,
-                );
-            }
+            let src = self.at(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES);
+            // SAFETY: the payload lies inside the published record checked above,
+            // and `payload` is a separate local of `payload_len` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(src, payload.as_mut_ptr(), payload_len) };
             let record = RefRecord {
                 kind,
                 timestamp_ns: u64::from_le(self.read_u64(pos, 8)),
@@ -162,13 +178,16 @@ fn init_validates_geometry() {
     let mut buffer = TestBuffer::new(1024);
     let base = buffer.base();
     let len = buffer.len();
-    unsafe {
-        assert!(SinkRing::init(base, len, 1000, 0, OverflowMode::Block).is_err());
-        assert!(SinkRing::init(base, len, 512, 0, OverflowMode::Block).is_err());
-        assert!(SinkRing::init(base, 100, 1024, 0, OverflowMode::Block).is_err());
-        let ring = SinkRing::init(base, len, 1024, FLAG_FRAMING, OverflowMode::Block).unwrap();
-        assert_eq!(ring.state(), STATE_ACTIVE);
-    }
+    // SAFETY: `buffer` covers `len` bytes, outlives every ring below and has no
+    // other producer; a refused init writes nothing.
+    assert!(unsafe { SinkRing::init(base, len, 1000, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above.
+    assert!(unsafe { SinkRing::init(base, len, 512, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above; 100 bytes is less than the buffer.
+    assert!(unsafe { SinkRing::init(base, 100, 1024, 0, OverflowMode::Block) }.is_err());
+    // SAFETY: as above.
+    let ring = unsafe { SinkRing::init(base, len, 1024, FLAG_FRAMING, OverflowMode::Block) };
+    assert_eq!(ring.unwrap().state(), STATE_ACTIVE);
     let consumer = RefConsumer::new(base, 1024);
     assert_eq!(
         consumer.atomic_u32(OFF_MAGIC).load(Ordering::Relaxed),
@@ -189,14 +208,14 @@ fn round_trip_preserves_records_exactly() {
     let mut buffer = TestBuffer::new(4096);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, 4096, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, 4096);
     let payloads = [3usize, 0, 17, 256, 800];
     for (i, plen) in payloads.iter().enumerate() {
         let payload = patterned(i as u64, *plen);
         assert_eq!(
-            ring.push(RecordType::Data, 1000 + i as u64, 10 * i as u64, &payload)
-                .unwrap(),
+            ring.push(RecordType::Data, 1000 + i as u64, 10 * i as u64, &payload),
             PushOutcome::Written
         );
     }
@@ -220,6 +239,7 @@ fn fuzz_wraparound_fifo_integrity() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, cap);
     let mut rng = Rng(0x5744_2026);
@@ -231,10 +251,7 @@ fn fuzz_wraparound_fifo_integrity() {
         if rng.next().is_multiple_of(2) {
             let plen = rng.below(max_payload_bytes(cap) + 1);
             let payload = patterned(next_seq, plen);
-            match ring
-                .push(RecordType::Data, next_seq, offset, &payload)
-                .unwrap()
-            {
+            match ring.push(RecordType::Data, next_seq, offset, &payload) {
                 PushOutcome::Written => {
                     expected.push_back(RefRecord {
                         kind: RecordType::Data as u8,
@@ -253,6 +270,7 @@ fn fuzz_wraparound_fifo_integrity() {
                     expect_seq += 1;
                 }
                 PushOutcome::Dropped => unreachable!("block mode never drops"),
+                PushOutcome::Oversized { .. } => unreachable!("payloads stay within the cap"),
             }
         } else if let Some(record) = consumer.next() {
             assert_eq!(record.timestamp_ns, expect_seq, "FIFO order violated");
@@ -276,18 +294,18 @@ fn cursor_wraparound_across_u32_boundary() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     // Park both free-running cursors just below u32::MAX at a position
     // that is ring-aligned (a multiple of cap keeps geometry honest).
     let start = u32::MAX - (u32::MAX % cap) - 4 * cap;
-    ring.config_u32(OFF_TAIL).store(start, Ordering::Relaxed);
-    ring.config_u32(OFF_HEAD).store(start, Ordering::Relaxed);
+    ring.seed_cursors(start);
     let mut consumer = RefConsumer::new(base, cap);
     let mut expect = 0u64;
     for seq in 0..2_000u64 {
         let payload = patterned(seq, 100);
         loop {
-            match ring.push(RecordType::Data, seq, 0, &payload).unwrap() {
+            match ring.push(RecordType::Data, seq, 0, &payload) {
                 PushOutcome::Written => break,
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().unwrap();
@@ -295,7 +313,7 @@ fn cursor_wraparound_across_u32_boundary() {
                     assert_eq!(record.payload, patterned(expect, 100));
                     expect += 1;
                 }
-                PushOutcome::Dropped => unreachable!(),
+                PushOutcome::Dropped | PushOutcome::Oversized { .. } => unreachable!(),
             }
         }
     }
@@ -313,12 +331,103 @@ fn cursor_wraparound_across_u32_boundary() {
     );
 }
 
+/// The consumer side is JavaScript with a writable view of the whole buffer,
+/// so the published cursor can hold anything by the time of the next push.
+/// The backing is larger than the declared ring: an escaped write lands in
+/// the canary, inside memory this test owns.
+#[test]
+fn overwritten_tail_word_cannot_move_a_write_outside_the_ring() {
+    const CAP: u32 = 1024;
+    const CANARY: u8 = 0xA5;
+    let ring_len = DATA_OFFSET + CAP as usize;
+    for hostile in [CAP - 1, CAP - 4, CAP - 8, CAP - 24, 2 * CAP - 1, u32::MAX] {
+        for terminal in [false, true] {
+            let mut backing = vec![u64::from_ne_bytes([CANARY; 8]); ring_len / 8 + 64];
+            let base = backing.as_mut_ptr().cast::<u8>();
+            // SAFETY: the backing outlives the ring and covers more than `ring_len`.
+            let mut ring =
+                unsafe { SinkRing::init(base, ring_len, CAP, 0, OverflowMode::Block).unwrap() };
+            ring.config_u32(OFF_TAIL).store(hostile, Ordering::Release);
+            if terminal {
+                ring.push_terminal(RecordType::Eof, 0, 0, &[7; 32], 0);
+            } else {
+                // Matching cursors read as an empty ring, so the push is admitted.
+                ring.config_u32(OFF_HEAD).store(hostile, Ordering::Release);
+                let _ = ring.push(RecordType::Data, 0, 0, &[7; 64]);
+            }
+            let outside = &backing[ring_len / 8..];
+            assert!(
+                outside.iter().all(|word| word.to_ne_bytes() == [CANARY; 8]),
+                "tail word {hostile:#x} moved a write past the ring end"
+            );
+        }
+    }
+}
+
+/// The bridge takes its base pointer through `ring_base`. Natively a pointer
+/// with read-only provenance would pass too: this test is for Miri.
+#[test]
+fn ring_base_allows_writes_through_the_view() {
+    const CAP: u32 = 1024;
+    let mut words = vec![0u64; (DATA_OFFSET + CAP as usize) / 8];
+    // SAFETY: the whole initialized u64 allocation viewed as bytes, exclusively.
+    let view =
+        unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8) };
+    let len = view.len();
+    let base = ring_base(view);
+    // SAFETY: `words` outlives the ring and has no other producer.
+    let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, OverflowMode::Block).unwrap() };
+    let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]);
+    assert_eq!(outcome, PushOutcome::Written);
+    assert_eq!(
+        words[(DATA_OFFSET + RECORD_HEADER_BYTES) / 8],
+        u64::from_ne_bytes([7; 8])
+    );
+}
+
+/// A consumer cursor ahead of the producer is impossible. It must read as a
+/// full ring, not overflow the admission sum or corrupt the gauges.
+#[test]
+fn impossible_head_word_reads_as_a_full_ring() {
+    const CAP: u32 = 1024;
+    for (mode, refusal) in [
+        (OverflowMode::Block, PushOutcome::WouldBlock),
+        (OverflowMode::DropNewest, PushOutcome::Dropped),
+    ] {
+        for head in [1, 8, CAP, u32::MAX - CAP] {
+            let mut buffer = TestBuffer::new(CAP);
+            let base = buffer.base();
+            let len = buffer.len();
+            // SAFETY: `buffer` outlives the ring and has no other producer.
+            let mut ring = unsafe { SinkRing::init(base, len, CAP, 0, mode).unwrap() };
+            ring.config_u32(OFF_HEAD).store(head, Ordering::Release);
+            let outcome = ring.push(RecordType::Data, 0, 0, &[7; 64]);
+            assert_eq!(outcome, refusal, "head {head:#x}");
+            assert_eq!(ring.high_water_bytes(), 0, "head {head:#x}");
+            // The terminal still lands at the private tail, and the debug
+            // reserve check does not panic on the JavaScript-written HEAD.
+            let code = b"E_SINK_CLOSED";
+            assert!(ring.push_terminal(RecordType::Error, 1, 0, code, 0));
+            let consumer = RefConsumer::new(base, CAP);
+            assert_eq!(consumer.read_u32(0, 0), 48, "head {head:#x}");
+            assert_eq!(consumer.read_u32(0, 4) & 255, RecordType::Error as u32);
+            assert_eq!(consumer.read_u32(0, 24), code.len() as u32);
+            assert_eq!(
+                ring.config_u32(OFF_TAIL).load(Ordering::Acquire),
+                48,
+                "head {head:#x}"
+            );
+        }
+    }
+}
+
 #[test]
 fn drop_newest_counts_and_discloses_gap() {
     let cap: u32 = 1024;
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe {
         SinkRing::init(base, len, cap, FLAG_DROP_NEWEST, OverflowMode::DropNewest).unwrap()
     };
@@ -328,10 +437,7 @@ fn drop_newest_counts_and_discloses_gap() {
     let mut offset = 0u64;
     // Fill until drops start.
     loop {
-        match ring
-            .push(RecordType::Data, written, offset, &payload)
-            .unwrap()
-        {
+        match ring.push(RecordType::Data, written, offset, &payload) {
             PushOutcome::Written => {
                 // Three aligned 232-byte records fit before the 128-byte terminal reserve.
                 assert!(written < 3, "data consumed terminal reserve");
@@ -340,15 +446,16 @@ fn drop_newest_counts_and_discloses_gap() {
             }
             PushOutcome::Dropped => break,
             PushOutcome::WouldBlock => unreachable!("drop mode never blocks"),
+            PushOutcome::Oversized { .. } => unreachable!("payloads stay within the cap"),
         }
     }
     assert_eq!(written, 3, "premature drop before reserve");
     let gap_start = offset;
     offset += payload.len() as u64; // first dropped record
-                                    // Two more drops accumulate into the same pending gap.
+    // Two more drops accumulate into the same pending gap.
     for _ in 0..2 {
         assert_eq!(
-            ring.push(RecordType::Data, 99, offset, &payload).unwrap(),
+            ring.push(RecordType::Data, 99, offset, &payload),
             PushOutcome::Dropped
         );
         offset += payload.len() as u64;
@@ -359,8 +466,7 @@ fn drop_newest_counts_and_discloses_gap() {
     consumer.next().unwrap();
     consumer.next().unwrap();
     assert_eq!(
-        ring.push(RecordType::Data, written, offset, &payload)
-            .unwrap(),
+        ring.push(RecordType::Data, written, offset, &payload),
         PushOutcome::Written
     );
     let mut kinds = Vec::new();
@@ -398,17 +504,17 @@ fn terminal_always_commits_and_is_exactly_once() {
         let mut buffer = TestBuffer::new(cap);
         let base = buffer.base();
         let len = buffer.len();
+        // SAFETY: `buffer` outlives the ring and has no other producer.
         let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
         let mut consumer = RefConsumer::new(base, cap);
         // Position the tail: write one record whose padded length lands
         // the tail at an arbitrary spot, then drain it so fill is zero.
         let plen = (park * 8) as usize;
-        ring.push(RecordType::Data, 0, 0, &patterned(0, plen))
-            .unwrap();
+        ring.push(RecordType::Data, 0, 0, &patterned(0, plen));
         consumer.next().unwrap();
         // Fill with mid-size records until WouldBlock.
         let filler = patterned(1, 96);
-        while ring.push(RecordType::Data, 1, 0, &filler).unwrap() == PushOutcome::Written {}
+        while ring.push(RecordType::Data, 1, 0, &filler) == PushOutcome::Written {}
         // Terminal with the largest allowed payload must still commit.
         let code = b"E_SINK_STALLED_MAX_LEN_PAD_PAD__";
         assert_eq!(code.len(), MAX_TERMINAL_PAYLOAD_BYTES);
@@ -432,6 +538,7 @@ fn exited_state_is_visible() {
     let mut buffer = TestBuffer::new(1024);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(base, len, 1024, FLAG_PRODUCER_NOTIFIES, OverflowMode::Block).unwrap()
     };
@@ -465,18 +572,7 @@ fn deframer_cuts_frames_at_every_split_point() {
         frames.push(frame);
     }
     for split in 0..=wire.len() {
-        let mut deframer = Deframer::new(config.clone()).unwrap();
-        let mut seen: Vec<Vec<u8>> = Vec::new();
-        for chunk in [&wire[..split], &wire[split..]] {
-            deframer
-                .push::<String>(chunk, |frame| {
-                    seen.push(frame.to_vec());
-                    Ok(())
-                })
-                .unwrap();
-        }
-        assert_eq!(seen, frames, "split at {split}");
-        let mut owned = Deframer::new(config.clone()).unwrap();
+        let mut owned = Deframer::new(config.clone().validate().unwrap());
         let mut output = Vec::new();
         for part in [&wire[..split], &wire[split..]] {
             owned
@@ -485,7 +581,6 @@ fn deframer_cuts_frames_at_every_split_point() {
         }
         assert_eq!(output, frames, "owned split at {split}");
         assert_eq!(owned.pending_bytes(), 0);
-        assert_eq!(deframer.pending_bytes(), 0);
     }
 }
 
@@ -500,47 +595,61 @@ fn deframer_variants_and_faults() {
         length_includes_header: true,
         max_frame_bytes: 64,
     };
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     let mut frame = 12u32.to_be_bytes().to_vec();
     frame.extend(patterned(9, 8));
-    let mut seen = 0;
+    let mut out = Vec::new();
     deframer
-        .push::<String>(&frame, |f| {
-            assert_eq!(f.len(), 12);
-            seen += 1;
-            Ok(())
-        })
+        .push_bytes(&bytes::Bytes::from(frame), &mut out)
         .unwrap();
-    assert_eq!(seen, 1);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].len(), 12);
     // Claimed length below header size is a wire fault.
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    assert!(deframer
-        .push::<String>(&2u32.to_be_bytes(), |_| Ok(()))
-        .is_err());
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    assert_eq!(
+        deframer.push_bytes(
+            &bytes::Bytes::copy_from_slice(&2u32.to_be_bytes()),
+            &mut out
+        ),
+        Err(FrameFault::ShorterThanHeader {
+            claimed: 2,
+            header: 4
+        })
+    );
     // Oversized frame is a wire fault.
-    let mut deframer = Deframer::new(config).unwrap();
-    assert!(deframer
-        .push::<String>(&65u32.to_be_bytes(), |_| Ok(()))
-        .is_err());
+    let mut deframer = Deframer::new(config.validate().unwrap());
+    assert_eq!(
+        deframer.push_bytes(
+            &bytes::Bytes::copy_from_slice(&65u32.to_be_bytes()),
+            &mut out
+        ),
+        Err(FrameFault::TooLarge { total: 65, max: 64 })
+    );
     // Invalid configs are rejected up front.
-    assert!(Deframer::new(FramingConfig {
-        header_bytes: 0,
-        length_offset: 0,
-        length_width: 1,
-        little_endian: true,
-        length_includes_header: false,
-        max_frame_bytes: 16,
-    })
-    .is_err());
-    assert!(Deframer::new(FramingConfig {
-        header_bytes: 4,
-        length_offset: 3,
-        length_width: 2,
-        little_endian: true,
-        length_includes_header: false,
-        max_frame_bytes: 16,
-    })
-    .is_err());
+    assert!(
+        FramingConfig {
+            header_bytes: 0,
+            length_offset: 0,
+            length_width: 1,
+            little_endian: true,
+            length_includes_header: false,
+            max_frame_bytes: 16,
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        FramingConfig {
+            header_bytes: 4,
+            length_offset: 3,
+            length_width: 2,
+            little_endian: true,
+            length_includes_header: false,
+            max_frame_bytes: 16,
+        }
+        .validate()
+        .is_err()
+    );
 }
 
 fn wide_config(includes_header: bool, little_endian: bool) -> FramingConfig {
@@ -562,27 +671,30 @@ fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
     }
 }
 
-/// Run a header through every deframer entry point and require a frame fault.
-fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) {
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    let err = deframer
-        .push::<String>(&header, |_| Ok(()))
-        .expect_err("push must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
-    let mut deframer = Deframer::new(config.clone()).unwrap();
+/// Run a header through the whole-chunk and the staged path, require the
+/// same frame fault from both, and return it.
+fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) -> FrameFault {
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
     let mut out = Vec::new();
-    let err = deframer
+    let fault = deframer
         .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
         .expect_err("push_bytes must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    assert!(
+        fault.to_string().starts_with("E_SINK_FRAME_FAULT: "),
+        "{fault}"
+    );
     assert!(out.is_empty());
     // Same header arriving split across the staging path.
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    deframer.push::<String>(&header[..3], |_| Ok(())).unwrap();
-    let err = deframer
-        .push::<String>(&header[3..], |_| Ok(()))
-        .expect_err("staged push must fault");
-    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    let mut deframer = Deframer::new(config.clone().validate().unwrap());
+    deframer
+        .push_bytes(&bytes::Bytes::copy_from_slice(&header[..3]), &mut out)
+        .unwrap();
+    let staged = deframer
+        .push_bytes(&bytes::Bytes::copy_from_slice(&header[3..]), &mut out)
+        .expect_err("staged push_bytes must fault");
+    assert_eq!(staged, fault);
+    assert!(out.is_empty());
+    fault
 }
 
 #[test]
@@ -590,23 +702,32 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
     for little_endian in [false, true] {
         let config = wide_config(false, little_endian);
         let header = config.header_bytes as u64;
+        for value in [u64::MAX, u64::MAX - header + 1] {
+            assert_eq!(
+                assert_frame_fault(&config, encode_len(value, little_endian)),
+                FrameFault::Overflow { claimed: value }
+            );
+        }
         for value in [
-            u64::MAX,
-            u64::MAX - header + 1,
             u64::MAX - header,
             u64::MAX - header - 1,
             config.max_frame_bytes as u64 - header + 1,
         ] {
-            assert_frame_fault(&config, encode_len(value, little_endian));
+            let fault = assert_frame_fault(&config, encode_len(value, little_endian));
+            assert!(
+                matches!(fault, FrameFault::TooLarge { total, max: 1024 } if total == value + header),
+                "{fault:?}"
+            );
         }
         // Exactly at the cap is accepted.
+        let framing = config.clone().validate().unwrap();
         let ok = config.max_frame_bytes as u64 - header;
         assert_eq!(
-            config.frame_len(&encode_len(ok, little_endian)),
+            framing.frame_len(&encode_len(ok, little_endian)),
             Ok(config.max_frame_bytes)
         );
         // Zero-length payload is legitimate and advances by the header.
-        assert_eq!(config.frame_len(&encode_len(0, little_endian)), Ok(8));
+        assert_eq!(framing.frame_len(&encode_len(0, little_endian)), Ok(8));
     }
 }
 
@@ -614,11 +735,34 @@ fn frame_len_rejects_wrapping_and_oversized_lengths() {
 fn frame_len_rejects_wrapping_lengths_that_include_the_header() {
     for little_endian in [false, true] {
         let config = wide_config(true, little_endian);
-        for value in [0u64, 7, u64::MAX, u64::MAX - 7, 1025] {
-            assert_frame_fault(&config, encode_len(value, little_endian));
+        for value in [0u64, 7] {
+            let fault = assert_frame_fault(&config, encode_len(value, little_endian));
+            assert!(
+                matches!(fault, FrameFault::ShorterThanHeader { claimed, header: 8 } if claimed == value),
+                "shorter-than-header fault misreported: {fault:?}"
+            );
+            assert_eq!(
+                fault.to_string(),
+                format!(
+                    "E_SINK_FRAME_FAULT: claimed length {value} is shorter than the 8 byte header"
+                )
+            );
         }
-        assert_eq!(config.frame_len(&encode_len(8, little_endian)), Ok(8));
-        assert_eq!(config.frame_len(&encode_len(1024, little_endian)), Ok(1024));
+        for value in [u64::MAX, u64::MAX - 7, 1025] {
+            assert_eq!(
+                assert_frame_fault(&config, encode_len(value, little_endian)),
+                FrameFault::TooLarge {
+                    total: value,
+                    max: 1024
+                }
+            );
+        }
+        let framing = config.validate().unwrap();
+        assert_eq!(framing.frame_len(&encode_len(8, little_endian)), Ok(8));
+        assert_eq!(
+            framing.frame_len(&encode_len(1024, little_endian)),
+            Ok(1024)
+        );
     }
 }
 
@@ -629,22 +773,13 @@ fn zero_payload_frames_advance_without_looping() {
     for _ in 0..5 {
         wire.extend_from_slice(&0u64.to_be_bytes());
     }
-    let mut deframer = Deframer::new(config.clone()).unwrap();
-    let mut seen = 0;
-    deframer
-        .push::<String>(&wire, |f| {
-            assert_eq!(f.len(), 8);
-            seen += 1;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(seen, 5);
-    let mut deframer = Deframer::new(config).unwrap();
+    let mut deframer = Deframer::new(config.validate().unwrap());
     let mut out = Vec::new();
     deframer
         .push_bytes(&bytes::Bytes::from(wire), &mut out)
         .unwrap();
     assert_eq!(out.len(), 5);
+    assert!(out.iter().all(|frame| frame.len() == 8));
     assert_eq!(deframer.pending_bytes(), 0);
 }
 
@@ -729,6 +864,7 @@ fn spawn_task_harness(
     let mut buffer = TestBuffer::new(data_capacity);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe { SinkRing::init(base, len, data_capacity, flags, mode).unwrap() };
     let (tx, rx) = tokio::sync::mpsc::channel(16);
     let counters = std::sync::Arc::new(SinkCounters::default());
@@ -736,7 +872,7 @@ fn spawn_task_harness(
     let exited = std::sync::Arc::new(SinkStop::new());
     let config = SinkTaskConfig {
         clock: SinkClock::Monotonic,
-        framing: config_framing.map(|f| Deframer::new(f).unwrap()),
+        framing: config_framing.map(|f| Deframer::new(f.validate().unwrap())),
         backpressure_timeout,
         idle_timeout,
         base_offset: 0,
@@ -892,6 +1028,126 @@ async fn task_framed_mode_emits_messages_and_faults() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_delivers_every_complete_frame_before_a_fault_at_any_split() {
+    let framing = FramingConfig {
+        header_bytes: 4,
+        length_offset: 0,
+        length_width: 2,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 256,
+    };
+    let frame = |len: u16, seq: u64| {
+        let mut frame = len.to_le_bytes().to_vec();
+        frame.extend([0xAA, 0xBB]);
+        frame.extend(patterned(seq, len as usize));
+        frame
+    };
+    let (good_a, good_b) = (frame(10, 1), frame(5, 2));
+    let mut wire = good_a.clone();
+    wire.extend_from_slice(&good_b);
+    // A header claiming more than max_frame_bytes.
+    wire.extend_from_slice(&[0xE8, 0x03, 0, 0]);
+    let cap: u32 = 4096;
+    for split in 0..=wire.len() {
+        let harness = spawn_task_harness(
+            cap,
+            FLAG_FRAMING,
+            OverflowMode::Block,
+            Some(framing.clone()),
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        // An empty part carries nothing. After a whole wire, the task may
+        // already have ended on the fault and closed its channel.
+        for part in [&wire[..split], &wire[split..]] {
+            if part.is_empty() {
+                continue;
+            }
+            harness
+                .tx
+                .send_timeout(
+                    Ok(bytes::Bytes::copy_from_slice(part)),
+                    std::time::Duration::from_secs(2),
+                )
+                .await
+                .unwrap();
+        }
+        let mut buffer = finish_writer(harness.task, 3000).await;
+        let mut consumer = RefConsumer::new(buffer.base(), cap);
+        let mut messages = Vec::new();
+        let terminal = loop {
+            let record = consumer.next().expect("the task must end with a terminal");
+            if record.kind != RecordType::Message as u8 {
+                break record;
+            }
+            messages.push((record.stream_offset, record.payload));
+        };
+        assert_eq!(
+            messages,
+            vec![(0, good_a.clone()), (good_a.len() as u64, good_b.clone())],
+            "good frames before a fault must be delivered (split {split})"
+        );
+        assert_eq!(terminal.kind, RecordType::Error as u8, "split {split}");
+        assert_eq!(terminal.payload, b"E_SINK_FRAME_FAULT", "split {split}");
+        assert_eq!(
+            terminal.stream_offset,
+            (good_a.len() + good_b.len()) as u64,
+            "split {split}"
+        );
+        assert!(consumer.next().is_none(), "split {split}");
+        assert_eq!(harness.counters.records.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            harness.counters.task_state.load(Ordering::Acquire),
+            TASK_ERROR
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_oversized_record_ends_with_an_internal_terminal() {
+    let cap: u32 = 1024;
+    let harness = spawn_task_harness(
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    let cap_bytes = max_payload_bytes(cap);
+    for len in [50, cap_bytes + 1] {
+        harness
+            .tx
+            .send_timeout(
+                Ok(bytes::Bytes::from(patterned(len as u64, len))),
+                std::time::Duration::from_secs(2),
+            )
+            .await
+            .unwrap();
+    }
+    drop(harness.tx);
+    let mut buffer = finish_writer(harness.task, 3000).await;
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let first = consumer.next().unwrap();
+    assert_eq!(first.kind, RecordType::Data as u8);
+    assert_eq!(first.payload, patterned(50, 50));
+    let terminal = consumer.next().unwrap();
+    assert_eq!(
+        (terminal.kind, terminal.payload.as_slice()),
+        (RecordType::Error as u8, &b"E_SINK_INTERNAL"[..]),
+        "an oversized record must end the task with E_SINK_INTERNAL"
+    );
+    assert_eq!(terminal.stream_offset, (50 + cap_bytes + 1) as u64);
+    assert!(consumer.next().is_none());
+    assert_eq!(harness.counters.records.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_ERROR
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_block_mode_stalls_without_consumer_heartbeat() {
     let cap: u32 = MIN_DATA_CAPACITY;
     let harness = spawn_task_harness(
@@ -1033,6 +1289,7 @@ fn exit_guard_fires_on_panic_unwind() {
 async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
     let cap: u32 = 4096;
     let mut buffer = TestBuffer::new(cap);
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
     };
@@ -1075,6 +1332,7 @@ async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
 async fn task_exit_callback_runs_once_after_eof() {
     let cap: u32 = 4096;
     let mut buffer = TestBuffer::new(cap);
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let ring = unsafe {
         SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
     };
@@ -1233,6 +1491,7 @@ fn golden_vector_layout_v1() {
     let mut buffer = TestBuffer::new(cap);
     let base = buffer.base();
     let len = buffer.len();
+    // SAFETY: `buffer` outlives the ring and has no other producer.
     let mut ring = unsafe {
         SinkRing::init(
             base,
@@ -1243,19 +1502,22 @@ fn golden_vector_layout_v1() {
         )
         .unwrap()
     };
-    ring.push(RecordType::Data, 0x0102_0304_0506_0708, 0, &patterned(7, 5))
-        .unwrap();
+    ring.push(RecordType::Data, 0x0102_0304_0506_0708, 0, &patterned(7, 5));
     ring.push(
         RecordType::Message,
         0x1112_1314_1516_1718,
         5,
         &patterned(8, 40),
-    )
-    .unwrap();
+    );
     ring.push_terminal(RecordType::Reset, 0x2122_2324_2526_2728, 45, &[], 77);
 
     let dump: Vec<u8> = (0..DATA_OFFSET + 160)
-        .map(|i| unsafe { base.add(i).read() })
+        .map(|i| {
+            // SAFETY: `i` stays below DATA_OFFSET + 160, inside `buffer`.
+            let byte = unsafe { base.add(i) };
+            // SAFETY: as above; the ring is idle while the dump is read.
+            unsafe { byte.read() }
+        })
         .collect();
     let hex: String = dump.iter().map(|b| format!("{b:02x}")).collect();
     // Spot-check the load-bearing fields before pinning the whole dump:
@@ -1307,20 +1569,22 @@ fn exact_tail_cost_distinguishes_normal_padding_and_wrap() {
         let mut ring =
             unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
         let mut consumer = RefConsumer::new(base, 1024);
-        let err = ring.push(RecordType::Data, 0, 0, &[7; 225]).unwrap_err();
-        assert!(err.starts_with("E_SINK_OVERSIZED:"));
+        assert_eq!(
+            ring.push(RecordType::Data, 0, 0, &[7; 225]),
+            PushOutcome::Oversized { len: 225, cap: 224 }
+        );
         assert_eq!(ring.fill(), 0);
         for size in [224, 224, 224, 128] {
             let payload = vec![3; size];
             assert_eq!(
-                ring.push(RecordType::Data, 1, 0, &payload).unwrap(),
+                ring.push(RecordType::Data, 1, 0, &payload),
                 PushOutcome::Written
             );
             assert_eq!(consumer.next().unwrap().payload, payload);
         }
         let data = vec![6; length];
         assert_eq!(
-            ring.push(RecordType::Data, 2, 0, &data).unwrap(),
+            ring.push(RecordType::Data, 2, 0, &data),
             PushOutcome::Written
         );
         assert_eq!(ring.fill(), cost);
@@ -1357,21 +1621,21 @@ fn terminal_reserves_space_before_disclosing_pending_gap() {
         let mut consumer = RefConsumer::new(base, 1024);
         if shift {
             assert_eq!(
-                ring.push(RecordType::Data, 0, 0, &[4; 24]).unwrap(),
+                ring.push(RecordType::Data, 0, 0, &[4; 24]),
                 PushOutcome::Written
             );
             consumer.next().unwrap();
         }
         for size in [224, 224, 224, 96] {
             assert_eq!(
-                ring.push(RecordType::Data, 0, 0, &vec![5; size]).unwrap(),
+                ring.push(RecordType::Data, 0, 0, &vec![5; size]),
                 PushOutcome::Written
             );
         }
         assert_eq!(ring.fill(), 896);
         for offset in [768, 776] {
             assert_eq!(
-                ring.push(RecordType::Data, 0, offset, &[6; 8]).unwrap(),
+                ring.push(RecordType::Data, 0, offset, &[6; 8]),
                 PushOutcome::Dropped
             );
         }
@@ -1416,28 +1680,26 @@ fn pending_gap_and_next_data_are_admitted_together() {
     let mut offset = 0;
     for size in [32, 224, 224, 224, 32] {
         assert_eq!(
-            ring.push(RecordType::Data, 0, offset, &vec![7; size])
-                .unwrap(),
+            ring.push(RecordType::Data, 0, offset, &vec![7; size]),
             PushOutcome::Written
         );
         offset += size as u64;
     }
     assert_eq!(
-        ring.push(RecordType::Data, 1, offset, &[8; 8]).unwrap(),
+        ring.push(RecordType::Data, 1, offset, &[8; 8]),
         PushOutcome::Dropped
     );
     consumer.next().unwrap();
     // Exactly 64 bytes of ordinary space. A 40-byte record fits alone but
     // the mandatory 32-byte gap makes it too large.
     assert_eq!(
-        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]).unwrap(),
+        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]),
         PushOutcome::Dropped
     );
     assert_eq!(ring.fill(), 832);
     consumer.next().unwrap();
     assert_eq!(
-        ring.push(RecordType::Data, 3, offset + 16, &[10; 8])
-            .unwrap(),
+        ring.push(RecordType::Data, 3, offset + 16, &[10; 8]),
         PushOutcome::Written
     );
     for _ in 0..3 {
@@ -1518,7 +1780,7 @@ fn maximum_record_publishes_payload_and_peak_occupancy() {
     let consumer = RefConsumer::new(base, 1024);
     let outcome = ring.push(RecordType::Data, 0, 0, &[0xab; 224]);
     assert_eq!(
-        outcome.expect("224 bytes must fit the payload cap"),
+        outcome,
         PushOutcome::Written,
         "an empty ring must admit a maximum-sized record"
     );
@@ -1550,8 +1812,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
     let mut offset = 0;
     for size in [224, 224, 224, 96] {
         assert_eq!(
-            ring.push(RecordType::Data, 0, offset, &vec![7; size])
-                .unwrap(),
+            ring.push(RecordType::Data, 0, offset, &vec![7; size]),
             PushOutcome::Written,
             "without losses all 896 ordinary bytes must be usable"
         );
@@ -1559,7 +1820,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
     }
     for start in [768, 776] {
         assert_eq!(
-            ring.push(RecordType::Data, 1, start, &[8; 8]).unwrap(),
+            ring.push(RecordType::Data, 1, start, &[8; 8]),
             PushOutcome::Dropped
         );
     }
@@ -1581,7 +1842,7 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
 // to the alignment predicate and require validation before any init work.
 #[test]
 fn layout_validation_is_numeric_and_precedes_all_memory_access() {
-    use syn::{parse_quote, Expr, ImplItem, Item, Stmt};
+    use syn::{Expr, ImplItem, Item, Stmt, parse_quote};
     fn body(source: &str, name: &str) -> syn::Block {
         let file = syn::parse_file(source).unwrap();
         let mut methods = file

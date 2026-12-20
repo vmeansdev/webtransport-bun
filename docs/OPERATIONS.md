@@ -201,6 +201,23 @@ process RSS. Sustained overload can still exhaust this queue.
   admitted CONNECTs count toward the admission occupied set; see the WASM
   footguns section above). The native backend has no such option.
 
+### Native event callbacks while the event loop is stalled
+
+The native server hands `session`/`session_closed` events and `log` events,
+and a native client hands its `log` events, to JavaScript in batches through
+a bounded channel: 512 events for each server channel, 64 for each client
+connect. Batches the event loop has not yet taken are bounded too: at most
+`ceil(channel capacity / batch size)` of them, one channel's worth of full
+batches (server sessions 8 batches of up to 64 events, server log 4 of up to
+128, client log 2 of up to 32). While that many are waiting, the batcher
+stops draining its channel, so a stalled event loop holds at most about twice
+the channel's events. Producers then meet the full channel exactly as under
+any other burst: a log event is dropped and counted (see the `log event
+dropped` line below), and a session event waits for room, holding up only
+that session's announcement or close report. Nothing is reordered, and
+everything still queued arrives once the loop runs again. The bound is
+derived from the channel and batch sizes and has no knob of its own.
+
 ## Metrics to monitor
 - sessionsActive, handshakesInFlight, streamsActive
 - wasm: wtSessionsActive, sessionClosedCount (governor snapshot)
@@ -388,14 +405,17 @@ handshake. A native client reports any non-2xx CONNECT answer as
 server reads as a rate limit too); a wasm client reports 429 so and any other
 status as `E_SESSION_CLOSED`.
 
-A native server's endpoint keeps draining for a moment after `server.close()`
-resolves. A native client that dials the closed port in that window is
-refused at the QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission
-limit") at once; once the endpoint is gone the dial gets no answer and
-rejects with `E_HANDSHAKE_TIMEOUT`. On macOS the first window was under
-150 ms in a local probe, but its length is not bounded by the API. Treat
-either code from a server you just closed as "not listening", not as
-overload.
+A native server's `close()` waits, for at most 1 s once the server is idle,
+for its UDP socket to close, so the same port can be bound again as soon as
+`close()` resolves. A socket still held when that second runs out (logged at
+debug level: "server close: the UDP socket was still held after the drain;
+close resolved without it"), or after a
+close that had to abort sessions, is released a moment later. A native client
+that dials the port while the endpoint is still draining is refused at the
+QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission limit") at once;
+once the endpoint is gone the dial gets no answer and rejects with
+`E_HANDSHAKE_TIMEOUT`. Treat either code from a server you just closed as
+"not listening", not as overload.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client
@@ -1084,11 +1104,19 @@ from, never what it enforces. Each is read once per process, except
 time the event they govern happens, so changing them in a running process
 takes effect.
 
-Independently of these switches, every native `error`-level log event also
-writes a bare `webtransport-native: [error]` line to stderr (no message: the
-redaction policy applies, and the full event goes to your `log` hook). A
+Independently of these switches, native `error`-level log events also write
+a bare `webtransport-native: [error]` line to stderr (no message: the
+redaction policy applies, and the full event goes to your `log` hook). A peer
+that fails handshakes in a loop makes one such event per attempt, so only the
+process's first prints that line; later ones print at most one
+`webtransport-native: [error] xN (error events since the last line)` summary
+per second, counting every error event since the previous line. A
 `webtransport-native: log event dropped (queue full or closed)` line means the
-bounded log channel to your hook was full. Neither can be turned off; set
+bounded log channel to your hook was full. Only the process's first dropped
+event prints that line; later drops print at most one
+`webtransport-native: N log events dropped (queue full or closed)` summary per
+second, counting every drop since the previous line (drops after the last
+summary print with the next drop). Neither can be turned off; set
 `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` to get the full text on stderr
 instead.
 
@@ -1097,7 +1125,7 @@ instead.
 | `WEBTRANSPORT_NATIVE_ADDON_PATH` | unset | Load the native addon from this exact path instead of `prebuilds/` |
 | `WEBTRANSPORT_METRICS_PREFIX` | `webtransport_` | Name prefix used by `metricsToPrometheus` (`METRICS_PREFIX`) |
 | `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` | off | Also write native `warn`/`error` log events straight to stderr, bypassing the bounded log channel (so they survive a connect storm) |
-| `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice |
+| `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice (a server created with `debug: true` prints it too) |
 | `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it. Node streams only: a W3C facade stream reports its errors through its rejected promises and never warns or rethrows |
 | `WEBTRANSPORT_SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS=1` | off | Silence the `unhandled ... stream error` warning for streams with no `error` listener |
 | `WEBTRANSPORT_SUPPRESS_READY_REJECTION_WARN=1` | off | Silence the warning when a facade closed during connect later sees `ready` reject |
@@ -1149,7 +1177,7 @@ falls back to its default. The process is never aborted.
 | `WEBTRANSPORT_PACER_NICE`, `WEBTRANSPORT_PACER_SCHED` | unset | thread priority of the (experimental) egress pacer: a nice value, or `rr:<prio>` |
 | `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS` | off | `1` arms per-process incoming-datagram batch counters, readable only through `__TESTING__` (JavaScript side, read at module load) |
 | `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS` | off | `1` accumulates per-process stream-chunk crossing counters, readable only through `__TESTING__` (JavaScript side) |
-| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers |
+| `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers; read once, at the process's first `connect` |
 | `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` disables explicit allocator relief in `releaseNativeMemory()`, including the purge-disabled RSS campaign and cycle controls |
 
 Two cases are refused at `createServer` rather than replaced by a default,
@@ -1163,6 +1191,21 @@ because the request itself cannot be honoured. Both fail with a recoverable
 
 A *malformed* `WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES` warns and falls
 back like every other knob.
+
+With `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` on, a send error the kernel reports
+for one datagram does not always end the endpoint. As quinn-udp does, the
+batched sender skips the datagram as a lost packet, and QUIC retransmission
+recovers it, when the error is `EMSGSIZE` (an MTU probe larger than the path)
+or a transient refusal: `ENOBUFS`; `ECONNREFUSED`, `EHOSTUNREACH` or
+`ENETUNREACH` reported by ICMP; `EPERM` from a packet filter (an iptables or
+nftables reject, a BPF cgroup hook); or `EINVAL` for one datagram's
+arguments. A `sendmmsg` batch refused with `EINVAL` or `EIO` is how Linux
+refuses GSO, so it is first retried one segment at a time and only a segment
+the fallback cannot send either is skipped. This applies to `sendmmsg`
+batches, the one-at-a-time fallback and the reflector's priority send alike.
+The datagrams after the refused one are still sent. Transient skips are
+counted in the internal `udpSendBatchTransientDropped` metric. Every other
+error (`EBADF`, say) still latches and ends the endpoint.
 
 ## Sizing the JS read side (stream tail latency)
 

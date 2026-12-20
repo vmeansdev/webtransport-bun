@@ -7,11 +7,10 @@ use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Mutex as TokioMutex, Notify};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc};
 
 pub(super) struct BridgeReadCtx<'a> {
     pub(super) read_rx: &'a Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
-    pub(super) read_error_slot: Option<&'a ReadErrorSlot>,
     pub(super) deferred_read_error_slot: &'a Mutex<Option<ReadErrorSlot>>,
     pub(super) read_abort: &'a Notify,
     pub(super) read_aborted: &'a AtomicBool,
@@ -53,12 +52,11 @@ pub(super) async fn read_bridge_batch(
             .lock()
             .ok()
             .and_then(|guard| guard.clone());
-        if let Some(slot) = ctx.read_error_slot.or(deferred_slot.as_ref()) {
-            if let Ok(guard) = slot.lock() {
-                if let Some(fault) = *guard {
-                    return Err(fault.into_napi());
-                }
-            }
+        if let Some(slot) = deferred_slot
+            && let Ok(guard) = slot.lock()
+            && let Some(fault) = *guard
+        {
+            return Err(fault.into_napi());
         }
         return Ok(None);
     };
@@ -79,8 +77,7 @@ pub(super) async fn read_bridge_batch(
 pub(super) struct DirectReadCtx<'a> {
     pub(super) ownership: &'a ReadOwnership,
     pub(super) deferred_recv: &'a Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
-    pub(super) budget: &'a Mutex<Option<StreamBudget>>,
-    pub(super) deferred_budget: &'a Mutex<Option<DeferredStreamBudgetConfig>>,
+    pub(super) budget: &'a Mutex<BudgetSlot>,
     pub(super) read_abort: &'a Notify,
     pub(super) read_aborted: &'a AtomicBool,
     /// The code a STOP_SENDING asked for: a direct read it aborts stops the

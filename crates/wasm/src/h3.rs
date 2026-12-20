@@ -252,24 +252,24 @@ mod encoder;
 mod qpack_streams;
 mod static_table;
 
-pub use decode_headers::{decode_field_section, decode_literal_headers};
 #[cfg(test)]
-use decode_headers::{decode_field_section_into, qpack_int_decode, HUFFMAN_DECODES};
+use decode_headers::{HUFFMAN_DECODES, decode_field_section_into, qpack_int_decode};
+pub use decode_headers::{decode_field_section, decode_literal_headers};
 use decode_headers::{decode_qpack_bytes, qpack_int_parse, qpack_string_span};
 pub use dynamic_table::{DynamicTable, QpackDecoder};
 pub(crate) use encode_headers::encode_field_section_prefix;
-use encode_headers::{decode_required_insert_count, qpack_int};
 pub use encode_headers::{
-    encode_connect_request, encode_connect_request_with, encode_connect_response_ok,
-    encode_connect_response_ok_with, encode_get_request, encode_status_response,
-    encode_status_response_with, frame_wrap, EncodedHeaders,
+    EncodedHeaders, encode_connect_request, encode_connect_request_with,
+    encode_connect_response_ok, encode_connect_response_ok_with, encode_get_request,
+    encode_status_response, encode_status_response_with, frame_wrap,
 };
+use encode_headers::{decode_required_insert_count, qpack_int};
 #[cfg(test)]
 use encode_headers::{encode_required_insert_count, qpack_literal};
 pub use encoder::QpackEncoder;
 pub use qpack_streams::{
-    encode_insert_count_increment, encode_section_acknowledgement, encode_stream_cancellation,
-    feed_decoder_stream, feed_encoder_stream, DecoderInstruction,
+    DecoderInstruction, encode_insert_count_increment, encode_section_acknowledgement,
+    encode_stream_cancellation, feed_decoder_stream, feed_encoder_stream,
 };
 use static_table::qpack_static;
 

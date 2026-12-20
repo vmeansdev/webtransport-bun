@@ -4,13 +4,12 @@ use super::read_single::{self, ReadHandle};
 use super::*;
 use napi::Result;
 
-impl ReadHandle for ClientBidiStreamHandle {
+impl ReadHandle for BidiStreamCore {
     fn direct_ctx(&self) -> DirectReadCtx<'_> {
         DirectReadCtx {
             ownership: &self.read_ownership,
             deferred_recv: &self.deferred_recv,
             budget: &self.budget,
-            deferred_budget: &self.deferred_budget,
             read_abort: &self.read_abort,
             read_aborted: &self.read_aborted,
             stop_code: &self.read_stop_code,
@@ -22,7 +21,6 @@ impl ReadHandle for ClientBidiStreamHandle {
     fn bridge_ctx(&self) -> BridgeReadCtx<'_> {
         BridgeReadCtx {
             read_rx: &self.read_rx,
-            read_error_slot: self.read_error_slot.as_ref(),
             deferred_read_error_slot: &self.deferred_read_error_slot,
             read_abort: &self.read_abort,
             read_aborted: &self.read_aborted,
@@ -38,7 +36,17 @@ impl ReadHandle for ClientBidiStreamHandle {
     }
 }
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
+    pub(super) fn read_bridge_slots(&self) -> ReadBridgeSlots<'_> {
+        ReadBridgeSlots {
+            read_rx: &self.read_rx,
+            stop_tx: &self.stop_tx,
+            error_slot: &self.deferred_read_error_slot,
+            read_aborted: &self.read_aborted,
+            stop_code: &self.read_stop_code,
+        }
+    }
+
     pub(super) async fn read_deferred_direct(
         &self,
     ) -> Result<Option<Option<crate::payload_buffer::PayloadBuffer>>> {

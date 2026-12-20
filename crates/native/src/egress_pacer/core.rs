@@ -78,13 +78,24 @@ pub(super) struct Job {
     pub(super) bytes: u64,
 }
 
+/// The pacer thread's lifecycle. At most one worker exists: `submit` starts
+/// one only from `Stopped`, the idle exit returns `Running` to `Stopped`, and
+/// [`ExitGuard`](super::worker) moves a dying worker `Running -> Recovering ->
+/// Stopped`. Nothing is admitted while `Recovering`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Worker {
+    #[default]
+    Stopped,
+    Running,
+    Recovering,
+}
+
 #[derive(Default)]
 pub(super) struct Queue {
     pub(super) jobs: VecDeque<Job>,
     pub(super) pending_targets: u64,
     pub(super) pending_bytes: u64,
-    pub(super) thread_running: bool,
-    pub(super) recovering: bool,
+    pub(super) worker: Worker,
 }
 
 pub(super) struct Pacer {

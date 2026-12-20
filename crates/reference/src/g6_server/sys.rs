@@ -33,12 +33,18 @@ pub(super) fn publish_ready_marker(path: &Path, port: u16) -> std::io::Result<()
 // getrusage/getrlimit are POSIX-only; on other hosts (Windows CI builds the
 // harness bins too) the resource readings report as absent.
 #[cfg(unix)]
+#[expect(
+    unsafe_code,
+    reason = "getrusage has no std equivalent; the call writes one local MaybeUninit, read only after success"
+)]
 fn rusage_self() -> Option<libc::rusage> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: the out-pointer is a local of the right type.
     let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
     if result != 0 {
         return None;
     }
+    // SAFETY: getrusage filled the struct when it returned 0.
     Some(unsafe { usage.assume_init() })
 }
 
@@ -74,6 +80,8 @@ pub(super) fn self_rss_mb() -> Option<f64> {
     None
 }
 
+// A blocking read returning text, on the emitter's worker every tick: part of
+// the frozen g6 instrument (see the exception at the top of emitter.rs).
 pub(super) fn phase_from_file(path: Option<&PathBuf>) -> String {
     let Some(path) = path else {
         return "steady".to_string();

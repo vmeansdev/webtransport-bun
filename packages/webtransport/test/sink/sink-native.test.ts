@@ -218,6 +218,63 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 		}
 	});
 
+	it("delivers the frames completed before a framing fault, then the fault", async () => {
+		const frames = [patterned(1, 24), patterned(2, 7)].map((payload) => {
+			const frame = Buffer.alloc(4 + payload.length);
+			frame.writeUInt16LE(payload.length, 0);
+			frame.set(payload, 4);
+			return frame;
+		});
+		// A header claiming more than maxFrameBytes, in the same write.
+		const bad = Buffer.from([0xe8, 0x03, 0, 0]);
+		const sunk = Promise.withResolvers<StreamSinkHandle>();
+		const server = createServer({
+			port: 0,
+			tls: { certPem: "", keyPem: "" },
+			onSession: async (session) => {
+				const stream = await nextWithTimeout(
+					session.incomingBidirectionalStreams[Symbol.asyncIterator](),
+					5000,
+					"sink fault accept",
+				);
+				if (stream.done) throw new Error("no incoming stream");
+				sunk.resolve(
+					openReadSink(stream.value as never, {
+						ringBytes: 65536,
+						framing: {
+							headerBytes: 4,
+							lengthOffset: 0,
+							lengthWidth: 2,
+							lengthIncludesHeader: false,
+							maxFrameBytes: 256,
+						},
+					}),
+				);
+			},
+		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
+		try {
+			const out = await client.createBidirectionalStream();
+			out.write(Buffer.concat([...frames, bad]));
+			const handle = await sunk.promise;
+			const { records } = await drainInWorker(handle, 10_000);
+			const messages = records.filter((r) => r.type === "message");
+			expect(messages.map((r) => Buffer.from(r.payload))).toEqual(frames);
+			expect(records.at(-1)).toEqual(
+				expect.objectContaining({ type: "error", code: "E_SINK_FRAME_FAULT" }),
+			);
+			await handle.close();
+		} finally {
+			client.close();
+			await server.close();
+		}
+	});
+
 	it("enforces the one-way ownership contract", async () => {
 		const scenario = Promise.withResolvers<void>();
 		const server = createServer({

@@ -1,14 +1,15 @@
 use super::*;
 use crate::g6_protocol::{
-    action_every_nth_tick, class_for_tick, ticks_due_after, TickObservation, SNAPSHOT_DATAGRAMS,
-    SNAPSHOT_PAYLOAD_BYTES,
+    CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN, CLASS_SNAPSHOT, G6ServerCorePlan,
+    observe_tick,
 };
 use crate::g6_protocol::{
-    observe_tick, G6ServerCorePlan, CLASS_ACTION, CLASS_MOVE, CLASS_RAID, CLASS_RAID_JOIN,
-    CLASS_SNAPSHOT,
+    SNAPSHOT_DATAGRAMS, SNAPSHOT_PAYLOAD_BYTES, TickObservation, action_every_nth_tick,
+    class_for_tick, ticks_due_after,
 };
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
@@ -202,6 +203,27 @@ fn parses_shared_server_settings_from_cli_flags() {
     assert_eq!(options.ready_path, Some(PathBuf::from("ready.json")));
 }
 
+/// A misspelt limit must not run the server on its default while the
+/// operator believes the flag took effect.
+#[test]
+fn an_unknown_flag_is_refused_instead_of_running_on_defaults() {
+    let err = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+            "--max-session",
+            "5",
+        ]
+        .map(String::from),
+    )
+    .expect_err("an unknown flag must be refused");
+    assert_eq!(err, "g6-server: unknown flag --max-session");
+}
+
 #[test]
 fn publishes_atomic_source_owned_readiness_marker() {
     let marker = std::env::temp_dir().join(format!(
@@ -295,6 +317,37 @@ fn datagram_limit_checks_increment_refusal_counters() {
     assert!(datagram_allowed(&shared, 64, 0));
     let counters = shared.counters.lock().unwrap().clone();
     assert_eq!(counters.limit_exceeded_count, 1);
+}
+
+/// Unvalidated source addresses cannot grow the prefix map without bound: a
+/// bucket refilled to its burst is dropped, and one still short of it (a
+/// refused prefix) is kept, so admission is unchanged.
+#[test]
+fn idle_handshake_prefix_buckets_are_swept_without_changing_admission() {
+    let mut buckets = admission::PrefixBuckets::new();
+    let (rate, burst) = (10, 2);
+    let spoofed = 10 * admission::PrefixBuckets::MIN_SWEEP_AT as u32;
+    // One new prefix per millisecond: each refills 100 ms after its handshake.
+    for i in 0..spoofed {
+        assert!(buckets.allow_at(PrefixKey::V4(i), u64::from(i), rate, burst));
+    }
+    assert!(
+        buckets.len() <= 2 * admission::PrefixBuckets::MIN_SWEEP_AT,
+        "the prefix map kept {} buckets",
+        buckets.len()
+    );
+    let now = u64::from(spoofed);
+    let hot = PrefixKey::V4(u32::MAX);
+    assert!(buckets.allow_at(hot, now, rate, burst));
+    assert!(buckets.allow_at(hot, now, rate, burst));
+    // Enough new prefixes at the same instant to force another sweep.
+    for i in 0..2 * admission::PrefixBuckets::MIN_SWEEP_AT as u32 {
+        buckets.allow_at(PrefixKey::V6(u64::from(i)), now, rate, burst);
+    }
+    assert!(
+        !buckets.allow_at(hot, now, rate, burst),
+        "a sweep forgot an exhausted prefix"
+    );
 }
 
 #[test]
@@ -476,4 +529,229 @@ fn handshake_and_stream_capacity_are_independent_of_rate() {
         release_stream(&streams);
         assert_eq!(*streams.streams_in_use.lock().unwrap(), 0);
     }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_emitter_stops_on_the_flag_when_there_is_no_phase_file() {
+    let options = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    assert!(options.phase_path.is_none());
+    let shared = Arc::new(SharedState::new(options.server_settings));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let emitter = tokio::spawn(emitter_loop(
+        Arc::clone(&shared),
+        None,
+        options,
+        Arc::clone(&stop),
+    ));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!emitter.is_finished(), "runs until told to stop");
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::timeout(Duration::from_secs(1), emitter)
+        .await
+        .expect("the emitter stops within a tick of the flag")
+        .expect("the emitter does not panic");
+    let measurements = shared.measurements.lock().unwrap();
+    assert!(measurements.steady_start.is_some(), "the steady phase ran");
+}
+
+fn report(joined: u64, panicked: u64, aborted: u64) -> SessionTaskReport {
+    SessionTaskReport {
+        joined,
+        panicked,
+        aborted,
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn finished_session_tasks_are_joined_before_the_deadline() {
+    let mut sessions = SessionTasks::new();
+    for delay_ms in [0, 10, 50] {
+        sessions.spawn(tokio::time::sleep(Duration::from_millis(delay_ms)));
+    }
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_millis(100);
+    assert_eq!(
+        sessions.join_until(deadline).await,
+        report(3, 0, 0),
+        "every session that ended was joined"
+    );
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_millis(50),
+        "the join returns when the last session ends, not at the deadline"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_panicked_session_task_is_reported_in_the_summary() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {});
+    sessions.spawn(async { panic!("session task panic under test") });
+    let tasks = sessions
+        .join_until(tokio::time::Instant::now() + Duration::from_millis(100))
+        .await;
+    assert_eq!(tasks, report(1, 1, 0), "the panicked session is counted");
+
+    let options = Options::parse_from(
+        [
+            "--sessions",
+            "2",
+            "--cert-pem",
+            "c.pem",
+            "--key-pem",
+            "k.pem",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    let summary = build_summary_json(
+        &options,
+        &G6ServerCorePlan::registered(),
+        &ServerCounters::default(),
+        RawConnectionStats::default(),
+        &MeasurementState::default(),
+        "stop",
+        tasks,
+    );
+    assert!(
+        summary.ends_with("\"sessionTasks\":{\"joined\":1,\"panicked\":1,\"aborted\":0}}}"),
+        "summary reports session tasks: {summary}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_helper_panic_marks_its_session_panicked() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {
+        let mut helpers = tokio::task::JoinSet::new();
+        helpers.spawn(async {});
+        helpers.spawn(async { panic!("stream rejector panic under test") });
+        join_helpers(helpers).await;
+    });
+    sessions.spawn(async {
+        let mut helpers = tokio::task::JoinSet::new();
+        helpers.spawn(async {});
+        join_helpers(helpers).await;
+    });
+    assert_eq!(
+        sessions
+            .join_until(tokio::time::Instant::now() + Duration::from_millis(100))
+            .await,
+        report(1, 1, 0),
+        "a helper panic is re-raised by its session and only that one"
+    );
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_session_still_running_at_the_deadline_is_aborted() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(std::future::pending());
+    sessions.spawn(tokio::time::sleep(Duration::from_millis(20)));
+    let start = tokio::time::Instant::now();
+    let tasks = sessions
+        .join_until(start + Duration::from_millis(100))
+        .await;
+    assert_eq!(
+        start.elapsed(),
+        Duration::from_millis(100),
+        "shutdown waits for a stuck session only until the deadline"
+    );
+    assert_eq!(tasks, report(1, 0, 1), "the stuck session is aborted");
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn finished_session_tasks_are_reaped_on_each_spawn() {
+    let mut sessions = SessionTasks::new();
+    sessions.spawn(async {});
+    sessions.spawn(async {});
+    tokio::task::yield_now().await;
+    sessions.spawn(std::future::pending());
+    assert_eq!(sessions.len(), 1, "finished sessions leave the set");
+    assert_eq!(
+        sessions.join_until(tokio::time::Instant::now()).await,
+        report(2, 0, 1),
+        "reaped sessions still count as joined"
+    );
+}
+
+/// A connection the acceptor let in just before it stopped: registered for
+/// the close, and ending only once closed.
+fn late_session(
+    registry: &std::sync::Arc<std::sync::Mutex<Vec<tokio::sync::oneshot::Sender<()>>>>,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+    registry.lock().unwrap().push(closed_tx);
+    async move {
+        let _ = closed_rx.await;
+    }
+}
+
+#[tokio::test]
+async fn a_connection_accepted_as_the_acceptor_stops_is_closed_and_joined() {
+    let registry = std::sync::Arc::default();
+    let acceptor = tokio::spawn({
+        let registry = std::sync::Arc::clone(&registry);
+        async move {
+            // As long as the acceptor's last 250 ms accept timeout.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let mut sessions = SessionTasks::new();
+            sessions.spawn(late_session(&registry));
+            sessions
+        }
+    });
+    let ended = close_and_join(
+        acceptor,
+        || {
+            for closed in registry.lock().unwrap().drain(..) {
+                let _ = closed.send(());
+            }
+        },
+        Duration::from_millis(100),
+    )
+    .await
+    .expect("acceptor joined");
+    assert_eq!(
+        ended,
+        report(1, 0, 0),
+        "the late connection was closed and its task joined, not aborted"
+    );
+}
+
+#[tokio::test]
+async fn the_close_grace_starts_at_the_close() {
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<()>();
+    let mut sessions = SessionTasks::new();
+    // Ends 50 ms after its connection is closed, well within the grace.
+    sessions.spawn(async move {
+        let _ = closed_rx.await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    });
+    let acceptor = tokio::spawn(async move { sessions });
+    let ended = close_and_join(
+        acceptor,
+        || {
+            // A close that takes longer than the grace itself.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = closed_tx.send(());
+        },
+        Duration::from_millis(100),
+    )
+    .await
+    .expect("acceptor joined");
+    assert_eq!(
+        ended,
+        report(1, 0, 0),
+        "a session that ends within the grace after the close is joined"
+    );
 }

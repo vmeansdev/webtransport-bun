@@ -1,5 +1,5 @@
 use super::*;
-use crate::g6_protocol::{action_every_nth_tick, UPSTREAM_PAYLOAD_BYTES};
+use crate::g6_protocol::{UPSTREAM_PAYLOAD_BYTES, action_every_nth_tick};
 use crate::g6_sharding::{DcidPlan, REGISTERED_DCID_LEN};
 use std::time::Duration;
 
@@ -38,12 +38,17 @@ pub(super) struct Options {
     /// The remaining established sessions are receive-only and identify
     /// themselves with RAID_JOIN so the server excludes them from snapshots.
     pub(super) active_workload_sessions: Option<usize>,
+    /// `--active-sessions` (or every session) as `parse_args` validated it.
+    pub(super) driving_sessions: usize,
     pub(super) endpoints: usize,
     /// Skip the 127.0.x.1 per-endpoint source-IP aliases (a co-resident
     /// trick): an off-box Linux generator binds them successfully and then
     /// routes nothing, where macOS fails the bind and falls back anyway.
     pub(super) bind_default: bool,
     pub(super) fixed_source_port_base: Option<u16>,
+    /// `--endpoints`, `--bind-default` and `--fixed-source-port-base` as
+    /// `parse_args` validated them.
+    pub(super) endpoint_config: EndpointConfig,
     pub(super) connect_concurrency: usize,
     /// Maximum offered connection starts per second. Zero preserves the
     /// historical unpaced burst.
@@ -68,6 +73,8 @@ pub(super) struct Options {
     pub(super) phase_barrier_party: Option<String>,
     pub(super) phase_barrier_parties: usize,
     pub(super) phase_barrier_timeout: Duration,
+    /// The `--phase-barrier-*` set as `parse_args` validated it.
+    pub(super) phase_barrier: Option<PhaseBarrier>,
     pub(super) diagnostic_host_udp: bool,
     pub(super) receiver_diagnostic: receiver_diagnostic::Config,
     /// Session *i* of *N* phase-offsets by `i/N` of one interval. On for the
@@ -105,23 +112,25 @@ impl Options {
         self.shard_count.is_some() || self.raid_membership_explicit || self.storm_anchored
     }
 
-    pub(super) fn dcid_plan(&self) -> Option<DcidPlan> {
-        self.shard_count.map(|shard_count| DcidPlan {
-            len: self.dcid_len,
-            shard_count,
-            target_slot: self.target_slot,
-        })
+    /// The DCID plan of a sharded run, refused when its shape is not one.
+    pub(super) fn dcid_plan(&self) -> Result<Option<DcidPlan>, String> {
+        self.shard_count
+            .map(|shard_count| DcidPlan::new(self.dcid_len, shard_count, self.target_slot))
+            .transpose()
     }
 
     pub(super) fn defaults() -> Options {
+        let sessions = 100;
         Options {
             role: Role::Realm,
             url: DEFAULT_URL.to_string(),
-            sessions: 100,
+            sessions,
             active_workload_sessions: None,
+            driving_sessions: sessions,
             endpoints: 1,
             bind_default: false,
             fixed_source_port_base: None,
+            endpoint_config: EndpointConfig::DEFAULT,
             connect_concurrency: 500,
             connect_rate_per_sec: 0,
             steady: Duration::from_secs(120),
@@ -139,6 +148,7 @@ impl Options {
             phase_barrier_party: None,
             phase_barrier_parties: 0,
             phase_barrier_timeout: Duration::from_millis(DEFAULT_PHASE_BARRIER_TIMEOUT_MS),
+            phase_barrier: None,
             diagnostic_host_udp: false,
             receiver_diagnostic: receiver_diagnostic::Config::default(),
             stagger_sends: true,

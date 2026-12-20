@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 #[cfg(test)]
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
+use tokio::sync::{Mutex as TokioMutex, mpsc, oneshot};
 
 impl ClientBidiStreamHandle {
     #[cfg(test)]
@@ -16,9 +16,9 @@ impl ClientBidiStreamHandle {
         stop_tx: oneshot::Sender<u32>,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner: 0 },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
@@ -31,11 +31,9 @@ impl ClientBidiStreamHandle {
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
-            budget: Mutex::new(None),
+            budget: Mutex::new(BudgetSlot::None),
             send_budget: Mutex::new(None),
-            deferred_budget: Mutex::new(None),
             write_error_slot: Mutex::new(None),
-            read_error_slot: None,
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -43,7 +41,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct an accepted server bidi stream without starting its receive
@@ -55,11 +53,12 @@ impl ClientBidiStreamHandle {
         send_stream: wtransport::SendStream,
         guard: StreamGuard,
         budget: Option<DeferredStreamBudgetConfig>,
+        owner: u64,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
-            bridge_runtime: BridgeRuntime::Server,
+            bridge_runtime: BridgeRuntime::Server { owner },
             direct_bytes_consumed: AtomicU64::new(0),
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
@@ -72,11 +71,9 @@ impl ClientBidiStreamHandle {
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(None),
-            budget: Mutex::new(None),
+            budget: Mutex::new(budget.map_or(BudgetSlot::None, BudgetSlot::Deferred)),
             send_budget: Mutex::new(None),
-            deferred_budget: Mutex::new(budget),
             write_error_slot: Mutex::new(None),
-            read_error_slot: None,
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -84,7 +81,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Construct a deferred bidi stream whose budget is already materialized
@@ -100,7 +97,7 @@ impl ClientBidiStreamHandle {
         runtime: BridgeRuntime,
     ) -> Self {
         LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
+        Self::from_core(BidiStreamCore {
             read_ownership: ReadOwnership::deferred(),
             bridge_runtime: runtime,
             direct_bytes_consumed: AtomicU64::new(0),
@@ -115,11 +112,9 @@ impl ClientBidiStreamHandle {
             read_hold: ReadHold::default(),
             read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(None),
-            budget: Mutex::new(Some(budget)),
+            budget: Mutex::new(BudgetSlot::Installed(budget)),
             send_budget: Mutex::new(None),
-            deferred_budget: Mutex::new(None),
             write_error_slot: Mutex::new(None),
-            read_error_slot: None,
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
@@ -127,7 +122,7 @@ impl ClientBidiStreamHandle {
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
-        }
+        })
     }
 
     /// Consume a deferred server receive stream to EOF without creating a
@@ -135,14 +130,14 @@ impl ClientBidiStreamHandle {
     /// that need acceptance and delivery accounting but do not need payloads.
     /// Reading to EOF is important: dropping the QUIC handle early resets the
     /// peer and turns an otherwise successful stream into a delivery error.
-    pub async fn discard_incoming(
+    pub(crate) async fn discard_incoming(
         &mut self,
         scratch: &mut [u8],
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), crate::stream_fault::DiscardFault> {
         let pending = self
             .deferred_recv
             .lock()
-            .map_err(|_| "E_INTERNAL: deferred stream lock poisoned".to_string())?
+            .map_err(|_| crate::stream_fault::DiscardFault::DeferredLockPoisoned)?
             .take();
         let mut result = Ok(());
         if let Some((recv_stream, _guard)) = pending {
@@ -150,13 +145,12 @@ impl ClientBidiStreamHandle {
         }
         // The drain has nothing to answer: end the reply with a FIN here
         // rather than leave it to how the disposal below ends the half.
-        if let Ok(mut lazy) = self.lazy_send_stream.lock() {
-            if let Some(mut send) = lazy.take() {
-                let _ = send.quic_stream_mut().finish();
-            }
+        if let Ok(mut lazy) = self.lazy_send_stream.lock()
+            && let Some(mut send) = lazy.take()
+        {
+            let _ = send.quic_stream_mut().finish();
         }
-        self.dispose_resources();
-        self.release_live_counter();
+        self.dispose_now();
         result
     }
 }

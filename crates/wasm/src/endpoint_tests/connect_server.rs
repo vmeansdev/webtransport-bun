@@ -12,7 +12,10 @@ fn non_connect_request_is_drained_not_wedged() {
         s.in_streams.get(&stream_id).unwrap().buf.is_empty(),
         "non-CONNECT frame must be drained, not left to re-parse"
     );
-    assert!(!s.established, "a GET must not establish a WT session");
+    assert!(
+        !s.primary.established(),
+        "a GET must not establish a WT session"
+    );
 }
 
 /// Two request streams parsed independently must not corrupt each other:
@@ -29,12 +32,8 @@ fn concurrent_request_streams_do_not_interleave() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: vec![0x01], // incomplete HEADERS frame
+            role: InRole::Unrouted,
+            buf: vec![0x01].into(), // incomplete HEADERS frame
         },
     );
     // Parsing the partial stream must be a no-op (not wedge, not consume).
@@ -43,10 +42,10 @@ fn concurrent_request_streams_do_not_interleave() {
     server.parse_server_connect(h, connect_sid);
     let s = server.sessions.get(&h).unwrap();
     assert!(
-        s.established,
+        s.primary.established(),
         "CONNECT establishes despite a concurrent stream"
     );
-    assert_eq!(s.connect_stream, Some(connect_sid));
+    assert_eq!(s.primary.stream(), Some(connect_sid));
     assert_eq!(
         s.in_streams.get(&other_sid).unwrap().buf,
         vec![0x01],
@@ -63,8 +62,15 @@ fn connect_request_latches_stream_and_establishes() {
     server.parse_server_connect(h, stream_id);
     let s = server.sessions.get(&h).unwrap();
     assert!(s.in_streams.get(&stream_id).unwrap().buf.is_empty());
-    assert!(s.established, "a valid CONNECT must establish the session");
-    assert_eq!(s.connect_stream, Some(stream_id), "CONNECT stream latched");
+    assert!(
+        s.primary.established(),
+        "a valid CONNECT must establish the session"
+    );
+    assert_eq!(
+        s.primary.stream(),
+        Some(stream_id),
+        "CONNECT stream latched"
+    );
     assert!(matches!(
         server.events.back(),
         Some(WtEvent::SessionEstablished { conn: 1, session_id, .. }) if *session_id == u64::from(stream_id)
@@ -86,12 +92,8 @@ fn two_connect_sessions_succeed_when_max_is_two() {
         InStream {
             kind: Some(h3::frame::HEADERS),
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: h3::encode_connect_request("localhost", "/b"),
+            role: InRole::Unrouted,
+            buf: h3::encode_connect_request("localhost", "/b").into(),
         },
     );
 
@@ -100,7 +102,7 @@ fn two_connect_sessions_succeed_when_max_is_two() {
 
     let s = server.sessions.get(&h).unwrap();
     assert_eq!(s.active_wt_count(), 2);
-    assert_eq!(s.connect_stream, Some(first));
+    assert_eq!(s.primary.stream(), Some(first));
     assert!(s.extra_sessions.contains(&second));
     let opened: Vec<_> = server
         .events
@@ -133,12 +135,8 @@ fn third_connect_rejected_when_max_sessions_is_two() {
             InStream {
                 kind: Some(h3::frame::HEADERS),
                 is_bidi: true,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
-                buf: h3::encode_connect_request("localhost", "/b"),
+                role: InRole::Unrouted,
+                buf: h3::encode_connect_request("localhost", "/b").into(),
             },
         );
         sess.in_streams.insert(
@@ -146,12 +144,8 @@ fn third_connect_rejected_when_max_sessions_is_two() {
             InStream {
                 kind: Some(h3::frame::HEADERS),
                 is_bidi: true,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
-                buf: h3::encode_connect_request("localhost", "/c"),
+                role: InRole::Unrouted,
+                buf: h3::encode_connect_request("localhost", "/c").into(),
             },
         );
     }
@@ -221,7 +215,7 @@ fn parse_server_connect_rejects_oversized_and_drains_non_headers() {
     let (mut server2, h2, sid2) = server_with_request(buf);
     server2.parse_server_connect(h2, sid2);
     assert!(
-        server2.sessions[&h2].established,
+        server2.sessions[&h2].primary.established(),
         "GREASE permits subsequent CONNECT"
     );
 }
@@ -254,7 +248,7 @@ fn parse_server_connect_rejects_invalid_qpack_and_repeated_headers() {
         .in_streams
         .get_mut(&sid2)
         .unwrap()
-        .buf = h3::encode_connect_request("localhost", "/");
+        .buf = h3::encode_connect_request("localhost", "/").into();
     assert!(matches!(
         server2.poll_event(),
         Some(WtEvent::SessionEstablished {
@@ -278,7 +272,7 @@ fn parse_client_connect_oversized_and_status_edges() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 1);
     client.id_to_handle.insert(1, h);
@@ -286,9 +280,8 @@ fn parse_client_connect_oversized_and_status_edges() {
     client.sessions.insert(
         h,
         Session {
-            connect_stream: Some(sid),
-            connect_self_opened: true,
-            connect_rx: oversized_headers_frame(),
+            primary: Primary::pending_opened(sid),
+            connect_rx: oversized_headers_frame().into(),
             ..Session::default()
         },
     );
@@ -303,7 +296,7 @@ fn parse_client_connect_oversized_and_status_edges() {
     )));
 
     // Interim then final non-2xx on a fresh client session.
-    let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client2 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client2.handle_to_id.insert(h, 2);
     client2.id_to_handle.insert(2, h);
     let mut rx = h3::encode_status_response("103");
@@ -311,17 +304,16 @@ fn parse_client_connect_oversized_and_status_edges() {
     client2.sessions.insert(
         h,
         Session {
-            connect_stream: Some(sid),
-            connect_self_opened: true,
-            connect_rx: rx,
+            primary: Primary::pending_opened(sid),
+            connect_rx: rx.into(),
             ..Session::default()
         },
     );
     client2.parse_client_connect(h);
-    assert!(client2.sessions.get(&h).unwrap().connect_closed);
+    assert!(client2.sessions.get(&h).unwrap().primary.is_closed());
 
     // Non-headers frame is drained and ignored.
-    let mut client3 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client3 = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     client3.handle_to_id.insert(h, 3);
     client3.id_to_handle.insert(3, h);
     let mut grease_then_ok = Vec::new();
@@ -332,14 +324,13 @@ fn parse_client_connect_oversized_and_status_edges() {
     client3.sessions.insert(
         h,
         Session {
-            connect_stream: Some(sid),
-            connect_self_opened: true,
-            connect_rx: grease_then_ok,
+            primary: Primary::pending_opened(sid),
+            connect_rx: grease_then_ok.into(),
             ..Session::default()
         },
     );
     client3.parse_client_connect(h);
-    assert!(client3.sessions.get(&h).unwrap().established);
+    assert!(client3.sessions.get(&h).unwrap().primary.established());
 }
 
 #[test]
@@ -348,7 +339,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server.set_wt_max_sessions(2);
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
@@ -373,12 +364,8 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
             InStream {
                 kind: None,
                 is_bidi: true,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
-                buf: Vec::new(),
+                role: InRole::Unrouted,
+                buf: Vec::new().into(),
             },
         );
         server.process_in_stream(h, sid, &incomplete, false, Instant::now());
@@ -388,7 +375,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
     let admitted = sess
         .in_streams
         .values()
-        .filter(|st| st.connect_admitted)
+        .filter(|st| st.connect_admitted())
         .count();
     assert_eq!(admitted, 2);
     assert_eq!(sess.in_streams.len(), 2);
@@ -402,7 +389,7 @@ fn unlatched_connect_storm_resets_without_unbounded_buffers() {
 fn server_post_accept_connect_deadline_fires() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 9);
     server.id_to_handle.insert(9, h);
@@ -421,10 +408,12 @@ fn server_post_accept_connect_deadline_fires() {
     );
     // The failed connection is reaped by the same call.
     assert!(!server.sessions.contains_key(&h));
-    assert!(server
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. })));
+    assert!(
+        server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. }))
+    );
     // A handshake that ran out of handshakeTimeoutMs is an admission refused
     // at a cap, as on native.
     assert_eq!(server.governor.snapshot(0, None).limit_exceeded_count, 1);
@@ -434,7 +423,7 @@ fn server_post_accept_connect_deadline_fires() {
 fn client_connect_deadline_is_not_a_limit_refusal() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 4);
     client.id_to_handle.insert(4, h);
@@ -442,7 +431,7 @@ fn client_connect_deadline_is_not_a_limit_refusal() {
     client.sessions.insert(
         h,
         Session {
-            connect_self_opened: true,
+            primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
             connect_deadline: Some(t0),
             ..Session::default()
         },
@@ -465,12 +454,11 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
             InStream {
                 kind,
                 is_bidi,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: true,
-                request_headers_seen: false,
-                buf: Vec::new(),
+                role: InRole::Request {
+                    admitted: true,
+                    headers_seen: false,
+                },
+                buf: Vec::new().into(),
             },
         );
     };

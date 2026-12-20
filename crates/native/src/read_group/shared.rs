@@ -26,7 +26,7 @@ impl GroupShared {
             return;
         }
         if let Ok(mut queue) = self.queue.lock() {
-            queue.entries.push_back(GroupEntry { key, payload });
+            queue.push_back(GroupEntry { key, payload });
         }
         // `notify_one` stores a permit when `next` is not parked yet, so a
         // push between `next`'s empty check and its await is never lost.
@@ -44,7 +44,7 @@ impl GroupShared {
                 if self.is_closed() || credit.cancelled.load(Ordering::Acquire) {
                     Some(payload)
                 } else {
-                    queue.entries.push_back(GroupEntry { key, payload });
+                    queue.push_back(GroupEntry { key, payload });
                     None
                 }
             }
@@ -91,14 +91,13 @@ impl GroupShared {
     }
 
     pub(super) fn unregister(&self, key: u32, credit: &Arc<Credit>) {
-        if let Ok(mut credits) = self.credits.lock() {
-            if credits
+        if let Ok(mut credits) = self.credits.lock()
+            && credits
                 .live
                 .get(&key)
                 .is_some_and(|c| Arc::ptr_eq(c, credit))
-            {
-                credits.live.remove(&key);
-            }
+        {
+            credits.live.remove(&key);
         }
     }
 
@@ -122,10 +121,7 @@ impl GroupShared {
         let purged: Vec<GroupEntry> = match self.queue.lock() {
             Ok(mut queue) => {
                 credit.cancelled.store(true, Ordering::Release);
-                let (purged, kept): (Vec<GroupEntry>, Vec<GroupEntry>) =
-                    queue.entries.drain(..).partition(|e| e.key == key);
-                queue.entries.extend(kept);
-                purged
+                queue.purge(key)
             }
             Err(_) => {
                 credit.cancelled.store(true, Ordering::Release);
@@ -146,11 +142,10 @@ impl GroupShared {
         self.queue
             .lock()
             .map(|q| {
-                q.entries
-                    .iter()
+                q.iter()
                     .map(|e| match &e.payload {
                         GroupPayload::Data(chunk) => chunk.len(),
-                        _ => 0,
+                        GroupPayload::End | GroupPayload::Error(_) => 0,
                     })
                     .sum()
             })
@@ -176,14 +171,14 @@ impl GroupShared {
             return None;
         }
         let mut queue = self.queue.lock().ok()?;
-        let len = match &queue.entries.front()?.payload {
+        let len = match &queue.front()?.payload {
             GroupPayload::Data(chunk) => chunk.len(),
-            _ => 0,
+            GroupPayload::End | GroupPayload::Error(_) => 0,
         };
         if taken.entries > 0 && len > 0 && taken.bytes + len > max_bytes {
             return None;
         }
-        let entry = queue.entries.pop_front()?;
+        let entry = queue.pop_front()?;
         taken.entries += 1;
         taken.bytes += len;
         Some(entry)
@@ -191,20 +186,20 @@ impl GroupShared {
 
     #[cfg(test)]
     pub(super) fn queued(&self) -> usize {
-        self.queue.lock().map(|q| q.entries.len()).unwrap_or(0)
+        self.queue.lock().map(|q| q.len()).unwrap_or(0)
     }
 
     pub(super) fn has_ready(&self) -> bool {
         self.queue
             .lock()
-            .map(|q| !q.entries.is_empty() || q.woken)
+            .map(|q| !q.is_empty() || q.woken)
             .unwrap_or(true)
     }
 
     pub(super) fn close(&self) {
         self.closed.store(true, Ordering::Release);
         if let Ok(mut queue) = self.queue.lock() {
-            queue.entries.clear();
+            queue.clear();
         }
         self.ready.notify_one();
         if let Ok(credits) = self.credits.lock() {
@@ -256,7 +251,7 @@ where
         // Cancelled before the feeder started: end unread.
         Registration::NotPrepared => return None,
         Registration::Duplicate => {
-            return Some("E_INVALID_ARGUMENT: read group key already fed".to_string())
+            return Some("E_INVALID_ARGUMENT: read group key already fed".to_string());
         }
     };
     loop {
@@ -289,7 +284,7 @@ where
                 break;
             }
             Err(error) => {
-                group.push_fed(key, &credit, GroupPayload::Error(error.reason.clone()));
+                group.push_fed(key, &credit, GroupPayload::Error(error.reason));
                 break;
             }
         }

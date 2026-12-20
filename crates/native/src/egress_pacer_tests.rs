@@ -1,11 +1,8 @@
 use super::*;
+use crate::session::SendRefusal;
 
-fn cfg(pps: u64, clump: usize) -> PacerConfig {
-    PacerConfig {
-        pps,
-        clump,
-        queue_ms: QUEUE_MS_DEFAULT,
-    }
+fn cfg(pps: u64, clump: u64) -> PacerConfig {
+    pacer_config(pps, Some(clump), None)
 }
 
 #[test]
@@ -85,32 +82,6 @@ fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
     assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
 }
 
-/// A paced call admits a prefix and reports each refused tail index.
-#[test]
-fn admission_answers_per_index_and_agrees_with_the_count() {
-    let decisions = admit_per_index(0, 5, 3);
-    assert_eq!(decisions, vec![true, true, true, false, false]);
-    assert_eq!(
-        decisions.len(),
-        5,
-        "every offered target gets a decision, refused ones included"
-    );
-
-    for (pending, bound, expected) in [(0, 4, 4usize), (15, 18_750, 10), (99_999, 8, 0)] {
-        let per_index = admit_per_index(pending, 10, bound);
-        assert_eq!(
-            per_index,
-            (0..10).map(|i| i < expected).collect::<Vec<_>>(),
-            "paced prefix at pending {pending}"
-        );
-        assert_eq!(admit_count(pending, 10, bound), expected);
-        assert_eq!(
-            per_index.iter().filter(|admit| **admit).count(),
-            admit_count(pending, 10, bound)
-        );
-    }
-}
-
 #[test]
 fn the_jobs_target_ids_match_the_admitted_indices() {
     let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
@@ -118,11 +89,11 @@ fn the_jobs_target_ids_match_the_admitted_indices() {
     // job before it is sent. Restore the process-wide queue before asserting.
     let owner = u64::MAX - 104;
     let targets = ["a", "cc", "ddd", "b", "e"].map(str::to_string);
-    pacer().queue.lock().unwrap().thread_running = true;
-    let outcome = submit(&cfg(12, 1), owner, &targets, &[1, 2]);
+    pacer().queue.lock().unwrap().worker = Worker::Running;
+    let outcome = submit(&cfg(12, 1), owner, targets.to_vec(), vec![1, 2]);
     let (job, pending, bytes) = {
         let mut queue = pacer().queue.lock().unwrap();
-        queue.thread_running = false;
+        queue.worker = Worker::Stopped;
         let pending = std::mem::take(&mut queue.pending_targets);
         let bytes = std::mem::take(&mut queue.pending_bytes);
         (queue.jobs.pop_front(), pending, bytes)
@@ -162,10 +133,10 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     let owner = 0x5eed_0001;
     let other = 0x5eed_0002;
 
-    record_report(owner, "a", "E_SESSION_CLOSED");
-    record_report(other, "not-mine", "E_SESSION_CLOSED");
-    record_report(owner, "b", "E_WOULD_BLOCK");
-    record_report(owner, "c", "E_QUEUE_FULL");
+    record_report(owner, "a", SendRefusal::SessionClosed);
+    record_report(other, "not-mine", SendRefusal::SessionClosed);
+    record_report(owner, "b", SendRefusal::WouldBlock);
+    record_report(owner, "c", SendRefusal::QueueFull);
 
     // Every drain in this test adds to this, whichever owner it was for, so
     // the closing identity counts what actually left the ring.
@@ -201,7 +172,7 @@ fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure(
     // Overflow: one past capacity drops exactly one, oldest, and says so.
     let dropped_before = reports_dropped();
     for index in 0..MIRROR_REPORTS_CAP + 1 {
-        record_report(owner, &format!("t{index}"), "E_SESSION_CLOSED");
+        record_report(owner, &format!("t{index}"), SendRefusal::SessionClosed);
     }
     assert_eq!(
         reports_dropped() - dropped_before,
@@ -246,6 +217,13 @@ fn admission_refuses_only_the_tail_past_the_bound() {
     assert_eq!(admit_count(15_000, 10_000, 18_750), 3_750);
     assert_eq!(admit_count(18_750, 10_000, 18_750), 0);
     assert_eq!(admit_count(99_999, 10, 18_750), 0);
+    for (pending, bound, expected) in [(0, 4, 4), (15, 18_750, 10), (99_999, 8, 0)] {
+        assert_eq!(
+            admit_count(pending, 10, bound),
+            expected,
+            "pending {pending}"
+        );
+    }
 }
 
 /// Deterministic FIFO model with the real target admission rule and a
@@ -310,23 +288,19 @@ fn replay(
 
 #[test]
 fn paced_queue_latency_depends_on_actual_service_and_arrivals() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+    let cfg = cfg(75_000, 32);
     assert_eq!(cfg.max_pending(), 18_750);
 
     // Last night's shape: 10 000 targets per broadcast at 5 Hz — 50 k
     // targets/s offered against a 75 k schedule.
-    let fast = replay(&cfg, cfg.pps, 10_000, 200, 60);
+    let fast = replay(&cfg, cfg.pps(), 10_000, 200, 60);
     assert_eq!((fast.sent, fast.pending), (3_000_000, 0));
     let refused = fast.refused;
     let worst = fast.worst_completed;
     assert_eq!(worst, Duration::from_millis(133));
     assert_eq!(refused, 0, "a drain above the offered rate refuses nothing");
     assert!(
-        worst < Duration::from_millis(cfg.queue_ms),
+        worst < Duration::from_millis(cfg.queue_ms()),
         "queue latency {worst:?} at the configured rate must stay under the bound"
     );
 
@@ -365,31 +339,23 @@ fn paced_queue_latency_depends_on_actual_service_and_arrivals() {
 /// paced number.
 #[test]
 fn the_queue_bound_is_a_target_count_and_only_nominally_a_duration() {
-    let cfg = PacerConfig {
-        pps: 75_000,
-        clump: 32,
-        queue_ms: QUEUE_MS_DEFAULT,
-    };
+    let cfg = cfg(75_000, 32);
     let bound = cfg.max_pending();
     assert_eq!(
-        bound * 1_000 / cfg.pps,
-        cfg.queue_ms,
+        bound * 1_000 / cfg.pps(),
+        cfg.queue_ms(),
         "nominal by construction"
     );
     assert_eq!(
-        bound * 1_000 / (cfg.pps / 2),
-        cfg.queue_ms * 2,
+        bound * 1_000 / (cfg.pps() / 2),
+        cfg.queue_ms() * 2,
         "the same bound is twice the wall time at half the achieved rate"
     );
 }
 
 #[test]
 fn the_admission_bound_is_at_least_one_clump() {
-    let tiny = PacerConfig {
-        pps: 10,
-        clump: 32,
-        queue_ms: 1,
-    };
+    let tiny = pacer_config(10, Some(32), Some(1));
     assert_eq!(tiny.max_pending(), 32);
 }
 
@@ -422,7 +388,7 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     }
     let failures_before = THREAD_START_FAILURES.load(Ordering::Relaxed);
     let targets: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), owner, &targets, &[9; 16]);
+    let outcome = submit(&cfg(30_000, 32), owner, targets.clone(), vec![9; 16]);
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
@@ -436,22 +402,118 @@ fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
     assert_eq!(reported[0], ("orphan".into(), 3));
 }
 
+/// A paced call admits the prefix that fits and refuses every later in-cap
+/// index; a failed spawn refuses all of them.
+#[test]
+fn a_submission_admits_the_prefix_that_fits_and_a_failed_spawn_refuses_it_all() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 105;
+    let targets: Vec<String> = (0..10).map(|i| format!("p{i}")).collect();
+    // A simulated running worker, so the job stays queued for inspection.
+    pacer().queue.lock().unwrap().worker = Worker::Running;
+    let outcome = submit(&cfg(12, 1), owner, targets.clone(), vec![1]);
+    let job = {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.worker = Worker::Stopped;
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+        queue.jobs.pop_front()
+    };
+    assert_eq!(outcome.sent, 3, "paced prefix of ten with room for three");
+    assert_eq!(outcome.failed, (3..10).collect::<Vec<u32>>());
+    assert_eq!(outcome.codes, [3; 7]);
+    let job = job.expect("the admitted prefix is queued");
+    assert_eq!(job.targets, targets[..3]);
+    assert_eq!(job.targets.capacity(), 3, "the refused tail is not kept");
+
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let refused = submit(&cfg(12, 1), owner, targets, vec![1]);
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+    assert_eq!(refused.sent, 0, "a failed spawn refuses every index");
+    assert_eq!(refused.failed, (0..10).collect::<Vec<u32>>());
+    assert_eq!(refused.codes, [3; 10]);
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
+/// One worker at most: a submission starts one only from `Stopped`, joins a
+/// `Running` one, and admits nothing while a dead one is `Recovering`.
+#[test]
+fn a_submission_starts_a_worker_only_from_stopped() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let owner = u64::MAX - 106;
+    let worker = || pacer().queue.lock().unwrap().worker;
+    let set = |state| pacer().queue.lock().unwrap().worker = state;
+    // Any spawn attempt fails, so an attempt shows up as a refusal.
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let failures = || THREAD_START_FAILURES.load(Ordering::Relaxed);
+    let pair = || vec!["w0".to_string(), "w1".to_string()];
+
+    set(Worker::Running);
+    let before = failures();
+    let joined = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let joined_failures = failures() - before;
+    let joined_worker = worker();
+    {
+        let mut queue = pacer().queue.lock().unwrap();
+        queue.jobs.clear();
+        queue.pending_targets = 0;
+        queue.pending_bytes = 0;
+    }
+
+    set(Worker::Recovering);
+    let before = failures();
+    let recovering = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let recovering_failures = failures() - before;
+    let recovering_worker = worker();
+    let recovering_queue = queue_totals();
+
+    set(Worker::Stopped);
+    let before = failures();
+    let stopped = submit(&cfg(30_000, 32), owner, pair(), vec![1]);
+    let stopped_failures = failures() - before;
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
+    assert_eq!(
+        (joined.sent, joined_failures, joined_worker),
+        (2, 0, Worker::Running),
+        "a running worker takes the job without a second spawn"
+    );
+    assert_eq!(
+        (recovering.sent, recovering_failures, recovering_worker),
+        (0, 0, Worker::Recovering),
+        "nothing is admitted or spawned during recovery"
+    );
+    assert_eq!(recovering_queue, (0, 0, 0));
+    assert_eq!(
+        (stopped.sent, stopped_failures, worker()),
+        (0, 1, Worker::Stopped),
+        "a stopped worker is started, and a failed start leaves it stopped"
+    );
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
 #[test]
 fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
     let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
     FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
     let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
     let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
-    let outcome = submit(&cfg(30_000, 32), u64::MAX - 102, &targets, &[0; 8]);
+    let outcome = submit(
+        &cfg(30_000, 32),
+        u64::MAX - 102,
+        targets.clone(),
+        vec![0; 8],
+    );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
 
     assert_eq!(outcome.sent, 0);
     assert_eq!(outcome.failed, (0..cap as u32 + 3).collect::<Vec<_>>());
     assert_eq!(outcome.codes.len(), cap + 3);
     let tail: Vec<u8> = outcome.codes[outcome.codes.len() - 3..].to_vec();
-    assert!(tail
-        .iter()
-        .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8));
+    assert!(
+        tail.iter()
+            .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8)
+    );
     assert_eq!(queue_totals(), (0, 0, 0));
 }
 
@@ -468,16 +530,16 @@ fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
     let over_cap = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &targets,
-        &[7; 8],
+        targets.clone(),
+        vec![7; 8],
         &metrics,
     );
     let pair = ["a".to_string(), "b".to_string()];
     let small = crate::session::send_datagram_mirror_paced_with(
         &cfg(30_000, 32),
         owner,
-        &pair,
-        &[7; 8],
+        pair.to_vec(),
+        vec![7; 8],
         &metrics,
     );
     FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
@@ -569,15 +631,21 @@ fn the_byte_cap_charges_the_payload_once_and_each_target() {
 fn the_option_reconciles_against_the_one_process_configuration() {
     let a = pacer_config(30_000, Some(32), None);
     assert_eq!(a, cfg(30_000, 32));
-    assert_eq!(pacer_config(1, Some(999), Some(0)).clump, CLUMP_MAX);
-    assert_eq!(pacer_config(1, Some(0), Some(0)).queue_ms, 1);
+    assert_eq!(pacer_config(1, Some(999), Some(0)).clump(), CLUMP_MAX);
+    assert_eq!(
+        pacer_config(1, Some(0), Some(0)).queue_ms(),
+        1,
+        "a zero window clamps to one millisecond"
+    );
     assert!(reconcile(Some(&a), &a).is_ok());
     let b = pacer_config(60_000, Some(32), None);
     let conflict = reconcile(Some(&a), &b).unwrap_err();
     assert!(conflict.contains("conflicts"), "{conflict}");
-    assert!(reconcile(None, &a)
-        .unwrap_err()
-        .contains("resolved the egress pacer as off"));
+    assert!(
+        reconcile(None, &a)
+            .unwrap_err()
+            .contains("resolved the egress pacer as off")
+    );
 }
 
 const CHILD: &str = "WT_TEST_PACER_CONFIG_CHILD";
@@ -601,11 +669,7 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         } else {
             assert_eq!(
                 config().copied(),
-                Some(PacerConfig {
-                    pps: 30_000,
-                    clump: 32,
-                    queue_ms: 250,
-                })
+                Some(pacer_config(30_000, Some(32), Some(250)))
             );
             if mode == "explicit" {
                 assert_eq!(json["requestedNice"], -5);
@@ -626,8 +690,8 @@ fn the_process_configuration_and_priority_have_explicit_defaults() {
         let metrics = crate::server_metrics::ServerMetrics::default();
         let outcome = crate::session::send_datagram_mirror_paced_for_owner(
             42,
-            &["unknown".into()],
-            b"paced",
+            vec!["unknown".into()],
+            b"paced".to_vec(),
             &metrics,
         );
         if mode == "default" {
@@ -955,11 +1019,11 @@ fn microbench_schedule_overhead_and_smoothness() {
          spacing ns  p1 {} p50 {} p90 {} p99 {} max {} mean {}\n  \
          longest run of tight departures {worst_run} (bound {burst_bound})\n  \
          schedule cost {:?} total, {:?}/clump\n  stats {}",
-        cfg.clump,
-        cfg.pps,
+        cfg.clump(),
+        cfg.pps(),
         interval,
         wall,
-        (clumps * cfg.clump) as f64 / wall.as_secs_f64(),
+        (clumps * cfg.clump()) as f64 / wall.as_secs_f64(),
         pct(0.01),
         pct(0.50),
         pct(0.90),
@@ -1010,6 +1074,10 @@ fn diagnostic_priority_warns_only_for_malformed_configuration() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "the test reads the thread scheduling state back through raw libc calls"
+)]
 fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     // Limit scheduling changes and the achieved snapshot to this child.
     if std::env::var(CHILD).as_deref() != Ok("readback") {
@@ -1025,15 +1093,13 @@ fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
     *priority_achieved().lock().unwrap() = Some(achieved);
     let value = &priority_json()["achieved"];
     assert!(value["schedErrno"].as_i64().is_some_and(|e| e > 0));
-    // SAFETY: Both getters address this thread and param is valid writable storage.
     let mut param = libc::sched_param { sched_priority: 0 };
-    let nice = unsafe {
-        assert_eq!(libc::sched_getparam(0, &mut param), 0);
-        *libc::__errno_location() = 0;
-        let level = libc::getpriority(libc::PRIO_PROCESS as _, 0);
-        assert_eq!(*libc::__errno_location(), 0);
-        level
-    };
+    // SAFETY: the call addresses this thread and `param` is valid writable storage.
+    assert_eq!(unsafe { libc::sched_getparam(0, &mut param) }, 0);
+    super::priority::clear_errno();
+    // SAFETY: plain integer arguments addressing this thread; no caller memory.
+    let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
+    assert_eq!(super::priority::errno(), 0);
     assert_eq!(value["rtPriority"], param.sched_priority);
     assert_eq!(value["nice"], nice);
     if nice != -20 {
@@ -1047,6 +1113,10 @@ thread_local! {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    unsafe_code,
+    reason = "the test seam falls through to the raw libc call"
+)]
 pub(super) fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
     if let Some((status, priority)) = PARAM_RESULT.take() {
         param.sched_priority = priority;

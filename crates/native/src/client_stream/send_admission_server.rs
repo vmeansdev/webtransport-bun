@@ -2,7 +2,7 @@
 //! one of them has had to wait for them.
 
 use super::send_admission::{
-    another_ready, first_ready, LineInner, LinePlace, Place, StreamRoom, StreamSendLine, Turn,
+    LineInner, LinePlace, Place, StreamRoom, StreamSendLine, Turn, another_ready, first_ready,
 };
 use super::send_budget::Tier;
 use crate::session_registry::SessionMetrics;
@@ -229,11 +229,11 @@ impl StreamSendLine {
         if inner.server_entry != Some(ticket) {
             return Offer::Stale;
         }
-        if let Some(first) = first_ready(&inner.places) {
-            if eligible(first, &session.queued_bytes_send) {
-                first.turn.notify_one();
-                return Offer::Woken;
-            }
+        if let Some(first) = first_ready(&inner.places)
+            && eligible(first, &session.queued_bytes_send)
+        {
+            first.turn.notify_one();
+            return Offer::Woken;
         }
         inner.server_entry = None;
         server.remove(ticket);

@@ -1,80 +1,128 @@
 //! ServerHandle lifecycle, TLS rotation, metrics snapshot, and datagram reflector helpers.
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+
+/// What a TLS rotation's promise rejects with when its task ends without
+/// settling it.
+const ROTATION_UNSETTLED: &str = "E_INTERNAL: server TLS rotation ended unsettled";
+
+fn with_core_state<T>(
+    core: &ServerCore,
+    f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
+) -> Result<T> {
+    panic_guard::catch_panic(|| {
+        let mut state = core
+            .state
+            .lock()
+            .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+        f(&mut state)
+    })
+}
 
 impl ServerHandle {
     pub(super) fn with_state<T>(
         &self,
         f: impl FnOnce(&mut ServerRuntimeState) -> Result<T> + std::panic::UnwindSafe,
     ) -> Result<T> {
-        panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
-            f(&mut state)
+        with_core_state(&self.core, f)
+    }
+
+    /// A TLS rotation, run on the N-API runtime as an `async fn` method ran
+    /// it. Its task owns the core, not the handle, and its promise settles
+    /// through promise_napi, so a worker torn down with a rotation in flight
+    /// leaves both intact.
+    pub(super) fn rotate(
+        &self,
+        env: &Env,
+        f: impl FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+    ) -> Result<JsObject> {
+        env.spawn_settled(ROTATION_UNSETTLED, self.rotation(f))
+    }
+
+    /// The rotation's task: owns the core, so it can outlive the handle.
+    pub(super) fn rotation<F>(&self, f: F) -> impl Future<Output = Result<()>> + Send + use<F>
+    where
+        F: FnOnce(&mut ServerRuntimeState) -> Result<()> + std::panic::UnwindSafe + Send + 'static,
+    {
+        let core = Arc::clone(&self.core);
+        async move { with_core_state(&core, f) }
+    }
+
+    /// Close's first step, on the JS thread before `close()` returns, and the
+    /// drain still to run. The server is marked closing first, so the
+    /// environment's teardown never closes it a second time once its close
+    /// has begun; it stays noted until the drain ends, so that teardown still
+    /// takes its event callbacks back. The drain owns the core: a handle
+    /// finalized while it runs (a worker torn down mid-close) leaves what it
+    /// reads intact.
+    pub(super) fn begin_closing(
+        &self,
+    ) -> Result<impl Future<Output = Option<String>> + Send + 'static> {
+        self.core.closing.store(true, Ordering::Release);
+        let close_log = panic_guard::catch_panic(|| Ok(self.core.begin_close()))?;
+        let core = Arc::clone(&self.core);
+        Ok(async move {
+            let outcome = core.drain(close_log, CloseDrainTiming::production()).await;
+            teardown::forget(core.server_id);
+            outcome
         })
     }
 
-    pub(super) async fn close_impl(&self) -> Result<()> {
-        panic_guard::catch_panic(|| {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
-            state.closed = true;
-            if let Some(tx) = state.shutdown_tx.take() {
-                let _ = tx.send(());
+    /// The promise settles through a callback the environment's teardown
+    /// finalizes, so a close still draining when its worker is terminated
+    /// settles nothing rather than touching a freed function. A failure
+    /// rejects the promise, as it did when close was an `async fn`; only an
+    /// environment that cannot make a promise at all makes close() throw, and
+    /// the close it asked for still runs.
+    pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
+        let begun = self.begin_closing();
+        let (promise, settle) =
+            match crate::promise_napi::promise(env, "E_INTERNAL: server close ended unsettled") {
+                Ok(made) => made,
+                Err(err) => {
+                    if let Ok(drain) = begun {
+                        self.core.runtime.spawn(drain);
+                    }
+                    return Err(err);
+                }
+            };
+        match begun {
+            Ok(drain) => {
+                self.core.runtime.spawn(async move {
+                    settle.settle(
+                        drain
+                            .await
+                            .map_or(Ok(()), |reason| Err(napi::Error::from_reason(reason))),
+                    );
+                });
             }
-            crate::rate_limit::cleanup_server_entries(self.server_id);
-            crate::datagram_reflector::clear_owner(self.server_id);
-            crate::session_registry::close_all_for_owner(
-                self.server_id,
-                crate::SERVER_CLOSING_CLOSE_CODE,
-                crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-            );
-            self.session_tx
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: session tx lock poisoned"))?
-                .take();
-            self.log_tx
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: log tx lock poisoned"))?
-                .take();
-            Ok(())
-        })?;
-        let metrics = Arc::clone(&self.metrics);
-        let close_err =
-            wait_for_server_drain(&metrics, self.server_id, CloseDrainTiming::production()).await;
-        // Sessions that were still draining re-created bucket entries for this
-        // server after the first cleanup; nothing can add more once drained.
-        crate::rate_limit::cleanup_server_entries(self.server_id);
-        if let Some(msg) = close_err {
-            return Err(napi::Error::from_reason(msg));
+            Err(err) => settle.settle(Err(napi::Error::from_reason(err.reason))),
         }
-        Ok(())
+        Ok(promise)
     }
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
         panic_guard::catch_panic(|| {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            let state =
+                self.core.state.lock().map_err(|_| {
+                    napi::Error::from_reason("E_INTERNAL: server state lock poisoned")
+                })?;
             // First, so the counters read below include the live sessions'
             // receive-buffer evictions it folds in.
-            let quic = crate::session_registry::owner_quic_aggregate(self.server_id);
+            let quic = crate::session_registry::owner_quic_aggregate(self.core.server_id);
             let mut snapshot = self
+                .core
                 .metrics
                 .snapshot(Some(state.tls_resolver.metrics_snapshot()));
             snapshot.native_session_registry_entries =
-                crate::session_registry::owner_entry_count(self.server_id) as u32;
+                crate::session_registry::owner_entry_count(self.core.server_id) as u32;
             snapshot.native_tracked_tasks =
-                crate::spawn_tracked::server_task_count(self.server_id) as u32;
+                crate::spawn_tracked::server_task_count(self.core.server_id) as u32;
             snapshot.native_rate_limit_entries =
-                crate::rate_limit::owner_entry_count(self.server_id) as u32;
+                crate::rate_limit::owner_entry_count(self.core.server_id) as u32;
             snapshot.native_async_ops_pending =
-                crate::async_ops::owner_pending(self.server_id).min(u32::MAX as u64) as u32;
+                crate::async_ops::owner_pending(self.core.server_id).min(u32::MAX as u64) as u32;
             let (bidi, uni_send, uni_recv) = crate::client_stream::live_native_stream_handles();
             snapshot.native_bidi_handles_live = bidi as u32;
             snapshot.native_uni_send_handles_live = uni_send as u32;
@@ -122,7 +170,7 @@ impl ServerHandle {
                 }
             },
         };
-        crate::datagram_reflector::set_rule(self.server_id, compiled).map_err(|error| {
+        crate::datagram_reflector::set_rule(self.core.server_id, compiled).map_err(|error| {
             wt_from_reason(format!(
                 "E_INTERNAL: cannot start datagram reflector: {error}"
             ))

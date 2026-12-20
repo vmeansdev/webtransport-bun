@@ -158,10 +158,10 @@ impl Shared {
     }
 
     pub(super) fn record_error(&self, e: String) {
-        if let Ok(mut recorded) = self.errors.lock() {
-            if recorded.len() < MAX_RECORDED_ERRORS {
-                recorded.push(e);
-            }
+        if let Ok(mut recorded) = self.errors.lock()
+            && recorded.len() < MAX_RECORDED_ERRORS
+        {
+            recorded.push(e);
         }
     }
 }

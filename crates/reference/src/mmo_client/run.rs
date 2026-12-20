@@ -3,7 +3,7 @@ use crate::g6_sharding::DcidRng;
 use crate::latency_probe::monotonic_ns;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{Semaphore, watch};
 
 pub(super) struct RunSetup {
     pub(super) active_workload_sessions: usize,
@@ -23,17 +23,14 @@ async fn start_run(
     diagnostic: &mut receiver_diagnostic::Diagnostic,
 ) -> Result<RunSetup, Box<dyn std::error::Error>> {
     spawn_rss_guard();
-    let active_workload_sessions =
-        validate_active_workload_sessions(options.sessions, options.active_workload_sessions)?;
+    let active_workload_sessions = options.driving_sessions;
     let EndpointPool {
         endpoints,
         distinct_source_ips,
         source_addresses,
     } = build_endpoints(
-        options.endpoints,
-        options.bind_default,
-        options.fixed_source_port_base,
-        options.dcid_plan().map(|plan| {
+        &options.endpoint_config,
+        options.dcid_plan()?.map(|plan| {
             g6_sharding::provider(plan, Arc::new(DcidRng::from_entropy()), monotonic_ns)
         }),
     )?;
@@ -83,11 +80,11 @@ pub(super) async fn run(
     mut diagnostic: receiver_diagnostic::Diagnostic,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut setup = start_run(&options, &mut diagnostic).await?;
-    let connect = connect_phase(&options, &setup, &mut diagnostic).await?;
+    let mut connect = connect_phase(&options, &setup, &mut diagnostic).await?;
     let steady = steady_phase(&options, &mut setup, &mut diagnostic).await?;
     let (storm_ran, anchored) = storm_phase(&options, &setup, &mut diagnostic).await?;
     let idle = idle_phase(&options, &mut setup, &mut diagnostic).await?;
-    stop_phase(&setup, &connect.handles, &mut diagnostic).await?;
+    stop_phase(&setup, &mut connect.handles, &mut diagnostic).await?;
 
     let json = ReportInputs {
         options: &options,

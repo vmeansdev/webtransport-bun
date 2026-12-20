@@ -1,11 +1,16 @@
+#![expect(
+    unsafe_code,
+    reason = "tests decode the control buffers the encoder built and inject errno through the libc slot; each block is one documented operation"
+)]
 use super::*;
 
 // Walk a checked slice of the fixture's own storage. Never follow pointers or
 // compute the next address from lengths returned by the encoder under test.
 fn controls(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int, Vec<u8>)> {
     let mut ctrl = Ctrl([0u8; CTRL_LEN]);
+    // SAFETY: msghdr is plain C data; null pointers and zero lengths are valid.
     let mut hdr: libc::msghdr = unsafe { std::mem::zeroed() };
-    let used = encode_ctrl(&transmit, &mut ctrl, &mut hdr);
+    let used = encode_ctrl(&transmit.as_transmit(), &mut ctrl, &mut hdr);
     assert_eq!(hdr.msg_control, ctrl.0.as_mut_ptr().cast());
     assert_eq!(
         hdr.msg_controllen as usize, used,
@@ -26,6 +31,7 @@ fn controls(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int, Vec<u8>)>
             (libc::IPPROTO_IPV6, libc::IPV6_PKTINFO) => size_of::<libc::in6_pktinfo>(),
             other => panic!("unexpected ancillary kind {other:?}"),
         };
+        // SAFETY: CMSG_LEN only computes a length from its argument.
         let len = unsafe { libc::CMSG_LEN(size as u32) } as usize;
         assert_eq!(msg.cmsg_len as usize, len, "ancillary payload length");
         entries.push((
@@ -33,7 +39,9 @@ fn controls(transmit: OwnedTransmit) -> Vec<(libc::c_int, libc::c_int, Vec<u8>)>
             msg.cmsg_type,
             bytes[len - size..len].to_vec(),
         ));
-        bytes = &bytes[unsafe { libc::CMSG_SPACE(size as u32) } as usize..];
+        // SAFETY: CMSG_SPACE only computes a length from its argument.
+        let space = unsafe { libc::CMSG_SPACE(size as u32) } as usize;
+        bytes = &bytes[space..];
     }
     entries
 }
@@ -219,10 +227,10 @@ thread_local! {
 }
 
 fn syscall_error(code: libc::c_int) -> libc::c_int {
-    // SAFETY: Linux exposes a writable errno slot local to this calling thread.
-    unsafe {
-        *libc::__errno_location() = code;
-    }
+    // SAFETY: `__errno_location` only returns this thread's errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    // SAFETY: that slot is valid, aligned and owned by the calling thread.
+    unsafe { *slot = code };
     -1
 }
 
@@ -285,4 +293,53 @@ fn retry_after_two_blocked_sends_and_interrupted_poll_records_one_interval() {
     let mut buf = [0; 2];
     let len = receiver.recv(&mut buf).unwrap();
     assert_eq!(&buf[..len], &[8]);
+}
+
+/// The kernel follows every header after all of them are built. Natively stale
+/// pointers would still read back: this test is for Miri.
+#[test]
+fn every_batched_header_still_points_at_its_own_buffers() {
+    let transmits: Vec<OwnedTransmit> = (1..=3u8)
+        .map(|n| OwnedTransmit {
+            destination: format!("127.0.0.{n}:4433").parse().unwrap(),
+            ecn: Some(EcnCodepoint::Ect0),
+            contents: vec![n; usize::from(n)],
+            segment_size: None,
+            src_ip: None,
+        })
+        .collect();
+    let batched: Vec<&OwnedTransmit> = transmits.iter().collect();
+    let names: Vec<_> = batched
+        .iter()
+        .map(|t| socket2::SockAddr::from(t.destination))
+        .collect();
+    let mut iovecs: Vec<_> = batched
+        .iter()
+        .map(|t| libc::iovec {
+            iov_base: t.contents.as_ptr() as *mut libc::c_void,
+            iov_len: t.contents.len(),
+        })
+        .collect();
+    let mut ctrls: Vec<_> = batched.iter().map(|_| Ctrl([0u8; CTRL_LEN])).collect();
+    let messages = build_messages(&batched, &names, &mut iovecs, &mut ctrls);
+    assert_eq!(messages.len(), 3);
+    for (message, transmit) in messages.iter().zip(&transmits) {
+        let hdr = &message.msg_hdr;
+        assert_eq!(hdr.msg_iovlen, 1);
+        // SAFETY: the iovec is a live local that `messages` points into.
+        let iovec = unsafe { *hdr.msg_iov };
+        // SAFETY: the iovec describes the live `transmit.contents` bytes.
+        let payload =
+            unsafe { std::slice::from_raw_parts(iovec.iov_base.cast::<u8>(), iovec.iov_len) };
+        assert_eq!(payload, transmit.contents);
+        // SAFETY: the name is a live local sockaddr_in that `messages` points into.
+        let name = unsafe { *hdr.msg_name.cast::<libc::sockaddr_in>() };
+        assert_eq!(name.sin_addr.s_addr.to_ne_bytes()[3], transmit.contents[0]);
+        // SAFETY: the control buffer is a live, 8-aligned local starting with a header.
+        let cmsg = unsafe { *hdr.msg_control.cast::<libc::cmsghdr>() };
+        assert_eq!(
+            (cmsg.cmsg_level, cmsg.cmsg_type),
+            (libc::IPPROTO_IP, libc::IP_TOS)
+        );
+    }
 }

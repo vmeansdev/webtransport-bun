@@ -1,51 +1,13 @@
 //! Server-side datagram receive loop, reflector fast-path, and session close emission.
 
-use super::session_driver::SessionCounters;
-use crate::close_info::{extract_close_info, resolve_close_info, SessionEvent};
+use super::session_end::SessionEnd;
+use crate::close_info::{extract_close_info, resolve_close_info};
 use crate::{
-    datagram_reflector, limits, panic_guard, rate_limit, server_metrics, session, session_registry,
+    datagram_reflector, panic_guard, rate_limit, server_metrics, session, session_registry,
     spawn_tracked,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
-
-#[allow(clippy::too_many_arguments)]
-async fn emit_session_closed(
-    id: &str,
-    conn: &wtransport::Connection,
-    m_dgram: &server_metrics::ServerMetrics,
-    sm_dgram: &session_registry::SessionMetrics,
-    counters: &mut SessionCounters,
-    closed_tx: &Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    code: Option<u32>,
-    reason: Option<String>,
-    label: &str,
-) {
-    // The last read of this connection's evictions: the server total keeps
-    // them once the session leaves the registry.
-    m_dgram.fold_transport_buffer_drops(
-        &sm_dgram.datagrams_evicted_counted,
-        conn.quic_connection().stats().datagrams_dropped,
-    );
-    m_dgram.record_session_close(code);
-    counters.release();
-    if let Some(ref tx) = closed_tx {
-        if tx
-            .send(SessionEvent::Closed {
-                id: id.to_string(),
-                code,
-                reason,
-            })
-            .await
-            .is_err()
-        {
-            eprintln!(
-                "webtransport-native: {} event dropped for id={} (listener gone)",
-                label, id
-            );
-        }
-    }
-}
+use std::sync::atomic::Ordering;
 
 fn try_reflect_datagram(
     owner_server_id: u64,
@@ -102,21 +64,22 @@ fn try_reflect_datagram(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_datagram_receive_loop(
-    id: Arc<str>,
-    owner_server_id: u64,
-    peer_addr: std::net::SocketAddr,
-    conn_dgram: wtransport::Connection,
-    m_dgram: Arc<server_metrics::ServerMetrics>,
-    sm_dgram: Arc<session_registry::SessionMetrics>,
-    lim_dgram: limits::Limits,
-    rl_dgram: rate_limit::RateLimits,
+    ctx: super::session_driver::SessionContext,
     dgram_tx: tokio::sync::mpsc::Sender<session_registry::DatagramSlot>,
-    datagram_capacity_notify: Arc<tokio::sync::Notify>,
-    session_counters: SessionCounters,
-    closed_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    mut end: SessionEnd,
 ) {
+    // The session's connection is `end.conn`; this loop never opens streams.
+    let super::session_driver::SessionContext {
+        id,
+        owner_server_id,
+        peer_addr,
+        metrics: m_dgram,
+        session_metrics: sm_dgram,
+        limits: lim_dgram,
+        rate_limits: rl_dgram,
+        ..
+    } = ctx;
     let peer_ip_for_release = peer_addr.ip();
     spawn_tracked::spawn_tracked(
         m_dgram.clone(),
@@ -124,38 +87,43 @@ pub(super) fn spawn_datagram_receive_loop(
         spawn_tracked::TaskKind::Stream,
         panic_guard::PanicScope::Session(id.clone()),
         async move {
-            let mut counters = session_counters;
+            let conn_dgram = end.conn.clone();
+            // This park is counted; a wake that brings no room continues it.
+            let mut parked = false;
             loop {
+                panic_guard::panic_point(owner_server_id, "receive");
                 if server_metrics::ServerMetrics::session_queue_cannot_fit(
                     &sm_dgram.queued_bytes,
                     lim_dgram.max_queued_bytes_per_session,
                     lim_dgram.max_datagram_size as u64,
                 ) {
-                    let session_notified = datagram_capacity_notify.notified();
+                    // Only this session's releases make room, and each one
+                    // wakes its `capacity_notify`, stream releases included.
+                    let session_notified = sm_dgram.capacity_notify.notified();
                     tokio::pin!(session_notified);
                     session_notified.as_mut().enable();
-                    let owner_notified = m_dgram.datagram_capacity_notify.notified();
-                    tokio::pin!(owner_notified);
-                    owner_notified.as_mut().enable();
                     if server_metrics::ServerMetrics::session_queue_cannot_fit(
                         &sm_dgram.queued_bytes,
                         lim_dgram.max_queued_bytes_per_session,
                         lim_dgram.max_datagram_size as u64,
                     ) {
-                        m_dgram.record_datagram_skip_queue_full();
+                        if !parked {
+                            parked = true;
+                            m_dgram.record_datagram_skip_queue_full();
+                        }
                         tokio::select! {
                             biased;
                             _ = session_notified => {}
-                            _ = owner_notified => {}
                             close_err = conn_dgram.closed() => {
                                 let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
-                                emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                                end.finish(code, reason, "session closed").await;
                                 return;
                             }
                         }
                         continue;
                     }
                 }
+                parked = false;
                 tokio::select! {
                     biased;
                     res = conn_dgram.receive_datagram() => {
@@ -168,7 +136,7 @@ pub(super) fn spawn_datagram_receive_loop(
                                     code = code2;
                                     reason = reason2;
                                 }
-                                emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                                end.finish(code, reason, "session closed").await;
                                 return;
                             }
                         };
@@ -214,14 +182,13 @@ pub(super) fn spawn_datagram_receive_loop(
                         let reservation = session_registry::DatagramReservation::new(
                             Arc::clone(&sm_dgram),
                             Arc::clone(&m_dgram),
-                            datagram_capacity_notify.clone(),
                             sz,
                         );
                         permit.send(reservation.into_transport_slot(dgram));
                     }
                     close_err = conn_dgram.closed() => {
                         let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
-                        emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                        end.finish(code, reason, "session closed").await;
                         return;
                     }
                 }
@@ -230,18 +197,7 @@ pub(super) fn spawn_datagram_receive_loop(
             // dropped. Resolve the same terminal reason as the other transport exits.
             let close_err = conn_dgram.closed().await;
             let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
-            emit_session_closed(
-                &id,
-                &conn_dgram,
-                &m_dgram,
-                &sm_dgram,
-                &mut counters,
-                &closed_tx,
-                code,
-                reason,
-                "terminal session",
-            )
-            .await;
+            end.finish(code, reason, "terminal session").await;
         },
     );
 }

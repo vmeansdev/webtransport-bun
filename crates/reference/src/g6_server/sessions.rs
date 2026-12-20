@@ -1,9 +1,16 @@
+// Frozen instrument (exception, proposal-p4 4.53): the raid payload copy, the
+// connection-list clone and the per-target payload clone on every raid
+// datagram are part of the measured relay. Spec 3.17 keeps measurement cadence
+// and load generation as they are, and changing them would move server CPU and
+// phase-boundary timing in sealed comparisons; the WebSocket comparator
+// carries its own costs. Expires with the next g6 instrument revision (a new
+// campaign baseline), which should forward one shared `Bytes` payload.
 use super::*;
 use crate::g6_protocol::{
-    encode_reflected_ack, read_stamp, CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN,
+    CLASS_ACTION, CLASS_RAID, CLASS_RAID_JOIN, encode_reflected_ack, read_stamp,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use wtransport::Connection;
 
 pub(super) fn action_ack(

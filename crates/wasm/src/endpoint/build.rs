@@ -2,21 +2,47 @@
 
 use super::*;
 
+/// Everything an endpoint takes beyond its role, peer and trust.
+#[derive(Clone, Default)]
+pub struct EndpointOptions {
+    pub limits: WasmLimits,
+    pub rate_limits: WasmRateLimits,
+    /// Opt-in 0-RTT / early data, and which ticket store backs it.
+    pub zero_rtt: ZeroRttMode,
+    pub congestion_control: CongestionControlMode,
+}
+
+impl EndpointOptions {
+    pub fn with_limits(limits: WasmLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+}
+
+/// Which side the endpoint plays, with the TLS configuration that side needs.
+pub(super) enum Role {
+    Server(rustls::ServerConfig),
+    /// `None` is the accept-any client of `dev-insecure` builds.
+    Client(Option<rustls::ClientConfig>),
+}
+
 impl WtEndpoint {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn build(
-        is_server: bool,
+        role: Role,
         peer_addr: SocketAddr,
-        server_cfg: Option<rustls::ServerConfig>,
-        client_crypto: Option<rustls::ClientConfig>,
-        limits: WasmLimits,
-        rate_limits: WasmRateLimits,
-        enable_0rtt: bool,
-        share_process_0rtt_ticket_store: bool,
-        congestion_control: CongestionControlMode,
+        options: EndpointOptions,
     ) -> Result<Self, String> {
-        limits.validate()?;
-        rate_limits.validate()?;
+        let EndpointOptions {
+            limits,
+            rate_limits,
+            zero_rtt,
+            congestion_control,
+        } = options;
+        let is_server = matches!(role, Role::Server(_));
+        // Each constructor validates its own input: Governor::new the limits,
+        // PeerRateLimiter::new the limits and then the rate limits.
         let governor = Governor::new(limits.clone())?;
         let rate_limiter = PeerRateLimiter::new(rate_limits, &limits)?;
         let handshake_timeout_ms = limits.handshake_timeout_ms;
@@ -40,43 +66,33 @@ impl WtEndpoint {
                 .min(QUIC_VARINT_MAX),
         };
         let transport = transport_settings.build(WT_MAX_SESSIONS_DEFAULT);
-        let ticket_store = if enable_0rtt {
-            Some(ticket_store_for_0rtt(share_process_0rtt_ticket_store))
-        } else {
-            None
-        };
-        let (inner, quic_config) = if is_server {
-            let mut cfg =
-                server_cfg.ok_or_else(|| "E_INTERNAL: server config required".to_string())?;
-            let store = ticket_store
-                .clone()
-                .unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
-            configure_server_early_data(&mut cfg, enable_0rtt, store);
-            let qsc = match quinn_proto::crypto::rustls::QuicServerConfig::try_from(cfg) {
-                Ok(qsc) => qsc,
-                Err(error) => {
-                    return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"))
-                }
-            };
-            let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));
-            server_config.transport = transport;
-            (
-                Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
-                QuicConfig::Server(server_config),
-            )
-        } else {
-            let crypto = Self::client_quic_crypto(
-                client_crypto,
-                enable_0rtt,
-                share_process_0rtt_ticket_store,
-                ticket_store.clone(),
-            )?;
-            let mut client_config = ClientConfig::new(crypto);
-            client_config.transport_config(transport);
-            (
-                Endpoint::new(ep_cfg, None, true, None),
-                QuicConfig::Client(client_config),
-            )
+        let ticket_store = ticket_store_for_0rtt(zero_rtt);
+        let (inner, quic_config) = match role {
+            Role::Server(mut cfg) => {
+                configure_server_early_data(&mut cfg, ticket_store.clone());
+                let qsc = match quinn_proto::crypto::rustls::QuicServerConfig::try_from(cfg) {
+                    Ok(qsc) => qsc,
+                    Err(error) => {
+                        return Err(format!("E_INTERNAL: invalid QUIC server config: {error}"));
+                    }
+                };
+                let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));
+                server_config.transport = transport;
+                (
+                    Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
+                    QuicConfig::Server(server_config),
+                )
+            }
+            Role::Client(client_crypto) => {
+                let crypto =
+                    Self::client_quic_crypto(client_crypto, zero_rtt, ticket_store.clone())?;
+                let mut client_config = ClientConfig::new(crypto);
+                client_config.transport_config(transport);
+                (
+                    Endpoint::new(ep_cfg, None, true, None),
+                    QuicConfig::Client(client_config),
+                )
+            }
         };
         Ok(Self {
             inner,
@@ -108,6 +124,7 @@ impl WtEndpoint {
             transport_settings,
             endpoint_tx: Vec::new(),
             stateless_resp: Vec::new(),
+            transmit_scratch: Vec::new(),
             governor,
             rate_limiter,
             handshake_reservations: HashMap::new(),
@@ -119,7 +136,7 @@ impl WtEndpoint {
             wt_max_sessions: WT_MAX_SESSIONS_DEFAULT,
             #[cfg(test)]
             test_extra_settings: Vec::new(),
-            enable_0rtt,
+            enable_0rtt: zero_rtt != ZeroRttMode::Off,
             ticket_store,
             nst_flush_remaining: HashMap::new(),
             session_closed_count: 0,
@@ -133,11 +150,10 @@ impl WtEndpoint {
     /// `shareProcess0RttTicketStore`, else its own.
     fn client_quic_crypto(
         client_crypto: Option<rustls::ClientConfig>,
-        enable_0rtt: bool,
-        share_process_0rtt_ticket_store: bool,
+        zero_rtt: ZeroRttMode,
         ticket_store: Option<Arc<InMemoryTicketStore>>,
     ) -> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
-        if enable_0rtt && share_process_0rtt_ticket_store && client_crypto.is_none() {
+        if zero_rtt == ZeroRttMode::SharedProcess && client_crypto.is_none() {
             return shared_0rtt_accept_any_client_crypto();
         }
         // Clone pinned/accept-any crypto so verifier Arcs stay shared across
@@ -149,8 +165,7 @@ impl WtEndpoint {
                 Err(error) => return Err(format!("E_INTERNAL: client crypto config: {error}")),
             },
         };
-        let store = ticket_store.unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
-        configure_client_early_data(&mut crypto, enable_0rtt, store);
+        configure_client_early_data(&mut crypto, ticket_store);
         match quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto) {
             Ok(qcc) => Ok(Arc::new(qcc)),
             Err(error) => Err(format!("E_INTERNAL: invalid QUIC client config: {error}")),

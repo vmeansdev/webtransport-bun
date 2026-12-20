@@ -14,9 +14,12 @@ mod constructors_server;
 mod datagrams;
 mod drive;
 mod events;
+mod frame_buf;
+mod in_stream;
 mod ingress;
 mod inspection;
 mod predicates;
+mod primary;
 mod protocol_io;
 mod qpack;
 mod session_capsules;
@@ -53,19 +56,25 @@ use crate::governor::{
 use crate::h3;
 use crate::spike;
 use crate::ticket_store::{
-    configure_client_early_data, configure_server_early_data, InMemoryTicketStore,
+    InMemoryTicketStore, configure_client_early_data, configure_server_early_data,
 };
 
 #[cfg(test)]
 pub(crate) use ticket_0rtt::shared_0rtt_client_ticket_count;
 pub(crate) use ticket_0rtt::tls_server_name_from_authority;
 
+pub use build::EndpointOptions;
+use build::Role;
 use build_transport::*;
 use classify::*;
-use events::drain_conn_transmits;
+use events::{drain_conn_transmits, owned_into};
+use frame_buf::FrameBuf;
+use in_stream::*;
 use predicates::*;
+use primary::*;
 use state::*;
 use stream_read::read_stream;
+pub use ticket_0rtt::ZeroRttMode;
 use ticket_0rtt::{parse_sni_entries, shared_0rtt_accept_any_client_crypto, ticket_store_for_0rtt};
 
 /// `send_datagram` refused a payload because the queued-byte budget cannot fit
@@ -139,6 +148,9 @@ pub struct WtEndpoint {
     /// Scratch for quinn's stateless responses (retry / version negotiation).
     /// Reused across `recv` calls; cleared on entry, never read before use.
     pub(super) stateless_resp: Vec<u8>,
+    /// Scratch every connection's transmits are polled into, kept so a poll
+    /// that sends nothing allocates nothing.
+    pub(super) transmit_scratch: Vec<u8>,
     pub(super) governor: Governor,
     pub(super) rate_limiter: PeerRateLimiter,
     pub(super) handshake_reservations: HashMap<ConnectionHandle, Reservation>,

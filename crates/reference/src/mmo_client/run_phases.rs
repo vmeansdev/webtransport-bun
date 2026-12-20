@@ -37,7 +37,10 @@ pub(super) async fn steady_phase(
     let quic_before_steady = sample_quic(&shared.registry);
     let cpu_before_steady = self_cpu_ms();
     let rss_before_steady = self_rss_mb();
-    let mut phase_barrier = wait_for_phase_barrier(options, None).await?;
+    let mut phase_barrier = match &options.phase_barrier {
+        Some(barrier) => Some(wait_for_phase_barrier(barrier, None).await?),
+        None => None,
+    };
     if let Some(proof) = phase_barrier.as_mut() {
         proof.steady_enter_unix_ms = unix_now_ms()?;
         proof.steady_enter_monotonic_ns = monotonic_ns();
@@ -85,7 +88,10 @@ pub(super) async fn storm_phase(
     if storm_ran && options.storm_anchored {
         // Every realm process severs together: a second rendezvous of the
         // same barrier parties, then the sever flip on this process's clock.
-        anchored.sever_barrier = wait_for_phase_barrier(options, Some("sever")).await?;
+        anchored.sever_barrier = match &options.phase_barrier {
+            Some(barrier) => Some(wait_for_phase_barrier(barrier, Some("sever")).await?),
+            None => None,
+        };
         let sever_at = tokio::time::Instant::now();
         let sever_ns = monotonic_ns();
         anchored.sever_unix_ms = Some(unix_now_ms()?);
@@ -160,7 +166,7 @@ pub(super) async fn idle_phase(
 
 pub(super) async fn stop_phase(
     setup: &RunSetup,
-    handles: &[JoinHandle<()>],
+    handles: &mut [JoinHandle<()>],
     diagnostic: &mut receiver_diagnostic::Diagnostic,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let phase_tx = &setup.phase_tx;
@@ -172,10 +178,32 @@ pub(super) async fn stop_phase(
     while Instant::now() < join_deadline && handles.iter().any(|h| !h.is_finished()) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    for h in handles {
+    for h in handles.iter() {
         if !h.is_finished() {
             h.abort();
         }
+    }
+    // An aborted task ends at its next poll, so this bound only trips if
+    // a session blocks its worker without yielding.
+    tokio::time::timeout(ABORTED_JOIN_TIMEOUT, join_sessions(handles))
+        .await
+        .map_err(|_| "mmo-client: aborted session tasks did not finish")?
+}
+
+/// Join every session task, aborted ones included, so none outlives the run,
+/// and fail the run if any panicked: its counters would be missing from the
+/// report without a trace.
+pub(super) async fn join_sessions(
+    handles: &mut [JoinHandle<()>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut panicked = 0usize;
+    for h in handles {
+        if let Err(e) = h.await {
+            panicked += usize::from(e.is_panic());
+        }
+    }
+    if panicked > 0 {
+        return Err(format!("mmo-client: {panicked} session task(s) panicked").into());
     }
     Ok(())
 }

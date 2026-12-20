@@ -1,15 +1,13 @@
 //! ClientBidiStreamHandle lazy read-bridge startup, sink control, stop_sending, and disposal.
 
 use super::*;
-use crate::error::from_reason as wt_from_reason;
 use crate::error::WtResult;
+use crate::error::from_reason as wt_from_reason;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray, Result};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
-use tokio::sync::Mutex as TokioMutex;
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) async fn ensure_deferred_read_bridge(&self) -> Result<()> {
         let has_pending = self
             .deferred_recv
@@ -17,52 +15,48 @@ impl ClientBidiStreamHandle {
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
             .is_some();
         if !has_pending {
-            return Ok(());
+            return bridge_claim_refused(self.read_ownership.state());
         }
 
         let permit =
             acquire_deferred_read_bridge_permit(&self.read_abort, &self.read_aborted).await?;
-        let pending = self
-            .deferred_recv
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
-            .take();
+        // Before the claim, so a failure leaves the stream deferred in its
+        // slot; after it, a failure ends the readable half rather than leave
+        // it marked bridged with no bridge.
+        //
+        // `installed_budget`, not taking the deferred config: handles
+        // with an already-materialized budget (client streams, server-created
+        // streams) would otherwise hand the bridge an unbudgeted read loop,
+        // and materializing through `installed_budget` keeps the handle's
+        // copy so a later write shares the same counters.
+        let budget = installed_budget(&self.budget)?;
+        if let Err(state) = self.read_ownership.begin_bridge() {
+            drop(permit);
+            return bridge_claim_refused(state);
+        }
+        let pending = match self.deferred_recv.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => {
+                self.read_ownership.mark_consumed();
+                return Err(napi::Error::from_reason(
+                    "E_INTERNAL: deferred stream lock poisoned",
+                ));
+            }
+        };
         let Some((recv_stream, mut guard)) = pending else {
             drop(permit);
             return Ok(());
         };
         let _ = self.slot_watch.set(guard.abandoned_watch());
-        // `installed_budget`, not a bare `deferred_budget.take()`: handles
-        // with an already-materialized budget (client streams, server-created
-        // streams) would otherwise hand the bridge an unbudgeted read loop,
-        // and materializing through `installed_budget` keeps the handle's
-        // copy so a later write shares the same counters.
-        let budget = installed_budget(&self.budget, &self.deferred_budget)?;
-        let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
-            self.bridge_runtime.get(),
+        let parts = spawn_recv_bridge_on_with_permit(
+            self.bridge_runtime,
             recv_stream,
             Some(guard),
             budget,
             Some(permit),
         );
-        self.read_rx
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
-            .replace(Arc::new(TokioMutex::new(read_rx)));
-        self.stop_tx
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream stop lock poisoned"))?
-            .replace(stop_tx);
-        self.deferred_read_error_slot
-            .lock()
-            .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
-            .replace(read_error_slot.expect("receive bridge always has an error slot"));
-        if stop_bridge_started_after_abort(&self.stop_tx, &self.read_aborted, &self.read_stop_code)
-        {
-            return Err(crate::error::from_reason("E_STREAM_RESET"));
-        }
-        self.read_ownership.mark_bridged();
-        Ok(())
+        install_read_bridge(self.read_bridge_slots(), parts)
+            .inspect_err(|_| self.read_ownership.mark_consumed())
     }
 
     pub(super) fn dispose_resources(&self) {
@@ -73,28 +67,36 @@ impl ClientBidiStreamHandle {
             state.cancel_enqueues();
         }
         self.abort_read();
-        if let Ok(mut stop) = self.stop_tx.lock() {
-            if let Some(tx) = stop.take() {
-                let _ = tx.send(0);
-            }
+        if let Ok(mut stop) = self.stop_tx.lock()
+            && let Some(tx) = stop.take()
+        {
+            let _ = tx.send(0);
         }
-        if let Ok(mut write) = self.write_tx.lock() {
-            write.take();
+        // Held across the lazy send's end: a first write (`ensure_write_tx`
+        // takes the same two locks in this order) cannot take the stream
+        // between the two steps and leave a bridge on a disposed handle.
+        // Dispose must finish, so a poisoned lock is recovered.
+        let mut write = self
+            .write_tx
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write.take();
+        #[cfg(test)]
+        if let Some(hook) = AFTER_DISPOSE_TOOK_WRITE_TX.with(std::cell::Cell::take) {
+            hook();
         }
         end_unfinished_lazy_send(
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),
         );
+        drop(write);
         self.end_idle_send_watch();
         release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {
             deferred.take();
         }
-        if let Ok(mut budget) = self.deferred_budget.lock() {
-            budget.take();
-        }
         if let Ok(mut budget) = self.budget.lock() {
-            budget.take();
+            *budget = BudgetSlot::None;
         }
         if let Ok(mut budget) = self.send_budget.lock() {
             budget.take();
@@ -102,16 +104,6 @@ impl ClientBidiStreamHandle {
         if let Ok(mut read) = self.read_rx.lock() {
             read.take();
         }
-    }
-
-    /// The accept path calls this when the handle leaves the accept queue for JS.
-    /// For a stream a create or accept call is about to return: it is not
-    /// the application's until the call hands it to JS (`mark_delivered`).
-    /// Dropped before that, by a session closing under the call, it was
-    /// never abandoned.
-    pub(crate) fn pending_delivery(self) -> Self {
-        self.delivered.store(false, Ordering::Release);
-        self
     }
 
     pub(crate) fn mark_delivered(&self) {
@@ -122,6 +114,12 @@ impl ClientBidiStreamHandle {
         if !self.released.swap(true, Ordering::AcqRel) {
             LIVE_BIDI_HANDLES.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    /// `dispose()`: release the native resources and the live count now.
+    pub(super) fn dispose_now(&self) {
+        self.dispose_resources();
+        self.release_live_counter();
     }
 
     pub(super) fn open_read_sink_inner(
@@ -182,19 +180,38 @@ impl ClientBidiStreamHandle {
         self.read_ownership.mark_consumed();
         fire_sink_stop(&self.sink);
         self.abort_read();
-        if let Ok(mut guard) = self.stop_tx.lock() {
-            if let Some(tx) = guard.take() {
-                if tx.send(code).is_err() {
-                    return Err(wt_from_reason("E_SESSION_CLOSED"));
-                }
-            }
+        if let Ok(mut guard) = self.stop_tx.lock()
+            && let Some(tx) = guard.take()
+            && tx.send(code).is_err()
+        {
+            return Err(wt_from_reason("E_SESSION_CLOSED"));
         }
-        if let Ok(mut deferred) = self.deferred_recv.lock() {
-            if let Some((recv_stream, _guard)) = deferred.take() {
-                recv_stream.stop(code);
-            }
+        if let Ok(mut deferred) = self.deferred_recv.lock()
+            && let Some((recv_stream, _guard)) = deferred.take()
+        {
+            recv_stream.stop(code);
         }
         self.watch_idle_send_half();
         Ok(())
     }
+}
+
+impl ClientBidiStreamHandle {
+    /// The accept path calls this when the handle leaves the accept queue for JS.
+    /// For a stream a create or accept call is about to return: it is not
+    /// the application's until the call hands it to JS (`mark_delivered`).
+    /// Dropped before that, by a session closing under the call, it was
+    /// never abandoned.
+    pub(crate) fn pending_delivery(self) -> Self {
+        self.delivered.store(false, Ordering::Release);
+        self
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: runs once, on the disposing thread, after dispose has taken
+    /// `write_tx` and before it ends the lazy send half.
+    pub(super) static AFTER_DISPOSE_TOOK_WRITE_TX: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }

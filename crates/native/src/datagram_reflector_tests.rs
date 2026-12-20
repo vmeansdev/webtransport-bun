@@ -404,9 +404,11 @@ fn queue_diagnostic_includes_injected_residence_and_releases_rejections() {
     assert_eq!(queue_hist["count"], 1);
     assert_eq!(queue_hist["crossedPhase"], 1);
     assert_eq!(queue_hist["rejected"], 1);
-    assert!(queue_hist["buckets"].as_array().unwrap()[..13]
-        .iter()
-        .all(|n| n == 0));
+    assert!(
+        queue_hist["buckets"].as_array().unwrap()[..13]
+            .iter()
+            .all(|n| n == 0)
+    );
     assert_eq!(snap["phases"][1]["intervals"][1]["histogram"]["count"], 1);
     assert_eq!(snap["gauges"][0]["gauge"]["current"], 0);
     // Two outstanding reservations existed during the failed enqueue attempt.
@@ -505,6 +507,30 @@ fn full_registry_reclaims_only_expired_hints_when_admitting_a_new_peer() {
     assert!(registry.take_at(b, later + ttl));
     assert!(registry.take_at(c, later + ttl));
     assert_eq!(registry.expired, 1);
+}
+
+#[test]
+fn full_registry_scans_only_once_a_mark_can_have_expired() {
+    let now = Instant::now();
+    let ttl = Duration::from_millis(10);
+    let mut registry = PriorityRegistry::new(2, ttl);
+    let peer = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    assert_eq!(registry.mark_at(peer(5001), now), PriorityMark::Inserted);
+    // A clock read before the lock can be earlier than the stored marks.
+    let early = now - Duration::from_millis(5);
+    assert_eq!(registry.mark_at(peer(5002), early), PriorityMark::Inserted);
+    for port in 6000..7000 {
+        assert_eq!(registry.mark_at(peer(port), now), PriorityMark::Refused);
+    }
+    assert_eq!(registry.prunes, 0, "fresh marks must not be scanned");
+    // Only the early mark has expired here.
+    assert_eq!(
+        registry.mark_at(peer(5003), early + ttl + Duration::from_millis(1)),
+        PriorityMark::Inserted
+    );
+    assert_eq!((registry.prunes, registry.expired), (1, 1));
+    assert!(!registry.take_at(peer(5002), now));
+    assert_eq!(registry.oldest_mark, Some(now));
 }
 
 #[test]

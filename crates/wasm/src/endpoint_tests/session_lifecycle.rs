@@ -24,7 +24,15 @@ fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
 }
 
 fn primary_id(ep: &WtEndpoint) -> u64 {
-    u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    u64::from(
+        ep.sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .stream()
+            .unwrap(),
+    )
 }
 
 fn only_conn(ep: &WtEndpoint) -> u32 {

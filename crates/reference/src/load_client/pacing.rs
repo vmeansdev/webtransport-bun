@@ -154,11 +154,7 @@ impl DatagramSchedule {
             self.catch_up(ready);
         }
         // Use the next assigned phase so the last release gets a full period.
-        if direct {
-            self.deadline()
-        } else {
-            ready
-        }
+        if direct { self.deadline() } else { ready }
     }
 }
 

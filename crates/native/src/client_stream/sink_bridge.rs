@@ -3,15 +3,19 @@
 use super::*;
 use crate::read_ownership::ReadOwnershipState;
 use crate::stream_sink::{
-    clock_now_ns, resolve_sink_options, run_sink_task, try_acquire_sink_slot, Deframer,
-    NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing, SinkSource,
-    SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    Deframer, NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing,
+    SinkSource, SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    clock_now_ns, resolve_sink_options, ring_base, run_sink_task, try_acquire_sink_slot,
 };
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsTypedArray, Result, TypedArrayType};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+#[expect(
+    unsafe_code,
+    reason = "SinkRing::init over the pinned SharedArrayBuffer is the one unsafe step, documented at the call"
+)]
 pub(super) fn open_read_sink_common(
     env: Env,
     sab: JsTypedArray,
@@ -27,14 +31,11 @@ pub(super) fn open_read_sink_common(
     if ctx.deferred_terminal.get().is_some() {
         return Either::B("E_SINK_READ_ACTIVE".to_string());
     }
-    let resolved = match resolve_sink_options(&options) {
+    let mut resolved = match resolve_sink_options(&options) {
         Ok(resolved) => resolved,
         Err(code) => return Either::B(code),
     };
-    let framing = match resolved.framing.clone().map(Deframer::new).transpose() {
-        Ok(framing) => framing,
-        Err(code) => return Either::B(code),
-    };
+    let framing = resolved.framing.take().map(Deframer::new);
     let Some(slot) = try_acquire_sink_slot() else {
         return Either::B("E_SINK_LIMIT".to_string());
     };
@@ -45,7 +46,7 @@ pub(super) fn open_read_sink_common(
                     "E_SINK_READ_ACTIVE"
                 }
                 ReadOwnershipState::Sink => "E_SINK_ALREADY_OPEN",
-                _ => "E_STREAM_RESET",
+                ReadOwnershipState::Deferred | ReadOwnershipState::Consumed => "E_STREAM_RESET",
             }
             .to_string(),
         );
@@ -77,7 +78,7 @@ pub(super) fn open_read_sink_common(
             return Either::B("E_SINK_INTERNAL: buffer reference failed".to_string());
         }
     };
-    let value = match sab.into_value() {
+    let mut value = match sab.into_value() {
         Ok(value) => value,
         Err(_) => {
             sab_ref.release(env);
@@ -92,6 +93,25 @@ pub(super) fn open_read_sink_common(
             "E_SINK_BAD_BUFFER: expected a Uint8Array view from offset 0".to_string(),
         );
     }
+    // The sink task writes through a raw pointer for as long as it runs, and
+    // the pin below keeps the buffer alive but not attached: a plain
+    // ArrayBuffer can be transferred or detached under it. Only a
+    // SharedArrayBuffer is never detachable.
+    match is_detachable(env, &value.arraybuffer) {
+        Ok(false) => {}
+        Ok(true) => {
+            sab_ref.release(env);
+            rollback(recv_stream, stream_guard);
+            return Either::B(
+                "E_SINK_BAD_BUFFER: expected a view over a SharedArrayBuffer".to_string(),
+            );
+        }
+        Err(_) => {
+            sab_ref.release(env);
+            rollback(recv_stream, stream_guard);
+            return Either::B("E_SINK_INTERNAL: buffer kind check failed".to_string());
+        }
+    }
     // The task's exit callback: queued from the task once it has stopped
     // writing, run on the JS thread, where the pin can be dropped. Unref'd so
     // an idle callback never holds the event loop open.
@@ -104,11 +124,24 @@ pub(super) fn open_read_sink_common(
             return Either::B("E_SINK_INTERNAL: buffer release callback failed".to_string());
         }
     };
-    let bytes: &[u8] = value.as_ref();
+    // napi builds the view from the engine's pointer, which may be null for an
+    // empty one; an empty slice still reaches the layout refusal below.
+    let view: &mut [u8] = if value.length == 0 {
+        &mut []
+    } else {
+        value.as_mut()
+    };
+    let len = view.len();
+    let base = ring_base(view);
+    // SAFETY: `sab_ref` pins the buffer until the sink task has exited, and
+    // the check above refused every buffer but a SharedArrayBuffer, which
+    // cannot be detached. The package allocates it fresh, so it has no other
+    // producer; a direct caller that writes into the ring breaks the ring's
+    // records, never memory safety.
     let ring = match unsafe {
         SinkRing::init(
-            bytes.as_ptr() as *mut u8,
-            bytes.len(),
+            base,
+            len,
             resolved.data_capacity,
             resolved.flags,
             resolved.mode,
@@ -211,6 +244,10 @@ pub(super) fn release_after_exit(
 
 /// The JS function a threadsafe function needs as its target; the native-side
 /// callback does the work, so this does nothing (returns undefined).
+#[expect(
+    unsafe_code,
+    reason = "a threadsafe function needs a raw N-API callback as its JS target; it touches nothing"
+)]
 unsafe extern "C" fn sink_release_noop(
     _env: napi::sys::napi_env,
     _info: napi::sys::napi_callback_info,

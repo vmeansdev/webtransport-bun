@@ -6,26 +6,22 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
         crate::lib_tests::diagnostic_child(false);
         return;
     }
-    let running = |value| pacer().queue.lock().unwrap().thread_running = value;
-    running(true);
+    let set = |worker| pacer().queue.lock().unwrap().worker = worker;
+    set(Worker::Running);
     // The retiring worker may have a successor by the time its guard drops.
     drop(ExitGuard {
         clean: true,
         active: None,
         completed: 0,
     });
-    assert!(pacer().queue.lock().unwrap().thread_running);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Running);
     drop(ExitGuard::default());
-    assert!(!pacer().queue.lock().unwrap().thread_running);
-    running(true);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Stopped);
+    set(Worker::Running);
     let (done, receiver) = std::sync::mpsc::channel();
     let start = Instant::now();
     std::thread::spawn(move || {
-        let reason = run(PacerConfig {
-            pps: 1000,
-            clump: 1,
-            queue_ms: 10,
-        });
+        let reason = run(pacer_config(1000, Some(1), Some(10)));
         done.send(reason).unwrap();
     });
     assert_eq!(IDLE_EXIT, Duration::from_secs(5));
@@ -38,7 +34,7 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
         elapsed >= Duration::from_secs(5),
         "pacer {reason:?} after {elapsed:?}"
     );
-    assert!(!pacer().queue.lock().unwrap().thread_running);
+    assert_eq!(pacer().queue.lock().unwrap().worker, Worker::Stopped);
 }
 
 #[test]
@@ -114,20 +110,15 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         crate::lib_tests::diagnostic_child(false);
         return;
     }
-    let cfg = PacerConfig {
-        pps: 5000,
-        clump: 2,
-        queue_ms: 1,
-    };
+    let cfg = pacer_config(5000, Some(2), Some(1));
     let q = &pacer().queue;
-    q.lock().unwrap().thread_running = true;
-    q.lock().unwrap().recovering = true;
-    let during = submit(&cfg, 70, &["late".into()], &[9]);
+    q.lock().unwrap().worker = Worker::Recovering;
+    let during = submit(&cfg, 70, vec!["late".into()], vec![9]);
     assert_eq!(during.codes, [3], "admission during cleanup");
     assert!(q.lock().unwrap().jobs.is_empty());
-    q.lock().unwrap().recovering = false;
+    q.lock().unwrap().worker = Worker::Running;
     let ids = ["done1", "done2", "done3", "failed", "tail"].map(String::from);
-    assert_eq!(submit(&cfg, 71, &ids, &[1]).sent, 5);
+    assert_eq!(submit(&cfg, 71, ids.to_vec(), vec![1]).sent, 5);
     let mut seen = Vec::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_with(cfg, |_, id| {
@@ -136,7 +127,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
                 // Three completed, only the first clump released. Refill
                 // those two positions from another owner before unwinding.
                 assert_eq!(
-                    submit(&cfg, 72, &["queued1".into(), "queued2".into()], &[2]).sent,
+                    submit(&cfg, 72, vec!["queued1".into(), "queued2".into()], vec![2]).sent,
                     2
                 );
                 assert_eq!(q.lock().unwrap().pending_targets, 5);
@@ -154,7 +145,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         assert_eq!(queue.pending_targets, 0, "abandoned target charge");
         assert_eq!(queue.pending_bytes, 0, "abandoned byte charge");
         assert!(queue.jobs.is_empty());
-        assert!(!queue.thread_running && !queue.recovering);
+        assert_eq!(queue.worker, Worker::Stopped);
     }
     assert_eq!(
         drain_reports(71, 10),
@@ -167,7 +158,7 @@ fn panic_releases_full_queue_and_reports_only_unfinished_targets() {
         "waiting owner reporting"
     );
     assert_eq!(DEFERRED_FAILURES.load(Ordering::Relaxed), 4);
-    assert_eq!(submit(&cfg, 73, &ids, &[3]).sent, 5);
+    assert_eq!(submit(&cfg, 73, ids.to_vec(), vec![3]).sent, 5);
     let deadline = Instant::now() + Duration::from_secs(3);
     while q.lock().unwrap().pending_bytes != 0 {
         assert!(

@@ -121,9 +121,11 @@ fn shutdown_joins_without_waiting_for_live_clocks_or_pending_deadlines() {
         .unwrap();
     worker.join().unwrap();
     assert_eq!(reg.sent(), 0);
-    assert!(clock
-        .register(schedule(start), start + Duration::from_secs(1), |_| true)
-        .is_none());
+    assert!(
+        clock
+            .register(schedule(start), start + Duration::from_secs(1), |_| true)
+            .is_none()
+    );
 }
 #[test]
 fn short_stalls_recover_gradually_with_no_early_or_extra_send() {
@@ -218,13 +220,15 @@ fn rejected_registration_charges_the_whole_window_and_one_error() {
     let (tx, _rx) = mpsc::sync_channel(0);
     let counters = Arc::new(Counters::default());
     let start = Instant::now();
-    assert!(Clock(tx, 0, counters.clone())
-        .register(
-            schedule(start),
-            start + Duration::from_millis(6),
-            |_| panic!("unexpected send")
-        )
-        .is_none());
+    assert!(
+        Clock(tx, 0, counters.clone())
+            .register(
+                schedule(start),
+                start + Duration::from_millis(6),
+                |_| panic!("unexpected send")
+            )
+            .is_none()
+    );
     assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
     assert_eq!(counters.skipped.load(Ordering::Relaxed), 5);
     assert_eq!(counters.expired.load(Ordering::Relaxed), 5);
@@ -407,4 +411,23 @@ fn phased_clock_stops_at_assigned_slots_even_after_a_failed_submission() {
             "retry uses unconsumed sequence"
         );
     }
+}
+
+#[test]
+fn a_poisoned_lane_still_stops_and_charges_its_tail() {
+    let counters = Arc::new(Counters::default());
+    let reg = Registration(Default::default(), counters.clone());
+    lock(&reg.0).outstanding = 3;
+    let lane = reg.0.clone();
+    let _ = thread::spawn(move || {
+        let _held = lane.lock().unwrap();
+        panic!("poison the lane as a panicking clock thread would");
+    })
+    .join();
+    assert!(reg.0.is_poisoned());
+    // Dropping, not completing: this is the path that runs during unwinding,
+    // and the first lock after the poison, so a panic here fails, not aborts.
+    drop(reg);
+    assert_eq!(counters.skipped.load(Ordering::Relaxed), 3);
+    assert_eq!(counters.expired.load(Ordering::Relaxed), 3);
 }

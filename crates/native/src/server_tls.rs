@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -36,14 +36,14 @@ pub(crate) struct ResolverConfig {
 pub(crate) struct ResolverPatch {
     pub(crate) default_cert: Option<Arc<CertifiedKey>>,
     pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
-    pub(crate) replace_sni: Option<HashMap<String, Arc<CertifiedKey>>>,
-    pub(crate) remove_sni: Vec<String>,
-    pub(crate) upsert_sni: HashMap<String, Arc<CertifiedKey>>,
+    pub(crate) replace_sni: Option<HashMap<SniName, Arc<CertifiedKey>>>,
+    pub(crate) remove_sni: Vec<SniName>,
+    pub(crate) upsert_sni: HashMap<SniName, Arc<CertifiedKey>>,
 }
 
 pub(super) type ParsedResolverConfig = (
     Arc<CertifiedKey>,
-    HashMap<String, Arc<CertifiedKey>>,
+    HashMap<SniName, Arc<CertifiedKey>>,
     UnknownSniPolicy,
 );
 
@@ -63,7 +63,7 @@ pub(crate) struct ResolverMetricsSnapshot {
 #[derive(Clone)]
 pub(super) struct ResolverSnapshot {
     pub(super) default_cert: Arc<CertifiedKey>,
-    pub(super) certs_by_name: HashMap<String, Arc<CertifiedKey>>,
+    pub(super) certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
     pub(super) unknown_sni_policy: UnknownSniPolicy,
 }
 
@@ -90,7 +90,7 @@ pub(crate) struct LiveServerCertResolver {
 impl LiveServerCertResolver {
     pub(crate) fn new(
         default_cert: Arc<CertifiedKey>,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
+        certs_by_name: HashMap<SniName, Arc<CertifiedKey>>,
         unknown_sni_policy: UnknownSniPolicy,
     ) -> Self {
         Self {
@@ -105,16 +105,18 @@ impl LiveServerCertResolver {
         }
     }
 
-    pub(crate) fn replace_default(
-        &self,
-        default_cert: Arc<CertifiedKey>,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        inner.default_cert = default_cert;
-        Ok(())
+    /// A poisoned lock is used as it is: every writer checks first and then
+    /// only assigns whole values, so no panic can leave one half made.
+    pub(super) fn read(&self) -> RwLockReadGuard<'_, ResolverSnapshot> {
+        self.inner.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, ResolverSnapshot> {
+        self.inner.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn replace_default(&self, default_cert: Arc<CertifiedKey>) {
+        self.write().default_cert = default_cert;
     }
 
     /// Applies a validated TLS patch under one write lock: whole-map
@@ -122,10 +124,7 @@ impl LiveServerCertResolver {
     /// replacement), then upserts, with the cap enforced on the resulting
     /// map. A refusal returns before anything is stored.
     pub(crate) fn apply_patch(&self, patch: ResolverPatch) -> std::result::Result<(), TlsRefusal> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        let mut inner = self.write();
         let mut next = match patch.replace_sni {
             Some(replacement) => replacement,
             None => inner.certs_by_name.clone(),
@@ -156,77 +155,52 @@ impl LiveServerCertResolver {
         Ok(())
     }
 
-    pub(crate) fn replace_sni_certs(
-        &self,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        inner.certs_by_name = certs_by_name;
-        Ok(())
+    pub(crate) fn replace_sni_certs(&self, certs_by_name: HashMap<SniName, Arc<CertifiedKey>>) {
+        self.write().certs_by_name = certs_by_name;
     }
 
     pub(crate) fn upsert_sni_cert(
         &self,
-        server_name: &str,
+        name: SniName,
         certified_key: Arc<CertifiedKey>,
-    ) -> std::result::Result<String, TlsRefusal> {
-        let normalized =
-            normalize_server_name(server_name).map_err(TlsRefusal::invalid_argument)?;
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
-        if !inner.certs_by_name.contains_key(&normalized)
-            && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
+    ) -> std::result::Result<(), TlsRefusal> {
+        let mut inner = self.write();
+        if !inner.certs_by_name.contains_key(&name) && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
         {
             return Err(sni_cap_refusal());
         }
-        inner
-            .certs_by_name
-            .insert(normalized.clone(), certified_key);
-        Ok(normalized)
-    }
-
-    pub(crate) fn remove_sni_cert(&self, server_name: &str) -> std::result::Result<bool, String> {
-        let normalized = normalize_server_name(server_name)?;
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        Ok(inner.certs_by_name.remove(&normalized).is_some())
-    }
-
-    pub(crate) fn set_unknown_sni_policy(
-        &self,
-        unknown_sni_policy: UnknownSniPolicy,
-    ) -> std::result::Result<(), String> {
-        let mut inner = self
-            .inner
-            .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        inner.unknown_sni_policy = unknown_sni_policy;
+        inner.certs_by_name.insert(name, certified_key);
         Ok(())
     }
 
-    pub(crate) fn tls_snapshot(&self) -> std::result::Result<ResolverTlsSnapshot, String> {
-        let inner = self
-            .inner
-            .read()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        let mut sni_server_names = inner.certs_by_name.keys().cloned().collect::<Vec<_>>();
+    pub(crate) fn remove_sni_cert(&self, normalized: &SniName) -> bool {
+        // The guard ends with this statement, so the removed key is freed
+        // after the lock is released.
+        let removed = self.write().certs_by_name.remove(normalized);
+        removed.is_some()
+    }
+
+    pub(crate) fn set_unknown_sni_policy(&self, unknown_sni_policy: UnknownSniPolicy) {
+        self.write().unknown_sni_policy = unknown_sni_policy;
+    }
+
+    pub(crate) fn tls_snapshot(&self) -> ResolverTlsSnapshot {
+        let inner = self.read();
+        let mut sni_server_names = inner
+            .certs_by_name
+            .keys()
+            .map(|name| name.as_str().to_owned())
+            .collect::<Vec<_>>();
         sni_server_names.sort();
-        Ok(ResolverTlsSnapshot {
+        ResolverTlsSnapshot {
             sni_server_names,
             unknown_sni_policy: inner.unknown_sni_policy,
-        })
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn default_cert_for_test(&self) -> Arc<CertifiedKey> {
-        Arc::clone(&self.inner.read().expect("resolver lock").default_cert)
+        Arc::clone(&self.read().default_cert)
     }
 
     pub(crate) fn metrics_snapshot(&self) -> ResolverMetricsSnapshot {
@@ -243,12 +217,12 @@ mod refusal;
 #[cfg(test)]
 pub(crate) use parse_config::build_live_resolver_from_pem;
 pub(crate) use parse_config::{
-    build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
+    SniName, build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
     normalize_server_name, parse_certified_key, sni_cap_refusal,
 };
 #[cfg(test)]
 use parse_config::{parse_private_key, parse_resolver_config, wildcard_lookup_key};
-pub(crate) use refusal::{TlsRefusal, MAX_SNI_ENTRIES};
+pub(crate) use refusal::{MAX_SNI_ENTRIES, TlsRefusal};
 
 #[cfg(test)]
 #[path = "server_tls_tests.rs"]

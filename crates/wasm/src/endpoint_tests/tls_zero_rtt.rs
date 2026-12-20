@@ -40,10 +40,12 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     // E_INVALID_ARGUMENT error and leaves the previous resolver state untouched.
     let bad = server.update_tls_json("{not-json");
     let bad_result: serde_json::Value = serde_json::from_str(&bad).expect("bad result json");
-    assert!(bad_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_INVALID_ARGUMENT:"));
+    assert!(
+        bad_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_INVALID_ARGUMENT:")
+    );
 
     let after_bad: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
     assert_eq!(after_bad, snapshot);
@@ -92,10 +94,12 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     let invalid = serde_json::json!({ "certPem": "not-a-cert", "keyPem": "not-a-key" }).to_string();
     let invalid_result: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&invalid)).expect("invalid result json");
-    assert!(invalid_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_TLS:"));
+    assert!(
+        invalid_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_TLS:")
+    );
     // Resolver state from the successful rotation above must be unaffected.
     let snapshot_unchanged: serde_json::Value =
         serde_json::from_str(&server.tls_snapshot_json()).expect("unchanged snapshot json");
@@ -120,12 +124,12 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     let a2 = crate::cert::generate("a.example", 14, now_unix - 1).expect("a2 cert");
 
     // Two independent upserts accumulate; neither wipes the other.
-    for (name, gen) in [("a.example", &a), ("b.example", &b)] {
+    for (name, generated) in [("a.example", &a), ("b.example", &b)] {
         let payload = serde_json::json!({
             "sniUpsert": [{
                 "serverName": name,
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             }]
         })
         .to_string();
@@ -216,14 +220,14 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     )
     .expect("generated cert server");
 
-    let gen = crate::cert::generate("cap.example", 14, now_unix).expect("cap cert");
+    let generated = crate::cert::generate("cap.example", 14, now_unix).expect("cap cert");
     // Seed the map to exactly the cap via whole-map replacement.
     let full: Vec<serde_json::Value> = (0..1024)
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("host{i}.example"),
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             })
         })
         .collect();
@@ -243,17 +247,19 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     let payload = serde_json::json!({
         "sniUpsert": [{
             "serverName": "overflow.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("overflow result");
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_LIMIT_EXCEEDED:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_LIMIT_EXCEEDED:")
+    );
 
     assert_eq!(sni_names(&server), expected);
 
@@ -261,8 +267,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     let payload = serde_json::json!({
         "sniUpsert": [{
             "serverName": "host0.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -277,8 +283,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         "sniRemove": ["host1.example"],
         "sniUpsert": [{
             "serverName": "overflow.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -295,8 +301,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("big{i}.example"),
-                "certPem": gen.cert_pem,
-                "keyPem": gen.key_pem,
+                "certPem": generated.cert_pem,
+                "keyPem": generated.key_pem,
             })
         })
         .collect();
@@ -304,10 +310,12 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         &server.update_tls_json(&serde_json::json!({ "sni": over }).to_string()),
     )
     .expect("over result");
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_LIMIT_EXCEEDED:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_LIMIT_EXCEEDED:")
+    );
     assert_eq!(sni_names(&server), expected);
 }
 
@@ -323,8 +331,8 @@ fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
         WasmLimits::default(),
     )
     .expect("generated cert server");
-    let gen = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
-    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": gen.cert_pem, "keyPem": gen.key_pem });
+    let generated = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
+    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": generated.cert_pem, "keyPem": generated.key_pem });
     let apply = |payload: serde_json::Value| -> serde_json::Value {
         serde_json::from_str(&server.update_tls_json(&payload.to_string())).expect("json")
     };
@@ -357,10 +365,12 @@ fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
         "sniRemove": ["KEEP.example", "nope.example"],
         "sniUpsert": [entry("added.example")],
     }));
-    assert!(res["error"]
-        .as_str()
-        .expect("error")
-        .starts_with("E_INVALID_ARGUMENT:"));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_INVALID_ARGUMENT:")
+    );
     assert_eq!(names(), vec!["keep.example".to_string()]);
 
     // A known name, in any case, still removes; a name carried by the same
@@ -389,10 +399,12 @@ fn tls_snapshot_json_on_client_endpoint_has_no_live_resolver() {
 
     let update_result: serde_json::Value =
         serde_json::from_str(&client.update_tls_json("{}")).expect("client update result json");
-    assert!(update_result["error"]
-        .as_str()
-        .expect("error string")
-        .starts_with("E_UNSUPPORTED_ARGUMENT:"));
+    assert!(
+        update_result["error"]
+            .as_str()
+            .expect("error string")
+            .starts_with("E_UNSUPPORTED_ARGUMENT:")
+    );
 }
 
 #[test]
@@ -401,18 +413,28 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let limits = WasmLimits::default();
     let rates = WasmRateLimits::default();
-    let mut server = WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-        true,
+    let mut server = WtEndpoint::with_options(
+        Side::Server,
         saddr,
         caddr,
-        limits.clone(),
-        rates.clone(),
-        true,
-        true,
+        EndpointOptions {
+            limits: limits.clone(),
+            rate_limits: rates.clone(),
+            zero_rtt: ZeroRttMode::SharedProcess,
+            ..EndpointOptions::default()
+        },
     )
     .unwrap();
-    let mut client = WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-        false, caddr, saddr, limits, rates, true, true,
+    let mut client = WtEndpoint::with_options(
+        Side::Client,
+        caddr,
+        saddr,
+        EndpointOptions {
+            limits,
+            rate_limits: rates,
+            zero_rtt: ZeroRttMode::SharedProcess,
+            ..EndpointOptions::default()
+        },
     )
     .unwrap();
     let cid1 = client.connect("localhost") as u32;
@@ -467,17 +489,18 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
 
     // A fresh endpoint sharing the client crypto must still offer 0-RTT, with
     // its own limits' transport.
-    let mut client2 = WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-        false,
+    let mut client2 = WtEndpoint::with_options(
+        Side::Client,
         caddr,
         saddr,
-        WasmLimits {
-            max_streams_per_session_bidi: 3,
-            ..WasmLimits::default()
+        EndpointOptions {
+            limits: WasmLimits {
+                max_streams_per_session_bidi: 3,
+                ..WasmLimits::default()
+            },
+            zero_rtt: ZeroRttMode::SharedProcess,
+            ..EndpointOptions::default()
         },
-        WasmRateLimits::default(),
-        true,
-        true,
     )
     .unwrap();
     let cid2 = client2.connect("localhost");
@@ -547,14 +570,15 @@ fn tls_server_name_from_authority_only_strips_numeric_ports() {
 fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let caddr: SocketAddr = CADDR.parse().unwrap();
-    let (mut server, hash) = WtEndpoint::new_with_generated_cert_with_limits_rate_limits_and_0rtt(
+    let (mut server, hash) = WtEndpoint::new_with_generated_cert_with_options(
         caddr,
         "localhost",
         14,
         time::OffsetDateTime::now_utc().unix_timestamp() - 60,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            zero_rtt: ZeroRttMode::Private,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt server");
     let hashes = crate::verify::PinnedCertVerifier::parse_hashes(&hash).unwrap();
@@ -569,12 +593,13 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
     );
     assert!(!no_0rtt.import_client_ticket("localhost:4433", &forged));
 
-    let mut with_0rtt = WtEndpoint::new_client_pinned_with_limits_rate_limits_and_0rtt(
+    let mut with_0rtt = WtEndpoint::new_client_pinned_with_options(
         saddr,
         hashes,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            zero_rtt: ZeroRttMode::Private,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt pinned client");
     assert!(
@@ -643,26 +668,22 @@ fn client_ticket_vault_fails_closed_without_store_host_or_valid_blob() {
 fn pem_cert_server_pins_supplied_leaf_and_round_trips_qpack_settings() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let gen = crate::cert::generate("pem.test", 14, now_unix).expect("generated cert");
+    let generated = crate::cert::generate("pem.test", 14, now_unix).expect("generated cert");
 
-    let (mut server, hash) =
-        WtEndpoint::new_with_pem_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
-            caddr,
-            &gen.cert_pem,
-            &gen.key_pem,
-            WasmLimits::default(),
-            WasmRateLimits::default(),
-            false,
-            false,
-            CongestionControlMode::Default,
-        )
-        .expect("pem server");
+    let (mut server, hash) = WtEndpoint::new_with_pem_cert_with_options(
+        caddr,
+        &generated.cert_pem,
+        &generated.key_pem,
+        EndpointOptions::default(),
+    )
+    .expect("pem server");
     assert_eq!(
         hash,
         {
             use base64::Engine as _;
             use sha2::Digest as _;
-            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&gen.cert_der))
+            base64::engine::general_purpose::STANDARD
+                .encode(sha2::Sha256::digest(&generated.cert_der))
         },
         "the returned pin must hash the caller's leaf"
     );
@@ -683,15 +704,11 @@ fn pem_cert_server_pins_supplied_leaf_and_round_trips_qpack_settings() {
     server.set_qpack_settings(tuned);
     assert_eq!(server.qpack_settings(), tuned);
 
-    let bad = WtEndpoint::new_with_pem_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
+    let bad = WtEndpoint::new_with_pem_cert_with_options(
         caddr,
         "not-a-cert",
         "not-a-key",
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        false,
-        false,
-        CongestionControlMode::Default,
+        EndpointOptions::default(),
     );
     assert!(bad.is_err(), "malformed PEM must fail closed");
 }
@@ -720,13 +737,13 @@ fn shared_ticket_store_does_not_replace_pinned_client_crypto() {
             h
         })
         .collect();
-    let mut client = WtEndpoint::new_client_pinned_with_limits_rate_limits_0rtt_and_ticket_share(
+    let mut client = WtEndpoint::new_client_pinned_with_options(
         saddr,
         wrong_pin,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
-        true,
+        EndpointOptions {
+            zero_rtt: ZeroRttMode::SharedProcess,
+            ..EndpointOptions::default()
+        },
     )
     .expect("shared-store pinned client");
     assert!(client.enable_0rtt());
@@ -770,21 +787,23 @@ fn shared_ticket_store_does_not_replace_pinned_client_crypto() {
 #[test]
 fn parse_sni_entries_rejects_batches_missing_required_fields() {
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let gen = crate::cert::generate("sni.test", 14, now_unix).expect("generated cert");
+    let generated = crate::cert::generate("sni.test", 14, now_unix).expect("generated cert");
 
-    let missing_name = serde_json::json!([{ "certPem": gen.cert_pem, "keyPem": gen.key_pem }]);
+    let missing_name =
+        serde_json::json!([{ "certPem": generated.cert_pem, "keyPem": generated.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_name)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.serverName missing"
     );
 
-    let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": gen.key_pem }]);
+    let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": generated.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_cert)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.certPem missing"
     );
 
-    let missing_key = serde_json::json!([{ "serverName": "a.test", "certPem": gen.cert_pem }]);
+    let missing_key =
+        serde_json::json!([{ "serverName": "a.test", "certPem": generated.cert_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_key)).unwrap_err(),
         "E_INVALID_ARGUMENT: sni.keyPem missing"
@@ -792,8 +811,8 @@ fn parse_sni_entries_rejects_batches_missing_required_fields() {
 
     let ok = serde_json::json!([{
         "serverName": "a.test",
-        "certPem": gen.cert_pem,
-        "keyPem": gen.key_pem,
+        "certPem": generated.cert_pem,
+        "keyPem": generated.key_pem,
     }]);
     let parsed = parse_sni_entries(Some(&ok)).expect("valid sni batch");
     assert_eq!(parsed.len(), 1);
@@ -830,33 +849,44 @@ fn update_tls_unknown_removal_echoes_the_normalized_name_like_native() {
 fn ticket_storage_and_post_handshake_flush_require_opt_in() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let endpoint = |server, enabled, shared| {
-        WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
-            server,
+    let endpoint = |server, zero_rtt| {
+        WtEndpoint::with_options(
+            if server { Side::Server } else { Side::Client },
             if server { saddr } else { caddr },
             if server { caddr } else { saddr },
-            WasmLimits::default(),
-            WasmRateLimits::default(),
-            enabled,
-            shared,
+            EndpointOptions {
+                zero_rtt,
+                ..EndpointOptions::default()
+            },
         )
         .unwrap()
     };
-    let shared = endpoint(false, true, true).ticket_store.unwrap();
+    let shared = endpoint(false, ZeroRttMode::SharedProcess)
+        .ticket_store
+        .unwrap();
     for server in [false, true] {
-        assert!(endpoint(server, false, false).ticket_store.is_none());
-        let private = endpoint(server, true, false).ticket_store.unwrap();
-        let other = endpoint(server, true, false).ticket_store.unwrap();
+        assert!(endpoint(server, ZeroRttMode::Off).ticket_store.is_none());
+        let private = endpoint(server, ZeroRttMode::Private)
+            .ticket_store
+            .expect("private 0-RTT must build its own ticket store");
+        let other = endpoint(server, ZeroRttMode::Private).ticket_store.unwrap();
         assert!(!std::sync::Arc::ptr_eq(&private, &other));
         assert!(!std::sync::Arc::ptr_eq(&private, &shared));
         assert!(std::sync::Arc::ptr_eq(
-            &endpoint(server, true, true).ticket_store.unwrap(),
+            &endpoint(server, ZeroRttMode::SharedProcess)
+                .ticket_store
+                .unwrap(),
             &shared
         ));
     }
     for enabled in [false, true] {
-        let mut client = endpoint(false, enabled, false);
-        let mut server = endpoint(true, enabled, false);
+        let mode = if enabled {
+            ZeroRttMode::Private
+        } else {
+            ZeroRttMode::Off
+        };
+        let mut client = endpoint(false, mode);
+        let mut server = endpoint(true, mode);
         let id = client.connect("localhost") as u32;
         let h = client.id_to_handle[&id];
         let mut connected = false;

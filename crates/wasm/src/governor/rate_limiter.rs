@@ -28,6 +28,9 @@ pub struct PeerRateLimiter {
 }
 
 impl PeerRateLimiter {
+    // Exception (T2, proposal-p4 4.73): re-validates limits Governor::new
+    // already checked; see the note on Governor::new. Expires with a third
+    // constructor taking the same limits or a validated-options type.
     pub fn new(rate_limits: WasmRateLimits, limits: &WasmLimits) -> Result<Self, String> {
         limits.validate()?;
         rate_limits.validate()?;
@@ -54,7 +57,7 @@ impl PeerRateLimiter {
         now: Instant,
         source: SocketAddr,
         dimension: RateLimitDimension,
-    ) -> Result<(), String> {
+    ) -> Result<(), RateLimitError> {
         self.check_peer(now, PeerKey::from_socket_addr(source), dimension)
     }
 
@@ -63,12 +66,9 @@ impl PeerRateLimiter {
         now: Instant,
         conn: u32,
         dimension: RateLimitDimension,
-    ) -> Result<(), String> {
+    ) -> Result<(), RateLimitError> {
         let Some(peer) = self.connection_owners.get(&conn).copied() else {
-            return Err(format!(
-                "E_INTERNAL: missing peer ownership for {} rate limiting",
-                dimension.error_label()
-            ));
+            return Err(RateLimitError::MissingOwner(dimension));
         };
         self.check_peer(now, peer, dimension)
     }
@@ -78,19 +78,26 @@ impl PeerRateLimiter {
         conn: u32,
         source: SocketAddr,
         now: Instant,
-    ) -> Result<(), String> {
+    ) -> Result<(), RateLimitError> {
         self.release_sessions_of(conn);
         if let Some(previous) = self.connection_owners.remove(&conn) {
             self.decrement_owner(previous, now);
         }
         let peer = PeerKey::from_socket_addr(source);
-        let bucket = self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?;
-        bucket.owner_count = bucket.owner_count.saturating_add(1);
-        bucket.last_touched = now;
+        // Both buckets must exist before either is owned: a refusal from the
+        // second would otherwise leave the first pinned with no connection
+        // recorded to release it.
+        self.ensure_bucket(now, peer, RateLimitDimension::Handshake)?;
         // The aggregate bucket is pinned by live connections too, so an active
         // prefix cannot idle out and hand an attacker a fresh full bucket.
         self.ensure_prefix_bucket(now, peer.aggregate(), RateLimitDimension::Handshake)?;
-        if let Some(bucket) = self.prefix_buckets.get_mut(&peer.aggregate()) {
+        for bucket in [
+            self.buckets.get_mut(&peer),
+            self.prefix_buckets.get_mut(&peer.aggregate()),
+        ]
+        .into_iter()
+        .flatten()
+        {
             bucket.owner_count = bucket.owner_count.saturating_add(1);
             bucket.last_touched = now;
         }
@@ -128,9 +135,9 @@ impl PeerRateLimiter {
     /// Past `handshakesBurst` open sessions from one address the session is
     /// refused with `E_RATE_LIMITED`, as native refuses it. Taking a slot the
     /// session already holds is a no-op.
-    pub fn acquire_session(&mut self, conn: u32, session_id: u64) -> Result<(), String> {
+    pub fn acquire_session(&mut self, conn: u32, session_id: u64) -> Result<(), RateLimitError> {
         let Some(peer) = self.connection_owners.get(&conn).copied() else {
-            return Err("E_INTERNAL: missing peer ownership for session limiting".to_string());
+            return Err(RateLimitError::MissingSessionOwner);
         };
         if self
             .session_slots
@@ -144,7 +151,7 @@ impl PeerRateLimiter {
         // a fresh zero left behind.
         if *open >= self.rate_limits.handshakes_burst {
             self.bump_counter(RateLimitDimension::Handshake);
-            return Err("E_RATE_LIMITED: open sessions per IP limit reached".to_string());
+            return Err(RateLimitError::OpenSessions);
         }
         *open += 1;
         self.session_slots
@@ -201,7 +208,7 @@ impl PeerRateLimiter {
         now: Instant,
         peer: PeerKey,
         dimension: RateLimitDimension,
-    ) -> Result<(), String> {
+    ) -> Result<(), RateLimitError> {
         let peer_config = dimension.bucket_config(&self.rate_limits);
         let prefix_config = dimension.aggregate_bucket_config(&self.rate_limits);
 
@@ -211,45 +218,34 @@ impl PeerRateLimiter {
         self.ensure_bucket(now, peer, dimension)?;
         self.ensure_prefix_bucket(now, peer.aggregate(), dimension)?;
 
-        let peer_ready = {
-            let bucket = self.buckets.get_mut(&peer).expect("bucket just ensured");
-            bucket.last_touched = now;
-            bucket.bucket_mut(dimension).peek(now, peer_config)
-        };
-        let prefix_ready = {
-            let bucket = self
-                .prefix_buckets
-                .get_mut(&peer.aggregate())
-                .expect("prefix bucket just ensured");
-            bucket.last_touched = now;
-            bucket.bucket_mut(dimension).peek(now, prefix_config)
-        };
+        // Both entries exist now, so the entry API only looks them up; it
+        // holds the two disjoint borrows at once instead of looking each
+        // bucket up again to charge it.
+        let rate_limits = &self.rate_limits;
+        let peer_bucket = self
+            .buckets
+            .entry(peer)
+            .or_insert_with(|| PeerBucket::new(now, rate_limits));
+        let prefix_bucket = self
+            .prefix_buckets
+            .entry(peer.aggregate())
+            .or_insert_with(|| PeerBucket::new_aggregate(now, rate_limits));
+        peer_bucket.last_touched = now;
+        prefix_bucket.last_touched = now;
+        let peer_ready = peer_bucket.bucket_mut(dimension).peek(now, peer_config);
+        let prefix_ready = prefix_bucket.bucket_mut(dimension).peek(now, prefix_config);
 
         if peer_ready && prefix_ready {
-            self.buckets
-                .get_mut(&peer)
-                .expect("bucket just ensured")
-                .bucket_mut(dimension)
-                .spend();
-            self.prefix_buckets
-                .get_mut(&peer.aggregate())
-                .expect("prefix bucket just ensured")
-                .bucket_mut(dimension)
-                .spend();
+            peer_bucket.bucket_mut(dimension).spend();
+            prefix_bucket.bucket_mut(dimension).spend();
             return Ok(());
         }
 
         self.bump_counter(dimension);
         if !prefix_ready {
             self.rate_limited_by_prefix_count = self.rate_limited_by_prefix_count.saturating_add(1);
-            return Err(format!(
-                "E_RATE_LIMITED: {} rate limit reached for the peer's network prefix",
-                dimension.error_label()
-            ));
+            return Err(RateLimitError::PrefixLimited(dimension));
         }
-        Err(format!(
-            "E_RATE_LIMITED: {} rate limit reached",
-            dimension.error_label()
-        ))
+        Err(RateLimitError::Limited(dimension))
     }
 }

@@ -9,19 +9,24 @@ CASES = {int(k): v for k, v in json.loads(Path(__file__).with_suffix(".json").re
 PHASES = ("original", "inverted", "restored")
 
 
-def evaluate(code, output, pattern, message, rust, shell=False):
-    if code is None or re.search(r"this test timed out after|test timed out after", output):
+def evaluate(code, output, pattern, message, rust, shell=False, diagnostics=""):
+    # Rust identity and outcome come from stdout only. Product code may write
+    # to stderr in the middle of a libtest result line.
+    evidence = output + "\n" + diagnostics
+    if code is None or re.search(r"this test timed out after|test timed out after", evidence):
         return "timeout"
-    if code < 0 or "panic in a destructor during cleanup" in output:
+    if code < 0 or "panic in a destructor during cleanup" in evidence:
         return "abort"
     if shell:
         if code == 0:
             return "pass"
         return "detected" if code == 1 and output.strip() == message else "wrong-failure"
     if rust:
-        if f"test {pattern} ... ok" in output and "test result: ok. 1 passed;" in output and code == 0:
+        def reported(result):
+            return any(f"test {pattern}{kind} ... {result}" in output for kind in ("", " - should panic"))
+        if reported("ok") and "test result: ok. 1 passed;" in output and code == 0:
             return "pass"
-        failed = (code == 101 and f"test {pattern} ... FAILED" in output
+        failed = (code == 101 and reported("FAILED")
                   and "test result: FAILED. 0 passed; 1 failed;" in output)
     else:
         matches = re.findall(r"^\((pass|fail)\) (.*)$", output, re.M)
@@ -32,15 +37,18 @@ def evaluate(code, output, pattern, message, rust, shell=False):
         failed = code == 1 and any(status == "fail" for status, _ in matches)
     # Bun prints adjacent source (including comments) before the diagnostic.
     # Only the emitted failure, never a source line or test title, can kill.
+    # A should_panic test that returns reports libtest's note, not a panic.
     diagnostic = []
-    active = False
-    for line in output.splitlines():
-        if re.match(r"^\s*\d+ \||^\((?:pass|fail|skip)\)|^\s+at ", line):
-            active = False
-        elif (rust and " panicked at " in line) or (not rust and re.match(r"^(?:error|\w*Error):", line)):
-            active = True
-        if active:
-            diagnostic.append(line)
+    for stream in (output, diagnostics) if rust else (output,):
+        active = False
+        for line in stream.splitlines():
+            if re.match(r"^\s*\d+ \||^\((?:pass|fail|skip)\)|^\s+at ", line):
+                active = False
+            elif (rust and (" panicked at " in line or line.startswith("note: test did not panic as expected"))
+                  or (not rust and re.match(r"^(?:error|\w*Error):", line))):
+                active = True
+            if active:
+                diagnostic.append(line)
     return "detected" if failed and message in "\n".join(diagnostic) else "wrong-failure"
 
 
@@ -71,7 +79,7 @@ def probe(number, work, output, revision, env, run):
     if original.count(before) != 1 or before == after:
         raise ValueError(f"{number}: missing or ambiguous mutation")
     rust = path.endswith(".rs")
-    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
+    command = (["cargo", "test", "--locked", "-p", *(["native", "--lib"] if suite == "native" else ["adversary", "--bin", "adversary"] if suite == "adversary" else ["reference", "--lib"] if suite == "reference" else ["reference", "--bin", suite]), "--", pattern, "--exact"]
                if rust else ["bun", "test", "./" + suite, "-t", pattern])
     if suite in ("early-data", "wtransport-lib", "wtransport-drain", "wtransport-qpack", "wtransport-refuse"):
         target = {"early-data": ["--test", "zero_rtt"], "wtransport-lib": ["--lib"],
@@ -104,7 +112,8 @@ def probe(number, work, output, revision, env, run):
             file.write_text(source)
             hashes[phase] = hashlib.sha256(file.read_bytes()).hexdigest()
             log = output / f"{number}-{phase}.log"
-            code = run(command, work, env, log, 180 if rust else 35)
+            errors = log.with_suffix(".stderr.log") if rust else None
+            code = run(command, work, env, log, 180 if rust else 35, diagnostics=errors)
             codes[phase] = code
             text = log.read_text(errors="replace")
             if python:
@@ -117,7 +126,8 @@ def probe(number, work, output, revision, env, run):
                 else:
                     phases[phase] = "wrong-failure"
             else:
-                phases[phase] = evaluate(code, text, pattern, message, rust, shell)
+                phases[phase] = evaluate(code, text, pattern, message, rust, shell,
+                                         errors.read_text(errors="replace") if errors else "")
             if file.read_text() != source:
                 raise RuntimeError(f"{number}: source changed under test")
     finally:

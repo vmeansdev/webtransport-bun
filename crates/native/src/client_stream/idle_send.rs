@@ -2,13 +2,13 @@
 //! ends it on the peer's STOP_SENDING without a write bridge.
 
 use super::*;
-use crate::stream_fault::StreamFault;
+use crate::stream_fault::{StreamFault, peer_app_code, wire_code};
 use napi::Result;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::oneshot;
 
-impl ClientBidiStreamHandle {
+impl BidiStreamCore {
     pub(super) fn write_state_or_init(&self) -> Result<WriteErrorSlot> {
         let mut slot = self
             .write_error_slot
@@ -101,12 +101,13 @@ pub(super) async fn watch_lazy_send_stop(
         },
         _ = cancel => return,
     };
-    let code = crate::stream_fault::peer_app_code(raw.into_inner());
+    let wire = wire_code(raw);
+    let code = peer_app_code(wire);
     let taken = match lazy.lock() {
         Ok(mut lazy) => {
             let taken = lazy.take();
             if taken.is_some() {
-                state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
+                state.record_fault(StreamFault::peer_stopped(wire));
             }
             taken
         }

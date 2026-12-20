@@ -1,6 +1,13 @@
 //! N-API StreamReadGroup handle and GroupBatch serialization.
+#![expect(
+    unsafe_code,
+    reason = "ToNapiValue for GroupBatch builds the JS array through raw napi_sys calls; each block is one documented call"
+)]
 
 use super::*;
+use crate::promise_napi::SpawnSettled;
+use napi::{Env, JsObject};
+use std::future::Future;
 
 /// The result of one `next()`: drained on the JS thread at resolution, so it
 /// carries everything queued by then rather than what was queued at wake.
@@ -27,7 +34,7 @@ impl ToNapiValue for GroupBatch {
     /// Entries are taken off the queue **one at a time** and each payload is
     /// dropped — releasing its buffer and any receive reservation — as soon
     /// as its JavaScript copy exists, so at any moment at most one entry is
-    /// held twice. The crossing also stops at [`GROUP_CROSSING_MAX_BYTES`]
+    /// held twice. The crossing also stops at `GROUP_CROSSING_MAX_BYTES`
     /// (`take_for_crossing`); what is left stays queued, under its
     /// reservations, for the next `next()`.
     unsafe fn to_napi_value(env: napi::sys::napi_env, val: Self) -> Result<napi::sys::napi_value> {
@@ -35,30 +42,57 @@ impl ToNapiValue for GroupBatch {
             queue.woken = false;
         }
         let mut array = std::ptr::null_mut();
+        // SAFETY: napi calls this with a live `env` on the JS thread, inside a
+        // handle scope that outlives every value made here.
         napi::check_status!(unsafe { napi::sys::napi_create_array(env, &mut array) })?;
         let mut taken = CrossingTally::default();
         while let Some(entry) =
             val.shared
                 .take_for_crossing(&mut taken, val.max_entries, GROUP_CROSSING_MAX_BYTES)
         {
+            // SAFETY: as above.
             let key = unsafe { u32::to_napi_value(env, entry.key)? };
             // Each arm consumes the payload: it is dropped (and its
             // reservation released) when the conversion returns.
             let value = match entry.payload {
+                // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Batch(batch)) => unsafe {
                     CoalescedChunks::to_napi_value(env, batch)?
                 },
+                // SAFETY: as above.
                 GroupPayload::Data(FeedChunk::Single(payload)) => unsafe {
                     PayloadBuffer::to_napi_value(env, payload)?
                 },
+                // SAFETY: as above.
                 GroupPayload::End => unsafe { Null::to_napi_value(env, Null)? },
+                // SAFETY: as above.
                 GroupPayload::Error(code) => unsafe { String::to_napi_value(env, code)? },
             };
             let at = ((taken.entries - 1) * 2) as u32;
+            // SAFETY: as above; `array` and `key` belong to this scope.
             napi::check_status!(unsafe { napi::sys::napi_set_element(env, array, at, key) })?;
+            // SAFETY: as above; `array` and `value` belong to this scope.
             napi::check_status!(unsafe { napi::sys::napi_set_element(env, array, at + 1, value) })?;
         }
         Ok(array)
+    }
+}
+
+/// What a `next()` promise rejects with when its task ends without settling it.
+const NEXT_UNSETTLED: &str = "E_INTERNAL: read group next ended unsettled";
+
+async fn next_batch(shared: Arc<GroupShared>, max_entries: usize) -> Option<GroupBatch> {
+    loop {
+        if shared.is_closed() {
+            return None;
+        }
+        if shared.has_ready() {
+            return Some(GroupBatch {
+                shared,
+                max_entries,
+            });
+        }
+        shared.ready.notified().await;
     }
 }
 
@@ -112,22 +146,22 @@ impl StreamReadGroup {
     }
 
     /// Resolve with up to `max_entries` queued entries once at least one is
-    /// queued (or `wake` was called); null once the group is closed. Never
-    /// rejects.
-    #[napi]
-    pub async fn next(&self, max_entries: u32) -> Option<GroupBatch> {
-        loop {
-            if self.shared.is_closed() {
-                return None;
-            }
-            if self.shared.has_ready() {
-                return Some(GroupBatch {
-                    shared: self.shared.clone(),
-                    max_entries: max_entries as usize,
-                });
-            }
-            self.shared.ready.notified().await;
-        }
+    /// queued (or `wake` was called); null once the group is closed. Rejects
+    /// only if its task ends without settling it. The wait owns the group's
+    /// shared state, never the handle, and settles through promise_napi, so
+    /// a worker torn down with a `next()` pending leaves both intact.
+    #[napi(ts_return_type = "Promise<Array<number | Uint8Array | string | null> | null>")]
+    pub fn next(&self, env: Env, max_entries: u32) -> Result<JsObject> {
+        let batch = self.wait_next(max_entries);
+        env.spawn_settled(NEXT_UNSETTLED, async move { Ok(batch.await) })
+    }
+
+    /// `next()`'s wait, owning the group's shared state.
+    pub(crate) fn wait_next(
+        &self,
+        max_entries: u32,
+    ) -> impl Future<Output = Option<GroupBatch>> + Send + use<> {
+        next_batch(Arc::clone(&self.shared), max_entries as usize)
     }
 
     /// Return `bytes` of credit to stream `key`'s feeder. A key with no live
@@ -198,7 +232,7 @@ impl StreamReadGroup {
         self.shared
             .queue
             .lock()
-            .map(|q| q.entries.len() as u32)
+            .map(|q| q.len() as u32)
             .unwrap_or(0)
     }
 }

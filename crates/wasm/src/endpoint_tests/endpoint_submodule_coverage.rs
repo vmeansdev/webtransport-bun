@@ -3,8 +3,8 @@ use super::*;
 fn establish_loopback_pair() -> (WtEndpoint, WtEndpoint, u32, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     let mut t = Instant::now();
     let mut tx = Vec::new();
@@ -52,7 +52,7 @@ fn connected_opens_control_then_qpack_encoder_then_decoder_streams() {
 fn conn_handshake_confirmed_is_false_while_handshaking_and_true_once_established() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     assert!(!client.conn_handshake_confirmed(cid));
 
@@ -78,17 +78,17 @@ fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and
         WasmLimits::default(),
     )
     .expect("server");
-    let gen = crate::cert::generate("combo.example", 14, now_unix).expect("cert");
+    let generated = crate::cert::generate("combo.example", 14, now_unix).expect("cert");
     let payload = serde_json::json!({
         "sni": [{
             "serverName": "base.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }],
         "sniUpsert": [{
             "serverName": "extra.example",
-            "certPem": gen.cert_pem,
-            "keyPem": gen.key_pem,
+            "certPem": generated.cert_pem,
+            "keyPem": generated.key_pem,
         }]
     })
     .to_string();
@@ -108,7 +108,7 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
     let sid = client
         .sessions
         .get(&h)
-        .and_then(|s| s.connect_stream)
+        .and_then(|s| s.primary.stream())
         .expect("connect sid");
 
     // Split a close capsule across both queued paths. The peer must receive
@@ -186,7 +186,7 @@ fn primary_connect_ended_before_establish_fails_connection_and_stale_waiter_is_s
     let sid = client
         .sessions
         .get(&h)
-        .and_then(|s| s.connect_stream)
+        .and_then(|s| s.primary.stream())
         .expect("connect sid");
 
     // Exercise required_event_slots_for_read on missing stream and missing handle.
@@ -201,7 +201,7 @@ fn primary_connect_ended_before_establish_fails_connection_and_stale_waiter_is_s
     assert_eq!(client.capacity_waiters.len(), 0);
 
     // Simulate primary CONNECT ending before session establishment.
-    client.sessions.get_mut(&h).unwrap().established = false;
+    set_established(&mut client.sessions.get_mut(&h).unwrap().primary, false);
     client.on_connect_stream_ended(h, sid, true);
     let closed = std::iter::from_fn(|| client.poll_event()).any(|e| {
         matches!(
@@ -231,11 +231,19 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
         .get_mut(&h)
         .unwrap()
         .pending_client_connects
-        .insert(stream_id, PendingClientConnect { rx, deadline: None });
+        .insert(
+            stream_id,
+            PendingClientConnect {
+                rx: rx.into(),
+                deadline: None,
+            },
+        );
     client.parse_pending_client_connect(h, stream_id);
-    assert!(client.sessions[&h].pending_client_connects[&stream_id]
-        .rx
-        .is_empty());
+    assert!(
+        client.sessions[&h].pending_client_connects[&stream_id]
+            .rx
+            .is_empty()
+    );
     assert!(client.poll_event().is_none());
     // Only the final field section is missing :status.
     client
@@ -248,9 +256,11 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
         .rx
         .extend_from_slice(&[h3::frame::HEADERS as u8, 0x02, 0x00, 0x00]);
     client.parse_pending_client_connect(h, stream_id);
-    assert!(!client.sessions[&h]
-        .pending_client_connects
-        .contains_key(&stream_id));
+    assert!(
+        !client.sessions[&h]
+            .pending_client_connects
+            .contains_key(&stream_id)
+    );
     let closed = std::iter::from_fn(|| client.poll_event()).any(|e| {
         matches!(
             e,
@@ -269,12 +279,12 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
     let c_connect = client
         .sessions
         .get(&ch)
-        .and_then(|s| s.connect_stream)
+        .and_then(|s| s.primary.stream())
         .expect("c connect");
     let s_connect = server
         .sessions
         .get(&sh)
-        .and_then(|s| s.connect_stream)
+        .and_then(|s| s.primary.stream())
         .expect("s connect");
 
     while client.poll_event().is_some() {}
@@ -287,19 +297,19 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
         .extend_from_slice(&h3::frame_wrap(0x21, b"extension"));
     client.parse_client_connect(ch);
     let s = &client.sessions[&ch];
-    assert!(s.established && !s.connect_closed);
-    assert_eq!(s.connect_stream, Some(c_connect));
+    assert!(s.primary.established() && !s.primary.is_closed());
+    assert_eq!(s.primary.stream(), Some(c_connect));
     assert!(s.connect_rx.is_empty());
     assert!(client.poll_event().is_none());
     {
         let s = client.sessions.get_mut(&ch).unwrap();
-        s.connect_closed = true;
+        set_closed(&mut s.primary, true);
         s.capsules.remove(&c_connect);
         s.connect_rx.extend_from_slice(&[0x00, 0x01, 0x00]);
     }
     client.parse_client_connect(ch);
 
-    assert!(client.sessions[&ch].connect_closed);
+    assert!(client.sessions[&ch].primary.is_closed());
     assert!(client.sessions[&ch].connect_rx.is_empty());
     assert!(!client.sessions[&ch].capsules.contains_key(&c_connect));
     assert!(client.poll_event().is_none());
@@ -318,7 +328,7 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
     let session = &server.sessions[&sh];
     assert!(session.in_streams[&s_connect].buf.is_empty());
     assert!(!session.capsules.contains_key(&s_connect));
-    assert!(session.established && !session.connect_closed);
+    assert!(session.primary.established() && !session.primary.is_closed());
     assert!(server.poll_event().is_none());
 
     // events: poll_transmits drops stale nst_flush_remaining entry for missing connection,
@@ -337,7 +347,7 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
         .insert(
             StreamId::from(VarInt::from_u32(20)),
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: None,
             },
         );
@@ -379,19 +389,21 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
         crate::capsule::varint_capsule_data_frame(crate::capsule::CAPSULE_WT_MAX_STREAM_DATA, 1);
     // Strip DATA frame header (type + len varints) to pass capsule payload directly.
     server.feed_session_capsules(sh, s_connect, &per_stream_capsule[2..]);
-    assert!(server.sessions[&sh].established && !server.sessions[&sh].connect_closed);
+    assert!(
+        server.sessions[&sh].primary.established() && !server.sessions[&sh].primary.is_closed()
+    );
     assert!(server.poll_event().is_none());
 
-    client.sessions.get_mut(&ch).unwrap().established = false;
-    client.sessions.get_mut(&ch).unwrap().connect_closed = false;
+    set_established(&mut client.sessions.get_mut(&ch).unwrap().primary, false);
+    set_closed(&mut client.sessions.get_mut(&ch).unwrap().primary, false);
     client.end_wt_session(ch, c_connect, 0, String::new(), String::new());
 
-    assert!(client.sessions[&ch].connect_closed);
+    assert!(client.sessions[&ch].primary.is_closed());
     assert!(client.poll_event().is_none());
     client.locally_closed.insert(ch);
-    client.sessions.get_mut(&ch).unwrap().connect_closed = false;
+    set_closed(&mut client.sessions.get_mut(&ch).unwrap().primary, false);
     client.fail_session_before_establish(ch, "duplicate".into());
-    assert!(client.sessions[&ch].connect_closed);
+    assert!(client.sessions[&ch].primary.is_closed());
     assert!(client.poll_event().is_none());
 }
 
@@ -428,15 +440,16 @@ fn connect_response_frame_order_before_and_after_success() {
     ] {
         let (mut client, h, id) = client_with_established_peer(2);
         let s = client.sessions.get_mut(&h).unwrap();
-        s.established = false;
-        s.connect_self_opened = true;
-        s.connect_rx = [prefix, vec![0, 0], h3::encode_status_response("200")].concat();
+        s.primary = Primary::pending_opened(s.primary.stream().unwrap());
+        s.connect_rx = [prefix, vec![0, 0], h3::encode_status_response("200")]
+            .concat()
+            .into();
         client.parse_client_connect(h);
         assert_unexpected_frame(&mut client, id);
     }
     for status in ["200", "400"] {
         let (mut client, h, id) = client_with_established_peer(2);
-        client.sessions.get_mut(&h).unwrap().connect_rx = h3::encode_status_response(status);
+        client.sessions.get_mut(&h).unwrap().connect_rx = h3::encode_status_response(status).into();
         client.parse_client_connect(h);
         assert_unexpected_frame(&mut client, id);
     }
@@ -515,7 +528,7 @@ fn secondary_response_data_before_final_headers_closes_both_endpoints() {
             .insert(
                 request,
                 PendingClientConnect {
-                    rx: Vec::new(),
+                    rx: Vec::new().into(),
                     deadline: None,
                 },
             );
@@ -554,7 +567,7 @@ fn established_connect_rejects_headers_on_wire_in_both_directions() {
                 assert!(server.sessions[&sh].extra_sessions.contains(&sid));
                 sid
             } else {
-                client.sessions[&ch].connect_stream.unwrap()
+                client.sessions[&ch].primary.stream().unwrap()
             };
             drain(&mut client);
             drain(&mut server);
@@ -684,7 +697,7 @@ fn secondary_promotion_keeps_the_next_protocol_read_in_the_same_pump() {
         .insert(
             request,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: None,
             },
         );

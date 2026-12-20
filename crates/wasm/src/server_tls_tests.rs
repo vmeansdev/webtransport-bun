@@ -7,8 +7,8 @@ fn independent_leaf_digest(der: &[u8]) -> String {
 }
 
 fn generated_certified_key(common_name: &str) -> Arc<CertifiedKey> {
-    let gen = crate::cert::generate(common_name, 14, 1_700_000_000).expect("cert");
-    certified_key_from_der(gen.cert_der, gen.key_der).expect("certified key")
+    let generated = crate::cert::generate(common_name, 14, 1_700_000_000).expect("cert");
+    certified_key_from_der(generated.cert_der, generated.key_der).expect("certified key")
 }
 
 #[test]
@@ -53,7 +53,10 @@ fn resolver_selects_sni_entry_by_exact_name_case_insensitively() {
     let default = generated_certified_key("default.test");
     let sni_key = generated_certified_key("sni.test");
     let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
-    resolver.set_sni(vec![("sni.test".to_string(), Arc::clone(&sni_key))]);
+    resolver.set_sni(vec![(
+        SniName::parse("sni.test").unwrap(),
+        Arc::clone(&sni_key),
+    )]);
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["sniServerNames"], serde_json::json!(["sni.test"]));
     assert_eq!(
@@ -68,7 +71,7 @@ fn unknown_sni_reject_policy_rejects_and_default_policy_falls_back() {
     let default_hash = default_cert_hash(Some(&default));
     let sni_key = generated_certified_key("known.test");
     let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
-    resolver.set_sni(vec![("known.test".to_string(), sni_key)]);
+    resolver.set_sni(vec![(SniName::parse("known.test").unwrap(), sni_key)]);
     assert_eq!(resolver.default_cert_hash_base64(), default_hash);
 
     assert_eq!(served_leaf(&tls, &resolver, "other.test"), None);
@@ -87,11 +90,9 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
         server_config_with_live_resolver_key(generated_certified_key("default.test")).unwrap();
     let first = generated_certified_key("one.test");
     let second = generated_certified_key("two.test");
-    assert_eq!(
-        resolver.upsert_sni("one.test", Arc::clone(&first)).unwrap(),
-        "one.test"
-    );
-    resolver.upsert_sni("two.test", second).unwrap();
+    let name = |raw: &str| SniName::parse(raw).unwrap();
+    resolver.upsert_sni(name("one.test"), Arc::clone(&first));
+    resolver.upsert_sni(name("two.test"), second);
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
     assert_eq!(
@@ -100,25 +101,21 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
     );
     // Replacing an existing name does not duplicate it.
     let replacement = generated_certified_key("one.test");
-    assert_eq!(
-        resolver
-            .upsert_sni("ONE.TEST", Arc::clone(&replacement))
-            .unwrap(),
-        "one.test"
-    );
+    assert_eq!(name("ONE.TEST"), "one.test");
+    resolver.upsert_sni(name("ONE.TEST"), Arc::clone(&replacement));
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
     assert_eq!(
         served_leaf(&tls, &resolver, "one.test"),
         Some(replacement.cert[0].as_ref().to_vec())
     );
-    assert_eq!(resolver.remove_sni("One.Test"), Ok(true));
+    assert!(resolver.remove_sni(&name("One.Test")));
     assert_eq!(served_leaf(&tls, &resolver, "one.test"), None);
-    assert_eq!(resolver.remove_sni("One.Test"), Ok(false));
+    assert!(!resolver.remove_sni(&name("One.Test")));
     assert_eq!(resolver.sni_names(), vec!["two.test"]);
 
     // Whole-map replacement still works alongside the incremental ops.
-    resolver.set_sni(vec![("three.test".to_string(), first)]);
+    resolver.set_sni(vec![(name("three.test"), first)]);
     assert_eq!(resolver.sni_names(), vec!["three.test"]);
 }
 
@@ -154,21 +151,22 @@ fn certified_key_from_pem_rejects_missing_cert_and_key() {
     let err = certified_key_from_pem("", "").unwrap_err();
     assert_eq!(err, "E_TLS: no certificates in certPem");
 
-    let gen = crate::cert::generate("pem.test", 14, 1_700_000_000).expect("cert");
-    let err = certified_key_from_pem(&gen.cert_pem, "").unwrap_err();
+    let generated = crate::cert::generate("pem.test", 14, 1_700_000_000).expect("cert");
+    let err = certified_key_from_pem(&generated.cert_pem, "").unwrap_err();
     assert_eq!(err, "E_TLS: no private key in keyPem");
 
-    let key = certified_key_from_pem(&gen.cert_pem, &gen.key_pem).expect("parsed pem key");
+    let key =
+        certified_key_from_pem(&generated.cert_pem, &generated.key_pem).expect("parsed pem key");
     assert_eq!(key.cert.len(), 1);
-    assert_eq!(key.cert[0].as_ref(), gen.cert_der);
+    assert_eq!(key.cert[0].as_ref(), generated.cert_der);
 }
 
 #[test]
 fn server_config_with_live_resolver_sets_h3_alpn_and_returns_matching_resolver() {
-    let gen = crate::cert::generate("cfg.test", 14, 1_700_000_000).expect("cert");
-    let expected_hash = independent_leaf_digest(&gen.cert_der);
-    let (cfg, resolver) =
-        server_config_with_live_resolver(gen.cert_der, gen.key_der).expect("server config");
+    let generated = crate::cert::generate("cfg.test", 14, 1_700_000_000).expect("cert");
+    let expected_hash = independent_leaf_digest(&generated.cert_der);
+    let (cfg, resolver) = server_config_with_live_resolver(generated.cert_der, generated.key_der)
+        .expect("server config");
     assert_eq!(cfg.alpn_protocols, vec![b"h3".to_vec()]);
     assert_eq!(resolver.default_cert_hash_base64(), Some(expected_hash));
 }
@@ -210,7 +208,10 @@ fn sni_rules_batches_match_the_shared_fixture() {
     for row in rules()["batches"].as_array().expect("batches") {
         let names = strings(&row["names"]);
         let mut batch = SniNameBatch::new();
-        let got: Result<Vec<String>, String> = names.iter().map(|name| batch.admit(name)).collect();
+        let got: Result<Vec<String>, String> = names
+            .iter()
+            .map(|name| batch.admit(name).map(|n| n.to_string()))
+            .collect();
         match (row.get("normalized"), row.get("refusal")) {
             (Some(want), None) => {
                 let mut keys = got.unwrap_or_else(|e| panic!("{names:?}: {e}"));
@@ -244,7 +245,7 @@ fn sni_rules_removals_match_the_shared_fixture() {
             })
             .collect();
         resolver.set_sni(entries);
-        let got = resolver.remove_sni(remove);
+        let got = SniName::parse(remove).map(|name| resolver.remove_sni(&name));
         match (row.get("removed"), row.get("refusal")) {
             (Some(want), None) => assert_eq!(got, Ok(want.as_bool().unwrap()), "{remove:?}"),
             (None, Some(want)) => {
@@ -462,9 +463,9 @@ fn wildcard_suffix_requires_two_labels_and_matches_only_one_more() {
     let (tls, resolver) =
         server_config_with_live_resolver_key(generated_certified_key("default.test")).unwrap();
     let wildcard = generated_certified_key("wildcard.test");
-    let refusal = resolver.upsert_sni("*.test.", Arc::clone(&wildcard));
+    let refusal = SniName::parse("*.test.");
     assert_eq!(
-        refusal,
+        refusal.map(|name| resolver.upsert_sni(name, Arc::clone(&wildcard))),
         Err("wildcard serverName must include at least two labels after \"*.\"".to_string()),
         "single-label wildcard suffix must be refused"
     );
@@ -472,9 +473,7 @@ fn wildcard_suffix_requires_two_labels_and_matches_only_one_more() {
         resolver.sni_names().is_empty(),
         "invalid wildcard changed the map"
     );
-    resolver
-        .upsert_sni("*.a.test", Arc::clone(&wildcard))
-        .unwrap();
+    resolver.upsert_sni(SniName::parse("*.a.test").unwrap(), Arc::clone(&wildcard));
     assert_eq!(
         served_leaf(&tls, &resolver, "b.a.test"),
         Some(wildcard.cert[0].as_ref().to_vec()),
@@ -489,5 +488,37 @@ fn wildcard_suffix_requires_two_labels_and_matches_only_one_more() {
         served_leaf(&tls, &resolver, "c.b.a.test"),
         None,
         "wildcard matched two labels"
+    );
+}
+
+#[test]
+fn a_poisoned_resolver_still_resolves_counts_and_edits() {
+    let default = generated_certified_key("default.test");
+    let sni_key = generated_certified_key("sni.test");
+    let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
+    resolver.upsert_sni(SniName::parse("sni.test").unwrap(), Arc::clone(&sni_key));
+    let inner = Arc::clone(&resolver.inner);
+    let poisoner = std::thread::spawn(move || {
+        let _guard = inner.lock().unwrap();
+        panic!("poison the resolver lock");
+    });
+    assert!(poisoner.join().is_err());
+    assert!(resolver.inner.is_poisoned());
+
+    assert_eq!(
+        served_leaf(&tls, &resolver, "sni.test"),
+        Some(sni_key.cert[0].as_ref().to_vec()),
+        "a poisoned resolver must still serve a configured name"
+    );
+    let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
+    assert_eq!(snapshot["sniCertSelections"], 1);
+
+    resolver.set_unknown_policy(UnknownSniPolicy::Default);
+    assert!(resolver.remove_sni(&SniName::parse("sni.test").unwrap()));
+    assert!(resolver.sni_names().is_empty());
+    resolver.replace_default(Arc::clone(&sni_key));
+    assert_eq!(
+        resolver.default_cert_hash_base64(),
+        Some(independent_leaf_digest(sni_key.cert[0].as_ref()))
     );
 }

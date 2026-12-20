@@ -1,11 +1,11 @@
-# Standalone workspace for the wasm spike so the parent workspace's
-# aws-lc-rs-based native crate features don't leak into the wasm build.
+# Standalone workspace so the parent workspace's native-only dependencies and
+# features (napi, tokio, wtransport) don't leak into the wasm build.
 [workspace]
 
 [package]
 name = "webtransport-wasm"
 version = "0.0.0"
-edition = "2021"
+edition = "2024"
 publish = false
 
 [lib]
@@ -50,8 +50,41 @@ wasm-bindgen = "0.2"
 [profile.release]
 opt-level = "s"
 
+# The root [workspace.lints] table, copied because this crate is its own
+# workspace. Differences: unsafe_code is forbid (the bridge has no unsafe), and
+# unreachable_pub is not set because `pub` on the #[wasm_bindgen] functions in
+# private bridge modules is what marks the JS export surface. unexpected_cfgs
+# declares the dist-only wt_ship_production cfg.
 [lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wt_ship_production)'] }
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_future = "deny"
+unused_async = "deny"
+or_fun_call = "deny"
+large_futures = "deny"
+large_enum_variant = "deny"
+large_stack_frames = "deny"
+mem_forget = "deny"
+exit = "deny"
 
 # The counted-evictions quinn-proto the native build uses; see
 # vendor/quinn-proto-fork/VENDORED.md. A [patch] only applies in the workspace

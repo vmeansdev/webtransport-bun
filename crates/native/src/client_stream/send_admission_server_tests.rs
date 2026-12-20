@@ -7,8 +7,8 @@ use super::send_budget::Tier;
 use super::*;
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::SessionMetrics;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const STEP: u64 = 16 * 1024;
 const CAP: u64 = 256 * 1024;
@@ -373,6 +373,10 @@ fn wake_front_skips_dead_and_ineligible_sessions_and_wakes_the_first_eligible() 
         // Its place is never let go, so only its metrics going removes it.
         let place = join(&dead, server);
         attempt(&place, &global);
+        #[expect(
+            clippy::mem_forget,
+            reason = "the dead session must keep its place forever so only its metrics going removes it"
+        )]
         std::mem::forget(place);
     }
     [&pa, &pb, &pc].into_iter().for_each(drain);
@@ -726,9 +730,11 @@ async fn a_front_session_whose_half_fills_with_a_stalled_bridge_delays_nobody() 
     assert!(hf.rx.is_empty());
     assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), STEP);
     drop(stalled);
-    assert!(poll_once(&mut wf)
-        .expect("F wakes on local release")
-        .is_ok());
+    assert!(
+        poll_once(&mut wf)
+            .expect("F wakes on local release")
+            .is_ok()
+    );
     assert_eq!(hf.chunk().as_bytes().len() as u64, STEP);
     assert_eq!(f.places(), 0);
     assert_eq!(f.session.queued_bytes_send.load(Ordering::SeqCst), 0);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::SendRefusal;
 
 #[test]
 fn an_empty_target_list_produces_an_empty_envelope() {
@@ -14,9 +15,9 @@ fn every_target_is_attempted_and_a_failure_does_not_stop_the_fan_out() {
     let result = fan_out(5, |index| {
         attempted.push(index);
         if index == 0 {
-            Some("E_SESSION_CLOSED")
+            Err(SendRefusal::SessionClosed)
         } else {
-            None
+            Ok(())
         }
     });
     assert_eq!(
@@ -32,9 +33,9 @@ fn every_target_is_attempted_and_a_failure_does_not_stop_the_fan_out() {
 #[test]
 fn failures_carry_their_own_index_and_code_in_target_order() {
     let result = fan_out(4, |index| match index {
-        1 => Some("E_WOULD_BLOCK"),
-        3 => Some("E_QUEUE_FULL"),
-        _ => None,
+        1 => Err(SendRefusal::WouldBlock),
+        3 => Err(SendRefusal::QueueFull),
+        _ => Ok(()),
     });
     assert_eq!(result.sent, 2);
     assert_eq!(result.failed, &[1, 3]);
@@ -50,9 +51,9 @@ fn sent_and_failed_always_account_for_every_target() {
     for failing in [0usize, 1, 3, 8] {
         let result = fan_out(8, |index| {
             if index < failing {
-                Some("E_SESSION_CLOSED")
+                Err(SendRefusal::SessionClosed)
             } else {
-                None
+                Ok(())
             }
         });
         assert_eq!(result.sent, 8 - failing);
@@ -66,20 +67,18 @@ fn sent_and_failed_always_account_for_every_target() {
     }
 }
 
+/// The wire ids JavaScript reads, and the codes the same refusals carry
+/// everywhere else.
 #[test]
-fn an_unmapped_code_degrades_to_queue_full_rather_than_panicking() {
-    assert_eq!(
-        MirrorFailure::from_code("E_SOMETHING_NEW"),
-        MirrorFailure::QueueFull
-    );
-    assert_eq!(
-        MirrorFailure::from_code("E_SESSION_CLOSED"),
-        MirrorFailure::SessionClosed
-    );
-    assert_eq!(
-        MirrorFailure::from_code("E_WOULD_BLOCK"),
-        MirrorFailure::WouldBlock
-    );
+fn each_refusal_keeps_its_wire_id_and_code() {
+    for (refusal, wire, code) in [
+        (SendRefusal::SessionClosed, 1, "E_SESSION_CLOSED"),
+        (SendRefusal::QueueFull, 2, "E_QUEUE_FULL"),
+        (SendRefusal::WouldBlock, 3, "E_WOULD_BLOCK"),
+    ] {
+        assert_eq!(MirrorFailure::from_refusal(refusal) as u8, wire);
+        assert_eq!(refusal.code(), code);
+    }
 }
 
 #[test]
@@ -88,7 +87,7 @@ fn the_over_cap_tail_is_reported_rather_than_dropped() {
     let mut attempted = Vec::new();
     let result = fan_out(cap + 3, |index| {
         attempted.push(index);
-        None
+        Ok(())
     });
     assert_eq!(
         attempted,

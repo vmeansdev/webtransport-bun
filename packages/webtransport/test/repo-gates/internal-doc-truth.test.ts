@@ -289,8 +289,8 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					"env.spawn_future(async move { send_datagram_for_session(&id, &bytes).await })",
-					"env.spawn_future(async move { RUNTIME.spawn(async move { send_datagram_for_session(&id, &bytes).await }).await })",
+					"env.spawn_settled(UNSETTLED, async move { send_datagram_for_session(&id, &bytes).await })",
+					"env.spawn_settled(UNSETTLED, async move { RUNTIME.spawn(async move { send_datagram_for_session(&id, &bytes).await }).await })",
 				),
 			);
 		});
@@ -306,8 +306,8 @@ describe("documentation truth policy", () => {
 			writeFileSync(
 				path,
 				readFileSync(path, "utf8").replace(
-					"env.spawn_future(async move { discard_datagram_for_session(&id, timeout).await })",
-					"env.spawn_future(async move { RUNTIME.spawn(async move { discard_datagram_for_session(&id, timeout).await }).await })",
+					"env.spawn_settled(UNSETTLED, async move { discard_datagram_for_session(&id, timeout).await })",
+					"env.spawn_settled(UNSETTLED, async move { RUNTIME.spawn(async move { discard_datagram_for_session(&id, timeout).await }).await })",
 				),
 			);
 		});
@@ -343,19 +343,19 @@ describe("documentation truth policy", () => {
 			);
 		});
 
-		it(`requires ${name}_inner to use env.spawn_future directly`, () => {
+		it(`requires ${name}_inner to use env.spawn_settled directly`, () => {
 			const result = replaceClient(
 				"session_ops.rs",
-				`env.spawn_future(async move { Ok(${call}) })`,
-				`other.spawn_future(async move { Ok(${call}) })`,
+				`env.spawn_settled(UNSETTLED, async move { Ok(${call}) })`,
+				`other.spawn_settled(UNSETTLED, async move { Ok(${call}) })`,
 			);
 			expect(result.status).toBe(1);
 			expect(result.stderr).toContain(
-				`${name}_inner must return env.spawn_future directly`,
+				`${name}_inner must return env.spawn_settled directly`,
 			);
 		});
 
-		it(`rejects a redirected ${name} read even inside env.spawn_future`, () => {
+		it(`rejects a redirected ${name} read even inside env.spawn_settled`, () => {
 			const result = replaceClient(
 				"session_ops.rs",
 				call,

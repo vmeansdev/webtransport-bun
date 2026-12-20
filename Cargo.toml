@@ -4,8 +4,43 @@ members = [
   "crates/reference",
   "crates/adversary",
 ]
-resolver = "2"
+resolver = "3"
 exclude = ["vendor"]
+
+# Shared lint policy; every member opts in with `[lints] workspace = true`.
+# Exceptions are narrow `#[expect(lint, reason = "...")]` attributes, which
+# fail the build once they go stale. clippy.toml relaxes unwrap, expect,
+# panic, print and dbg for test code only.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+let_underscore_future = "deny"
+unused_async = "deny"
+or_fun_call = "deny"
+large_futures = "deny"
+large_enum_variant = "deny"
+large_stack_frames = "deny"
+mem_forget = "deny"
+exit = "deny"
 
 [workspace.dependencies]
 # Fork of BiagioFesta/wtransport carrying 0-RTT support, the WebTransport
@@ -14,6 +49,14 @@ exclude = ["vendor"]
 # the maintenance obligations this git dependency creates (advisory watch,
 # Dependabot blindness, rev reachability).
 wtransport = { git = "https://github.com/vmeansdev/wtransport", rev = "c1888a890525ad79b58a3f1970afcfdec60d46f7", features = ["dangerous-configuration", "quinn"] }
+
+# Shared by more than one member. Members add their own features; rustls
+# defaults are off so each member names the providers it compiles.
+libc = "0.2"
+rustls = { version = "0.23", default-features = false }
+serde_json = "1"
+socket2 = "0.6.5"
+tokio = "1"
 
 # Reviewed local changes to the pinned fork live in vendor/wtransport-fork
 # (verbatim c1888a89 plus scoped commits); see vendor/wtransport-fork/VENDORED.md.

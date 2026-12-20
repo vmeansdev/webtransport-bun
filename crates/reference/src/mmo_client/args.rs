@@ -38,7 +38,12 @@ where
 }
 
 pub(super) fn parse_args() -> Result<Options, Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
+    parse_args_from(std::env::args().skip(1))
+}
+
+pub(super) fn parse_args_from(
+    mut args: impl Iterator<Item = String>,
+) -> Result<Options, Box<dyn std::error::Error>> {
     let mut o = Options::defaults();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -182,34 +187,32 @@ pub(super) fn parse_args() -> Result<Options, Box<dyn std::error::Error>> {
                 o.raid_membership_explicit = match args.next().as_deref() {
                     Some("explicit") => true,
                     Some("legacy") => false,
-                    other => {
-                        return Err(format!(
+                    other => return Err(format!(
                         "mmo-client: --raid-membership must be explicit or legacy, got {other:?}"
                     )
-                        .into())
-                    }
+                    .into()),
                 }
             }
             "--storm-timeline" => {
-                o.storm_anchored = match args.next().as_deref() {
-                    Some("anchored") => true,
-                    Some("legacy") => false,
-                    other => {
-                        return Err(format!(
+                o.storm_anchored =
+                    match args.next().as_deref() {
+                        Some("anchored") => true,
+                        Some("legacy") => false,
+                        other => return Err(format!(
                             "mmo-client: --storm-timeline must be anchored or legacy, got {other:?}"
                         )
-                        .into())
+                        .into()),
                     }
-                }
             }
             _ => {}
         }
     }
     validate_connect_concurrency(o.connect_concurrency)?;
     validate_arms_options(&o)?;
+    o.phase_barrier = phase_barrier_config(&o)?;
     o.receiver_diagnostic.validate(o.endpoints)?;
-    validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;
-    validate_endpoint_configuration(
+    o.driving_sessions = validate_active_workload_sessions(o.sessions, o.active_workload_sessions)?;
+    o.endpoint_config = validate_endpoint_configuration(
         o.endpoints,
         o.bind_default,
         o.fixed_source_port_base,

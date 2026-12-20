@@ -3,8 +3,10 @@
 use super::*;
 
 impl WtEndpoint {
+    /// Queue `ev` for the host. Every event but a close (see
+    /// [`WtEvent::is_close`]) stops at [`MAX_PENDING_EVENTS`].
     pub(super) fn try_push_event(&mut self, ev: WtEvent) -> Result<(), Cow<'static, str>> {
-        if self.events.len() >= MAX_PENDING_EVENTS {
+        if !ev.is_close() && self.events.len() >= MAX_PENDING_EVENTS {
             return Err("E_QUEUE_FULL: event queue item cap reached".into());
         }
         let reservation = match &ev {
@@ -33,7 +35,15 @@ impl WtEndpoint {
                     .map(Some),
                 None => Err("E_INTERNAL: stream data for a stream without a session".into()),
             },
-            _ => Ok(None),
+            WtEvent::Connected { .. }
+            | WtEvent::SessionEstablished { .. }
+            | WtEvent::ConnectionClosed { .. }
+            | WtEvent::StreamOpened { .. }
+            | WtEvent::StreamReset { .. }
+            | WtEvent::StreamStopped { .. }
+            | WtEvent::StreamFinished { .. }
+            | WtEvent::SessionClosed { .. }
+            | WtEvent::SessionDraining { .. } => Ok(None),
         };
         match reservation {
             Ok(host_reservation) => {
@@ -51,7 +61,22 @@ impl WtEndpoint {
         }
     }
 
+    // Exception (P1, proposal-p4 4.61): this, `next_timeout_ms`,
+    // `handle_timeout` and `read_streams` scan every connection or stream per
+    // call. Spec 3.16 deferred them until measured; the browser engine
+    // typically holds one connection, and a readable set or timer heap would
+    // change event ordering in the sans-IO engine (CONNECT-last reads). Expires
+    // on a WASM server-mode benchmark with more than about 16 connections, or a
+    // profile attributing poll time to these scans.
     pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
+        self.poll_transmits_into(now, |packet, destination| {
+            out.push((packet.to_vec(), destination));
+        });
+    }
+
+    /// [`Self::poll_transmits`], handing each packet to `sink` straight from
+    /// the endpoint's scratch buffer instead of owning a copy of it.
+    pub fn poll_transmits_into(&mut self, now: Instant, mut sink: impl FnMut(&[u8], SocketAddr)) {
         self.note_now(now);
         // While NST flush is pending, drive connections so crypto tickets are
         // emitted even when the UDP loop is quiet after SessionEstablished.
@@ -75,19 +100,22 @@ impl WtEndpoint {
         // Reap before collecting `endpoint_tx`: the reaper flushes each closed
         // connection's CONNECTION_CLOSE into it.
         self.reap_locally_closed(now);
-        out.append(&mut self.endpoint_tx);
+        for (packet, destination) in self.endpoint_tx.drain(..) {
+            sink(&packet, destination);
+        }
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
             // A stream finished or stopped by a public call returned its credit
             // since the last `drive`; send the grant with this flight.
             self.emit_flow_grants(h);
             if let Some(conn) = self.conns.get_mut(&h) {
-                drain_conn_transmits(conn, now, out);
+                drain_conn_transmits(conn, now, &mut self.transmit_scratch, &mut sink);
             }
         }
     }
 
     /// Milliseconds until the soonest connection timer, or -1 if none.
+    // Rescans every connection and session: see the exception on poll_transmits.
     pub fn next_timeout_ms(&mut self) -> f64 {
         let now = Instant::now();
         let mut soonest: Option<Instant> = None;
@@ -98,12 +126,11 @@ impl WtEndpoint {
         }
         // Pending CONNECT / post-accept handshake deadlines (unestablished).
         for s in self.sessions.values() {
-            if should_track_connect_deadline(s.established, s.connect_closed)
-                || session_less_after_handshake(s.established, s.active_wt_count())
+            if (s.primary.awaiting_establish()
+                || session_less_after_handshake(s.primary.established(), s.active_wt_count()))
+                && let Some(t) = s.connect_deadline
             {
-                if let Some(t) = s.connect_deadline {
-                    soonest = sooner_deadline(soonest, t);
-                }
+                soonest = sooner_deadline(soonest, t);
             }
             for pending in s.pending_client_connects.values() {
                 if let Some(t) = pending.deadline {
@@ -114,15 +141,16 @@ impl WtEndpoint {
         next_timeout_value(now, soonest)
     }
 
+    // Drives every stream whatever fired: see the exception on poll_transmits.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.note_now(now);
         self.handle_closing_timeouts(now);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
-            if let Some(c) = self.conns.get_mut(h) {
-                if c.poll_timeout().is_some_and(|t| t <= now) {
-                    c.handle_timeout(now);
-                }
+            if let Some(c) = self.conns.get_mut(h)
+                && c.poll_timeout().is_some_and(|t| t <= now)
+            {
+                c.handle_timeout(now);
             }
         }
         // Fail any session whose post-accept / client CONNECT deadline passed
@@ -130,9 +158,7 @@ impl WtEndpoint {
         let expired: Vec<ConnectionHandle> = self
             .sessions
             .iter()
-            .filter(|(_, s)| {
-                connect_deadline_expired(s.established, s.connect_closed, s.connect_deadline, now)
-            })
+            .filter(|(_, s)| connect_deadline_expired(s.primary, s.connect_deadline, now))
             .map(|(h, _)| *h)
             .collect();
         for h in expired {
@@ -154,7 +180,7 @@ impl WtEndpoint {
             .filter(|(h, s)| {
                 !self.locally_closed.contains(h)
                     && idle_deadline_expired(
-                        s.established,
+                        s.primary.established(),
                         s.active_wt_count(),
                         s.connect_deadline,
                         now,
@@ -246,22 +272,29 @@ impl WtEndpoint {
     }
 }
 
+/// Hand `conn`'s transmits to `sink` from the endpoint's `scratch`.
 pub(super) fn drain_conn_transmits(
     conn: &mut Connection,
     now: Instant,
-    out: &mut Vec<(Vec<u8>, SocketAddr)>,
+    scratch: &mut Vec<u8>,
+    sink: &mut impl FnMut(&[u8], SocketAddr),
 ) {
-    let mtu = conn.current_mtu() as usize;
-    // One scratch buffer for the whole drain. quinn-proto writes each packet
-    // from offset 0, so it must be empty at every poll_transmit call.
-    let mut scratch = Vec::with_capacity(mtu);
+    scratch.reserve(conn.current_mtu() as usize);
     loop {
+        // quinn-proto writes each packet from offset 0, so the scratch must
+        // be empty at every poll_transmit call.
         scratch.clear();
-        match conn.poll_transmit(now, 1, &mut scratch) {
-            // Sized to the packet rather than the MTU: most transmits (ACKs,
-            // probes) are a fraction of it.
-            Some(t) => out.push((scratch.as_slice().to_vec(), t.destination)),
+        match conn.poll_transmit(now, 1, scratch) {
+            Some(t) => sink(scratch, t.destination),
             None => break,
         }
     }
+}
+
+/// A sink that keeps each packet in `tx`, sized to the packet rather than the
+/// MTU: most transmits (ACKs, probes) are a fraction of it.
+pub(super) fn owned_into(
+    tx: &mut Vec<(Vec<u8>, SocketAddr)>,
+) -> impl FnMut(&[u8], SocketAddr) + '_ {
+    move |packet, destination| tx.push((packet.to_vec(), destination))
 }

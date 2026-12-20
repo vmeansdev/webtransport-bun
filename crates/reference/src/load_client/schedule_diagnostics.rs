@@ -3,7 +3,7 @@ use super::{ArrivalProfile, ClientMode, Counters, DatagramSchedule};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 pub(super) struct Diagnostics {
@@ -17,15 +17,21 @@ impl Diagnostics {
             reports: Mutex::new(Vec::new()),
         })
     }
+    /// `record` runs in `SessionDiagnostic::drop`, so a panic here during
+    /// unwinding would abort. A push leaves the Vec consistent, and `write`
+    /// rejects a missing or duplicate report, so recovering hides nothing.
+    fn reports(&self) -> MutexGuard<'_, Vec<Report>> {
+        self.reports.lock().unwrap_or_else(PoisonError::into_inner)
+    }
     fn record(&self, report: Report) {
-        self.reports.lock().unwrap().push(report);
+        self.reports().push(report);
     }
     pub(super) fn write(
         &self,
         expected: usize,
         counters: &Counters,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let mut reports = self.reports.lock().unwrap();
+        let mut reports = self.reports();
         reports.sort_by_key(|r| r.index);
         if reports.len() != expected || reports.iter().enumerate().any(|(i, r)| i != r.index) {
             return Err("missing or duplicate schedule diagnostics".into());
@@ -55,19 +61,24 @@ impl Diagnostics {
                 == c.streams_err.load(Ordering::Acquire)
     }
 }
-#[allow(clippy::too_many_arguments)]
+/// The diagnostic accounts only for the uniform timer workload: refuse any
+/// other run before it starts. `reader` is set when LOAD_READER_TOKEN is.
 pub(super) fn validate(
-    mode: ClientMode,
-    arrival: ArrivalProfile,
-    stamp: bool,
-    payload: usize,
-    dg: u64,
-    streams: u64,
-    duration: Duration,
-    ramp: Duration,
-    skip_probes: bool,
+    options: &super::RunOptions<'_>,
     reader: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let &super::RunOptions {
+        mode,
+        arrival,
+        latency_stamp: stamp,
+        payload_bytes: payload,
+        datagrams_per_sec: dg,
+        streams_per_sec: streams,
+        duration,
+        ramp,
+        skip_probes,
+        ..
+    } = options;
     if mode != ClientMode::Load
         || arrival != ArrivalProfile::Uniform
         || stamp
@@ -96,7 +107,7 @@ use report::{Report, StreamStage};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::{test_gate, GatePoint, TestStreamGate};
+pub(super) use tests::{GatePoint, TestStreamGate, test_gate};
 
 // The guard records cancellation even when the session future is dropped during an await.
 pub(super) struct SessionDiagnostic<'a> {
@@ -104,7 +115,10 @@ pub(super) struct SessionDiagnostic<'a> {
     report: Option<Report>,
 }
 impl<'a> SessionDiagnostic<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the CLI workload options the diagnostic applies to"
+    )]
     pub(super) fn new(
         store: Option<&'a Diagnostics>,
         index: usize,

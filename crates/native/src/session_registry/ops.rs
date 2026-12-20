@@ -40,27 +40,27 @@ pub fn owner_entry_count(owner_server_id: u64) -> usize {
         .count()
 }
 
+/// The ends of a new session's queues that its tasks own, plus the session
+/// metrics the ingress task captures before any teardown race.
+pub struct InsertedSession {
+    pub dgram_tx: mpsc::Sender<DatagramSlot>,
+    pub bidi_accept_tx: mpsc::Sender<Box<ClientBidiStreamHandle>>,
+    pub uni_accept_tx: mpsc::Sender<Box<ClientUniRecvHandle>>,
+    pub create_bi_rx: mpsc::Receiver<CreateBiReq>,
+    pub create_uni_rx: mpsc::Receiver<CreateUniReq>,
+    pub session_metrics: Arc<SessionMetrics>,
+}
+
 /// Insert a new session into the registry.
-/// Returns the bounded channel endpoints plus session metrics and the datagram
-/// capacity notifier captured by the ingress task before any teardown race.
 /// Caller must spawn: dgram forward, bidi accept forward, uni accept forward, create_bi handler, create_uni handler.
-#[allow(clippy::type_complexity)]
 pub fn insert(
     session_id: String,
     owner_server_id: u64,
     conn: Connection,
     metrics: Arc<ServerMetrics>,
     limits: crate::limits::Limits,
-    is_0rtt: bool,
-) -> (
-    mpsc::Sender<DatagramSlot>,
-    mpsc::Sender<Box<ClientBidiStreamHandle>>,
-    mpsc::Sender<Box<ClientUniRecvHandle>>,
-    mpsc::Receiver<CreateBiReq>,
-    mpsc::Receiver<CreateUniReq>,
-    Arc<SessionMetrics>,
-    Arc<Notify>,
-) {
+    arrival: super::Arrival,
+) -> InsertedSession {
     let (dgram_tx, dgram_rx) = mpsc::channel(DGRAM_CHANNEL_CAPACITY);
     let (bidi_accept_tx, bidi_accept_rx) = mpsc::channel(STREAM_ACCEPT_CAPACITY);
     let (uni_accept_tx, uni_accept_rx) = mpsc::channel(STREAM_ACCEPT_CAPACITY);
@@ -68,7 +68,6 @@ pub fn insert(
     let (create_uni_tx, create_uni_rx) = mpsc::channel(64);
     let session_metrics = Arc::new(SessionMetrics::default());
     let stream_capacity_notify = Arc::new(Notify::new());
-    let datagram_capacity_notify = Arc::new(Notify::new());
     let datagram_lifecycle_notify = session_metrics.lifecycle.notifier();
     let datagram_lifecycle_closed = session_metrics.lifecycle.flag();
     let bidi_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
@@ -82,14 +81,12 @@ pub fn insert(
         create_bi_tx,
         create_uni_tx,
         stream_capacity_notify,
-        datagram_capacity_notify: Arc::clone(&datagram_capacity_notify),
         datagram_lifecycle_notify,
         datagram_lifecycle_closed,
         bidi_discard,
         uni_discard,
         limits,
-        is_0rtt,
-        handshake_confirmed: Arc::new(AtomicBool::new(!is_0rtt)),
+        zero_rtt: ZeroRttState::new(arrival),
     };
     REGISTRY.insert(
         session_id,
@@ -99,22 +96,18 @@ pub fn insert(
             live: Some(state),
         },
     );
-    (
+    InsertedSession {
         dgram_tx,
         bidi_accept_tx,
         uni_accept_tx,
         create_bi_rx,
         create_uni_rx,
         session_metrics,
-        datagram_capacity_notify,
-    )
+    }
 }
 
-/// 0-RTT status of a session: (is_0rtt, handshake_confirmed flag).
-pub fn zero_rtt_state(session_id: &str) -> Option<(bool, Arc<AtomicBool>)> {
-    with_live(session_id, |_, entry| {
-        (entry.is_0rtt, Arc::clone(&entry.handshake_confirmed))
-    })
+pub fn zero_rtt_state(session_id: &str) -> Option<ZeroRttState> {
+    with_live(session_id, |_, entry| entry.zero_rtt.clone())
 }
 
 pub fn get_stream_capacity_notify(session_id: &str) -> Option<Arc<Notify>> {
@@ -154,14 +147,25 @@ pub(crate) fn stream_driver_state(
 /// N-API call — a batch shares the lookup across its elements, and looking it
 /// up per element would put a registry hit back on the hot path batching exists
 /// to relieve.
-pub type DatagramSendState = (
-    Connection,
-    Arc<ServerMetrics>,
-    Arc<SessionMetrics>,
-    crate::limits::Limits,
-    Arc<Notify>,
-    Arc<AtomicBool>,
-);
+#[derive(Clone)]
+pub struct DatagramSendState {
+    pub conn: Connection,
+    pub metrics: Arc<ServerMetrics>,
+    pub session_metrics: Arc<SessionMetrics>,
+    pub limits: crate::limits::Limits,
+    pub lifecycle_closed: Arc<AtomicBool>,
+}
+
+impl DatagramSendState {
+    pub fn capacity(&self) -> super::DatagramCapacity<'_> {
+        super::DatagramCapacity {
+            metrics: &self.metrics,
+            session_metrics: &self.session_metrics,
+            lifecycle_closed: &self.lifecycle_closed,
+            limits: &self.limits,
+        }
+    }
+}
 
 pub fn get_datagram_send_state(session_id: &str) -> Option<DatagramSendState> {
     with_live(session_id, send_state_of)
@@ -186,85 +190,78 @@ pub fn get_datagram_send_state_for_owner(
 }
 
 fn send_state_of(entry: &SessionEntry, state: &SessionState) -> DatagramSendState {
-    (
-        entry.conn.clone(),
-        Arc::clone(&state.metrics),
-        Arc::clone(&state.session_metrics),
-        state.limits.clone(),
-        Arc::clone(&state.datagram_capacity_notify),
-        Arc::clone(&state.datagram_lifecycle_closed),
-    )
+    DatagramSendState {
+        conn: entry.conn.clone(),
+        metrics: Arc::clone(&state.metrics),
+        session_metrics: Arc::clone(&state.session_metrics),
+        limits: state.limits.clone(),
+        lifecycle_closed: Arc::clone(&state.datagram_lifecycle_closed),
+    }
 }
 
 pub fn get_limits(session_id: &str) -> Option<crate::limits::Limits> {
     with_live(session_id, |_, entry| entry.limits.clone())
 }
 
+/// A live session's connection and the senders that open streams on it.
+pub struct SessionHandles {
+    pub conn: Connection,
+    pub metrics: Arc<ServerMetrics>,
+    pub create_bi_tx: mpsc::Sender<CreateBiReq>,
+    pub create_uni_tx: mpsc::Sender<CreateUniReq>,
+}
+
 /// Look up session state by id. Returns None if not found or session closed.
-#[allow(clippy::type_complexity)]
-pub fn get(
-    session_id: &str,
-) -> Option<(
-    Connection,
-    Arc<Mutex<mpsc::Receiver<DatagramSlot>>>,
-    Arc<ServerMetrics>,
-    Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
-    Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
-    mpsc::Sender<CreateBiReq>,
-    mpsc::Sender<CreateUniReq>,
-)> {
-    with_live(session_id, |entry, state| {
-        (
-            entry.conn.clone(),
-            Arc::clone(&state.dgram_rx),
-            Arc::clone(&state.metrics),
-            Arc::clone(&state.bidi_accept_rx),
-            Arc::clone(&state.uni_accept_rx),
-            state.create_bi_tx.clone(),
-            state.create_uni_tx.clone(),
-        )
+pub fn get(session_id: &str) -> Option<SessionHandles> {
+    with_live(session_id, |entry, state| SessionHandles {
+        conn: entry.conn.clone(),
+        metrics: Arc::clone(&state.metrics),
+        create_bi_tx: state.create_bi_tx.clone(),
+        create_uni_tx: state.create_uni_tx.clone(),
     })
 }
 
-/// Return the accepted-stream queues plus the close signal used to interrupt
-/// a JS accept pull that is parked while the session is being removed.
-#[allow(clippy::type_complexity)]
-pub fn get_stream_accept_state(
-    session_id: &str,
-) -> Option<(
-    Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
-    Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
-    Arc<AtomicBool>,
-    Arc<Notify>,
-)> {
-    with_live(session_id, |_, entry| {
-        (
-            Arc::clone(&entry.bidi_accept_rx),
-            Arc::clone(&entry.uni_accept_rx),
-            Arc::clone(&entry.datagram_lifecycle_closed),
-            Arc::clone(&entry.datagram_lifecycle_notify),
-        )
+/// The accepted-stream queues plus the close signal used to interrupt a JS
+/// accept pull that is parked while the session is being removed.
+///
+/// Exception (T5): the queue locks stay `pub` fields. `native` is a cdylib, so
+/// this is no Rust API and cannot leak to another crate, and a wrapper would
+/// churn every reader of these fields for no change in behaviour. Expires if
+/// `native` gains an rlib crate type or a Rust consumer.
+pub struct StreamAcceptState {
+    pub bidi_rx: Arc<Mutex<mpsc::Receiver<Box<ClientBidiStreamHandle>>>>,
+    pub uni_rx: Arc<Mutex<mpsc::Receiver<Box<ClientUniRecvHandle>>>>,
+    pub closed: Arc<AtomicBool>,
+    pub closed_notify: Arc<Notify>,
+}
+
+pub fn get_stream_accept_state(session_id: &str) -> Option<StreamAcceptState> {
+    with_live(session_id, |_, entry| StreamAcceptState {
+        bidi_rx: Arc::clone(&entry.bidi_accept_rx),
+        uni_rx: Arc::clone(&entry.uni_accept_rx),
+        closed: Arc::clone(&entry.datagram_lifecycle_closed),
+        closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),
     })
 }
 
-/// Return the datagram queue plus the signals a parked read waits on.
+/// The datagram queue plus the signals a parked read waits on.
 ///
 /// The sticky flag and the dedicated lifecycle notifier travel together so a
 /// reader that captured this state before registry removal still observes the
 /// close: the flag is stored with `Release` before the notify fires.
-#[allow(clippy::type_complexity)]
-pub fn get_datagram_read_state(
-    session_id: &str,
-) -> Option<(
-    Arc<Mutex<mpsc::Receiver<DatagramSlot>>>,
-    Arc<AtomicBool>,
-    Arc<Notify>,
-)> {
-    with_live(session_id, |_, entry| {
-        (
-            Arc::clone(&entry.dgram_rx),
-            Arc::clone(&entry.datagram_lifecycle_closed),
-            Arc::clone(&entry.datagram_lifecycle_notify),
-        )
+///
+/// Exception (T5): `rx` stays a `pub` queue lock for the same reason as
+/// [`StreamAcceptState`]; expires under the same condition.
+pub struct DatagramReadState {
+    pub rx: Arc<Mutex<mpsc::Receiver<DatagramSlot>>>,
+    pub closed: Arc<AtomicBool>,
+    pub closed_notify: Arc<Notify>,
+}
+
+pub fn get_datagram_read_state(session_id: &str) -> Option<DatagramReadState> {
+    with_live(session_id, |_, entry| DatagramReadState {
+        rx: Arc::clone(&entry.dgram_rx),
+        closed: Arc::clone(&entry.datagram_lifecycle_closed),
+        closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),
     })
 }

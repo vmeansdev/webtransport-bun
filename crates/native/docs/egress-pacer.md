@@ -127,15 +127,15 @@ does not hold a thread, and a soak does not accumulate them. Submission is a
 mutex + `VecDeque` push + condvar notify: the JS thread's per-call cost is one
 lock, one `Arc<Vec<u8>>` clone and one `Vec<String>` move, independent of `N`.
 
-The idle exit clears `thread_running` inside the same critical section that saw
+The idle exit moves the worker from `Running` to `Stopped` inside the same critical section that saw
 the queue empty, which is what keeps a respawn from racing a still-running
 thread — two schedules on one queue is two cursors, and two cursors is twice the
-configured rate. On abnormal exit the worker refuses new
+configured rate. On abnormal exit the worker is `Recovering`, which refuses new
 submissions during cleanup. It reports the unfinished tail of the current
 job and every waiting target through the bounded, owner-scoped reports
 ring. It never retries an interrupted send, whose delivery is uncertain.
 Completed targets retain their original outcome. After releasing all
-abandoned buffers it clears both charges and the running flag together.
+abandoned buffers it clears both charges and returns the worker to `Stopped` together.
 A subsequent submission can start a replacement worker. A poisoned queue
 continues to refuse admission. `threadStarts` counts
 the spawns, so a window with more than one is visible in the artifact rather

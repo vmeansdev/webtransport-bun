@@ -85,7 +85,12 @@ impl ServerMetrics {
             .fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Try to reserve n bytes against both global and per-session budget using CAS.
+    /// Try to reserve n bytes against both the global and the session budget.
+    ///
+    /// A session that is already full is refused before the global budget is
+    /// touched. One that fills up in between gives the global charge back,
+    /// which wakes the sends that met a full global budget meanwhile: they
+    /// would otherwise wait for a release that may never come.
     pub fn try_reserve_queued_bytes_with_session(
         &self,
         session_queued: &std::sync::atomic::AtomicU64,
@@ -93,9 +98,21 @@ impl ServerMetrics {
         global_max: u64,
         session_max: u64,
     ) -> ReserveQueuedBytes {
+        let fits = |queued: &AtomicU64, max: u64| {
+            let next = queued.load(Ordering::Relaxed).checked_add(n);
+            next.is_some_and(|next| next <= max)
+        };
+        if !fits(session_queued, session_max) {
+            return if fits(&self.queued_bytes_global, global_max) {
+                ReserveQueuedBytes::Session
+            } else {
+                ReserveQueuedBytes::Global
+            };
+        }
         if !self.try_reserve_queued_bytes(n, global_max) {
             return ReserveQueuedBytes::Global;
         }
+        super::after_global_charge();
         let ok = session_queued
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current
@@ -105,6 +122,7 @@ impl ServerMetrics {
             .is_ok();
         if !ok {
             self.release_queued_bytes(n);
+            self.datagram_capacity_notify.notify_waiters();
             return ReserveQueuedBytes::Session;
         }
         ReserveQueuedBytes::Ok
@@ -157,8 +175,8 @@ impl ServerMetrics {
                 .abandoned_stream_log
                 .get()
                 .and_then(tokio::sync::mpsc::WeakSender::upgrade),
-            false,
-            "warn",
+            crate::LogText::Verbatim,
+            crate::LogLevel::Warn,
             format_args!("{ABANDONED_STREAM_WARNING}"),
             None,
             None,
@@ -230,12 +248,11 @@ impl ServerMetrics {
     /// every session competing for this server instance's global budget.
     pub fn release_datagram_capacity(
         &self,
-        session_queued: &std::sync::atomic::AtomicU64,
-        session_notify: &Notify,
+        session: &crate::session_registry::SessionMetrics,
         n: u64,
     ) {
-        Self::release_session_queued_bytes(session_queued, self, n);
-        session_notify.notify_waiters();
+        Self::release_session_queued_bytes(&session.queued_bytes, self, n);
+        session.capacity_notify.notify_waiters();
         self.datagram_capacity_notify.notify_waiters();
     }
 }

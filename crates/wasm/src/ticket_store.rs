@@ -4,7 +4,8 @@
 //! [`StoresServerSessions`] (server stateful tickets). This module owns both
 //! roles behind one in-memory type so Rust loopback tests can resume with
 //! early data today. JS hosts hydrate/dump via opaque vault blobs
-//! ([`export_client_tickets`] / [`import_client_tickets`]) — durable IndexedDB
+//! ([`InMemoryTicketStore::export_client_tickets`] /
+//! [`InMemoryTicketStore::import_client_tickets`]) — durable IndexedDB
 //! serialization of rustls session values remains out of scope.
 //!
 //! Anti-replay (stateful path): server tickets are single-use via
@@ -16,7 +17,7 @@ use std::sync::{Mutex, OnceLock};
 use rustls::client::ClientSessionStore;
 use rustls::pki_types::ServerName;
 use rustls::server::StoresServerSessions;
-use rustls::{client as rustls_client, NamedGroup};
+use rustls::{NamedGroup, client as rustls_client};
 
 /// Opaque blob magic for process-local client-ticket vault entries (`WT0T`).
 const CLIENT_TICKET_BLOB_MAGIC: &[u8; 4] = b"WT0T";
@@ -96,7 +97,7 @@ impl InMemoryTicketStore {
     }
 
     /// Drain all TLS 1.3 client tickets (+ kx hint) for `server_name` into an
-    /// opaque process-local vault blob for JS [`TicketStoreHost`] persistence.
+    /// opaque process-local vault blob for JS `TicketStoreHost` persistence.
     ///
     /// Full `Tls13ClientSessionValue` serialization is not public in rustls;
     /// the blob is an in-process vault key (not durable across wasm reloads).
@@ -229,12 +230,12 @@ mod early_data;
 pub use early_data::{configure_client_early_data, configure_server_early_data};
 mod vault;
 
+use vault::{
+    ExportedClientTickets, client_ticket_vault_put, client_ticket_vault_restore,
+    client_ticket_vault_take, parse_client_ticket_blob_token,
+};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use vault::{client_ticket_vault_clear_for_test, client_ticket_vault_len_for_test};
-use vault::{
-    client_ticket_vault_put, client_ticket_vault_restore, client_ticket_vault_take,
-    parse_client_ticket_blob_token, ExportedClientTickets,
-};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ticket_store_tests.rs"]

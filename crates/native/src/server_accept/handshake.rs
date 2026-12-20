@@ -1,16 +1,14 @@
-//! Server accept loop, handshake timeout/admission, rate limiting, and maxSessions gate.
+//! Server handshake timeout/admission, rate limiting, and maxSessions gate.
 
-use super::{session_driver, HandshakeAdmission};
-use crate::close_info::{
-    LogEvent, SessionEvent, LIMIT_EXCEEDED_CLOSE_CODE, SERVER_CLOSING_CLOSE_CODE,
-    SERVER_CLOSING_CLOSE_REASON,
-};
-use crate::runtime_events::emit_log;
-use crate::{limits, panic_guard, rate_limit, server, server_metrics, spawn_tracked};
-use std::sync::atomic::Ordering;
+use super::{HandshakeAdmission, session_counters, session_driver};
+use crate::close_info::{LIMIT_EXCEEDED_CLOSE_CODE, LogEvent, SessionEvent};
+use crate::runtime_events::{LogLevel, LogText, emit_log, renders_text};
+use crate::{limits, panic_guard, rate_limit, server, server_metrics};
+use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use tokio::sync::watch;
-use wtransport::{Endpoint, VarInt};
+use wtransport::VarInt;
 
 #[derive(Clone)]
 pub(super) struct AcceptCtx {
@@ -20,91 +18,54 @@ pub(super) struct AcceptCtx {
     pub(super) rate_limits: rate_limit::RateLimits,
     pub(super) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     pub(super) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    pub(super) debug_logs: bool,
-    pub(super) allow_early_session: bool,
+    pub(super) log_text: LogText,
+    pub(super) early_data: crate::server_spawn::EarlyData,
     /// Changes once `server.close()` began; see `drive_accepted_session`.
     pub(super) shutdown: watch::Receiver<()>,
 }
 
 impl AcceptCtx {
-    fn log(&self, level: &str, msg: std::fmt::Arguments<'_>, peer: Option<(&str, u32)>) {
-        let (ip, port) = match peer {
-            Some((ip, port)) => (Some(ip), Some(port)),
+    pub(super) fn log(
+        &self,
+        level: LogLevel,
+        msg: std::fmt::Arguments<'_>,
+        peer: Option<(IpAddr, u32)>,
+    ) {
+        let peer = peer
+            .filter(|_| renders_text(&self.log_tx, self.log_text, level))
+            .map(|(ip, port)| (ip.to_string(), port));
+        let (ip, port) = match &peer {
+            Some((ip, port)) => (Some(ip.as_str()), Some(*port)),
             None => (None, None),
         };
-        emit_log(&self.log_tx, !self.debug_logs, level, msg, None, ip, port);
+        emit_log(&self.log_tx, self.log_text, level, msg, None, ip, port);
+    }
+
+    /// Whether a line embedding the peer's `:authority` (debug, info and
+    /// error lines) can be read by anyone; otherwise it is never copied.
+    fn shows_authority(&self) -> bool {
+        renders_text(&self.log_tx, self.log_text, LogLevel::Info)
+            || renders_text(&self.log_tx, self.log_text, LogLevel::Error)
     }
 }
 
-pub(super) fn spawn_accept_loop(
-    server_ep: Endpoint<wtransport::endpoint::endpoint_side::Server>,
-    mut shutdown_rx: watch::Receiver<()>,
-    ctx: AcceptCtx,
-) {
-    let owner_server_id = ctx.owner_server_id;
-    let metrics = Arc::clone(&ctx.metrics);
-    spawn_tracked::spawn_tracked(
-        metrics,
-        owner_server_id,
-        spawn_tracked::TaskKind::Accept,
-        panic_guard::PanicScope::Server(owner_server_id),
-        async move {
-            loop {
-                let incoming = server_ep.accept();
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        // `close_all_for_owner` closes every session still
-                        // registered with 3993; the endpoint close below would
-                        // overwrite the close of one the application ended
-                        // just before, so let those get out first.
-                        crate::session_registry::wait_for_owner_closes(owner_server_id).await;
-                        server_ep.close(
-                            VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
-                            SERVER_CLOSING_CLOSE_REASON.as_bytes(),
-                        );
-                        // Attempts that arrived after the loop stopped accepting
-                        // would otherwise be dropped unanswered.
-                        server_ep.refuse_queued().await;
-                        break;
-                    }
-                    incoming_session = incoming => {
-                        let handshake = server::HandshakeDeadline::start(ctx.limits.handshake_timeout_ms);
-                        if !ctx.metrics.try_acquire_handshake(ctx.limits.max_handshakes_in_flight) {
-                            incoming_session.refuse();
-                            ctx.metrics.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                            ctx.log("warn", format_args!("limit exceeded: maxHandshakesInFlight"), None);
-                            continue;
-                        }
-                        let admission = HandshakeAdmission::new(Arc::clone(&ctx.metrics));
-                        let task_ctx = ctx.clone();
-                        spawn_tracked::spawn_tracked(
-                            Arc::clone(&ctx.metrics),
-                            ctx.owner_server_id,
-                            spawn_tracked::TaskKind::Session,
-                            panic_guard::PanicScope::Server(ctx.owner_server_id),
-                            async move {
-                                handle_incoming_session(incoming_session, handshake, admission, task_ctx).await;
-                            },
-                        );
-                    }
-                }
-            }
-        },
-    );
-}
+/// An error and its sources as `outer <- inner <- ...`, written only when a
+/// log event is actually formatted.
+struct ErrorChain<'a>(&'a dyn std::error::Error);
 
-fn format_error_chain(err: &dyn std::error::Error) -> String {
-    let mut chain = err.to_string();
-    let mut src = err;
-    while let Some(s) = src.source() {
-        chain.push_str(" <- ");
-        chain.push_str(&s.to_string());
-        src = s;
+impl std::fmt::Display for ErrorChain<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)?;
+        let mut src = self.0;
+        while let Some(s) = src.source() {
+            write!(f, " <- {s}")?;
+            src = s;
+        }
+        Ok(())
     }
-    chain
 }
 
-async fn handle_incoming_session(
+pub(super) async fn handle_incoming_session(
     incoming_session: wtransport::endpoint::IncomingSession,
     handshake: server::HandshakeDeadline,
     handshake_admission: HandshakeAdmission,
@@ -112,14 +73,11 @@ async fn handle_incoming_session(
 ) {
     let _handshake_admission = handshake_admission;
     let incoming_peer = incoming_session.remote_address();
-    let (in_ip, in_port) = (
-        incoming_peer.ip().to_string(),
-        u32::from(incoming_peer.port()),
-    );
+    let (in_ip, in_port) = (incoming_peer.ip(), u32::from(incoming_peer.port()));
     let session_request = match handshake.bound(incoming_session).await {
         Ok(Ok(r)) => {
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!("CONNECT received authority={:?}", r.authority()),
                 None,
             );
@@ -130,30 +88,36 @@ async fn handle_incoming_session(
                 .limit_exceeded_count
                 .fetch_add(1, Ordering::Relaxed);
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!(
                     "handshake timed out before CONNECT (handshakeTimeoutMs={})",
                     ctx.limits.handshake_timeout_ms
                 ),
-                Some((&in_ip, in_port)),
+                Some((in_ip, in_port)),
             );
             return;
         }
         Ok(Err(e)) => {
             ctx.log(
-                "warn",
-                format_args!(
-                    "handshake failed (incoming_session): {}",
-                    format_error_chain(&e)
-                ),
-                Some((&in_ip, in_port)),
+                LogLevel::Warn,
+                format_args!("handshake failed (incoming_session): {}", ErrorChain(&e)),
+                Some((in_ip, in_port)),
             );
             return;
         }
     };
 
-    let is_0rtt = session_request.is_0rtt();
-    let authority = session_request.authority().to_string();
+    let arrival = if session_request.is_0rtt() {
+        crate::session_registry::Arrival::EarlyData
+    } else {
+        crate::session_registry::Arrival::Ordinary
+    };
+    // Peer-chosen text that only log lines read; not copied when none is seen.
+    let authority = if ctx.shows_authority() {
+        session_request.authority().to_owned()
+    } else {
+        String::new()
+    };
     let peer_addr = session_request.remote_address();
     let peer_ip_addr = peer_addr.ip();
     let (peer_ip, peer_port) = (peer_ip_addr.to_string(), peer_addr.port() as u32);
@@ -169,9 +133,9 @@ async fn handle_incoming_session(
             .rate_limited_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("rate limited: handshake token bucket"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
@@ -186,26 +150,30 @@ async fn handle_incoming_session(
             .rate_limited_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("rate limited: per-IP handshake burst"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         let _ = handshake.bound(session_request.too_many_requests()).await;
         return;
     }
-    let previous = ctx.metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
+    let (mut counters, previous) = session_counters::SessionCounters::take(
+        ctx.owner_server_id,
+        peer_ip_addr,
+        Arc::clone(&ctx.metrics),
+    );
     if previous >= ctx.limits.max_sessions {
         ctx.metrics
             .session_cap_refusals
             .fetch_add(1, Ordering::Relaxed);
-        ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
+        counters.release();
         ctx.metrics
             .limit_exceeded_count
             .fetch_add(1, Ordering::Relaxed);
         ctx.log(
-            "warn",
+            LogLevel::Warn,
             format_args!("limit exceeded: maxSessions"),
-            Some((&peer_ip, peer_port)),
+            Some((peer_ip_addr, peer_port)),
         );
         // Refuse at the CONNECT, before any 200: a client must never
         // see its session established and then closed with 3992.
@@ -213,7 +181,6 @@ async fn handle_incoming_session(
             VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
             b"E_LIMIT_EXCEEDED",
         );
-        rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
         return;
     }
     ctx.metrics
@@ -222,18 +189,18 @@ async fn handle_incoming_session(
     ctx.metrics
         .session_reservations
         .fetch_add(1, Ordering::Relaxed);
+    panic_guard::panic_point(ctx.owner_server_id, "reserved");
     let accept_result = match handshake.bound(session_request.accept()).await {
         Ok(r) => r,
         Err(server::HandshakeTimedOut) => {
-            ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
-            rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
+            counters.release();
             ctx.metrics
                 .limit_exceeded_count
                 .fetch_add(1, Ordering::Relaxed);
             ctx.log(
-                "debug",
+                LogLevel::Debug,
                 format_args!("handshake timed out answering CONNECT authority={authority:?} (handshakeTimeoutMs={})", ctx.limits.handshake_timeout_ms),
-                Some((&in_ip, in_port)),
+                Some((in_ip, in_port)),
             );
             return;
         }
@@ -242,38 +209,30 @@ async fn handle_incoming_session(
         Ok(connection) => {
             ctx.metrics.handshake_histogram.observe(handshake.elapsed());
             ctx.log(
-                "info",
+                LogLevel::Info,
                 format_args!("session accepted peer={peer_ip}:{peer_port} authority={authority:?}"),
-                Some((&peer_ip, peer_port)),
+                Some((peer_ip_addr, peer_port)),
             );
             drop(_handshake_admission);
             session_driver::drive_accepted_session(
-                connection,
-                ctx.owner_server_id,
-                peer_addr,
-                peer_ip,
-                peer_port,
-                is_0rtt,
-                ctx.allow_early_session,
-                ctx.metrics,
-                ctx.limits,
-                ctx.rate_limits,
-                ctx.session_tx,
-                ctx.shutdown,
+                connection, counters, peer_addr, peer_ip, peer_port, arrival, ctx,
             )
             .await;
         }
         Err(e) => {
-            ctx.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
-            rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
+            counters.release();
             ctx.log(
-                "error",
+                LogLevel::Error,
                 format_args!(
                     "session accept failed authority={authority:?} error={}",
-                    format_error_chain(&e)
+                    ErrorChain(&e)
                 ),
                 None,
             );
         }
     }
 }
+
+#[cfg(test)]
+#[path = "handshake_tests.rs"]
+mod tests;

@@ -1,16 +1,17 @@
 //! Unit tests for crate-root runtimes, knobs, TSFN/channel reporting, discard drains, and session counters.
 
 use super::{
+    CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME, DEFAULT_SERVER_WORKER_THREADS,
+    DISCARD_DRAIN_CONCURRENCY, RUNTIME, SessionCounters, TSFN_DELIVERY_FAILURE_COUNT,
     parse_server_udp_send_buffer_bytes, parse_server_worker_threads, parse_stderr_warnings,
     report_channel_failure, report_tsfn_status, run_bounded_discard, runtime_worker_count,
-    send_startup_result, SessionCounters, CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME,
-    DEFAULT_SERVER_WORKER_THREADS, DISCARD_DRAIN_CONCURRENCY, RUNTIME, TSFN_DELIVERY_FAILURE_COUNT,
+    send_startup_result,
 };
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::StreamDiscardState;
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
@@ -225,17 +226,19 @@ async fn bounded_discard_timeout_releases_permit_without_counting() {
 async fn bounded_discard_records_drain_error() {
     let permits = Arc::new(Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard = StreamDiscardState::for_test();
+    let reset =
+        crate::stream_fault::DiscardFault::Stream(crate::stream_fault::StreamFault::PeerReset(9));
 
     run_bounded_discard(
         permits,
         discard.clone(),
         Duration::from_secs(60),
-        std::future::ready(Err("E_STREAM_RESET".to_string())),
+        std::future::ready(Err(reset)),
     )
     .await;
 
     assert_eq!(discard.completed(), 0);
-    assert_eq!(discard.error().as_deref(), Some("E_STREAM_RESET"));
+    assert_eq!(discard.error(), Some(reset));
 }
 
 #[test]
@@ -345,10 +348,10 @@ struct CaptureCleanup(std::path::PathBuf);
 impl Drop for CaptureCleanup {
     fn drop(&mut self) {
         // ChildCapture drops its file first, including on Windows.
-        if let Err(error) = std::fs::remove_file(&self.0) {
-            if !std::thread::panicking() {
-                panic!("could not remove child capture: {error}");
-            }
+        if let Err(error) = std::fs::remove_file(&self.0)
+            && !std::thread::panicking()
+        {
+            panic!("could not remove child capture: {error}");
         }
     }
 }
@@ -454,7 +457,7 @@ pub(crate) fn run_exact_child_with_report(
             Ok(Some(status)) if std::time::Instant::now() >= deadline => {
                 return Err(format!(
                     "{name}: timed out after {limit:?}, reaped {status}"
-                ))
+                ));
             }
             Ok(Some(status)) => break status,
             Ok(None) if std::time::Instant::now() < deadline => {
@@ -588,6 +591,7 @@ pub(crate) fn diagnostic_child(enabled: bool) -> String {
         .env("WT_TEST_DIAGNOSTIC_CHILD", flag)
         .env("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS", flag)
         .env("WEBTRANSPORT_NATIVE_STDERR_WARNINGS", flag)
+        .env("WEBTRANSPORT_VERBOSE_PANICS", flag)
         .env("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES", flag)
         .env(
             "WEBTRANSPORT_PACER_NICE",
@@ -607,10 +611,10 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let sink = Some(tx);
-        for level in ["warn", "error"] {
+        for level in [crate::LogLevel::Warn, crate::LogLevel::Error] {
             crate::runtime_events::emit_log(
                 &sink,
-                true,
+                crate::LogText::Redacted,
                 level,
                 format_args!("sample"),
                 Some("s"),
@@ -647,4 +651,82 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
             assert_eq!(lines, ["webtransport-native: [error]", dropped]);
         }
     }
+}
+
+/// A storm of failed handshakes logs an error event each. Without the opt-in
+/// switch stderr gets the first bare line only; with it, every event's text.
+#[test]
+fn an_error_storm_prints_one_bare_line_until_the_summary_is_due() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        for _ in 0..5 {
+            crate::runtime_events::emit_log(
+                &None,
+                crate::LogText::Redacted,
+                crate::LogLevel::Error,
+                format_args!("session accept failed"),
+                None,
+                None,
+                None,
+            );
+        }
+        return;
+    }
+    for enabled in [false, true] {
+        let stderr = diagnostic_child(enabled);
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|l| l.starts_with("webtransport-native: [error]"))
+            .collect();
+        if enabled {
+            assert_eq!(
+                lines,
+                ["webtransport-native: [error] session accept failed"; 5]
+            );
+        } else {
+            assert_eq!(lines, ["webtransport-native: [error]"]);
+        }
+    }
+}
+
+/// Runs a test of this binary with a stderr whose reader is already gone, as
+/// when the host's log pipe closed. `eprintln!` panics there.
+#[cfg(unix)]
+fn passes_with_broken_stderr(test: &str) {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env("WT_TEST_DIAGNOSTIC_CHILD", "0")
+        .stdout(std::process::Stdio::piped())
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("{test} did not finish with a broken stderr");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let output = std::io::read_to_string(child.stdout.take().unwrap()).unwrap();
+    assert!(
+        status.success() && output.contains("test result: ok. 1 passed"),
+        "{test} fails once stderr is broken:\n{output}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn panic_containment_and_teardown_survive_a_broken_stderr() {
+    passes_with_broken_stderr(
+        "panic_guard::panic_guard_reports_sync_and_task_failures_with_opt_in_detail",
+    );
+    passes_with_broken_stderr(
+        "session::tests::registry_lifecycle::panic_watcher_isolates_live_sessions_by_scope",
+    );
 }

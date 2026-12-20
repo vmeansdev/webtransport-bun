@@ -66,6 +66,28 @@ where
             }
             Ok(sent) => offset += sent,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            // sendmmsg reports an error only for the first message it was
+            // given: that one is skipped, the rest are sent.
+            Err(error) if is_oversized(&error) => {
+                OVERSIZED.fetch_add(1, Ordering::Relaxed);
+                offset += 1;
+            }
+            // Before the transient arm, which also takes EINVAL: a refused
+            // GSO batch is retried one segment at a time, and only a segment
+            // the fallback cannot send either is dropped.
+            Err(error)
+                if error.kind() == io::ErrorKind::InvalidInput
+                    || error.raw_os_error() == Some(EIO_RAW_OS_ERROR) =>
+            {
+                return SendBatchOutcome::Fallback {
+                    sent: offset,
+                    offset,
+                };
+            }
+            Err(error) if is_transient(&error) => {
+                TRANSIENT_DROPPED.fetch_add(1, Ordering::Relaxed);
+                offset += 1;
+            }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => match mode {
                 SendEagainMode::Wait => {
                     if let Err(error) = wait_writable() {
@@ -83,15 +105,6 @@ where
                     };
                 }
             },
-            Err(error)
-                if error.kind() == io::ErrorKind::InvalidInput
-                    || error.raw_os_error() == Some(EIO_RAW_OS_ERROR) =>
-            {
-                return SendBatchOutcome::Fallback {
-                    sent: offset,
-                    offset,
-                };
-            }
             Err(error) => {
                 return SendBatchOutcome::Error {
                     sent: offset,

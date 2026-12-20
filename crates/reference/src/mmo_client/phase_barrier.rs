@@ -77,19 +77,23 @@ pub(super) fn phase_barrier_ready_name(id: &str, party: &str) -> String {
     format!("{id}.{party}.ready")
 }
 
-pub(super) async fn wait_for_phase_barrier(
+/// The barrier options, checked as a set. `parse_args` validates them once
+/// into `Options::phase_barrier`, so a bad combination is refused before
+/// anything connects and each barrier reads the checked values.
+#[derive(Clone, Debug)]
+pub(super) struct PhaseBarrier {
+    id: String,
+    dir: String,
+    party: String,
+    role: Role,
+    parties: usize,
+    timeout: Duration,
+}
+
+pub(super) fn phase_barrier_config(
     options: &Options,
-    stage: Option<&str>,
-) -> Result<Option<PhaseBarrierProof>, Box<dyn std::error::Error>> {
-    // A later rendezvous of the same parties (the anchored storm's sever)
-    // uses its own id, so its ready and release files never collide with the
-    // steady-entry barrier's.
-    let staged_id = options
-        .phase_barrier_id
-        .as_deref()
-        .zip(stage)
-        .map(|(id, stage)| format!("{id}-{stage}"));
-    let Some(id) = staged_id.as_deref().or(options.phase_barrier_id.as_deref()) else {
+) -> Result<Option<PhaseBarrier>, Box<dyn std::error::Error>> {
+    let Some(id) = options.phase_barrier_id.as_deref() else {
         if options.phase_barrier_dir.is_some() || options.phase_barrier_parties > 0 {
             return Err(
                 "mmo-client: --phase-barrier-id is required when phase barrier options are set"
@@ -115,6 +119,36 @@ pub(super) async fn wait_for_phase_barrier(
         .as_deref()
         .unwrap_or(options.role.as_str());
     validate_phase_barrier_component("phase-barrier-party", party)?;
+    Ok(Some(PhaseBarrier {
+        id: id.to_string(),
+        dir: dir.to_string(),
+        party: party.to_string(),
+        role: options.role,
+        parties: options.phase_barrier_parties,
+        timeout: options.phase_barrier_timeout,
+    }))
+}
+
+/// Rendezvous at `barrier`, or at its `stage` (a later rendezvous of the same
+/// parties).
+pub(super) async fn wait_for_phase_barrier(
+    barrier: &PhaseBarrier,
+    stage: Option<&str>,
+) -> Result<PhaseBarrierProof, Box<dyn std::error::Error>> {
+    let PhaseBarrier {
+        id,
+        dir,
+        party,
+        role,
+        parties,
+        timeout,
+    } = barrier;
+    let (role, parties) = (*role, *parties);
+    // A later rendezvous of the same parties (the anchored storm's sever)
+    // uses its own id, so its ready and release files never collide with the
+    // steady-entry barrier's. Stages are fixed names that keep the id valid.
+    let staged_id = stage.map(|stage| format!("{id}-{stage}"));
+    let id = staged_id.as_deref().unwrap_or(id.as_str());
     fs::create_dir_all(dir)?;
     let dir_path = Path::new(dir);
     let ready_path = dir_path.join(phase_barrier_ready_name(id, party));
@@ -130,13 +164,13 @@ pub(super) async fn wait_for_phase_barrier(
                 "readyUnixMs={}\n",
                 "readyMonotonicNs={}\n"
             ),
-            options.role.as_str(),
-            options.phase_barrier_parties,
+            role.as_str(),
+            parties,
             ready_unix_ms,
             ready_monotonic_ns,
         ),
     )?;
-    let deadline = Instant::now() + options.phase_barrier_timeout;
+    let deadline = Instant::now() + *timeout;
     let prefix = format!("{id}.");
     let suffix = ".ready";
     let mut release_unix_ms: Option<u64> = None;
@@ -154,8 +188,8 @@ pub(super) async fn wait_for_phase_barrier(
                             .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(suffix))
                     })
                     .count(),
-                options.phase_barrier_parties,
-                options.role.as_str()
+                parties,
+                role.as_str()
             )
             .into());
         }
@@ -168,7 +202,7 @@ pub(super) async fn wait_for_phase_barrier(
                     .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(suffix))
             })
             .count();
-        if ready_count >= options.phase_barrier_parties {
+        if ready_count >= parties {
             let release_value = unix_now_ms()?;
             let release_monotonic_value = monotonic_ns();
             match OpenOptions::new()
@@ -206,15 +240,15 @@ pub(super) async fn wait_for_phase_barrier(
         .ok_or("mmo-client: phase barrier release file existed but was unreadable")?;
     let release_monotonic_ns = release_monotonic_ns
         .ok_or("mmo-client: phase barrier release file omitted releaseMonotonicNs")?;
-    Ok(Some(PhaseBarrierProof {
+    Ok(PhaseBarrierProof {
         id: id.to_string(),
-        role: options.role.as_str().to_string(),
-        parties: options.phase_barrier_parties,
+        role: role.as_str().to_string(),
+        parties,
         ready_unix_ms,
         ready_monotonic_ns,
         release_unix_ms,
         release_monotonic_ns,
         steady_enter_unix_ms: 0,
         steady_enter_monotonic_ns: 0,
-    }))
+    })
 }

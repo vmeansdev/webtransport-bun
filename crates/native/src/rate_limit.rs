@@ -90,6 +90,13 @@ impl BucketTable {
         take_token(&entry)
     }
 
+    // Exception (P1): a bucket is evicted by age, not by refill. With shipped
+    // defaults every bucket refills within 2.5 s, far under the 300 s idle
+    // sweep, so eviction is exact; only operator rates with burst/rate over
+    // 300 s overshoot, by at most one partial burst per sweep. Keeping buckets
+    // longer would push new IPs into the shared overflow bucket at the 65,536
+    // cap (proposal-p4 4.51, declined 2026-12-18). Expires when a deployment
+    // needs refill times over the sweep.
     pub(super) fn sweep(&self, now: Instant, max_idle_secs: f64) {
         let retain = |v: &BucketEntry| -> bool {
             let guard = v.0.lock().unwrap_or_else(|e| e.into_inner());

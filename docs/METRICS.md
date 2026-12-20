@@ -197,8 +197,10 @@ through the unstable `__TESTING__.serverInternals(server).metricsSnapshot()`
 (see `docs/SPEC.md`, "Semver rules"). No compatibility promise applies:
 
 - `datagramReflect*` (14 fields): the internal datagram reflector. Hits include unsuccessful sends. Track sent packets, send errors by reason and in total, and queue saturation separately. The hold-time histogram appears after its first observation and records count and cumulative time in seconds.
-- `udpSendBatch*` (8 fields): the unsupported
+- `udpSendBatch*` (9 fields): the unsupported
   `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` path; all zero while it is off.
+  `udpSendBatchTransientDropped` counts datagrams skipped as lost after a
+  transient send error (see `docs/OPERATIONS.md`).
 - `datagramPumpsSpawned`, `datagramPumpsLive`: the wtransport fork's
   per-connection datagram pump tasks.
 - `quicSessions`, `quicUdpDatagramsReceived`, `quicUdpDatagramsSent`,

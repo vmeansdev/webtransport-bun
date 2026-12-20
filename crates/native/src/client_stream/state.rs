@@ -6,7 +6,7 @@ use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub(super) struct SendAbort {
     pub(super) code: AtomicU64,
@@ -106,10 +106,10 @@ impl WriteState {
 
     /// The first failure sticks.
     pub(super) fn record_fault(&self, fault: StreamFault) {
-        if let Ok(mut guard) = self.fault.lock() {
-            if guard.is_none() {
-                *guard = Some(fault);
-            }
+        if let Ok(mut guard) = self.fault.lock()
+            && guard.is_none()
+        {
+            *guard = Some(fault);
         }
         self.cancel_enqueues();
     }
@@ -190,15 +190,6 @@ pub(super) fn session_closed_error() -> napi::Error {
     StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into_napi()
 }
 
-/// Fails a write whose chunk went into the queue after its session ended: the
-/// chunk is not sent, whatever the queue took.
-pub(super) fn admitted_before_end(budget: Option<&StreamBudget>) -> Result<()> {
-    match budget {
-        Some(b) if b.session_metrics.lifecycle.is_closed() => Err(session_closed_error()),
-        _ => Ok(()),
-    }
-}
-
 /// The point by which one admission step (reservation or enqueue) must finish.
 pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio::time::Instant> {
     budget.map(|b| {
@@ -236,5 +227,5 @@ pub(super) type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 pub(super) type ReadBridgeParts = (
     mpsc::Receiver<StreamChunk>,
     oneshot::Sender<u32>,
-    Option<ReadErrorSlot>,
+    ReadErrorSlot,
 );

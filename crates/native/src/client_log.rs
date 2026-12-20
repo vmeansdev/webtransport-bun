@@ -9,13 +9,13 @@
 //! JS callback, so a logging client never keeps the process alive past its
 //! session.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tokio::sync::mpsc::{Sender, WeakSender};
 
 use crate::server_metrics::ABANDONED_STREAM_WARNING;
-use crate::LogEvent;
+use crate::{LogEvent, LogLevel, LogText};
 
 /// Events one client connect can have queued before new ones are dropped.
 pub(crate) const CLIENT_LOG_CAPACITY: usize = 64;
@@ -26,7 +26,7 @@ pub(crate) const CLIENT_LOG_FLUSH_MS: u64 = 10;
 /// application passed no log callback.
 pub(crate) fn open_client_log_channel(
     runtime: &tokio::runtime::Handle,
-    deliver: Option<impl FnMut(Vec<LogEvent>) + Send + 'static>,
+    deliver: Option<impl crate::EventSink<LogEvent>>,
     debug: bool,
 ) -> Option<ClientLogChannel> {
     let deliver = deliver?;
@@ -100,9 +100,7 @@ pub(crate) enum ClientLogEvent<'a> {
         message: &'a str,
     },
     /// A local stream open was refused at the session's stream cap.
-    StreamLimit {
-        bidi: bool,
-    },
+    StreamLimit(crate::client_stream::StreamKind),
     BackpressureTimeout(BackpressureOp),
     /// The session ended without a local close; `reason` is the close reason.
     SessionEnded {
@@ -117,8 +115,8 @@ impl ClientLogEvent<'_> {
     fn latch(self) -> u8 {
         match self {
             Self::ConnectFailed { .. } => 1,
-            Self::StreamLimit { bidi: true } => 1 << 1,
-            Self::StreamLimit { bidi: false } => 1 << 2,
+            Self::StreamLimit(crate::client_stream::StreamKind::Bidi) => 1 << 1,
+            Self::StreamLimit(crate::client_stream::StreamKind::Uni) => 1 << 2,
             Self::BackpressureTimeout(BackpressureOp::DatagramSend) => 1 << 3,
             Self::BackpressureTimeout(BackpressureOp::StreamWrite) => 1 << 4,
             Self::BackpressureTimeout(BackpressureOp::StreamRead) => 1 << 5,
@@ -163,7 +161,7 @@ impl ClientLog {
         let session = self.session.as_ref();
         crate::emit_log(
             &Some(tx),
-            false,
+            LogText::Verbatim,
             level,
             format_args!("{msg}"),
             session.map(|s| s.id.as_str()),
@@ -180,29 +178,31 @@ fn render(
     event: ClientLogEvent<'_>,
     debug: bool,
     target: Option<&str>,
-) -> Option<(&'static str, String)> {
+) -> Option<(LogLevel, String)> {
     let rendered = match event {
         ClientLogEvent::ConnectFailed { message } => {
             let code = crate::error::caller_visible_code(message);
             match (debug, target) {
-                (true, Some(target)) => ("warn", format!("connect failed to {target}: {message}")),
-                (true, None) => ("warn", format!("connect failed: {message}")),
-                (false, _) => ("warn", format!("connect failed: {code}")),
+                (true, Some(target)) => (
+                    LogLevel::Warn,
+                    format!("connect failed to {target}: {message}"),
+                ),
+                (true, None) => (LogLevel::Warn, format!("connect failed: {message}")),
+                (false, _) => (LogLevel::Warn, format!("connect failed: {code}")),
             }
         }
-        ClientLogEvent::StreamLimit { bidi } => (
-            "warn",
+        ClientLogEvent::StreamLimit(kind) => (
+            LogLevel::Warn,
             format!(
                 "limit exceeded: {} (E_LIMIT_EXCEEDED)",
-                if bidi {
-                    "maxStreamsPerSessionBidi"
-                } else {
-                    "maxStreamsPerSessionUni"
+                match kind {
+                    crate::client_stream::StreamKind::Bidi => "maxStreamsPerSessionBidi",
+                    crate::client_stream::StreamKind::Uni => "maxStreamsPerSessionUni",
                 }
             ),
         ),
         ClientLogEvent::BackpressureTimeout(op) => (
-            "warn",
+            LogLevel::Warn,
             format!(
                 "backpressure timeout: {} (E_BACKPRESSURE_TIMEOUT)",
                 match op {
@@ -214,19 +214,20 @@ fn render(
         ),
         ClientLogEvent::SessionEnded { reason } => match reason? {
             "E_SESSION_IDLE_TIMEOUT" => (
-                "info",
+                LogLevel::Info,
                 "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)".to_string(),
             ),
-            code @ ("E_LIMIT_EXCEEDED" | "E_RATE_LIMITED") => {
-                ("warn", format!("session refused by the server: {code}"))
-            }
+            code @ ("E_LIMIT_EXCEEDED" | "E_RATE_LIMITED") => (
+                LogLevel::Warn,
+                format!("session refused by the server: {code}"),
+            ),
             "E_SERVER_CLOSING" => (
-                "info",
+                LogLevel::Info,
                 "session closed: the server is shutting down (E_SERVER_CLOSING)".to_string(),
             ),
             _ => return None,
         },
-        ClientLogEvent::StreamAbandoned => ("warn", ABANDONED_STREAM_WARNING.to_string()),
+        ClientLogEvent::StreamAbandoned => (LogLevel::Warn, ABANDONED_STREAM_WARNING.to_string()),
     };
     Some(rendered)
 }

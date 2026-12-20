@@ -1,6 +1,6 @@
 //! Server latency histograms. Store disjoint bins, export cumulative Prometheus counts.
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const NS: [u64; 22] = [
     1_000,

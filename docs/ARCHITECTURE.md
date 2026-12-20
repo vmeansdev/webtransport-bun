@@ -13,15 +13,18 @@ Each client TLS identity remembers key exchange hints for up to 256 server
 names. At capacity, existing hints can change and new names are ignored.
 The ticket map separately retains up to 256 server names with at most eight
 tickets each. Importing a vault skips new names when the map is full.
-A newly issued ticket for a new name can evict an existing server and its
-early-take counter. Both paths discard the oldest ticket on overflow.
-Taking a ticket removes the newest one. Exporting a server queue clears its
-early-take counter, and exporting all queues clears all counters.
+A newly issued ticket for a new name can evict an existing server. Both
+paths discard the oldest ticket on overflow. Taking a ticket removes the
+newest one. Each connect reads the shared store through its own view, which
+records whether that connect took a ticket allowing early data.
 
 The WASM client also retains at most eight TLS 1.3 tickets per server name
 and takes the newest first. The WASM store has its own server-name capacity.
 With 0-RTT disabled the endpoint allocates no resumption store. Enabled
 endpoints own separate stores unless process sharing is explicitly enabled.
+A pinned WASM client reuses one TLS config per pin set, so a ticket hydrated
+into a fresh endpoint still matches it. That cache keeps the 64 most recently
+used pin sets; a ticket for an evicted set resumes with a full handshake.
 On connection, an enabled endpoint schedules 64 extra drive opportunities
 during transmit polls to flush session tickets and retires the entry on the
 last poll or when the connection disappears.
@@ -83,9 +86,12 @@ mark without waiting for capacity.
 Besides the two runtimes, the addon can run these threads. Only the first is
 always present; the others exist only when their feature is in use:
 
-- **napi-rs's async runtime**, which drives every `Env::spawn_future` call:
+- **napi-rs's async runtime**, which drives every `Env::spawn_future` and
+  `SpawnSettled::spawn_settled` call:
   the per-datagram read, batch read, send and discard paths below, and the
-  stream read group's `next()`.
+  stream read group's `next()`. Server TLS rotation (`updateCert`,
+  `updateTls`, `replaceSniCerts`, `upsertSniCert`) also parses its PEM here,
+  under the server state lock, bounded by `MAX_SNI_ENTRIES` entries per call.
 - **`wt-egress-pacer`**: one OS thread per process, started on first use of
   the experimental egress pacer (`ServerOptions.egressPacer` or
   `WEBTRANSPORT_PACER_PPS`). It owns the paced-mirror schedule.
@@ -116,7 +122,7 @@ always present; the others exist only when their feature is in use:
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
-  `Env::spawn_future` provides. They must not be wrapped in `RUNTIME.spawn`,
+  `Env::spawn_future` provides (`spawn_settled` spawns there). They must not be wrapped in `RUNTIME.spawn`,
   and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
 - Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
   **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
@@ -245,8 +251,9 @@ Memory: one entry per session with a waiting write.
 The write gate (`client_stream/write_gate.rs`, in the half's shared
 `WriteState`) is a fair async mutex held from a write's first piece to its
 last; writers waiting for it hold only their own source buffer. The FIN is
-decided under a small mutex over `{ writer_active, fin_wanted, fin_queued }`:
-a FIN is queued only while no write is active, and a write that leaves a
+decided under a small mutex over one `FinState` (`Idle`, `Writing`,
+`WritingFinWanted`, `FinWanted`, `FinQueued`): a FIN is queued only while no
+write is active, no write starts once it is wanted, and a write that leaves a
 prefix resets the half before it gives the gate up. Lock order: the write
 gate (async, may be held across awaits) before the line's mutex or the FIN
 mutex; the line's mutex and the FIN mutex are each held for a few stores
@@ -305,8 +312,66 @@ Streams are exposed as Node streams implemented in JS:
 ## Shutdown ordering (must be deterministic)
 1. Server close:
    - stop accept loop
-   - close UDP socket
    - close all sessions
+   - close UDP socket: once the server is idle, `close()` waits for every
+     holder of the socket (the endpoint driver and, with send batching, the
+     flusher thread) to let go, for at most 1 s and never past the current
+     drain phase, so the port can be bound again as soon as `close()`
+     resolves. A wait that runs out is logged at debug level; it is not an
+     error. After the abort phase `close()` does not wait for the socket.
+   - stream bridges (the tasks moving a server stream's bytes between QUIC
+     and its handle) are not counted as work `close()` waits for; a close
+     that reaches its abort phase aborts them after the session sweep, and
+     each aborted bridge resets or stops its stream
+   - a server whose JavaScript environment (a worker, say) is torn down
+     without `close()` is closed by that environment's cleanup hook through
+     the same steps, because a runtime need not finalize the server's handle
+     at teardown (Deno 2.9.3 does not, and the server kept accepting). Each
+     server is noted under its environment at create and forgotten once its
+     `close()` has drained or its handle is finalized; `close()` marks it
+     closing on the JS thread before it returns, so the hook never closes a
+     server twice, and one hook per environment serves all its servers. The
+     hook runs on the environment's JS thread, so it only starts the close:
+     it takes the event callbacks of every server still noted back and
+     aborts them there, a closing server's included, so no runtime thread
+     releases them while the host tears them down, and stopping the accept
+     loop, closing every session and ending session events never wait. The drain
+     runs on the server runtime's handle taken at create, within `close()`'s
+     own grace, abort and socket bounds; a drain that times out is reported
+     on stderr. `close()` takes the same first step on the JS thread before
+     it returns, and its drain owns the server, so a handle finalized while
+     a close is in flight (Bun finalizes it at a worker's teardown) leaves
+     the drain intact. Its promise settles through a callback the host
+     finalizes at teardown, so a close still draining when its worker is
+     terminated settles nothing: napi-rs's own `async fn` promises settle
+     through a callback with no finalizer, and Node aborted the process when
+     one settled after the worker was gone. It rejects with the error an
+     `async fn` rejects with (`code` `"GenericFailure"`), and rejects rather
+     than throws when its first step fails. The server session methods and
+     the client session's datagram and drain methods settle the same way
+     (`promise_napi::SpawnSettled`, run on the N-API runtime where
+     `Env::spawn_future` ran them): their futures own what they read, never
+     the handle, a value is made into JS on the JS thread, and a task that
+     ends unsettled rejects with `E_INTERNAL`. The client session's stream
+     opens and accepts and its connection-closed wait, the TLS rotations and
+     the read group's `next()` settle the same way, with futures that own the
+     queue, the server core or the group rather than the handle (they were
+     `async fn(&self)`, which read a handle finalized at the worker's
+     teardown). The stream handles' reads, writes, read-group feeds, finish
+     and sink waits settle the same way: each handle keeps its state in an
+     `Arc` core, and every call's future owns a clone of it, so a handle
+     finalized with a call in flight (the finalizer still marks the stream
+     abandoned) leaves the call's state intact. No `#[napi] async fn`,
+     `Env::spawn_future`, `execute_tokio_future`, `Env::create_deferred`
+     (`JsDeferred`) or `AsyncTask` remains in the addon, and
+     `scripts/check-rust-lints.ts` refuses one, `#[napi]` applied through
+     `cfg_attr` included. A stream write copies its chunk on the JS thread as the
+     arguments are read: a napi-rs `Buffer` argument dropped by the write's
+     future on a runtime thread is released through the environment that
+     loaded the addon first, which crashed a worker that wrote. The client's environment
+     hook (`client/env_teardown.rs`) shares the bookkeeping in
+     `env_teardown.rs`, and closes every session the environment still
+     holds, taken or not, with code 0, after taking back its callbacks.
 2. Session close:
    - stop read/write tasks
    - resolve/reject pending datagram send Promises

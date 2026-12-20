@@ -1,8 +1,8 @@
 use super::latency_probe::monotonic_ns;
 use super::reconnect::run_reconnect_worker;
 use super::*;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use wtransport::Endpoint;
 
@@ -10,6 +10,13 @@ use wtransport::Endpoint;
 pub(super) use super::reap::reap;
 
 pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let counters = Arc::new(Counters::for_run());
+    if counters.diagnostics.is_some() {
+        super::schedule_diagnostics::validate(
+            &options,
+            std::env::var_os("LOAD_READER_TOKEN").is_some(),
+        )?;
+    }
     let RunOptions {
         mode,
         url,
@@ -28,21 +35,6 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
     } = options;
     let config = super::socket::client_config();
     let endpoint = Arc::new(Endpoint::client(config)?);
-    let counters = Arc::new(Counters::for_run());
-    if counters.diagnostics.is_some() {
-        super::schedule_diagnostics::validate(
-            mode,
-            arrival,
-            latency_stamp,
-            payload_bytes,
-            datagrams_per_sec,
-            streams_per_sec,
-            duration,
-            ramp,
-            skip_probes,
-            std::env::var_os("LOAD_READER_TOKEN").is_some(),
-        )?;
-    }
     let latency = latency_stamp.then(|| Arc::new(LatencyProbe::default()));
     // One anchor for the whole run, captured before any session exists. In tick
     // mode every session lands on this same grid — that is the thundering herd.
@@ -74,14 +66,8 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                 let latency = latency.clone();
                 let clock = driver.as_ref().map(|driver| driver.clock(i));
                 let record = join.as_ref().and_then(|tasks| tasks.get(i));
-                // Uniform spreads sessions evenly across one send period; tick
-                // deliberately does not.
-                let phase_ns = match arrival {
-                    ArrivalProfile::Uniform if num_sessions > 0 => {
-                        period_ns * i as u64 / num_sessions as u64
-                    }
-                    _ => 0,
-                };
+                // Inside `0..num_sessions`, so `num_sessions > 0`.
+                let phase_ns = arrival.offset_ns(period_ns, i, num_sessions);
                 if i > 0 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
@@ -165,18 +151,18 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
             // Cleanup always runs, but a failed join stays primary: neither
             // driver.finish nor the schedule diagnostics write may mask it.
             let mut cleanup: Option<String> = None;
-            if let Some(driver) = driver {
-                if let Err(e) = driver.finish() {
-                    cleanup = Some(format!("load-client: deadline finish failed: {e}"));
-                }
+            if let Some(driver) = driver
+                && let Err(e) = driver.finish()
+            {
+                cleanup = Some(format!("load-client: deadline finish failed: {e}"));
             }
-            if let Some(diagnostics) = &counters.diagnostics {
-                if let Err(e) = diagnostics.write(num_sessions, &counters) {
-                    cleanup = Some(match cleanup.take() {
-                        Some(existing) => format!("{existing}; {e}"),
-                        None => format!("load-client: {e}"),
-                    });
-                }
+            if let Some(diagnostics) = &counters.diagnostics
+                && let Err(e) = diagnostics.write(num_sessions, &counters)
+            {
+                cleanup = Some(match cleanup.take() {
+                    Some(existing) => format!("{existing}; {e}"),
+                    None => format!("load-client: {e}"),
+                });
             }
             match (joined, cleanup) {
                 (Err(e), Some(c)) => {
@@ -185,12 +171,15 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
                         &counters,
                         join.as_ref(),
                     )
-                    .into())
+                    .into());
                 }
                 (Err(e), None) => {
-                    return Err(
-                        join_diagnostics::join_failure_message(e, &counters, join.as_ref()).into(),
+                    return Err(join_diagnostics::join_failure_message(
+                        e,
+                        &counters,
+                        join.as_ref(),
                     )
+                    .into());
                 }
                 (Ok(()), Some(c)) => return Err(c.into()),
                 (Ok(()), None) => {}
@@ -263,6 +252,10 @@ pub(super) async fn run(options: RunOptions<'_>) -> Result<(), Box<dyn std::erro
         println!("load-client: PASS");
     } else {
         println!("load-client: FAIL (errors present or no successful sessions)");
+        #[expect(
+            clippy::exit,
+            reason = "FAIL is a verdict, not a run error: the report is complete, and main's Err path would add a misleading Error: line"
+        )]
         std::process::exit(1);
     }
 

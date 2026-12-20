@@ -190,7 +190,11 @@ mod tests {
             0,
             "success emits no error"
         );
-        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=1/1/0 streams=0/0/0", "success terminal accounting");
+        assert_eq!(
+            stats.report(),
+            "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=1/1/0 streams=0/0/0",
+            "success terminal accounting"
+        );
         record_datagram(&counters, &mut sent, 31, false);
         assert_eq!(
             counters.datagram_bytes_sent.load(Ordering::Relaxed),
@@ -212,7 +216,11 @@ mod tests {
             1,
             "global failure counted"
         );
-        assert_eq!(stats.report(), "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=2/1/1 streams=3/1/2", "disjoint terminal outcomes");
+        assert_eq!(
+            stats.report(),
+            "load-client: accounting sessions=0 suites=0 probeSends=0 refusedStreams=0 datagrams=2/1/1 streams=3/1/2",
+            "disjoint terminal outcomes"
+        );
 
         record_datagram(&counters, &mut sent, 5, true);
         record_datagram(&counters, &mut sent, 7, false);

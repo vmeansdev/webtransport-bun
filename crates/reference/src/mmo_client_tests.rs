@@ -85,11 +85,11 @@ fn schedule_accounting(
 }
 
 use crate::g6_protocol::{
-    class_for_tick, first_tick_offset, observe_tick, ticks_due_after, TickObservation,
+    TickObservation, class_for_tick, first_tick_offset, observe_tick, ticks_due_after,
 };
 use crate::g6_sharding::DcidPlan;
 use crate::latency_probe::{
-    monotonic_ns, write_stamp_v3, CLASS_ACK, CLASS_SNAPSHOT, STAMP_BYTES_V3,
+    CLASS_ACK, CLASS_SNAPSHOT, STAMP_BYTES_V3, monotonic_ns, write_stamp_v3,
 };
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -448,6 +448,54 @@ fn reconnect_failure_books_schedule_before_returning() {
         );
         assert!(reported_schedule(&shared.lifetime.to_json()).1);
     });
+}
+
+#[test]
+fn parsing_keeps_the_validated_active_sessions_endpoints_and_barrier() {
+    let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    let parsed = parse_args_from(
+        args(&[
+            "--sessions",
+            "10",
+            "--active-sessions",
+            "4",
+            "--endpoints",
+            "3",
+        ])
+        .into_iter(),
+    )
+    .expect("valid options");
+    assert_eq!(
+        parsed.driving_sessions, 4,
+        "the validated active session count"
+    );
+    assert_eq!(
+        parsed.endpoint_config,
+        validate_endpoint_configuration(3, false, None, None).unwrap()
+    );
+    assert!(parsed.phase_barrier.is_none());
+    let every = parse_args_from(args(&["--sessions", "10"]).into_iter()).expect("valid");
+    assert_eq!(
+        every.driving_sessions, 10,
+        "every session drives by default"
+    );
+    let barrier = parse_args_from(
+        args(&[
+            "--phase-barrier-id",
+            "scan-1",
+            "--phase-barrier-dir",
+            "/nonexistent",
+            "--phase-barrier-parties",
+            "2",
+        ])
+        .into_iter(),
+    )
+    .expect("a valid barrier set");
+    let barrier = barrier
+        .phase_barrier
+        .expect("the validated barrier is kept");
+    let shown = format!("{barrier:?}");
+    assert!(shown.contains("party: \"realm\""), "{shown}");
 }
 
 #[test]
@@ -958,6 +1006,12 @@ fn phase_barrier_options(
     options
 }
 
+fn barrier_of(options: &Options) -> PhaseBarrier {
+    phase_barrier_config(options)
+        .expect("a valid barrier set")
+        .expect("a barrier is configured")
+}
+
 fn unique_phase_barrier_dir(label: &str) -> String {
     let dir = std::env::temp_dir().join(format!(
         "g6-phase-barrier-{label}-{}-{}",
@@ -980,8 +1034,7 @@ fn phase_barrier_synchronizes_three_roles_with_shared_release() {
                 .enable_all()
                 .build()
                 .unwrap();
-            rt.block_on(wait_for_phase_barrier(&options, None))
-                .unwrap()
+            rt.block_on(wait_for_phase_barrier(&barrier_of(&options), None))
                 .unwrap()
         }));
     }
@@ -1027,7 +1080,7 @@ fn phase_barrier_times_out_when_parties_never_arrive() {
         .build()
         .unwrap();
     let err = rt
-        .block_on(wait_for_phase_barrier(&options, None))
+        .block_on(wait_for_phase_barrier(&barrier_of(&options), None))
         .unwrap_err()
         .to_string();
     assert!(err.contains("timed out"), "{err}");
@@ -1043,14 +1096,19 @@ fn phase_barrier_rejects_missing_dir_configuration() {
         3,
         50,
     );
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let err = rt
-        .block_on(wait_for_phase_barrier(&options, None))
-        .unwrap_err()
-        .to_string();
+    let err = phase_barrier_config(&options).unwrap_err().to_string();
+    assert!(err.contains("phase-barrier-dir is required"), "{err}");
+}
+
+#[test]
+fn a_bad_phase_barrier_set_is_refused_when_parsing_not_at_the_barrier() {
+    let refusal = |args: [&str; 2]| match parse_args_from(args.map(String::from).into_iter()) {
+        Ok(_) => panic!("{args:?} parsed"),
+        Err(e) => e.to_string(),
+    };
+    let err = refusal(["--phase-barrier-dir", "/nonexistent"]);
+    assert!(err.contains("phase-barrier-id is required"), "{err}");
+    let err = refusal(["--phase-barrier-id", "scan-1"]);
     assert!(err.contains("phase-barrier-dir is required"), "{err}");
 }
 
@@ -1090,10 +1148,12 @@ fn endpoint_modes_enforce_caps_port_ranges_and_file_limits() {
             .to_string()
             .contains("port range")
     );
-    assert!(validate_endpoint_configuration(512, true, None, Some(550))
-        .unwrap_err()
-        .to_string()
-        .contains("file-descriptor"));
+    assert!(
+        validate_endpoint_configuration(512, true, None, Some(550))
+            .unwrap_err()
+            .to_string()
+            .contains("file-descriptor")
+    );
 }
 
 #[test]
@@ -1144,10 +1204,12 @@ fn connect_start_rate_uses_monotonic_exact_offsets() {
 #[test]
 fn connect_control_values_fail_closed() {
     assert!(validate_connect_concurrency(1).is_ok());
-    assert!(validate_connect_concurrency(0)
-        .unwrap_err()
-        .to_string()
-        .contains("positive integer"));
+    assert!(
+        validate_connect_concurrency(0)
+            .unwrap_err()
+            .to_string()
+            .contains("positive integer")
+    );
     assert_eq!(
         parse_strict::<u64>("--connect-rate-per-sec", Some("0".into())).unwrap(),
         0
@@ -1193,7 +1255,8 @@ fn fixed_source_port_collision_is_refused_without_fallback() {
         .build()
         .unwrap();
     let _guard = runtime.enter();
-    let error = match build_endpoints(1, false, Some(port), None) {
+    let config = validate_endpoint_configuration(1, false, Some(port), None).unwrap();
+    let error = match build_endpoints(&config, None) {
         Ok(_) => panic!("fixed source port collision unexpectedly succeeded"),
         Err(error) => error.to_string(),
     };
@@ -1309,32 +1372,36 @@ fn arms_options_are_validated_as_a_set() {
     assert!(validate_arms_options(&targeted).is_ok());
     assert_eq!(
         targeted.dcid_plan(),
-        Some(DcidPlan {
-            len: 20,
-            shard_count: 24,
-            target_slot: Some(23)
-        })
+        Ok(Some(DcidPlan::new(20, 24, Some(23)).unwrap()))
     );
-    assert!(validate_arms_options(&Options {
-        target_slot: Some(24),
-        ..targeted.clone()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        shard_count: None,
-        ..targeted.clone()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        dcid_len: 11,
-        ..Options::defaults()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        dcid_len: 11,
-        ..targeted.clone()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            target_slot: Some(24),
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            shard_count: None,
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            dcid_len: 11,
+            ..Options::defaults()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            dcid_len: 11,
+            ..targeted.clone()
+        })
+        .is_ok()
+    );
     // An explicit-membership realm refuses a passive tail.
     let explicit = Options {
         raid_membership_explicit: true,
@@ -1343,28 +1410,59 @@ fn arms_options_are_validated_as_a_set() {
         ..Options::defaults()
     };
     assert!(validate_arms_options(&explicit).is_err());
-    assert!(validate_arms_options(&Options {
-        active_workload_sessions: Some(10),
-        ..explicit.clone()
-    })
-    .is_ok());
-    assert!(validate_arms_options(&Options {
-        role: Role::RaidSubscriber,
-        ..explicit.clone()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            active_workload_sessions: Some(10),
+            ..explicit.clone()
+        })
+        .is_ok()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            role: Role::RaidSubscriber,
+            ..explicit.clone()
+        })
+        .is_ok()
+    );
     // An anchored storm needs a cohort.
-    assert!(validate_arms_options(&Options {
-        storm_anchored: true,
-        ..Options::defaults()
-    })
-    .is_err());
-    assert!(validate_arms_options(&Options {
-        storm_anchored: true,
-        storm_cohort: 5,
-        ..Options::defaults()
-    })
-    .is_ok());
+    assert!(
+        validate_arms_options(&Options {
+            storm_anchored: true,
+            ..Options::defaults()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_anchored: true,
+            storm_cohort: 5,
+            ..Options::defaults()
+        })
+        .is_ok()
+    );
+    // A sharded storm must be anchored to keep shard attribution.
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            ..targeted.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            storm_anchored: true,
+            ..targeted.clone()
+        })
+        .is_ok()
+    );
+    assert!(
+        validate_arms_options(&Options {
+            storm_cohort: 5,
+            ..Options::defaults()
+        })
+        .is_ok()
+    );
 }
 
 #[test]
@@ -1427,13 +1525,10 @@ fn staged_phase_barrier_uses_its_own_id() {
         .enable_all()
         .build()
         .unwrap();
-    let steady = rt
-        .block_on(wait_for_phase_barrier(&options, None))
-        .unwrap()
-        .unwrap();
+    let barrier = barrier_of(&options);
+    let steady = rt.block_on(wait_for_phase_barrier(&barrier, None)).unwrap();
     let sever = rt
-        .block_on(wait_for_phase_barrier(&options, Some("sever")))
-        .unwrap()
+        .block_on(wait_for_phase_barrier(&barrier, Some("sever")))
         .unwrap();
     assert_eq!(steady.id, id);
     assert_eq!(sever.id, format!("{id}-sever"));
@@ -1468,4 +1563,19 @@ fn reflected_zero_dwell_is_a_sample_but_missing_echo_is_not() {
         parse_report(&shared.storm_survivors.server_hold.to_json())["count"],
         0
     );
+}
+
+#[tokio::test]
+async fn joining_sessions_reports_a_panicked_one_and_accepts_aborted_ones() {
+    let parked = tokio::spawn(std::future::pending::<()>());
+    parked.abort();
+    let mut handles = vec![tokio::spawn(async {}), parked];
+    assert!(join_sessions(&mut handles).await.is_ok());
+
+    let mut handles = vec![
+        tokio::spawn(async {}),
+        tokio::spawn(async { panic!("session task bug") }),
+    ];
+    let err = join_sessions(&mut handles).await.unwrap_err();
+    assert_eq!(err.to_string(), "mmo-client: 1 session task(s) panicked");
 }

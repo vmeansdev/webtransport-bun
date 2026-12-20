@@ -5,6 +5,12 @@
 //! Starts an HTTP health server on 127.0.0.1:4434 for Playwright readiness probing
 //! (QUIC/HTTP3 does not respond to regular HTTP GET).
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "CLI output is the tool's interface; tests/stdout_contract.rs pins which stream each line uses"
+)]
+
 mod admission;
 use admission::Admission;
 use std::net::SocketAddr;
@@ -59,6 +65,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(x) => x,
                 Err(e) => {
                     eprintln!("reference-server: health listener accept failed: {e}");
+                    // Errors such as EMFILE persist until a descriptor frees;
+                    // retrying at once would spin a worker and flood stderr.
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 }
             };
@@ -81,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 let body = if line.starts_with(b"GET /metrics ") {
-                    state.lock().unwrap().json()
+                    Admission::lock(state).json()
                 } else {
                     String::new()
                 };
@@ -140,18 +149,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Spawn tasks for bidi, uni, and datagrams in parallel
                             let conn_bidi = connection.clone();
                             let conn_uni = connection.clone();
-                            let conn_dgram = connection.clone();
 
                             // Bidi stream echo
                             tokio::spawn(async move {
                                 if let Ok((mut send, mut recv)) = conn_bidi.accept_bi().await {
                                     let mut buf = vec![0; 1024];
-                                    if let Ok(Some(n)) = recv.read(&mut buf).await {
-                                        if let Err(e) = send.write_all(&buf[..n]).await {
-                                            eprintln!(
-                                                "reference-server: bidi echo write failed: {e}"
-                                            );
-                                        }
+                                    if let Ok(Some(n)) = recv.read(&mut buf).await
+                                        && let Err(e) = send.write_all(&buf[..n]).await
+                                    {
+                                        eprintln!("reference-server: bidi echo write failed: {e}");
                                     }
                                 }
                             });
@@ -160,34 +166,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             tokio::spawn(async move {
                                 if let Ok(mut recv) = conn_uni.accept_uni().await {
                                     let mut buf = vec![0; 1024];
-                                    if let Ok(Some(n)) = recv.read(&mut buf).await {
-                                        if let Ok(opening) = conn_uni.open_uni().await {
-                                            if let Ok(mut send) = opening.await {
-                                                if let Err(e) = send.write_all(&buf[..n]).await {
-                                                    eprintln!(
-                                                        "reference-server: uni echo write failed: {e}"
-                                                    );
-                                                }
-                                            }
-                                        }
+                                    if let Ok(Some(n)) = recv.read(&mut buf).await
+                                        && let Ok(opening) = conn_uni.open_uni().await
+                                        && let Ok(mut send) = opening.await
+                                        && let Err(e) = send.write_all(&buf[..n]).await
+                                    {
+                                        eprintln!("reference-server: uni echo write failed: {e}");
                                     }
                                 }
                             });
 
                             // Datagram echo
                             tokio::spawn(async move {
-                                if let Ok(dgram) = conn_dgram.receive_datagram().await {
-                                    let _ = conn_dgram.send_datagram(dgram.as_ref());
+                                if let Ok(dgram) = connection.receive_datagram().await {
+                                    let _ = connection.send_datagram(dgram.as_ref());
                                 }
                             });
                         }
                         Err(err) => {
-                            println!("reference-server: Error accepting session: {:?}", err);
+                            eprintln!("reference-server: Error accepting session: {:?}", err);
                         }
                     }
                 }
                 Err(err) => {
-                    println!("reference-server: Error accepting connection: {:?}", err);
+                    eprintln!("reference-server: Error accepting connection: {:?}", err);
                 }
             }
         });

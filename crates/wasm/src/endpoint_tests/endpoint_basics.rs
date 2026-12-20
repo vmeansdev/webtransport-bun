@@ -1,26 +1,6 @@
 use super::*;
 
 #[test]
-fn build_missing_server_crypto_should_return_stable_error_instead_of_panicking() {
-    let peer_addr: SocketAddr = CADDR.parse().expect("fixed peer address");
-    let error = match WtEndpoint::build(
-        true,
-        peer_addr,
-        None,
-        None,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        false,
-        false,
-        CongestionControlMode::Default,
-    ) {
-        Ok(_) => panic!("missing server crypto must fail closed"),
-        Err(error) => error,
-    };
-    assert_eq!(error, "E_INTERNAL: server config required");
-}
-
-#[test]
 fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
@@ -29,7 +9,7 @@ fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
         idle_timeout_ms: 29,
         ..WasmLimits::default()
     };
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    let mut client = WtEndpoint::new_with_limits(Side::Client, caddr, saddr, limits).unwrap();
     assert_eq!(client.idle_timeout_ms, 29);
 
     let before = Instant::now();
@@ -49,8 +29,8 @@ fn connection_peer_json_reports_each_side_remote_address() {
     let caddr: SocketAddr = "192.0.2.11:5544".parse().unwrap();
     let saddr: SocketAddr = "192.0.2.22:4433".parse().unwrap();
     let fallback: SocketAddr = "192.0.2.33:9999".parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, fallback).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, fallback).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = u32::try_from(client.connect("localhost")).unwrap();
     let mut server_conn: Option<u32> = None;
     let mut client_est = false;
@@ -122,8 +102,7 @@ fn session_helpers_count_connect_streams_and_resolve_qsids() {
     let primary = StreamId::new(Side::Client, Dir::Bi, 0);
     let extra = StreamId::new(Side::Client, Dir::Bi, 1);
     let mut session = Session {
-        established: true,
-        connect_stream: Some(primary),
+        primary: Primary::live_accepted(primary),
         ..Session::default()
     };
     session.extra_sessions.insert(extra);
@@ -140,13 +119,13 @@ fn session_helpers_count_connect_streams_and_resolve_qsids() {
     assert_eq!(session.session_for_qsid(u64::from(extra) / 4), Some(extra));
     assert_eq!(session.session_for_qsid(999_999), None);
 
-    session.connect_closed = true;
+    set_closed(&mut session.primary, true);
     assert_eq!(
         session.active_wt_count(),
         1,
         "closed primary still counts extras"
     );
-    session.established = false;
+    set_established(&mut session.primary, false);
     assert_eq!(session.active_wt_count(), 1);
 }
 
@@ -180,12 +159,13 @@ fn endpoint_surface_helpers_and_constructor_variants() {
     assert!(!client.conn_has_0rtt(999));
     assert!(!client.conn_accepted_0rtt(999));
 
-    let client_0rtt = WtEndpoint::new_client_pinned_with_limits_rate_limits_and_0rtt(
+    let client_0rtt = WtEndpoint::new_client_pinned_with_options(
         saddr,
         hashes,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            zero_rtt: ZeroRttMode::Private,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt pinned client");
     assert!(client_0rtt.enable_0rtt());
@@ -201,9 +181,9 @@ fn endpoint_surface_helpers_and_constructor_variants() {
 fn release_unknown_host_token_is_false_and_open_stream_unknown_fails() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert!(!endpoint.release_host_token(123));
-    assert_eq!(endpoint.open_stream(7, 0, true), -1);
+    assert_eq!(endpoint.open_stream(7, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: unknown connection")
@@ -215,32 +195,79 @@ fn release_unknown_host_token_is_false_and_open_stream_unknown_fails() {
 fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
-    let (server, hash) = WtEndpoint::new_with_generated_cert_with_limits_rate_limits_and_0rtt(
+    let (server, hash) = WtEndpoint::new_with_generated_cert_with_options(
         caddr,
         "localhost",
         7,
         now_unix,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
-        true,
+        EndpointOptions {
+            zero_rtt: ZeroRttMode::Private,
+            ..EndpointOptions::default()
+        },
     )
     .expect("0rtt generated cert server");
     assert!(server.enable_0rtt());
-    use base64::{engine::general_purpose::STANDARD, Engine};
+    use base64::{Engine, engine::general_purpose::STANDARD};
     assert_eq!(STANDARD.decode(&hash).unwrap().len(), 32);
     let snapshot: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
     assert_eq!(snapshot["defaultCertHashBase64"], hash);
 
-    let (server2, _) = WtEndpoint::new_with_generated_cert_with_limits_and_rate_limits(
+    let (server2, _) = WtEndpoint::new_with_generated_cert_with_options(
         caddr,
         "localhost",
         7,
         now_unix,
-        WasmLimits::default(),
-        WasmRateLimits::default(),
+        EndpointOptions::default(),
     )
     .expect("rate-limit generated cert server");
     assert!(!server2.enable_0rtt());
+}
+
+/// The endpoint builder leaves validation to the governor and the rate
+/// limiter, and still refuses each invalid input with its own text, limits
+/// first.
+#[test]
+fn invalid_limits_and_rate_limits_refuse_endpoint_construction() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let bad_limits = WasmLimits {
+        max_sessions: 0,
+        ..WasmLimits::default()
+    };
+    let bad_rates = WasmRateLimits {
+        handshakes_per_sec: 0,
+        ..WasmRateLimits::default()
+    };
+    let build = |limits: &WasmLimits, rate_limits: &WasmRateLimits| {
+        WtEndpoint::with_options(
+            Side::Server,
+            saddr,
+            caddr,
+            EndpointOptions {
+                limits: limits.clone(),
+                rate_limits: rate_limits.clone(),
+                ..EndpointOptions::default()
+            },
+        )
+        .err()
+    };
+    let limits_error = "E_INTERNAL: maxSessions must be a positive integer";
+    let rates_error = "E_INTERNAL: rateLimits.handshakesPerSec must be a positive integer";
+    assert_eq!(
+        build(&bad_limits, &WasmRateLimits::default()).as_deref(),
+        Some(limits_error),
+        "invalid limits must refuse construction"
+    );
+    assert_eq!(
+        build(&WasmLimits::default(), &bad_rates).as_deref(),
+        Some(rates_error),
+        "invalid rate limits must refuse construction"
+    );
+    assert_eq!(
+        build(&bad_limits, &bad_rates).as_deref(),
+        Some(limits_error),
+        "limits are checked before rate limits"
+    );
 }
 
 #[test]
@@ -253,16 +280,17 @@ fn sooner_deadline_and_active_wt_count_edges() {
     assert_eq!(sooner_deadline(Some(later), now), Some(now));
 
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    let accepted = PrimaryConnect {
+        stream: sid,
+        origin: ConnectOrigin::PeerOpened,
+    };
     let sess = Session {
-        established: true,
-        connect_closed: true,
-        connect_stream: Some(sid),
+        primary: primary_state(Some(accepted), true, true),
         ..Session::default()
     };
     assert_eq!(sess.active_wt_count(), 0);
     let sess2 = Session {
-        established: false,
-        connect_stream: Some(sid),
+        primary: primary_state(Some(accepted), false, false),
         ..Session::default()
     };
     assert_eq!(sess2.active_wt_count(), 0);
@@ -308,32 +336,47 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
         0.0,
         "deadline equality is due"
     );
+    let connect = Some(PrimaryConnect {
+        stream: StreamId::new(Side::Client, Dir::Bi, 0),
+        origin: ConnectOrigin::SelfOpened,
+    });
+    let pending = primary_state(connect, false, false);
+    let live = primary_state(connect, true, false);
+    let refused = primary_state(connect, false, true);
+    let ended = primary_state(connect, true, true);
     assert!(
-        connect_deadline_expired(false, false, Some(now), now),
+        connect_deadline_expired(pending, Some(now), now),
         "CONNECT expires at equality"
     );
     assert_eq!(next_timeout_value(now, Some(earlier)), 0.0);
     assert_eq!(next_timeout_value(now, None), -1.0);
 
-    assert!(connect_deadline_expired(false, false, Some(earlier), now));
-    assert!(!connect_deadline_expired(true, false, Some(earlier), now));
-    assert!(!connect_deadline_expired(false, true, Some(earlier), now));
-    assert!(!connect_deadline_expired(false, false, Some(later), now));
-    assert!(!connect_deadline_expired(false, false, None, now));
+    assert!(connect_deadline_expired(pending, Some(earlier), now));
+    assert!(connect_deadline_expired(
+        Primary::Unopened,
+        Some(earlier),
+        now
+    ));
+    assert!(!connect_deadline_expired(live, Some(earlier), now));
+    assert!(!connect_deadline_expired(refused, Some(earlier), now));
+    assert!(!connect_deadline_expired(pending, Some(later), now));
+    assert!(!connect_deadline_expired(pending, None, now));
 
     assert!(datagram_payload_exceeds_caps(100, 50, None));
     assert!(datagram_payload_exceeds_caps(40, 100, Some(30)));
     assert!(!datagram_payload_exceeds_caps(40, 100, Some(50)));
     assert!(!datagram_payload_exceeds_caps(40, 100, None));
 
-    assert!(primary_wt_session_live(true, false, true));
-    assert!(!primary_wt_session_live(true, true, true));
-    assert!(!primary_wt_session_live(false, false, true));
-    assert!(!primary_wt_session_live(true, false, false));
+    assert!(live.live_stream().is_some());
+    assert!(ended.live_stream().is_none());
+    assert!(pending.live_stream().is_none());
+    assert!(Primary::Unopened.live_stream().is_none());
 
-    assert!(should_track_connect_deadline(false, false));
-    assert!(!should_track_connect_deadline(true, false));
-    assert!(!should_track_connect_deadline(false, true));
+    assert!(pending.awaiting_establish());
+    assert!(Primary::Unopened.awaiting_establish());
+    assert!(!live.awaiting_establish());
+    assert!(!refused.awaiting_establish());
+    assert!(!ended.awaiting_establish());
 
     assert!(should_stop_read_batch(false, true));
     assert!(should_stop_read_batch(true, false));
@@ -407,7 +450,7 @@ fn next_timeout_tracks_pending_client_connect_deadline() {
         .insert(
             pending_sid,
             PendingClientConnect {
-                rx: Vec::new(),
+                rx: Vec::new().into(),
                 deadline: Some(deadline),
             },
         );
@@ -585,7 +628,7 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
 fn connect_with_a_host_less_authority_fails_closed() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).expect("client endpoint");
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).expect("client endpoint");
 
     assert_eq!(client.connect(":4433"), -1);
     assert_eq!(
@@ -610,8 +653,7 @@ fn next_timeout_includes_only_connect_and_sessionless_deadlines() {
         (true, true, 0.0),
     ] {
         let session = client.sessions.get_mut(&h).unwrap();
-        session.established = established;
-        session.connect_closed = closed;
+        session.primary = primary_state(session.primary.connect(), established, closed);
         session.connect_deadline = Some(Instant::now());
         assert_eq!(
             client.next_timeout_ms(),

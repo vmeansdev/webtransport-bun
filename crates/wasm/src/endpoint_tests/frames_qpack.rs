@@ -70,14 +70,13 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
     let connect = StreamId::new(Side::Client, Dir::Bi, 0);
     let mut sess = Session {
-        established: true,
-        connect_stream: Some(connect),
+        primary: Primary::live_accepted(connect),
         ..Session::default()
     };
 
@@ -87,12 +86,8 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     let qenc = StreamId::new(Side::Client, Dir::Uni, 1);
@@ -101,12 +96,8 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     let qdec = StreamId::new(Side::Client, Dir::Uni, 2);
@@ -115,12 +106,8 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     let wt = StreamId::new(Side::Client, Dir::Uni, 3);
@@ -129,12 +116,8 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -196,7 +179,7 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
 fn parse_control_and_qpack_encoder_error_paths() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
@@ -206,7 +189,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
     let mut sess = Session::default();
     // control_rx stores frames WITHOUT the uni stream-type prefix.
     let (_stype, n) = crate::varint::decode(&preamble).unwrap();
-    sess.control_rx = preamble[n..].to_vec();
+    sess.control_rx = preamble[n..].to_vec().into();
     server.sessions.insert(h, sess);
     server.parse_control(h);
     assert!(server.sessions.get(&h).unwrap().peer_settings.is_some());
@@ -215,7 +198,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
     let mut huge = Vec::new();
     crate::varint::encode(h3::frame::SETTINGS, &mut huge);
     crate::varint::encode(MAX_H3_FRAME_SIZE + 1, &mut huge);
-    server.sessions.get_mut(&h).unwrap().control_rx = huge;
+    server.sessions.get_mut(&h).unwrap().control_rx = huge.into();
     server.parse_control(h);
     assert!(server.events.iter().any(|e| matches!(
         e,
@@ -227,7 +210,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
 
     // RFC 9204 §4.3.1. Every 0x20 sets capacity to zero. A Duplicate on
     // an empty table would already fail, masking removal of the size guard.
-    let mut server2 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server2 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server2.handle_to_id.insert(h, 2);
     server2.id_to_handle.insert(2, h);
     server2.sessions.insert(h, Session::default());
@@ -249,7 +232,7 @@ fn parse_control_and_qpack_encoder_error_paths() {
     assert!(server2.events.is_empty());
 
     // Invalid QPACK encoder bytes (Duplicate on an empty dynamic table).
-    let mut server3 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server3 = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server3.handle_to_id.insert(h, 3);
     server3.id_to_handle.insert(3, h);
     server3.sessions.insert(
@@ -342,16 +325,15 @@ fn parse_connect_qpack_blocked_with_zero_max_closes() {
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h2 = ConnectionHandle(0);
     client.handle_to_id.insert(h2, 2);
     client.id_to_handle.insert(2, h2);
     client.sessions.insert(
         h2,
         Session {
-            connect_stream: Some(StreamId::new(Side::Client, Dir::Bi, 0)),
-            connect_self_opened: true,
-            connect_rx: frame,
+            primary: Primary::pending_opened(StreamId::new(Side::Client, Dir::Bi, 0)),
+            connect_rx: frame.into(),
             qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings::disabled()),
             ..Session::default()
         },
@@ -394,8 +376,8 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let settings = h3::QpackLocalSettings::default();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     server.set_qpack_settings(settings);
     client.set_qpack_settings(settings);
     server.set_wt_max_sessions(2);
@@ -513,10 +495,12 @@ fn encode_status_and_connect_ok_fall_back_when_dynamic_qpack_insert_fails() {
         } else {
             assert_eq!(response, expected);
         }
-        assert!(server.sessions[&sh]
-            .in_streams
-            .get(&sid)
-            .is_none_or(|s| s.buf.is_empty()));
+        assert!(
+            server.sessions[&sh]
+                .in_streams
+                .get(&sid)
+                .is_none_or(|s| s.buf.is_empty())
+        );
         assert_eq!(
             server.sessions[&sh].extra_sessions.contains(&sid),
             status == b"200"
@@ -530,7 +514,7 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 3);
     server.id_to_handle.insert(3, h);
@@ -541,12 +525,8 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     server.sessions.insert(h, sess);
@@ -581,7 +561,7 @@ fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
     overlong.extend(std::iter::repeat_n(0x80u8, 12));
     // Zero increment, increment past the (empty) table, overflowing integer.
     for instruction in [vec![0x00], vec![0x05], overlong] {
-        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
         let h = ConnectionHandle(0);
         server.handle_to_id.insert(h, 3);
         server.id_to_handle.insert(3, h);
@@ -592,12 +572,8 @@ fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
             InStream {
                 kind: None,
                 is_bidi: false,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
-                buf: Vec::new(),
+                role: InRole::Unrouted,
+                buf: Vec::new().into(),
             },
         );
         server.sessions.insert(h, sess);

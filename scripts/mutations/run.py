@@ -108,6 +108,62 @@ def needs_both_engines(suite):
 
 from split_shards import SPLITS
 
+# Rust guide compliance probes. A hosted native harness probe takes about 50
+# seconds, so six per job keep each under the ten-minute job limit.
+# The second wave (5710 on) continues the native numbering after shard 12 and
+# splits its WASM probes over two jobs. Its review fixes (5799-5803) add four
+# native probes, filling rust-guide-24 and opening rust-guide-25; 5800 is an
+# addon probe and runs in core. 5804, a reference probe from the phase 6
+# review, joins rust-guide-ref-b. The phase 8 audit fixes add five native
+# probes (5843-5847), which fill rust-guide-25, and six reference probes
+# (5848-5853) in rust-guide-ref-c; the WASM probe 5854 fills rust-guide-wasm-c.
+# The phase 8 maintainer decisions on the native client add seven native
+# probes: 5855-5860 fill rust-guide-26 and 5861 opens rust-guide-27. Those on
+# native streams add five native probes (5862-5866), which fill rust-guide-27,
+# and the addon probe 5867, which runs in core. Those on native core and IO
+# add ten native probes: 5868-5873 fill rust-guide-28 and 5874-5877 open
+# rust-guide-29. The WASM decisions add four probes (5878-5881), which open
+# rust-guide-wasm-d. The g6-server session-task decision adds six reference
+# probes (5882-5887), which open rust-guide-ref-d. The review of those
+# decisions adds native probes 5888 and 5889, which fill rust-guide-29, and
+# 5890, which joins rust-guide-12; the WASM probe 5891 in rust-guide-wasm-d;
+# reference probes 5892 and 5893, which open rust-guide-ref-e; and the addon
+# probe 5894, which runs in core. The server environment-teardown decision
+# adds six native probes (5895-5900), which open rust-guide-30. Its review
+# fixes add eight native probes: 5901-5906 open rust-guide-31 and 5907-5908
+# open rust-guide-32; the addon probe 5909 runs in core. The review of close's
+# promise adds the native probe 5910, which joins rust-guide-32, and addon
+# probes 5911-5912, which run in core; 5897 moves to the drain's end. The
+# session promise conversion adds addon probes 5913-5916, which run in core;
+# the handle promise conversion adds addon probes 5917-5921, also in core;
+# the stream handle conversion adds addon probes 5922-5928, also in core, and
+# the gate against napi-rs promises adds 5929-5933 to rust-lint-policy. The
+# review of that conversion adds the stream-open addon probes 5934-5935, in
+# core, and gate probes 5936-5938, in rust-lint-policy. The fix for the
+# parked-send wake cost (exception 4.38) adds native probes 5939-5944, which
+# open rust-guide-33.
+def guide_suite(first, last, suite):
+    return sorted(n for n, case in harness.CASES.items() if first <= n <= last and case[3] == suite)
+
+
+GUIDE_NATIVE = guide_suite(5617, 5709, "native")
+GUIDE_NATIVE_B = guide_suite(5710, 5804, "native")
+GUIDE_WASM_B = guide_suite(5710, 5804, "wasm")
+
+
+def guide_shard(number):
+    suite = harness.CASES[number][3]
+    if number >= 5710:
+        if suite == "native":
+            return f"rust-guide-{13 + GUIDE_NATIVE_B.index(number) // 6}"
+        if suite == "wasm":
+            return ("rust-guide-wasm-b", "rust-guide-wasm-c")[GUIDE_WASM_B.index(number) // 8]
+        return "rust-guide-ref-b"
+    if suite == "native":
+        return f"rust-guide-{GUIDE_NATIVE.index(number) // 6}"
+    return "rust-guide-wasm" if suite == "wasm" else "rust-guide-ref"
+
+
 def selection_shard(number):
     return kind(number) if number in harness.CASES or 5565 <= number <= 5596 else "core"
 
@@ -119,6 +175,36 @@ def kind(number):
         return "rust-lifecycle"
     if 5597 <= number <= 5607 or 5612 <= number <= 5616:
         return "rust-load-open"
+    if 5617 <= number <= 5804 and number in harness.CASES:
+        return guide_shard(number)
+    if 5805 <= number <= 5842 or 5929 <= number <= 5933 or 5936 <= number <= 5938:
+        return "rust-lint-policy"
+    if 5843 <= number <= 5853:
+        return "rust-guide-25" if harness.CASES[number][3] == "native" else "rust-guide-ref-c"
+    if number == 5854:
+        return "rust-guide-wasm-c"
+    if 5855 <= number <= 5866:
+        return "rust-guide-26" if number <= 5860 else "rust-guide-27"
+    if 5868 <= number <= 5877:
+        return "rust-guide-28" if number <= 5873 else "rust-guide-29"
+    if 5878 <= number <= 5881:
+        return "rust-guide-wasm-d"
+    if 5882 <= number <= 5887:
+        return "rust-guide-ref-d"
+    if number in (5888, 5889):
+        return "rust-guide-29"
+    if number == 5890:
+        return "rust-guide-12"
+    if number == 5891:
+        return "rust-guide-wasm-d"
+    if number in (5892, 5893):
+        return "rust-guide-ref-e"
+    if 5895 <= number <= 5900:
+        return "rust-guide-30"
+    if 5901 <= number <= 5910 and number != 5909:
+        return "rust-guide-31" if number <= 5906 else "rust-guide-32"
+    if 5939 <= number <= 5944:
+        return "rust-guide-33"
     if 5557 <= number <= 5563 or 5608 <= number <= 5611:
         return "repo-policy"
     for shard, ids in SPLITS.items():
@@ -346,7 +432,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
-    parser.add_argument("--shard", choices=["core", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-pool", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"])
+    parser.add_argument("--shard", choices=["core", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-pool", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5", "rust-guide-0", "rust-guide-1", "rust-guide-2", "rust-guide-3", "rust-guide-4", "rust-guide-5", "rust-guide-6", "rust-guide-7", "rust-guide-8", "rust-guide-9", "rust-guide-10", "rust-guide-11", "rust-guide-12", "rust-guide-wasm", "rust-guide-ref", "rust-guide-13", "rust-guide-14", "rust-guide-15", "rust-guide-16", "rust-guide-17", "rust-guide-18", "rust-guide-19", "rust-guide-20", "rust-guide-21", "rust-guide-22", "rust-guide-23", "rust-guide-24", "rust-guide-25", "rust-guide-26", "rust-guide-27", "rust-guide-28", "rust-guide-29", "rust-guide-30", "rust-guide-31", "rust-guide-32", "rust-guide-33", "rust-guide-wasm-b", "rust-guide-wasm-c", "rust-guide-wasm-d", "rust-guide-ref-b", "rust-guide-ref-c", "rust-guide-ref-d", "rust-guide-ref-e", "rust-lint-policy"])
     args = parser.parse_args()
     supported = supported_ids(sys.platform)
     ids = args.ids or sorted(supported)
@@ -388,13 +474,13 @@ def main():
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
         with (output / "results.jsonl").open("x") as ledger:
-            for group in ("native", "wasm", "addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-pool", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5"):
+            for group in ("native", "wasm", "addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-fixtures", "rust-wasm", "rust-admission", "rust-tls", "rust-tls-b", "rust-budget", "rust-writes-a", "rust-writes-b", "rust-cadence-a", "rust-cadence-b", "rust-owner-a", "rust-owner-b", "rust-owner-c", "rust-owner-d", "rust-pool", "rust-mtu-a", "rust-mtu-b", "rust-discard", "rust-lifecycle", "rust-route", "rust-batch", "rust-load", "rust-early", "rust-handles", "rust-reexec", "rust-tunnel", "rust-sink", "rust-ingress", "rust-quinn-data", "rust-ancillary", "rust-handoff", "rust-mailbox", "rust-drain", "rust-goaway", "rust-layout", "rust-bytes", "rust-token-log", "rust-load-open", "rust-packet-0", "rust-packet-1", "rust-packet-2", "rust-packet-3", "rust-packet-4", "rust-ack-cache", "rust-qpack", "rust-qpack-wire", "rust-pn", "rust-successor", "rust-peer-0", "rust-peer-1", "rust-peer-2", "rust-peer-3", "rust-peer-4", "rust-peer-5", "rust-peer-6", "rust-peer-7", "rust-snapshot", "rust-ack-0", "rust-ack-1", "rust-ack-2", "rust-ack-3", "rust-ack-4", "rust-ack-5", "rust-ack-6", "rust-totals", "rust-line", "rust-tickets", "rust-ticket-wake", "rust-nanos", "rust-carry", "rust-frames", "rust-pacer", "rust-session", "rust-bridge", "rust-child", "rust-wire", "rust-wire-b", "rust-close", "rust-order", "rust-overlap", "rust-wait", "rust-wait-b", "rust-fork", "rust-quinn", "rust-codec-1", "rust-codec-2", "rust-codec-3", "rust-codec-4", "rust-codec-5", "rust-guide-0", "rust-guide-1", "rust-guide-2", "rust-guide-3", "rust-guide-4", "rust-guide-5", "rust-guide-6", "rust-guide-7", "rust-guide-8", "rust-guide-9", "rust-guide-10", "rust-guide-11", "rust-guide-12", "rust-guide-wasm", "rust-guide-ref", "rust-guide-13", "rust-guide-14", "rust-guide-15", "rust-guide-16", "rust-guide-17", "rust-guide-18", "rust-guide-19", "rust-guide-20", "rust-guide-21", "rust-guide-22", "rust-guide-23", "rust-guide-24", "rust-guide-25", "rust-guide-26", "rust-guide-27", "rust-guide-28", "rust-guide-29", "rust-guide-30", "rust-guide-31", "rust-guide-32", "rust-guide-33", "rust-guide-wasm-b", "rust-guide-wasm-c", "rust-guide-wasm-d", "rust-guide-ref-b", "rust-guide-ref-c", "rust-guide-ref-d", "rust-guide-ref-e", "rust-lint-policy"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
                 # Never compile ownership or ring substitutions into the live addon.
                 work = Path(tmp).resolve() / group
-                snapshot(work, revision, javascript=group in ("addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b"))
+                snapshot(work, revision, javascript=group in ("addon", "harness", "neighbors", "evidence", "upload", "residency", "repo-policy", "wasm-fixtures", "engine-pairs", "engine-pairs-b", "rust-lint-policy"))
                 settings = dict(env)
                 if group in ("harness", "neighbors", "evidence", "upload", "residency", "repo-policy"):
                     if any(harness.CASES[i][3].startswith(("tools/load/", "packages/")) for i in selected):

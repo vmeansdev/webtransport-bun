@@ -23,7 +23,12 @@ pub fn wt_new_endpoint(is_server: bool, addr: &str, peer_addr: &str) -> u32 {
         // Accept-any client is not available in a production build.
         return 0;
     }
-    let ep = match WtEndpoint::new_with_limits(is_server, addr, peer, WasmLimits::default()) {
+    let side = if is_server {
+        Side::Server
+    } else {
+        Side::Client
+    };
+    let ep = match WtEndpoint::new_with_limits(side, addr, peer, WasmLimits::default()) {
         Ok(ep) => ep,
         Err(_) => return 0,
     };
@@ -37,7 +42,7 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
     let parsed: serde_json::Value = match serde_json::from_str(config_json) {
         Ok(value) => value,
         Err(err) => {
-            return serde_json::json!({ "error": format!("config json: {err}") }).to_string()
+            return serde_json::json!({ "error": format!("config json: {err}") }).to_string();
         }
     };
     let is_server = parsed
@@ -71,22 +76,26 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
         })
         .to_string();
     }
-    let enable_0rtt = parse_enable_0rtt(&parsed);
-    let share_tickets = parse_share_process_0rtt_ticket_store(&parsed);
+    let zero_rtt = match parse_zero_rtt(&parsed) {
+        Ok(mode) => mode,
+        Err(err) => return serde_json::json!({ "error": err }).to_string(),
+    };
     let congestion = match parse_congestion_control(&parsed) {
         Ok(v) => v,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
-    let mut ep = match WtEndpoint::new_with_limits_rate_limits_0rtt_ticket_share_and_cc(
-        is_server,
-        addr,
-        peer,
+    let side = if is_server {
+        Side::Server
+    } else {
+        Side::Client
+    };
+    let options = EndpointOptions {
         limits,
         rate_limits,
-        enable_0rtt,
-        share_tickets,
-        congestion,
-    ) {
+        zero_rtt,
+        congestion_control: congestion,
+    };
+    let mut ep = match WtEndpoint::with_options(side, addr, peer, options) {
         Ok(ep) => ep,
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };

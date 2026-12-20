@@ -1,15 +1,15 @@
 //! Unit tests for the native WebTransport client.
 
 use super::{
+    CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, ClientDatagramReadState, ClientMetrics,
+    ClientSessionHandle, CongestionControlMode, DATAGRAM_BATCH_MAX, ForwarderDoneGuard,
     build_client_tls_config, build_quic_transport_config, build_root_cert_store,
     build_wtransport_client_config, clamp_client_batch_max, client_bind_config,
-    congestion_controller_label, connect_destination_ip, handle_connect_callback_status,
+    config::ClientTransportOptions, congestion_controller_label, handle_connect_callback_status,
     insert_registry_entry, mark_client_closed_and_notify, parse_client_limits,
-    parse_congestion_control, parse_qpack_max_table_capacity, platform_root_certs,
-    remove_registry_entry, run_client_datagram_forwarder,
+    parse_client_options, parse_congestion_control, parse_qpack_max_table_capacity,
+    platform_root_certs, remove_registry_entry, run_client_datagram_forwarder,
     settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
-    ClientDatagramReadState, ClientMetrics, ClientSessionHandle, CongestionControlMode,
-    ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -109,8 +109,11 @@ fn non_tls_connect_failures_keep_their_codes() {
     );
     let original = failure.to_string();
     let proto = super::map_connecting_error(failure);
-    assert!(proto.is::<wtransport::error::ConnectingError>(), "{proto}");
-    assert_eq!(proto.to_string(), original);
+    assert_eq!(proto.code, crate::error::WtCode::EInternal, "{proto}");
+    assert_eq!(
+        proto.to_string(),
+        format!("E_INTERNAL: codeless: {original}")
+    );
 }
 
 #[test]
@@ -142,8 +145,8 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     assert!(elapsed < std::time::Duration::from_secs(2));
 }
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
-use tokio::time::{timeout, Duration};
+use tokio::sync::{Mutex as TokioMutex, Notify, mpsc, watch};
+use tokio::time::{Duration, timeout};
 
 /// Every wait in these tests is bounded; a hang is a failure, not a stall.
 const BOUND: Duration = Duration::from_secs(1);
@@ -185,16 +188,16 @@ impl DatagramTestHarness {
             id: id.to_string(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
-            dgram_send_tx: Some(dgram_send_tx),
+            dgram_send_tx,
             dgram_recv_rx: Arc::clone(&rx),
             datagram_budget_bytes: budget_bytes,
             backpressure_timeout_ms: 50,
             max_datagram_size: 1200,
-            stream_open_bi_tx: Some(open_bi_tx),
-            stream_open_uni_tx: Some(open_uni_tx),
-            stream_accept_bi_tx: Some(accept_bi_tx),
-            stream_accept_uni_tx: Some(accept_uni_tx),
-            close_tx: Some(Arc::new(close_tx)),
+            stream_open_bi_tx: open_bi_tx,
+            stream_open_uni_tx: open_uni_tx,
+            stream_accept_bi_tx: accept_bi_tx,
+            stream_accept_uni_tx: accept_uni_tx,
+            close_tx: Arc::new(close_tx),
             client_metrics: Arc::clone(&metrics),
             closed: Arc::clone(&closed),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
@@ -326,7 +329,7 @@ fn abandoned_client_streams_warn_on_the_first_release_and_count_every_release() 
     };
     metrics.record_stream_abandoned();
     let warning = rx.try_recv().expect("first release");
-    assert_eq!(warning.level, "warn");
+    assert_eq!(warning.level, crate::LogLevel::Warn);
     assert!(warning.msg.contains("garbage collection"));
     assert!(warning.msg.contains("streamsAbandoned"));
     assert!(
@@ -346,15 +349,9 @@ async fn a_client_endpoint_for_an_ipv4_destination_binds_an_ipv4_socket() {
     // The dual-stack ephemeral draw can be handed a port an IPv4 socket already
     // owns, and a client on such a port never receives the server's answer.
     // Binding in the destination's family is what makes that draw impossible.
+    let limits = crate::limits::Limits::default();
     let config = build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
+        &ClientTransportOptions::insecure_loopback(&limits),
         Some("127.0.0.1".parse().expect("v4")),
     )
     .expect("client config");
@@ -364,18 +361,10 @@ async fn a_client_endpoint_for_an_ipv4_destination_binds_an_ipv4_socket() {
 
 #[tokio::test]
 async fn a_client_endpoint_for_an_unnamed_destination_keeps_the_dual_stack_bind() {
-    let config = build_wtransport_client_config(
-        true,
-        None,
-        &[],
-        CongestionControlMode::Default,
-        60_000,
-        10_000,
-        0,
-        &crate::limits::Limits::default(),
-        None,
-    )
-    .expect("client config");
+    let limits = crate::limits::Limits::default();
+    let config =
+        build_wtransport_client_config(&ClientTransportOptions::insecure_loopback(&limits), None)
+            .expect("client config");
     let endpoint = wtransport::Endpoint::client(config).expect("endpoint");
     assert!(endpoint.local_addr().expect("local addr").is_ipv6());
     assert!(matches!(
@@ -407,50 +396,83 @@ fn an_unparsable_connect_url_is_a_malformed_request_not_a_tls_failure() {
 fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from_a_name() {
     // The SNI-override shape every cohort connect takes: an IP host plus a
     // serverName, which becomes a StaticSocketResolver aimed at that IP while the
-    // connect URL carries the name. The destination must come from the resolver.
-    let (connect_url, resolver) =
-        super::connect_url_and_resolver("https://127.0.0.1:4433/", Some("wt-compare.local"))
-            .expect("resolver form");
+    // connect URL carries the name. The destination is the IP the resolver dials.
+    let super::resolver::ConnectTarget {
+        connect_url,
+        resolver,
+        destination_ip: connect_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://127.0.0.1:4433/", Some("wt-compare.local"))
+        .expect("resolver form");
     assert_eq!(connect_url, "https://wt-compare.local:4433/");
+    assert!(matches!(
+        resolver,
+        Some(super::StaticSocketResolver::Fixed(addr)) if addr == "127.0.0.1:4433".parse().expect("addr")
+    ));
     assert_eq!(
-        connect_destination_ip(&connect_url, resolver.as_ref()),
+        connect_url_ip,
         Some("127.0.0.1".parse::<std::net::IpAddr>().expect("v4"))
     );
     // A bare IP host with no override is still nameable.
-    let (plain_url, no_resolver) =
-        super::connect_url_and_resolver("https://127.0.0.1:4433/", None).expect("plain form");
+    let super::resolver::ConnectTarget {
+        destination_ip: plain_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://127.0.0.1:4433/", None).expect("plain form");
     assert_eq!(
-        connect_destination_ip(&plain_url, no_resolver.as_ref()),
+        plain_url_ip,
         Some("127.0.0.1".parse::<std::net::IpAddr>().expect("v4"))
     );
     // A hostname wtransport resolves itself is not nameable here, and keeps the
     // dual-stack bind rather than guessing a family.
-    let (named_url, named_resolver) =
-        super::connect_url_and_resolver("https://example.invalid:4433/", None).expect("named form");
-    assert_eq!(
-        connect_destination_ip(&named_url, named_resolver.as_ref()),
-        None
-    );
+    let super::resolver::ConnectTarget {
+        destination_ip: named_url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://example.invalid:4433/", None).expect("named form");
+    assert_eq!(named_url_ip, None);
 }
 
 #[test]
 fn stream_caps_admit_up_to_the_cap_per_direction_and_release_on_drop() {
     let m = Arc::new(super::ClientMetrics::default());
-    assert!(!m.try_admit_stream(true, 0));
-    assert!(m.try_admit_stream(true, 2));
-    let held = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(m.try_admit_stream(true, 2));
-    let second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(!m.try_admit_stream(true, 2), "third bidi must be refused");
-    assert!(m.try_admit_stream(false, 1), "uni has its own cap");
-    let uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
-    assert!(!m.try_admit_stream(false, 1));
+    assert!(!m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 0));
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2));
+    let held = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2));
+    let second = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(
+        !m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2),
+        "third bidi must be refused"
+    );
+    assert!(
+        m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1),
+        "uni has its own cap"
+    );
+    let uni = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Uni,
+    );
+    assert!(!m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1));
     assert_eq!(m.streams_active.load(Ordering::Relaxed), 3);
     drop(held);
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 1);
-    assert!(m.try_admit_stream(true, 2), "a released slot is reusable");
-    let replacement = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
-    assert!(!m.try_admit_stream(true, 0), "a zero cap admits nothing");
+    assert!(
+        m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 2),
+        "a released slot is reusable"
+    );
+    let replacement = crate::client_stream::StreamGuard::client(
+        Arc::clone(&m),
+        crate::client_stream::StreamKind::Bidi,
+    );
+    assert!(
+        !m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 0),
+        "a zero cap admits nothing"
+    );
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 2);
     assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 1);
     drop((second, uni, replacement));
@@ -466,7 +488,11 @@ fn concurrent_admissions_never_exceed_the_cap() {
         let handles: Vec<_> = (0..16)
             .map(|_| {
                 let m = Arc::clone(&m);
-                scope.spawn(move || (0..100).filter(|_| m.try_admit_stream(true, 50)).count())
+                scope.spawn(move || {
+                    (0..100)
+                        .filter(|_| m.try_admit_stream(crate::client_stream::StreamKind::Bidi, 50))
+                        .count()
+                })
             })
             .collect();
         handles.into_iter().map(|h| h.join().expect("thread")).sum()
@@ -478,12 +504,12 @@ fn concurrent_admissions_never_exceed_the_cap() {
 #[tokio::test]
 async fn accept_admitted_refuses_streams_over_the_cap_and_keeps_accepting() {
     let m = Arc::new(super::ClientMetrics::default());
-    assert!(m.try_admit_stream(false, 1));
+    assert!(m.try_admit_stream(crate::client_stream::StreamKind::Uni, 1));
     // The one slot is taken; it frees after the third refusal, as a
     // finishing stream would.
     let held = std::sync::Mutex::new(Some(crate::client_stream::StreamGuard::client(
         Arc::clone(&m),
-        false,
+        crate::client_stream::StreamKind::Uni,
     )));
     let next = std::sync::atomic::AtomicU32::new(0);
     let refused = std::sync::Mutex::new(Vec::new());
@@ -500,7 +526,7 @@ async fn accept_admitted_refuses_streams_over_the_cap_and_keeps_accepting() {
             }
         },
         &m,
-        false,
+        crate::client_stream::StreamKind::Uni,
         1,
     )
     .await
@@ -535,24 +561,28 @@ fn client_quic_concurrency_follows_the_stream_caps() {
 #[test]
 fn a_server_name_override_keeps_dialing_the_url_host() {
     // Bracketed IPv6: `host_str()` is "[::1]", which is not an IpAddr.
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://[::1]:4433/wt?x=1", Some("wt.test"))
-            .expect("v6 form");
+    let super::resolver::ConnectTarget {
+        connect_url: url,
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/wt?x=1", Some("wt.test"))
+        .expect("v6 form");
     assert_eq!(url, "https://wt.test:4433/wt?x=1");
-    assert_eq!(
-        connect_destination_ip(&url, resolver.as_ref()),
-        Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-    );
+    assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
     // A hostname: dial the URL host, never the SNI name.
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://localhost:4433/", Some("wt.test"))
-            .expect("named form");
+    let super::resolver::ConnectTarget {
+        connect_url: url,
+        resolver,
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://localhost:4433/", Some("wt.test"))
+        .expect("named form");
     assert_eq!(url, "https://wt.test:4433/");
     assert!(matches!(
         resolver,
         Some(super::StaticSocketResolver::Host(ref h)) if h == "localhost:4433"
     ));
-    assert_eq!(connect_destination_ip(&url, resolver.as_ref()), None);
+    assert_eq!(url_ip, None);
 }
 
 #[test]
@@ -609,28 +639,29 @@ fn a_server_name_that_would_change_the_dial_target_is_an_invalid_argument() {
         "a-b.c",
         "xn--bcher-kva.example",
     ] {
-        let (url, resolver) =
-            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
+        let super::resolver::ConnectTarget {
+            connect_url: url,
+            destination_ip: url_ip,
+            ..
+        } = super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
         assert_eq!(url, format!("https://{}:4433/", name.to_ascii_lowercase()));
-        assert_eq!(
-            connect_destination_ip(&url, resolver.as_ref()),
-            Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-        );
+        assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
     }
     // A Unicode name is sent as its A-label, as before.
-    let (url, _) = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
+    let super::resolver::ConnectTarget {
+        connect_url: url, ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
         .expect("an IDN name");
     assert_eq!(url, "https://xn--bcher-kva.example:4433/");
 }
 
 #[test]
 fn a_bracketed_ipv6_url_host_is_nameable_without_an_override() {
-    let (url, resolver) =
-        super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");
-    assert_eq!(
-        connect_destination_ip(&url, resolver.as_ref()),
-        Some("::1".parse::<std::net::IpAddr>().expect("v6"))
-    );
+    let super::resolver::ConnectTarget {
+        destination_ip: url_ip,
+        ..
+    } = super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");
+    assert_eq!(url_ip, Some("::1".parse::<std::net::IpAddr>().expect("v6")));
 }
 
 #[tokio::test]
@@ -654,10 +685,13 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
     assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
     let mut accepted = rustls::RootCertStore::empty();
     accepted.add_parsable_certificates(first.iter().cloned());
-    assert_eq!(
-        build_root_cert_store(None).expect("platform store").roots,
-        accepted.roots
-    );
+    let platform = build_root_cert_store(None).expect("platform store");
+    assert_eq!(platform.roots, accepted.roots);
+    // Parsed once: a second connect without a custom CA shares the store.
+    assert!(Arc::ptr_eq(
+        &platform,
+        &build_root_cert_store(None).expect("platform store")
+    ));
     // A custom CA is added beside the platform roots, not instead of them.
     let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
     let ca_pem = identity
@@ -695,10 +729,115 @@ fn build_root_cert_store_rejects_malformed_cert_pem() {
 }
 
 #[test]
-fn parse_client_limits_rejects_invalid_json() {
-    let err = parse_client_limits("{").expect_err("expected invalid JSON");
+fn parse_client_options_rejects_invalid_json() {
+    let err = parse_client_options("{").expect_err("expected invalid JSON");
     assert!(err.starts_with("E_INTERNAL:"), "{err}");
     assert!(err.contains("client options JSON"), "{err}");
+}
+
+#[test]
+fn client_limits_come_from_the_parsed_options_with_the_limits_errors() {
+    let limits = parse_client_limits(&json!({ "limits": { "maxDatagramSize": 900 } }))
+        .expect("valid limits")
+        .limits;
+    assert_eq!(limits.max_datagram_size, 900);
+    assert_eq!(
+        parse_client_limits(&json!({}))
+            .expect("defaults")
+            .limits
+            .max_datagram_size,
+        crate::limits::Limits::default().max_datagram_size
+    );
+    assert_eq!(
+        parse_client_limits(&json!({ "limits": 5 })).expect_err("not an object"),
+        "E_INVALID_ARGUMENT: limits must be an object"
+    );
+    let err = parse_client_limits(&json!({ "limits": { "maxDatagramSize": -1 } }))
+        .expect_err("below the floor");
+    assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
+}
+
+/// The connect timeouts keep today's client defaults: handshake 10 s, idle
+/// 30 s, keep-alive idle/3 when absent, and an explicit 0 keep-alive is 0.
+#[test]
+fn client_timeouts_keep_their_defaults_and_an_explicit_zero_keep_alive() {
+    for (handshake, handshake_ms) in [(None, 10_000), (Some(2_500), 2_500)] {
+        for (idle, idle_ms) in [(None, 30_000), (Some(9_000), 9_000)] {
+            for (keep_alive, keep_alive_ms) in [(None, idle_ms / 3), (Some(0), 0), (Some(700), 700)]
+            {
+                let mut limits = serde_json::Map::new();
+                for (key, value) in [
+                    ("handshakeTimeoutMs", handshake),
+                    ("idleTimeoutMs", idle),
+                    ("keepAliveIntervalMs", keep_alive),
+                ] {
+                    if let Some(value) = value {
+                        limits.insert(key.to_string(), json!(value));
+                    }
+                }
+                let case = format!("{handshake:?}/{idle:?}/{keep_alive:?}");
+                let opts = if limits.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "limits": limits })
+                };
+                let t = parse_client_limits(&opts).expect("valid limits").timeouts;
+                assert_eq!(
+                    (t.handshake_ms, t.idle_ms, t.keep_alive_ms),
+                    (handshake_ms, idle_ms, keep_alive_ms),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+/// The pool key holds the parsed congestion controller: an omitted field and
+/// "default" share an entry, a different controller does not.
+#[test]
+fn pooled_connects_share_an_entry_only_with_the_same_congestion_controller() {
+    let url = "https://example.test/";
+    let key = |congestion: Option<&str>| {
+        let mut opts = json!({"allowPooling": true});
+        if let Some(mode) = congestion {
+            opts["congestionControl"] = json!(mode);
+        }
+        super::connect::pool_key_for(url, opts)
+    };
+    assert_eq!(key(None), key(Some("default")));
+    assert_ne!(
+        key(Some("throughput")),
+        key(Some("default")),
+        "throughput shared"
+    );
+    assert_ne!(key(Some("low-latency")), key(None), "low-latency shared");
+    assert_ne!(key(Some("throughput")), key(Some("low-latency")));
+}
+
+/// The retain knob is process-wide, so this runs alone in a child process:
+/// in the shared test process another test's datagram may have filled it.
+#[test]
+fn connect_resolves_the_retain_knob_before_the_session_moves_off_the_js_thread() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            std::time::Duration::from_secs(15),
+        )
+        .unwrap_or_else(|reason| panic!("{reason}"));
+        return;
+    }
+    assert!(
+        !super::datagrams::retain_knob_resolved(),
+        "the child resolved the knob before connect"
+    );
+    super::connect_napi::parse_connect_request("{}").expect("valid options");
+    assert!(
+        super::datagrams::retain_knob_resolved(),
+        "retain knob unresolved after connect"
+    );
 }
 
 #[test]
@@ -791,16 +930,16 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
         id: handle_id.clone(),
         peer_ip: "127.0.0.1".to_string(),
         peer_port: 4433,
-        dgram_send_tx: Some(dgram_send_tx),
+        dgram_send_tx,
         dgram_recv_rx: Arc::new(TokioMutex::new(dgram_recv_rx)),
         datagram_budget_bytes: 1024,
         backpressure_timeout_ms: 50,
         max_datagram_size: 1200,
-        stream_open_bi_tx: Some(open_bi_tx),
-        stream_open_uni_tx: Some(open_uni_tx),
-        stream_accept_bi_tx: Some(accept_bi_tx),
-        stream_accept_uni_tx: Some(accept_uni_tx),
-        close_tx: Some(Arc::new(close_tx)),
+        stream_open_bi_tx: open_bi_tx,
+        stream_open_uni_tx: open_uni_tx,
+        stream_accept_bi_tx: accept_bi_tx,
+        stream_accept_uni_tx: accept_uni_tx,
+        close_tx: Arc::new(close_tx),
         client_metrics: Arc::new(ClientMetrics::default()),
         closed: Arc::clone(&closed_flag),
         datagram_lifecycle_notify: Arc::new(Notify::new()),
@@ -814,17 +953,18 @@ async fn failed_callback_close(status: napi::Status) -> (u32, String) {
     handle_connect_callback_status(Some(&handle_id), status);
 
     assert!(closed_flag.load(Ordering::Relaxed));
-    assert!(CLIENT_HANDLE_REGISTRY
-        .lock()
-        .expect("registry lock")
-        .get(&handle_id)
-        .is_none());
+    assert!(
+        CLIENT_HANDLE_REGISTRY
+            .lock()
+            .expect("registry lock")
+            .get(&handle_id)
+            .is_none()
+    );
     timeout(BOUND, close_rx.changed())
         .await
         .expect("close signal deadline")
         .expect("close signal");
-    let pair = close_rx.borrow().clone();
-    pair
+    close_rx.borrow().clone()
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -861,16 +1001,16 @@ fn remove_registry_entry_recovers_poison_and_removes_entry() {
             id: handle_id.clone(),
             peer_ip: "127.0.0.1".to_string(),
             peer_port: 4433,
-            dgram_send_tx: Some(dgram_send_tx),
+            dgram_send_tx,
             dgram_recv_rx: Arc::new(TokioMutex::new(dgram_recv_rx)),
             datagram_budget_bytes: 1024,
             backpressure_timeout_ms: 50,
             max_datagram_size: 1200,
-            stream_open_bi_tx: Some(open_bi_tx),
-            stream_open_uni_tx: Some(open_uni_tx),
-            stream_accept_bi_tx: Some(accept_bi_tx),
-            stream_accept_uni_tx: Some(accept_uni_tx),
-            close_tx: Some(Arc::new(close_tx)),
+            stream_open_bi_tx: open_bi_tx,
+            stream_open_uni_tx: open_uni_tx,
+            stream_accept_bi_tx: accept_bi_tx,
+            stream_accept_uni_tx: accept_uni_tx,
+            close_tx: Arc::new(close_tx),
             client_metrics: Arc::new(ClientMetrics::default()),
             closed: Arc::new(AtomicBool::new(false)),
             datagram_lifecycle_notify: Arc::new(Notify::new()),
@@ -951,10 +1091,12 @@ where
         })
         .await
     });
-    assert!(timeout(BOUND, pending)
-        .await
-        .expect("first poll")
-        .expect("read task"));
+    assert!(
+        timeout(BOUND, pending)
+            .await
+            .expect("first poll")
+            .expect("read task")
+    );
     task
 }
 
@@ -999,10 +1141,12 @@ async fn a_partial_batch_precedes_eof_when_every_sender_is_gone() {
     assert_eq!(h.queued_bytes(), 0);
 
     // Only the next call reports EOF.
-    assert!(timeout(BOUND, h.read_state().read_batch(64))
-        .await
-        .expect("bounded")
-        .is_none());
+    assert!(
+        timeout(BOUND, h.read_state().read_batch(64))
+            .await
+            .expect("bounded")
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1046,11 +1190,13 @@ async fn each_drained_item_decrements_queued_bytes_exactly_once() {
     tokio::task::yield_now().await;
     assert_eq!(h.queued_bytes(), 0);
     mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
-    assert!(timeout(BOUND, parked)
-        .await
-        .expect("bounded")
-        .expect("join")
-        .is_none());
+    assert!(
+        timeout(BOUND, parked)
+            .await
+            .expect("bounded")
+            .expect("join")
+            .is_none()
+    );
     assert_eq!(h.queued_bytes(), 0);
 }
 
@@ -1162,10 +1308,12 @@ async fn a_read_entered_after_a_close_reports_eof_and_settles_the_remainder() {
     }
     h.handle.initiate_close(0, "test".to_string());
 
-    assert!(timeout(BOUND, h.read_state().read_batch(8))
-        .await
-        .expect("bounded")
-        .is_none());
+    assert!(
+        timeout(BOUND, h.read_state().read_batch(8))
+            .await
+            .expect("bounded")
+            .is_none()
+    );
     h.assert_queued_bytes_settles_to(0).await;
 }
 
@@ -1374,10 +1522,10 @@ async fn join_close_test_tasks(
         tasks.abort_all();
         let cleanup = timeout(TEARDOWN_BOUND, async {
             while let Some(result) = tasks.join_next().await {
-                if let Err(error) = result {
-                    if !error.is_cancelled() {
-                        failures.push(error.to_string());
-                    }
+                if let Err(error) = result
+                    && !error.is_cancelled()
+                {
+                    failures.push(error.to_string());
                 }
             }
         })
@@ -1768,7 +1916,7 @@ async fn the_single_read_lane_is_the_max_one_extraction() {
 
 /// Binds a loopback client endpoint, connects it to a fresh server, and
 /// returns the connection with the client's local port and the server side.
-async fn loopback_client_connection() -> (
+pub(super) async fn loopback_client_connection() -> (
     wtransport::Connection,
     super::ClientEndpoint,
     u16,
@@ -1896,9 +2044,11 @@ async fn a_session_transport_reads_gone_only_once_marked() {
     let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
     let _server = accepted.await.expect("accept task");
     let transport = super::SessionTransport::new(conn, Some(Arc::new(endpoint)));
-    assert!(timeout(Duration::from_millis(50), transport.gone.wait())
-        .await
-        .is_err());
+    assert!(
+        timeout(Duration::from_millis(50), transport.gone.wait())
+            .await
+            .is_err()
+    );
     transport.release();
     assert!(transport.conn().is_none());
     transport.gone.mark();
@@ -1917,17 +2067,138 @@ fn line_send_state(capacity: usize) -> (super::ClientDatagramSendState, mpsc::Re
         backpressure_timeout_ms: 2000,
         max_datagram_size: 1200,
         line: Arc::default(),
+        transport: Arc::default(),
     };
     (state, rx)
+}
+
+fn join_uncharged(line: &Arc<super::ClientSendLine>) -> super::ClientLinePlace {
+    super::ClientSendLine::join_charged(line, 0, u64::MAX, false).expect("nothing charged")
+}
+
+#[test]
+fn waiting_client_sends_are_charged_up_to_the_budget_and_give_it_back_on_drop() {
+    let line = Arc::new(super::ClientSendLine::default());
+    let a = super::ClientSendLine::join_charged(&line, 60, 100, false).expect("within");
+    let b = super::ClientSendLine::join_charged(&line, 40, 100, false).expect("at the cap");
+    assert_eq!(line.bytes_waiting(), 100);
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, false).is_none(),
+        "one byte over the cap is refused before any copy"
+    );
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, true).is_none(),
+        "a batch is let past the cap only on an idle line"
+    );
+    // Part given back by a reservation, the rest by the drop, never twice.
+    a.uncharge(10);
+    assert_eq!(line.bytes_waiting(), 90);
+    a.uncharge(100);
+    assert_eq!(line.bytes_waiting(), 40);
+    drop(a);
+    assert_eq!(line.bytes_waiting(), 40);
+    drop(b);
+    assert_eq!(line.bytes_waiting(), 0);
+    assert!(line.is_empty());
+}
+
+#[test]
+fn a_batch_over_the_budget_goes_in_on_an_idle_line_and_then_holds_the_line() {
+    let line = Arc::new(super::ClientSendLine::default());
+    let big = super::ClientSendLine::join_charged(&line, 500, 100, true).expect("idle line");
+    assert_eq!(line.bytes_waiting(), 500);
+    assert!(
+        super::ClientSendLine::join_charged(&line, 1, 100, false).is_none(),
+        "a single send waiting behind an oversized batch is refused"
+    );
+    assert!(super::ClientSendLine::join_charged(&line, 1, 100, true).is_none());
+    drop(big);
+    assert!(super::ClientSendLine::join_charged(&line, 1, 100, false).is_some());
+}
+
+#[test]
+fn a_batch_charges_only_the_prefix_one_call_carries() {
+    let cap = crate::datagram_batch::DATAGRAM_BATCH_MAX as usize;
+    assert_eq!(
+        crate::datagram_batch::batch_charge(std::iter::repeat_n(10, cap + 5)),
+        10 * cap as u64
+    );
+    assert_eq!(crate::datagram_batch::batch_charge([3, 4].into_iter()), 7);
+}
+
+#[tokio::test]
+async fn each_sent_element_moves_its_charge_to_the_queue_and_a_failure_returns_the_rest() {
+    let (state, mut rx) = line_send_state(8);
+    let place = super::ClientSendLine::join_charged(&state.line, 30, 100, true).expect("idle");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    state
+        .send_one(vec![0; 10], deadline, Some(&place))
+        .await
+        .expect("sent");
+    assert_eq!(state.line.bytes_waiting(), 20);
+    assert_eq!(
+        state.client_metrics.queued_bytes.load(Ordering::Relaxed),
+        10
+    );
+    // Element k fails (oversized): what it and the rest were charged returns
+    // with the place, and nothing is counted twice.
+    let err = state
+        .send_one(vec![0; 1300], deadline, Some(&place))
+        .await
+        .expect_err("oversized");
+    assert_eq!(err.reason, "E_QUEUE_FULL");
+    assert_eq!(state.line.bytes_waiting(), 20);
+    drop(place);
+    assert_eq!(state.line.bytes_waiting(), 0);
+    assert_eq!(rx.recv().await.map(|b| b.len()), Some(10));
+}
+
+/// The sender's tail closes the channel before draining it, so a send that
+/// races the session end is refused and leaves nothing counted.
+#[tokio::test]
+async fn the_sender_tail_refuses_late_sends_and_releases_every_byte() {
+    let (state, mut rx) = line_send_state(8);
+    let queued = || state.client_metrics.queued_bytes.load(Ordering::Relaxed);
+    assert_eq!(state.try_send_one(b"early"), Ok(()));
+    assert_eq!(queued(), 5);
+    super::datagrams::close_and_release(&mut rx, &state.client_metrics);
+    assert_eq!(queued(), 0, "the drain left bytes counted");
+    assert_eq!(
+        state.try_send_one(b"late"),
+        Err(crate::session::SendRefusal::SessionClosed),
+        "a send after the tail was queued"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    state
+        .send_one(b"waiting".to_vec(), deadline, None)
+        .await
+        .expect_err("a waiting send after the tail");
+    assert_eq!(queued(), 0, "a late send kept its bytes counted");
+}
+
+#[tokio::test]
+async fn a_client_send_that_times_out_in_line_returns_its_charge() {
+    let (state, _rx) = line_send_state(1);
+    let ahead = join_uncharged(&state.line);
+    let place = super::ClientSendLine::join_charged(&state.line, 5, 100, false).expect("within");
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
+    let err = state
+        .send_one(vec![1; 5], deadline, Some(&place))
+        .await
+        .expect_err("the place ahead never leaves");
+    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    drop(place);
+    assert_eq!(state.line.bytes_waiting(), 0);
+    drop(ahead);
 }
 
 #[tokio::test]
 async fn the_client_send_line_serves_places_in_join_order() {
     let line = Arc::new(super::ClientSendLine::default());
     assert!(line.is_empty());
-    let first = super::ClientSendLine::join(&line);
-    let second = super::ClientSendLine::join(&line);
-    let third = super::ClientSendLine::join(&line);
+    let first = join_uncharged(&line);
+    let second = join_uncharged(&line);
+    let third = join_uncharged(&line);
     let soon = tokio::time::Instant::now() + Duration::from_millis(30);
     assert!(!second.wait_turn(soon).await);
     let later = tokio::time::Instant::now() + Duration::from_millis(500);
@@ -1949,20 +2220,23 @@ async fn the_client_send_line_serves_places_in_join_order() {
 #[tokio::test]
 async fn a_client_send_made_while_one_waits_goes_behind_it() {
     let (state, _rx) = line_send_state(4);
-    let place = super::ClientSendLine::join(&state.line);
-    assert_eq!(state.try_send_one(b"x"), Some(crate::session::WOULD_BLOCK));
+    let place = join_uncharged(&state.line);
+    assert_eq!(
+        state.try_send_one(b"x"),
+        Err(crate::session::SendRefusal::WouldBlock)
+    );
     drop(place);
-    assert_eq!(state.try_send_one(b"x"), None);
+    assert_eq!(state.try_send_one(b"x"), Ok(()));
 }
 
 #[tokio::test]
 async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
     let (state, mut rx) = line_send_state(1);
     let state = Arc::new(state);
-    assert_eq!(state.try_send_one(&[0]), None);
+    assert_eq!(state.try_send_one(&[0]), Ok(()));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     let places: Vec<_> = (1u8..=5)
-        .map(|tag| (tag, super::ClientSendLine::join(&state.line)))
+        .map(|tag| (tag, join_uncharged(&state.line)))
         .collect();
     let mut sends = Vec::new();
     for (tag, place) in places.into_iter().rev() {
@@ -1988,8 +2262,8 @@ async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
 #[tokio::test]
 async fn a_parked_client_send_times_out_while_waiting_for_its_turn() {
     let (state, _rx) = line_send_state(1);
-    let ahead = super::ClientSendLine::join(&state.line);
-    let place = super::ClientSendLine::join(&state.line);
+    let ahead = join_uncharged(&state.line);
+    let place = join_uncharged(&state.line);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
     let err = state
         .send_one(vec![1], deadline, Some(&place))
@@ -2106,30 +2380,131 @@ async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
         .expect("forwarder task");
 }
 
-/// A connect whose callback never ran because its JavaScript environment was
-/// torn down leaves a handle nobody will take: the environment's teardown
-/// closes it and drops it from the registry. A taken one is left alone.
-#[test]
-fn an_environment_teardown_closes_the_handles_it_never_took() {
-    use super::env_teardown::{note_taken, note_untaken, release_env};
-    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
-    let taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
-    let (untaken_closed, taken_closed) = (Arc::clone(&untaken.closed), Arc::clone(&taken.closed));
-    let env_key = 0x5eed_usize;
-    for handle in [untaken.handle, taken.handle] {
-        assert!(!insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle).poison_recovered);
+/// Counts what an environment's teardown takes back from a session.
+#[derive(Default)]
+struct TeardownCallback(std::sync::atomic::AtomicUsize);
+
+impl crate::tsfn_slot::Abandon for TeardownCallback {
+    fn abandon(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
-    note_untaken("teardown-untaken", env_key);
-    note_untaken("teardown-taken", env_key);
-    note_taken("teardown-taken");
+}
+
+fn note_session(harness: &DatagramTestHarness, env_key: usize) -> Arc<TeardownCallback> {
+    let callback = Arc::new(TeardownCallback::default());
+    super::env_teardown::note_open(
+        &harness.handle.id,
+        env_key,
+        super::env_teardown::SessionTeardown {
+            close: Arc::downgrade(&harness.handle.close_tx),
+            callbacks: vec![Arc::clone(&callback) as Arc<dyn crate::tsfn_slot::Abandon>],
+        },
+    );
+    assert!(
+        !insert_registry_entry(&CLIENT_HANDLE_REGISTRY, harness.handle.clone()).poison_recovered
+    );
+    callback
+}
+
+/// A torn-down environment closes every session it still holds: one whose
+/// connect callback never ran is closed and dropped from the registry, and
+/// one JavaScript took is told to close, since a runtime that never finalizes
+/// the handle (Deno 2.9) would never drop its close signal. Each session's
+/// callbacks are taken back first. Another environment's session is left be.
+#[test]
+fn an_environment_teardown_closes_every_session_it_still_holds() {
+    use super::env_teardown::{is_noted, release_env};
+    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
+    let mut taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
+    let mut other = DatagramTestHarness::new("teardown-other-env", 1, 1024);
+    let env_key = 0x5eed_usize;
+    let untaken_callback = note_session(&untaken, env_key);
+    let taken_callback = note_session(&taken, env_key);
+    let other_callback = note_session(&other, 0x5eee);
+    let held = super::connect_napi::take_client_session_inner("teardown-taken".into())
+        .expect("take")
+        .expect("the taken handle");
+    assert!(
+        is_noted("teardown-taken"),
+        "a taken live session stays noted"
+    );
 
     release_env(env_key);
 
-    let registry = CLIENT_HANDLE_REGISTRY.lock().expect("registry lock");
-    assert!(registry.get("teardown-untaken").is_none());
-    assert!(untaken_closed.load(Ordering::Relaxed));
-    assert!(registry.get("teardown-taken").is_some());
-    assert!(!taken_closed.load(Ordering::Relaxed));
+    assert!(
+        CLIENT_HANDLE_REGISTRY
+            .lock()
+            .expect("registry lock")
+            .get("teardown-untaken")
+            .is_none()
+    );
+    assert!(
+        untaken.closed.load(Ordering::Relaxed),
+        "the untaken one closes"
+    );
+    assert!(
+        taken._close_rx.has_changed().expect("close signal"),
+        "the taken session is told to close"
+    );
+    assert_eq!(taken._close_rx.borrow_and_update().0, 0);
+    for (callback, label) in [(&untaken_callback, "untaken"), (&taken_callback, "taken")] {
+        assert_eq!(
+            callback.0.load(Ordering::SeqCst),
+            1,
+            "{label} callbacks taken back"
+        );
+    }
+    assert!(!is_noted("teardown-untaken") && !is_noted("teardown-taken"));
+    assert!(
+        is_noted("teardown-other-env"),
+        "another environment's is left be"
+    );
+    assert_eq!(other_callback.0.load(Ordering::SeqCst), 0);
+    assert!(!other._close_rx.has_changed().expect("other close signal"));
+    drop(held);
+    let _ = other._close_rx.borrow_and_update();
+    super::env_teardown::forget("teardown-other-env");
+    let _ = CLIENT_HANDLE_REGISTRY
+        .lock()
+        .expect("registry lock")
+        .remove("teardown-other-env");
+}
+
+/// A session leaves its environment's keeping when it ends taken, or when it
+/// is taken after it ended; an untaken one that ends stays noted, so the
+/// teardown can still drop it from the registry if the take never comes.
+#[test]
+fn a_session_is_forgotten_once_it_has_ended_and_been_taken() {
+    use super::env_teardown::is_noted;
+    use super::registry::note_session_ended;
+    let env_key = 0x5eef_usize;
+    let ends_taken = DatagramTestHarness::new("teardown-ends-taken", 1, 1024);
+    let ends_untaken = DatagramTestHarness::new("teardown-ends-untaken", 1, 1024);
+    note_session(&ends_taken, env_key);
+    note_session(&ends_untaken, env_key);
+
+    let _held =
+        super::connect_napi::take_client_session_inner("teardown-ends-taken".into()).expect("take");
+    assert!(is_noted("teardown-ends-taken"), "live after its take");
+    ends_taken.closed.store(true, Ordering::Release);
+    note_session_ended("teardown-ends-taken");
+    assert!(
+        !is_noted("teardown-ends-taken"),
+        "forgotten when it ends taken"
+    );
+
+    ends_untaken.closed.store(true, Ordering::Release);
+    note_session_ended("teardown-ends-untaken");
+    assert!(
+        is_noted("teardown-ends-untaken"),
+        "an untaken end stays noted"
+    );
+    let _late = super::connect_napi::take_client_session_inner("teardown-ends-untaken".into())
+        .expect("take");
+    assert!(
+        !is_noted("teardown-ends-untaken"),
+        "forgotten when taken after it ended"
+    );
 }
 
 #[test]
@@ -2150,7 +2525,12 @@ fn callback_cleanup_reports_only_recovered_registry_poison() {
         .lines()
         .filter(|line| line.contains("client handle registry mutex was poisoned"))
         .collect();
-    assert_eq!(diagnostics, ["webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"]);
+    assert_eq!(
+        diagnostics,
+        [
+            "webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"
+        ]
+    );
 }
 
 #[test]
@@ -2172,16 +2552,16 @@ fn disconnected_client_close_reports_the_lost_signal() {
         id: "detached".into(),
         peer_ip: "127.0.0.1".into(),
         peer_port: 4433,
-        dgram_send_tx: None,
+        dgram_send_tx: mpsc::channel(1).0,
         dgram_recv_rx: Arc::new(TokioMutex::new(mpsc::channel(1).1)),
         datagram_budget_bytes: 1024,
         backpressure_timeout_ms: 50,
         max_datagram_size: 1200,
-        stream_open_bi_tx: None,
-        stream_open_uni_tx: None,
-        stream_accept_bi_tx: None,
-        stream_accept_uni_tx: None,
-        close_tx: Some(Arc::new(tx)),
+        stream_open_bi_tx: mpsc::channel(1).0,
+        stream_open_uni_tx: mpsc::channel(1).0,
+        stream_accept_bi_tx: mpsc::channel(1).0,
+        stream_accept_uni_tx: mpsc::channel(1).0,
+        close_tx: Arc::new(tx),
         client_metrics: Arc::default(),
         closed: Arc::default(),
         datagram_lifecycle_notify: Arc::default(),
@@ -2214,15 +2594,16 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
         let opts =
             json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
         let url = format!("https://{addr}/");
-        let dial = super::run_connect(&url, opts.to_string());
+        let client = parse_client_limits(&opts).expect("valid limits");
+        let dial = super::run_connect(&url, opts, client);
         let (_peer, result) =
             tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
                 .await
                 .expect("loopback handshake");
-        let (_, _, _, _conn, endpoint, guard, ticket) = result.unwrap();
-        assert_eq!(guard.is_some(), pooled);
-        assert_eq!(endpoint.is_some(), !pooled);
-        assert_eq!(ticket.is_some(), early);
+        let connected = result.unwrap();
+        assert_eq!(connected.release_guard.is_some(), pooled);
+        assert_eq!(connected.endpoint.is_some(), !pooled);
+        assert_eq!(connected.zero_rtt.is_some(), early);
     }
 }
 
@@ -2256,7 +2637,14 @@ async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
 
 #[test]
 fn teardown_reports_only_recovered_registry_poison() {
-    use super::env_teardown::{note_untaken, release_env};
+    use super::env_teardown::{SessionTeardown, note_open, release_env};
+    let note_untaken = |id: &str, env_key| {
+        let session = SessionTeardown {
+            close: std::sync::Weak::new(),
+            callbacks: Vec::new(),
+        };
+        note_open(id, env_key, session);
+    };
     if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
         note_untaken("healthy-teardown", 1);
         release_env(1);
@@ -2289,7 +2677,7 @@ fn teardown_reports_only_recovered_registry_poison() {
 
 #[test]
 fn environment_registration_installs_once_and_retries_failed_hooks() {
-    use super::env_teardown::register_once;
+    use crate::env_teardown::register_once;
 
     let hooked = std::sync::Mutex::new(std::collections::HashSet::new());
     let mut installed = Vec::new();
@@ -2435,4 +2823,141 @@ async fn ready_ingress_yields_during_acceptance_and_both_refusal_modes() {
         assert_eq!(pulled.get(), 64);
         assert_eq!(h.queued_bytes(), 0);
     }
+}
+
+/// One oversized datagram used to end the client's send loop, so every later
+/// send failed on a session that was still open.
+#[tokio::test]
+async fn a_client_payload_over_the_path_maximum_is_refused_and_later_sends_go_out() {
+    let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
+    let (_server_endpoint, server) = accepted.await.expect("accept task");
+    let over = vec![7u8; 20_000];
+    assert!(conn.max_datagram_size().expect("datagrams") < over.len());
+    let (mut state, rx) = line_send_state(4);
+    state.max_datagram_size = 60_000;
+    state.transport = Arc::new(super::SessionTransport::new(
+        conn.clone(),
+        Some(Arc::new(endpoint)),
+    ));
+    let (_ended_tx, ended) = tokio::sync::watch::channel(false);
+    tokio::spawn(super::run_client_datagram_sender(
+        conn,
+        rx,
+        Arc::clone(&state.client_metrics),
+        ended,
+    ));
+    let queued = || state.client_metrics.queued_bytes.load(Ordering::Relaxed);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+
+    // The path can shrink between admission and the send: the loop skips it.
+    state
+        .client_metrics
+        .queued_bytes
+        .fetch_add(over.len() as u64, Ordering::Relaxed);
+    state
+        .tx
+        .send(over.clone())
+        .await
+        .expect("send loop running");
+    state
+        .send_one(b"first".to_vec(), deadline, None)
+        .await
+        .expect("queued");
+    let next = async || {
+        timeout(Duration::from_secs(5), server.receive_datagram())
+            .await
+            .expect("later sends must still go out")
+            .expect("session open")
+    };
+    assert_eq!(&*next().await, b"first");
+
+    assert_eq!(
+        state.try_send_one(&over),
+        Err(crate::session::SendRefusal::QueueFull)
+    );
+    let refused = state.send_one(over, deadline, None).await.unwrap_err();
+    assert_eq!(refused.reason, "E_QUEUE_FULL");
+    assert_eq!(queued(), 0);
+    assert_eq!(state.try_send_one(b"last"), Ok(()));
+    assert_eq!(&*next().await, b"last");
+    assert_eq!(
+        state.client_metrics.datagrams_out.load(Ordering::Relaxed),
+        2
+    );
+}
+
+/// Two first connects at once read the trust store once, and the client
+/// runtime's one worker keeps running while they wait for it.
+#[tokio::test(flavor = "current_thread")]
+async fn the_first_trust_store_read_leaves_the_client_worker_running() {
+    use std::sync::atomic::AtomicUsize;
+    static ROOTS: std::sync::OnceLock<super::tls::Roots> = std::sync::OnceLock::new();
+    static LOADS: AtomicUsize = AtomicUsize::new(0);
+    fn slow_load() -> super::tls::Roots {
+        LOADS.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        Vec::new()
+    }
+    let ticks = Arc::new(AtomicUsize::new(0));
+    let ticker = tokio::spawn({
+        let ticks = Arc::clone(&ticks);
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                ticks.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let (a, b) = tokio::join!(
+        super::tls::preload_roots(&ROOTS, slow_load),
+        super::tls::preload_roots(&ROOTS, slow_load)
+    );
+    a.and(b).expect("loaded");
+    ticker.abort();
+    assert_eq!(
+        LOADS.load(Ordering::SeqCst),
+        1,
+        "one read for both connects"
+    );
+    let ticks = ticks.load(Ordering::SeqCst);
+    assert!(ticks >= 10, "the worker stalled: {ticks} ticks in 300 ms");
+}
+
+/// The preload parses the platform store as well as reading it, so the first
+/// secure connect does not parse every root while holding the pool lock. The
+/// store is process-wide, so this runs alone in a child process.
+#[test]
+fn the_platform_preload_leaves_the_parsed_store_ready() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.env("WT_TEST_DIAGNOSTIC_CHILD", "1");
+        crate::lib_tests::run_exact_child(
+            command,
+            std::thread::current().name().unwrap(),
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|reason| panic!("{reason}"));
+        return;
+    }
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "the child parsed the store before the preload"
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    runtime
+        .block_on(super::tls::preload_platform_roots(true))
+        .expect("insecure preload");
+    assert!(
+        !super::tls::platform_root_store_parsed(),
+        "an insecure preload parsed the store"
+    );
+    runtime
+        .block_on(super::tls::preload_platform_roots(false))
+        .expect("secure preload");
+    assert!(
+        super::tls::platform_root_store_parsed(),
+        "platform store unparsed after the preload"
+    );
 }

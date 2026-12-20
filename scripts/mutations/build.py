@@ -12,7 +12,7 @@ import tarfile
 
 import source_cases
 import pool_cases
-from targets import CONTAINED, RUST, TARGETS, ring_cases, ts_cases
+from targets import ALTERNATE, CONTAINED, RUST, TARGETS, ring_cases, ts_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -132,13 +132,18 @@ def instrument(work, ids):
             continue
         # A change in surrounding control flow invalidates the 678 proof.
         if number == 678 and hashlib.sha256(text.encode()).hexdigest() != (
-            "f14bef5c7d00bfb3deeeb116f211ebe590b079490ada568819cfa0a98f51d07d"
+            "d9820a0863fc7c0cde0324b0e1ccccba94604d723b77c962e7f6a0df5396f005"
         ):
             raise ValueError("review the incomplete session ID equivalence proof")
         anchor = context or expression
         if text.count(anchor) != 1 or anchor.count(expression) != 1:
             raise ValueError(f"{number}: ambiguous or missing target in {path}")
-        replacement = anchor.replace(expression, f"crate::mutation_probe({number}, {expression})")
+        if number in ALTERNATE:
+            probe = (f"(if crate::mutation_probe({number}, false) {{ {ALTERNATE[number]} }} "
+                     f"else {{ {expression} }})")
+        else:
+            probe = f"crate::mutation_probe({number}, {expression})"
+        replacement = anchor.replace(expression, probe)
         file.write_text(text.replace(anchor, replacement))
     for crate in crates:
         with (crate / "src/lib.rs").open("a") as out:

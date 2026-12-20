@@ -86,18 +86,34 @@ pub(crate) async fn read_datagram_batch_for_session(
     id: &str,
     max: u32,
 ) -> Result<Option<Vec<bytes::Bytes>>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
     Ok(read_datagram_batch_from_state(&dgram_rx, &lifecycle_closed, &lifecycle_notify, max).await)
 }
 
+/// The one-datagram lane: the batch read with `max = 1`, without the batch's
+/// allocation on every datagram.
 pub(crate) async fn read_datagram_for_session(id: &str) -> Result<Option<bytes::Bytes>> {
-    Ok(read_datagram_batch_for_session(id, 1)
-        .await?
-        .and_then(|batch| batch.into_iter().next()))
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
+    else {
+        return Ok(None);
+    };
+    let mut rx = dgram_rx.lock().await;
+    Ok(
+        recv_datagram_slot(&mut rx, &lifecycle_closed, &lifecycle_notify)
+            .await
+            .map(session_registry::DatagramSlot::take),
+    )
 }
 
 // timeout_at polls its work before its timer. Do not let a ready queue
@@ -136,7 +152,7 @@ fn discard_ready(
                 count += 1;
             }
             Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
-                return (count > 0).then_some(count)
+                return (count > 0).then_some(count);
             }
             Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
         }
@@ -148,8 +164,11 @@ pub(crate) async fn discard_datagram_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<bool>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -206,8 +225,11 @@ pub(crate) async fn discard_datagrams_for_session(
     id: &str,
     timeout: Option<Duration>,
 ) -> Result<Option<u64>> {
-    let Some((dgram_rx, lifecycle_closed, lifecycle_notify)) =
-        session_registry::get_datagram_read_state(id)
+    let Some(session_registry::DatagramReadState {
+        rx: dgram_rx,
+        closed: lifecycle_closed,
+        closed_notify: lifecycle_notify,
+    }) = session_registry::get_datagram_read_state(id)
     else {
         return Ok(None);
     };
@@ -247,7 +269,7 @@ pub(crate) async fn discard_datagrams_for_session(
                     None
                 } else {
                     Some(discarded)
-                })
+                });
             }
         }
     }

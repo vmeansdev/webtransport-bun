@@ -19,7 +19,15 @@ pub(super) fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
 }
 
 pub(super) fn session(ep: &WtEndpoint) -> u64 {
-    u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    u64::from(
+        ep.sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .stream()
+            .unwrap(),
+    )
 }
 
 pub(super) fn conn(ep: &WtEndpoint) -> u32 {
@@ -59,7 +67,7 @@ pub(super) fn assert_released(ep: &WtEndpoint, handle: u32) {
     assert!(!ep.stream_reservations.contains_key(&handle));
     assert!(
         ep.sessions.values().all(
-            |s| s.in_streams.values().all(|st| st.handle != Some(handle))
+            |s| s.in_streams.values().all(|st| st.handle() != Some(handle))
                 && !s.self_bidi.values().any(|&hd| hd == handle)
         ),
         "the read-side entry for {handle} must be gone"
@@ -85,7 +93,7 @@ fn a_stopped_peer_uni_stream_is_released_once_and_never_read_again() {
     let (sconn, sid) = (conn(&server), session(&client));
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, false);
+    let s = client.open_stream(cid, sid, StreamKind::Uni);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"hello"), 5);
     pump(&mut client, &mut server, 40);
@@ -115,7 +123,7 @@ fn a_stopped_then_finished_peer_bidi_stream_is_released_once() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"ping"), 4);
     pump(&mut client, &mut server, 40);
@@ -142,7 +150,7 @@ fn a_stopped_peer_bidi_stream_that_is_finished_afterwards_is_released_once() {
     let sid = session(&client);
     drain(&mut client);
     drain(&mut server);
-    let s = client.open_stream(cid, sid, true);
+    let s = client.open_stream(cid, sid, StreamKind::Bidi);
     assert_eq!(client.stream_write(s as u32, b"ping"), 4);
     pump(&mut client, &mut server, 40);
     let handle = opened_handle(&drain(&mut server));
@@ -167,7 +175,7 @@ fn a_stopped_then_finished_local_bidi_stream_is_released_once() {
     let (sconn, sid) = (conn(&server), session(&client));
     drain(&mut client);
     drain(&mut server);
-    let handle = server.open_stream(sconn, sid, true);
+    let handle = server.open_stream(sconn, sid, StreamKind::Bidi);
     assert!(handle > 0);
     let handle = handle as u32;
     assert_eq!(server.stream_write(handle, b"hi"), 2);
@@ -210,12 +218,12 @@ fn a_stream_is_released_exactly_once_across_stop_finish_and_reset() {
     drain(&mut client);
     drain(&mut server);
     // Keep an unrelated slot live so a duplicate release cannot saturate at zero.
-    let sentinel = server.open_stream(sconn, sid, true);
+    let sentinel = server.open_stream(sconn, sid, StreamKind::Bidi);
     assert!(sentinel > 0);
     let before = server.governor.snapshot(sconn, None).streams_active_global;
     let mut handles = Vec::new();
     for _ in 0..3 {
-        let s = client.open_stream(cid, sid, true);
+        let s = client.open_stream(cid, sid, StreamKind::Bidi);
         assert_eq!(client.stream_write(s as u32, b"x"), 1);
         handles.push(s as u32);
     }

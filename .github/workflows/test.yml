@@ -873,7 +873,12 @@ jobs:
         # crates/wasm is not a workspace member, so the workspace steps skip it.
         run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
       - name: cargo clippy (wasm crate)
-        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
+        # Lints come from the crate's [lints] table, which
+        # scripts/check-rust-lints.ts keeps at parity with the workspace.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets -- -D warnings
+      - name: cargo clippy (wasm crate, all features)
+        # dev-insecure compiles the accept-any client and its tests.
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets --all-features -- -D warnings
       - name: cargo test (wasm crate)
         run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
@@ -888,6 +893,8 @@ jobs:
         # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
         # so without this a change that breaks a fuzz target lands unnoticed.
         run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
+      - name: cargo clippy (fuzz targets)
+        run: cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings
 
   macos-rust-checks:
     name: macOS Rust clippy/test gates
@@ -922,6 +929,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
+            vendor/wtransport-fork/target
+            vendor/quinn-proto-fork/target
           key: cargo-macos-rust-checks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -930,7 +939,7 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: cargo clippy
-        run: cargo clippy --workspace -- -D clippy::all
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - name: cargo test (vendored wtransport fork)
         run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
       - name: cargo test (vendored quinn-proto fork)
@@ -1011,9 +1020,20 @@ jobs:
           cargo audit --version | tr -d '\r' | grep -Eq '(^| )0\.22\.2$'
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
+      - name: Rust lint policy (lint tables, attributes, ignored tests, test-only features)
+        # Fails a weakened or unsnapshotted lint table, #[allow], a reasonless
+        # #[expect], an unreviewed #[ignore] or dev-insecure in a production
+        # build. Changing the policy means changing docs/rust-lints/policy.json
+        # in the same reviewed diff.
+        run: bun scripts/check-rust-lints.ts
       - name: cargo clippy
-        # macOS runs clippy unconditionally in macos-rust-checks.
-        if: runner.os != 'macOS'
+        # Tests and binaries are linted too, and rustc warnings fail the step.
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: cargo clippy (Windows)
+        # Not yet run with --all-targets -D warnings on Windows; the
+        # [workspace.lints] table still denies every listed lint here.
+        if: runner.os == 'Windows'
         run: cargo clippy --workspace -- -D clippy::all
       # The vendored fork suites no longer run in the matrix: macOS moved to
       # macos-rust-checks, Linux runs them in linux-rust-checks and Windows in

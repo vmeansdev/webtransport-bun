@@ -49,31 +49,31 @@ impl StoresServerSessions for InMemoryTicketStore {
 /// Quinn requires `max_early_data_size == u32::MAX` (or 0). Early data with
 /// rustls TLS 1.3 also requires a **stateful** session store and a disabled
 /// ticketer (`NeverProducesTickets` is the rustls default when `std` is on).
+/// `None` disables early data and leaves the session storage as it is.
 pub fn configure_server_early_data(
     cfg: &mut rustls::ServerConfig,
-    enable: bool,
-    store: std::sync::Arc<InMemoryTicketStore>,
+    store: Option<std::sync::Arc<InMemoryTicketStore>>,
 ) {
-    if enable {
-        cfg.max_early_data_size = u32::MAX;
-        cfg.session_storage = store;
-    } else {
-        cfg.max_early_data_size = 0;
+    match store {
+        Some(store) => {
+            cfg.max_early_data_size = u32::MAX;
+            cfg.session_storage = store;
+        }
+        None => cfg.max_early_data_size = 0,
     }
 }
 
 /// Enable client 0-RTT offering when a ticket is available in `store`.
 ///
-/// When `enable` is false, early data is not offered; the default rustls
-/// resumption policy is left unchanged (tickets may still be cached, but
+/// With `None`, early data is not offered; the default rustls resumption
+/// policy is left unchanged (tickets may still be cached, but
 /// `enable_early_data` stays false so quinn will not send 0-RTT).
 pub fn configure_client_early_data(
     cfg: &mut rustls::ClientConfig,
-    enable: bool,
-    store: std::sync::Arc<InMemoryTicketStore>,
+    store: Option<std::sync::Arc<InMemoryTicketStore>>,
 ) {
-    cfg.enable_early_data = enable;
-    if enable {
+    cfg.enable_early_data = store.is_some();
+    if let Some(store) = store {
         cfg.resumption = rustls_client::Resumption::store(store);
     }
 }

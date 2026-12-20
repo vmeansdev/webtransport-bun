@@ -1,34 +1,36 @@
 [package]
 name = "native"
 version = "0.3.0"
-edition = "2021"
+edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]
 
 [features]
 default = []
-webtransport_test_seams = []
 
 [dependencies]
 bytes = "1"
 dashmap = { version = "6", features = ["raw-api"] }
 napi = { version = "2", features = ["async", "tokio_rt"] }
 napi-derive = "2"
-tokio = { version = "1", features = ["rt", "sync", "macros", "time", "io-util"] }
+tokio = { workspace = true, features = ["rt", "sync", "macros", "time", "io-util"] }
 wtransport = { workspace = true }
 once_cell = "1"
-rustls = { version = "0.23", features = ["ring"] }
+# Every config names ring explicitly (builder_with_provider, and wtransport's
+# "ring" feature). rustls' defaults would also compile aws-lc-rs, which no
+# code path selects, and its cmake/C build.
+rustls = { workspace = true, features = ["ring", "logging", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { workspace = true }
 url = "2"
 sha2 = "0.10"
 base64 = "0.22"
 # SO_REUSEPORT on the server bind socket (the `reusePort` option). The "all"
 # feature gates set_reuse_port; the version matches what wtransport already
 # locks so there is one socket2 in the tree.
-socket2 = { version = "0.6.5", features = ["all"] }
+socket2 = { workspace = true, features = ["all"] }
 # QUIC-LB connection IDs implement quinn's `ConnectionIdGenerator`, whose error
 # type `InvalidCid` quinn does not re-export. Pinned to the exact version quinn
 # 0.11 locks: a second quinn-proto in the tree would make the trait we implement
@@ -36,16 +38,19 @@ socket2 = { version = "0.6.5", features = ["all"] }
 quinn-proto = { version = "=0.11.19", default-features = false }
 idna = "1"
 x509-parser = "0.18.1"
-# Global allocator for this dylib's Rust allocations. The macOS system malloc
-# never returns freed small-zone pages to the OS (malloc_zone_pressure_relief
-# is a measured no-op on macOS 26), which left load-proportional RSS resident
-# after fully drained closes. mimalloc purges freed pages back to the OS.
-mimalloc = { version = "0.1", default-features = false }
 
 # The egress pacer's thread-priority knobs use this on Linux (`setpriority`
 # is per-thread there), as do reusePortSteering's BPF syscalls.
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
+
+# Global allocator for this dylib's Rust allocations. The macOS system malloc
+# never returns freed small-zone pages to the OS (malloc_zone_pressure_relief
+# is a measured no-op on macOS 26), which left load-proportional RSS resident
+# after fully drained closes. mimalloc purges freed pages back to the OS.
+# glibc targets use src/arm64_allocator.rs instead; keep this in step with lib.rs.
+[target.'cfg(not(all(target_os = "linux", target_env = "gnu", any(target_arch = "aarch64", target_arch = "x86_64"))))'.dependencies]
+mimalloc = { version = "0.1", default-features = false }
 
 [build-dependencies]
 napi-build = "2"
@@ -53,5 +58,8 @@ napi-build = "2"
 # Paused-clock unit tests for the handshake deadline. Adds no crate to the
 # lock: test-util only enables tokio::time::pause.
 [dev-dependencies]
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+
+[lints]
+workspace = true

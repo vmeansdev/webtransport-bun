@@ -8,7 +8,7 @@
 //! (pacing, r102; thinner ACKs, r103) both made the ack tail worse. This
 //! module attacks the syscall count instead: connection drivers hand their
 //! transmits to a per-socket ring, and one flusher thread per socket drains
-//! the ring with `sendmmsg`, up to [`configured_batch`] datagrams per call.
+//! the ring with `sendmmsg`, up to `configured_batch` datagrams per call.
 //!
 //! Contract with quinn (`AsyncUdpSocket::try_send`): the driver treats any
 //! error other than `WouldBlock` as fatal for the connection, and `WouldBlock`
@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -59,11 +59,6 @@ const MAX_WAIT_US: u64 = 5000;
 // its protocol MTU is u16. Bound bytes before copying, including GSO buffers.
 const MAX_TRANSMIT_BYTES: usize = 10 * u16::MAX as usize;
 const CONTROL_POLL: Duration = Duration::from_millis(100);
-// Linux EIO. libc exposes the value on every supported target, but this
-// helper is also compiled by non-Linux unit tests where libc is not imported.
-#[cfg(any(target_os = "linux", test))]
-const EIO_RAW_OS_ERROR: i32 = 5;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendEagainMode {
     Wait,
@@ -202,6 +197,10 @@ pub(crate) struct Stats {
     pub congestion_dropped: u64,
     pub errors: u64,
     pub max_batch: u64,
+    /// Datagrams the kernel refused as too large, skipped rather than sent.
+    pub oversized: u64,
+    /// Datagrams refused by a transient error (`is_transient`), skipped.
+    pub transient_dropped: u64,
 }
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -212,6 +211,8 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 static CONGESTION_DROPPED: AtomicU64 = AtomicU64::new(0);
 static ERRORS: AtomicU64 = AtomicU64::new(0);
 static MAX_BATCH_SEEN: AtomicU64 = AtomicU64::new(0);
+static OVERSIZED: AtomicU64 = AtomicU64::new(0);
+static TRANSIENT_DROPPED: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn stats() -> Stats {
     Stats {
@@ -223,6 +224,8 @@ pub(crate) fn stats() -> Stats {
         congestion_dropped: CONGESTION_DROPPED.load(Ordering::Relaxed),
         errors: ERRORS.load(Ordering::Relaxed),
         max_batch: MAX_BATCH_SEEN.load(Ordering::Relaxed),
+        oversized: OVERSIZED.load(Ordering::Relaxed),
+        transient_dropped: TRANSIENT_DROPPED.load(Ordering::Relaxed),
     }
 }
 
@@ -231,26 +234,36 @@ mod driver;
 mod flusher;
 #[cfg(target_os = "linux")]
 mod linux;
+mod priority;
+mod send_errors;
 mod socket;
 mod transmit;
 
 use backpressure::{Backpressure, RingPoller};
 use driver::StoredError;
 #[cfg(any(target_os = "linux", test))]
-use driver::{drive_send_batch, SendBatchOutcome};
+use driver::{SendBatchOutcome, drive_send_batch};
+#[cfg(all(test, not(target_os = "linux")))]
+use flusher::flush;
+use flusher::flusher_loop;
 #[cfg(target_os = "linux")]
 use flusher::send_one_fallback;
-#[cfg(not(target_os = "linux"))]
-use flusher::try_send_priority;
-#[cfg(any(target_os = "linux", test))]
-use flusher::{classify_priority_send, PrioritySend};
-use flusher::{dispatch_priority_or_ring, flusher_loop, RingEnqueue};
 #[cfg(test)]
 use flusher::{drive_fallback, run_flusher};
 #[cfg(target_os = "linux")]
 use linux::{flush, try_send_priority, wait_writable};
+#[cfg(not(target_os = "linux"))]
+use priority::try_send_priority;
+#[cfg(any(target_os = "linux", test))]
+use priority::{PrioritySend, classify_priority_send};
+use priority::{RingEnqueue, dispatch_priority_or_ring};
+#[cfg(any(target_os = "linux", test))]
+use send_errors::EIO_RAW_OS_ERROR;
+#[cfg(test)]
+use send_errors::{EMSGSIZE_RAW_OS_ERROR, ENOBUFS_RAW_OS_ERROR};
+use send_errors::{is_oversized, is_transient};
 pub(crate) use socket::BatchedUdpSocket;
-pub(crate) use transmit::{wrap, BatchedRuntime, OwnedTransmit};
+pub(crate) use transmit::{BatchedRuntime, OwnedTransmit, wrap};
 use transmit::{OutputBudget, QueuedTransmit};
 
 #[cfg(test)]

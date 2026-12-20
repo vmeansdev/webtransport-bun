@@ -7,7 +7,8 @@ fn server_spawn_sites_match_the_lexical_smoke_fixture() {
     assert_eq!(compact.matches(".spawn(").count(), 2);
     assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{RUNTIME.spawn(fut)"));
     assert!(!compact.contains("tokio::spawn("));
-    assert_eq!(source.matches("env.spawn_future(").count(), 1);
+    assert_eq!(source.matches("env.spawn_settled(").count(), 1);
+    assert!(!source.contains("spawn_future"));
     let send = "Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)";
     assert!(source.contains(send));
 }
@@ -33,18 +34,18 @@ const OBJECT: &str = "Result<JsObject>";
 
 #[rustfmt::skip]
 const SERVER: &[Contract] = &[
-    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics zero_rtt_state"),
+    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics ?.unwrap_or_else zero_rtt_state new"),
     ("id", "String", "", "id"),
     ("peer_ip", "String", "", "peer_ip"),
     ("peer_port", "u32", "", "peer_port"),
-    ("has_0rtt", "bool", "", "zero_rtt"),
+    ("has_0rtt", "bool", "", "?.get zero_rtt"),
     ("accepted_0rtt", "bool", "self.has_0rtt", ""),
-    ("handshake_confirmed", "bool", "", "zero_rtt"),
+    ("handshake_confirmed", "bool", "", "?.get zero_rtt"),
     ("connection_stats", STATS, "self.connection_stats_impl", ""),
     ("close", "WtResult<()>", "self.close_impl", ""),
     ("drain", "WtResult<()>", "", "drain_session"),
     ("go_away", "WtResult<()>", "", "send_goaway"),
-    ("try_send_datagram", "Option<String>", "", "try_send_datagram_for_session"),
+    ("try_send_datagram", "Option<String>", "", "?.err try_send_datagram_for_session refusal.code"),
     ("enable_bidi_discard", "", "", "enable_bidi_discard"),
     ("enable_uni_discard", "", "", "enable_uni_discard"),
     ("metrics_snapshot", METRICS, "self.metrics_snapshot_impl", ""),
@@ -57,22 +58,22 @@ const SERVER: &[Contract] = &[
     ("discard_datagrams", "Promise<number | null>", "self.discard_count_impl", "Datagram { await discard_datagrams_for_session }"),
     ("discard_bidi_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_bidi_streams_for_session }"),
     ("discard_uni_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_uni_streams_for_session }"),
-    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session }"),
-    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity bidi }"),
+    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session from_js }"),
+    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Bidi }"),
     ("accept_bidi_stream", "Promise<ClientBidiStreamHandle | null>", "self.spawn_on_runtime", "Stream { await accept_bidi_stream_for_session }"),
     ("handle_bidi_probe", "Promise<boolean>", "self.spawn_on_runtime", "Stream { await handle_bidi_probe_for_session }"),
-    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session }"),
-    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity uni }"),
+    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session from_js }"),
+    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity Uni }"),
     ("accept_uni_stream", "Promise<ClientUniRecvHandle | null>", "self.spawn_on_runtime", "Stream { await accept_uni_stream_for_session }"),
     ("handle_uni_probe", "Promise<number>", "self.spawn_on_runtime", "Stream { await handle_uni_probe_for_session }"),
 ];
 
 #[rustfmt::skip]
 const HELPERS: &[Contract] = &[
-    ("spawn_counted", OBJECT, "env.spawn_future", "guard kind { await }"),
+    ("spawn_counted", OBJECT, "env.spawn_settled", "guard kind { await }"),
     ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await RUNTIME.spawn }"),
     ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await RUNTIME.spawn { draining_or_closed } }"),
-    ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "prepare_batch begin_datagram_batch Datagram { await send_datagram_batch_for_session }"),
+    ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "batch_charge data.iter item.len begin_datagram_batch prepare_batch Datagram { return new refusal.code await send_datagram_batch_for_session }"),
     ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
     ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
     ("close_impl", "WtResult<()>", "", "close_session"),
@@ -89,10 +90,10 @@ const CLIENT_DATAGRAMS: &[Contract] = &[
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
-    ("send_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err E_SESSION_CLOSED state.try_send_one join Err { return now ?.err await state.send_one }"),
-    ("send_datagram_batch_inner", OBJECT, "env.spawn_future", "prepare_batch self.datagram_send_state join { return new E_SESSION_CLOSED now ?.saturating_sub await send_prepared { await state.send_one } }"),
-    ("read_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_one }"),
-    ("read_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_batch }"),
+    ("send_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err Err state.try_send_one join_charged data.len Err Err Err { return settled.err refusal.code now ?.err await state.send_one }"),
+    ("send_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_send_state Err E_SESSION_CLOSED join_charged batch_charge data.iter item.len prepare_batch Err E_QUEUE_FULL { return new now ?.saturating_sub await send_prepared { await state.send_one } }"),
+    ("read_datagram_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_one }"),
+    ("read_datagram_batch_inner", OBJECT, "env.spawn_settled", "self.datagram_read_state { await state.read_batch }"),
 ];
 
 #[test]
@@ -111,6 +112,7 @@ fn client_datagrams_stay_on_the_napi_runtime() {
         routes::inspect(client_ops(), CLIENT_HELPERS, false, true),
         Ok(())
     );
+    assert!(!client_ops().contains("spawn_future"));
 }
 
 fn changed(source: &str, from: &str, to: &str) -> String {
@@ -122,7 +124,9 @@ fn changed(source: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn rejects_new_alias_methods_and_changed_sync_signatures() {
-    let added = format!("{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}");
+    let added = format!(
+        "{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}"
+    );
     assert_eq!(
         routes::inspect(&added, SERVER, true, false),
         Err("unclassified method hidden".into())
@@ -285,7 +289,7 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
     #[rustfmt::skip]
     let cases = [
         ("let (state, place, bytes) = match parked", "CLIENT_RUNTIME.spawn(async {}).await.unwrap(); let (state, place, bytes) = match parked", "send_datagram_inner: body"),
-        ("let Some(state) = state else", "tokio::spawn(async {}).await.unwrap(); let Some(state) = state else", "send_datagram_batch_inner: body"),
+        ("let (state, place, prepared) = match admitted", "tokio::spawn(async {}).await.unwrap(); let (state, place, prepared) = match admitted", "send_datagram_batch_inner: body"),
         (".read_one()", ".read_one().map(|v| CLIENT_RUNTIME.spawn(v))", "read_datagram_inner: body"),
         ("state.read_batch(max)", "CLIENT_RUNTIME.spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "tokio::spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
@@ -330,8 +334,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let bidi = changed(
         API,
-        "create_bidi_stream_for_session(&id, already_refused.unwrap_or(false))",
-        "create_bidi_stream_for_session(&id,false)",
+        "create_bidi_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+        "create_bidi_stream_for_session(&id,OpenAttempt::from_js(None))",
     );
     assert_eq!(
         routes::inspect(&bidi, SERVER, true, false),
@@ -339,8 +343,8 @@ fn forwarding_contract_rejects_shadowed_or_substituted_inputs() {
     );
     let uni = changed(
         API,
-        "create_uni_stream_for_session(&id, already_refused.unwrap_or(false))",
-        "create_uni_stream_for_session(&id,true)",
+        "create_uni_stream_for_session(&id, OpenAttempt::from_js(already_refused))",
+        "create_uni_stream_for_session(&id,OpenAttempt::from_js(Some(true)))",
     );
     assert_eq!(
         routes::inspect(&uni, SERVER, true, false),

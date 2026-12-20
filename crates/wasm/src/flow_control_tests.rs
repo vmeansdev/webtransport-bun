@@ -13,7 +13,7 @@ fn every_dimension_is_unlimited_by_default() {
     assert_eq!(f.streams_bidi_limit(), None);
     assert_eq!(f.streams_uni_limit(), None);
     assert_eq!(f.data_limit(), None);
-    assert!(f.may_open(true) && f.may_open(false));
+    assert!(f.may_open(StreamKind::Bidi) && f.may_open(StreamKind::Uni));
     assert_eq!(f.writable(usize::MAX), usize::MAX);
 }
 
@@ -26,7 +26,7 @@ fn a_capsule_limits_only_its_own_dimension() {
     assert_eq!(f.streams_uni_limit(), Some(143));
     assert_eq!(f.streams_bidi_limit(), None);
     assert_eq!(f.data_limit(), None);
-    assert!(f.may_open(true));
+    assert!(f.may_open(StreamKind::Bidi));
     assert_eq!(f.writable(24 << 20), 24 << 20);
 
     let mut f = limited();
@@ -51,6 +51,21 @@ fn increasing_a_limit_raises_it() {
     f.on_capsule(FlowCapsule::MaxData, Some((1 << 62) - 1))
         .unwrap();
     assert_eq!(f.data_limit(), Some((1 << 62) - 1));
+}
+
+#[test]
+fn each_stream_kind_counts_against_its_own_cap() {
+    let mut f = limited();
+    f.on_capsule(FlowCapsule::MaxStreamsUni, Some(1)).unwrap();
+    f.on_capsule(FlowCapsule::MaxStreamsBidi, Some(2)).unwrap();
+    f.note_opened(StreamKind::Uni);
+    assert!(!f.may_open(StreamKind::Uni), "the uni cap of 1 is spent");
+    assert!(f.may_open(StreamKind::Bidi), "a uni open spent bidi credit");
+    f.note_opened(StreamKind::Bidi);
+    assert!(f.may_open(StreamKind::Bidi));
+    f.note_opened(StreamKind::Bidi);
+    assert!(!f.may_open(StreamKind::Bidi), "the bidi cap of 2 is spent");
+    assert_eq!((f.uni_opened(), f.bidi_opened()), (1, 2));
 }
 
 #[test]
@@ -180,38 +195,38 @@ fn zero_initial_streams_block_until_a_capsule_raises_the_limit() {
         streams_uni: 0,
         data: 0,
     }));
-    assert!(!f.may_open(true) && !f.may_open(false));
+    assert!(!f.may_open(StreamKind::Bidi) && !f.may_open(StreamKind::Uni));
     assert_eq!(f.writable(10), 0);
     f.on_capsule(FlowCapsule::MaxStreamsUni, Some(1)).unwrap();
-    assert!(f.may_open(false));
-    assert!(!f.may_open(true));
+    assert!(f.may_open(StreamKind::Uni));
+    assert!(!f.may_open(StreamKind::Bidi));
 }
 
 #[test]
 fn may_open_flips_exactly_at_the_limit_and_back_after_a_raise() {
     let mut f = limited();
     f.on_capsule(FlowCapsule::MaxStreamsBidi, Some(2)).unwrap();
-    assert!(f.may_open(true));
-    f.note_opened(true);
-    assert!(f.may_open(true));
-    f.note_opened(true);
+    assert!(f.may_open(StreamKind::Bidi));
+    f.note_opened(StreamKind::Bidi);
+    assert!(f.may_open(StreamKind::Bidi));
+    f.note_opened(StreamKind::Bidi);
     assert_eq!(f.bidi_opened(), 2);
-    assert!(!f.may_open(true));
-    assert!(f.may_open(false), "uni is a separate dimension");
+    assert!(!f.may_open(StreamKind::Bidi));
+    assert!(f.may_open(StreamKind::Uni), "uni is a separate dimension");
     f.on_capsule(FlowCapsule::MaxStreamsBidi, Some(3)).unwrap();
-    assert!(f.may_open(true));
-    f.note_opened(true);
-    assert!(!f.may_open(true));
+    assert!(f.may_open(StreamKind::Bidi));
+    f.note_opened(StreamKind::Bidi);
+    assert!(!f.may_open(StreamKind::Bidi));
 }
 
 #[test]
 fn streams_opened_before_a_limit_appears_count_against_it() {
     let mut f = limited();
-    f.note_opened(false);
-    f.note_opened(false);
+    f.note_opened(StreamKind::Uni);
+    f.note_opened(StreamKind::Uni);
     assert_eq!(f.uni_opened(), 2);
     f.on_capsule(FlowCapsule::MaxStreamsUni, Some(2)).unwrap();
-    assert!(!f.may_open(false));
+    assert!(!f.may_open(StreamKind::Uni));
 }
 
 #[test]
@@ -248,8 +263,8 @@ fn counters_saturate_instead_of_overflowing() {
     assert_eq!(f.written(), u64::MAX);
     f.bidi_opened = u64::MAX;
     f.uni_opened = u64::MAX;
-    f.note_opened(true);
-    f.note_opened(false);
+    f.note_opened(StreamKind::Bidi);
+    f.note_opened(StreamKind::Uni);
     assert_eq!(f.bidi_opened(), u64::MAX);
     assert_eq!(f.uni_opened(), u64::MAX);
 }
@@ -262,7 +277,7 @@ fn adopt_initial_fills_only_dimensions_without_a_limit() {
         data: 100,
     };
     let mut f = limited();
-    f.note_opened(false);
+    f.note_opened(StreamKind::Uni);
     f.note_written(30);
     f.adopt_initial(initial);
     assert_eq!(f.streams_bidi_limit(), Some(4));
@@ -312,138 +327,156 @@ fn violation_details_are_distinct_human_text() {
 #[test]
 fn recv_first_limit_equals_the_window_per_type() {
     let f = RecvFlow::new(4, 7);
-    assert_eq!(f.advertised(true), 4);
-    assert_eq!(f.advertised(false), 7);
-    assert_eq!((f.opened(true), f.released(true)), (0, 0));
+    assert_eq!(f.advertised(StreamKind::Bidi), 4);
+    assert_eq!(f.advertised(StreamKind::Uni), 7);
+    assert_eq!(
+        (f.opened(StreamKind::Bidi), f.released(StreamKind::Bidi)),
+        (0, 0)
+    );
 }
 
 #[test]
 fn recv_window_is_clamped_to_2_pow_60() {
     let f = RecvFlow::new(u64::MAX, (1 << 60) + 1);
-    assert_eq!(f.advertised(true), MAX_STREAMS);
-    assert_eq!(f.advertised(false), MAX_STREAMS);
+    assert_eq!(f.advertised(StreamKind::Bidi), MAX_STREAMS);
+    assert_eq!(f.advertised(StreamKind::Uni), MAX_STREAMS);
 }
 
 #[test]
 fn recv_opened_reports_whether_within_the_advertised_limit() {
     let mut f = RecvFlow::new(2, 2);
-    assert!(f.note_peer_opened(true));
-    assert!(f.note_peer_opened(true));
-    assert!(!f.note_peer_opened(true));
-    assert_eq!(f.opened(true), 3);
-    assert!(f.note_peer_opened(false), "uni is counted separately");
+    assert!(f.note_peer_opened(StreamKind::Bidi));
+    assert!(f.note_peer_opened(StreamKind::Bidi));
+    assert!(!f.note_peer_opened(StreamKind::Bidi));
+    assert_eq!(f.opened(StreamKind::Bidi), 3);
+    assert!(
+        f.note_peer_opened(StreamKind::Uni),
+        "uni is counted separately"
+    );
 }
 
 #[test]
 fn recv_release_never_exceeds_opened() {
     let mut f = RecvFlow::new(4, 4);
-    f.note_released(true);
-    assert_eq!(f.released(true), 0);
-    f.note_peer_opened(true);
-    f.note_released(true);
-    f.note_released(true);
-    assert_eq!(f.released(true), 1);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.released(StreamKind::Bidi), 0);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.released(StreamKind::Bidi), 1);
 }
 
 #[test]
 fn recv_grant_is_due_at_half_the_window_and_carries_released_plus_window() {
     let mut f = RecvFlow::new(4, 4);
     for _ in 0..4 {
-        f.note_peer_opened(true);
+        f.note_peer_opened(StreamKind::Bidi);
     }
-    assert_eq!(f.take_due_grant(true), None, "nothing released yet");
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(5));
-    assert_eq!(f.advertised(true), 5);
-    assert_eq!(f.take_due_grant(true), None, "one capsule per change");
-    f.note_released(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(7), "always the newest value");
+    assert_eq!(
+        f.take_due_grant(StreamKind::Bidi),
+        None,
+        "nothing released yet"
+    );
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(5));
+    assert_eq!(f.advertised(StreamKind::Bidi), 5);
+    assert_eq!(
+        f.take_due_grant(StreamKind::Bidi),
+        None,
+        "one capsule per change"
+    );
+    f.note_released(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(
+        f.take_due_grant(StreamKind::Bidi),
+        Some(7),
+        "always the newest value"
+    );
 }
 
 #[test]
 fn recv_grant_waits_until_remaining_credit_is_at_most_half_the_window() {
     let mut f = RecvFlow::new(4, 4);
-    f.note_peer_opened(true);
-    f.note_released(true);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
     // remaining = 3, 3 * 2 > 4: not due although a bigger limit exists.
-    assert_eq!(f.take_due_grant(true), None);
-    f.note_peer_opened(true);
-    f.note_released(true);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), None);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
     // remaining = 2, 2 * 2 <= 4, candidate 6 > 4.
-    assert_eq!(f.take_due_grant(true), Some(6));
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(6));
 }
 
 #[test]
 fn recv_types_are_independent() {
     let mut f = RecvFlow::new(2, 2);
-    f.note_peer_opened(true);
-    f.note_peer_opened(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(false), None);
-    assert_eq!(f.take_due_grant(true), Some(3));
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Uni), None);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(3));
 }
 
 #[test]
 fn recv_window_zero_never_grants() {
     let mut f = RecvFlow::new(0, 0);
-    assert_eq!(f.advertised(true), 0);
-    assert!(!f.note_peer_opened(true));
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), None);
-    assert_eq!(f.advertised(true), 0);
+    assert_eq!(f.advertised(StreamKind::Bidi), 0);
+    assert!(!f.note_peer_opened(StreamKind::Bidi));
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), None);
+    assert_eq!(f.advertised(StreamKind::Bidi), 0);
 }
 
 #[test]
 fn recv_window_one_grants_after_every_release() {
     let mut f = RecvFlow::new(1, 1);
-    assert!(f.note_peer_opened(false));
-    assert_eq!(f.take_due_grant(false), None);
-    f.note_released(false);
-    assert_eq!(f.take_due_grant(false), Some(2));
-    assert!(f.note_peer_opened(false));
-    assert!(!f.note_peer_opened(false));
-    f.note_released(false);
-    assert_eq!(f.take_due_grant(false), Some(3));
+    assert!(f.note_peer_opened(StreamKind::Uni));
+    assert_eq!(f.take_due_grant(StreamKind::Uni), None);
+    f.note_released(StreamKind::Uni);
+    assert_eq!(f.take_due_grant(StreamKind::Uni), Some(2));
+    assert!(f.note_peer_opened(StreamKind::Uni));
+    assert!(!f.note_peer_opened(StreamKind::Uni));
+    f.note_released(StreamKind::Uni);
+    assert_eq!(f.take_due_grant(StreamKind::Uni), Some(3));
 }
 
 #[test]
 fn recv_window_two_grants_once_one_stream_is_released() {
     let mut f = RecvFlow::new(2, 2);
-    f.note_peer_opened(true);
-    f.note_peer_opened(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(3));
-    f.note_peer_opened(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(4));
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(3));
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(4));
 }
 
 #[test]
 fn recv_opening_past_the_limit_does_not_underflow() {
     let mut f = RecvFlow::new(2, 2);
     for _ in 0..10 {
-        f.note_peer_opened(true);
+        f.note_peer_opened(StreamKind::Bidi);
     }
-    assert_eq!(f.opened(true), 10);
-    f.note_released(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(4));
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), Some(5));
+    assert_eq!(f.opened(StreamKind::Bidi), 10);
+    f.note_released(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(4));
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(5));
 }
 
 #[test]
 fn recv_large_window_grants_only_when_half_consumed_and_clamps() {
     let mut f = RecvFlow::new(1 << 59, 4);
-    f.note_peer_opened(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), None);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), None);
     let mut f = RecvFlow::new(MAX_STREAMS, 4);
-    f.note_peer_opened(true);
-    f.note_released(true);
-    assert_eq!(f.take_due_grant(true), None, "already at 2^60");
-    assert_eq!(f.advertised(true), MAX_STREAMS);
+    f.note_peer_opened(StreamKind::Bidi);
+    f.note_released(StreamKind::Bidi);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), None, "already at 2^60");
+    assert_eq!(f.advertised(StreamKind::Bidi), MAX_STREAMS);
 }
 
 #[test]
@@ -452,20 +485,28 @@ fn recv_candidate_is_clamped_to_2_pow_60() {
     // Counters set directly: 2^59 real calls are not an option.
     f.bidi.opened = (1 << 60) - 3;
     f.bidi.released = 5;
-    assert_eq!(f.take_due_grant(true), Some(MAX_STREAMS));
-    assert_eq!(f.take_due_grant(true), None);
-    assert_eq!(f.advertised(true), MAX_STREAMS);
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), Some(MAX_STREAMS));
+    assert_eq!(f.take_due_grant(StreamKind::Bidi), None);
+    assert_eq!(f.advertised(StreamKind::Bidi), MAX_STREAMS);
 }
 
 #[test]
 fn odd_receive_window_waits_until_less_than_half_remains() {
     let mut f = RecvFlow::new(1, 5);
     for _ in 0..2 {
-        assert!(f.note_peer_opened(false));
-        f.note_released(false);
+        assert!(f.note_peer_opened(StreamKind::Uni));
+        f.note_released(StreamKind::Uni);
     }
-    assert_eq!(f.take_due_grant(false), None, "three credits remain");
-    assert!(f.note_peer_opened(false));
-    f.note_released(false);
-    assert_eq!(f.take_due_grant(false), Some(8), "two credits remain");
+    assert_eq!(
+        f.take_due_grant(StreamKind::Uni),
+        None,
+        "three credits remain"
+    );
+    assert!(f.note_peer_opened(StreamKind::Uni));
+    f.note_released(StreamKind::Uni);
+    assert_eq!(
+        f.take_due_grant(StreamKind::Uni),
+        Some(8),
+        "two credits remain"
+    );
 }

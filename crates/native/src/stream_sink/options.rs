@@ -5,8 +5,8 @@ use super::*;
 /// Product floor for the data region: the structural minimum admits tiny
 /// test rings, but a product sink below 64 KiB cannot absorb even one
 /// scheduling hiccup at latency-critical rates.
-pub const PRODUCT_MIN_DATA_CAPACITY: u32 = 64 * 1024;
-pub const DEFAULT_BACKPRESSURE_TIMEOUT_MS: f64 = 5000.0;
+pub(crate) const PRODUCT_MIN_DATA_CAPACITY: u32 = 64 * 1024;
+pub(crate) const DEFAULT_BACKPRESSURE_TIMEOUT_MS: f64 = 5000.0;
 
 #[napi(object)]
 pub struct StreamSinkFramingOptions {
@@ -60,7 +60,7 @@ pub struct ResolvedSinkOptions {
     pub flags: u32,
     pub mode: OverflowMode,
     pub clock: SinkClock,
-    pub framing: Option<FramingConfig>,
+    pub framing: Option<ValidFraming>,
     pub backpressure_timeout: std::time::Duration,
     pub idle_timeout: Option<std::time::Duration>,
 }
@@ -94,8 +94,8 @@ pub fn resolve_sink_options(
                 little_endian: !framing.big_endian.unwrap_or(false),
                 length_includes_header: framing.length_includes_header.unwrap_or(true),
                 max_frame_bytes: framing.max_frame_bytes as usize,
-            };
-            config.validate()?;
+            }
+            .validate()?;
             if framing.max_frame_bytes as usize > max_payload_bytes(options.data_capacity) {
                 return Err(format!(
                     "E_SINK_BAD_OPTIONS: maxFrameBytes {} exceeds the {} byte cap for this ring",
@@ -162,7 +162,7 @@ fn sink_options_pin_the_wire_flags_and_frame_capacity() {
     });
     let framed = resolve_sink_options(&opts).unwrap();
     assert_eq!(framed.flags, 1);
-    assert_eq!(framed.framing.unwrap().max_frame_bytes, cap as usize);
+    assert_eq!(framed.framing.unwrap().max_frame_bytes(), cap as usize);
     opts.drop_newest = Some(true);
     let loss = resolve_sink_options(&opts).unwrap();
     assert_eq!((loss.mode, loss.flags), (OverflowMode::DropNewest, 3));
@@ -173,5 +173,38 @@ fn sink_options_pin_the_wire_flags_and_frame_capacity() {
     assert_eq!(
         resolve_sink_options(&opts).err().as_deref(),
         Some("E_SINK_BAD_OPTIONS: maxFrameBytes 16353 exceeds the 16352 byte cap for this ring")
+    );
+}
+
+#[test]
+fn invalid_framing_is_refused_at_resolve() {
+    let mut opts = NativeStreamSinkOptions {
+        data_capacity: 65_536,
+        drop_newest: None,
+        wall_clock: None,
+        framing: Some(StreamSinkFramingOptions {
+            header_bytes: 4,
+            length_offset: 3,
+            length_width: 2,
+            big_endian: None,
+            length_includes_header: None,
+            max_frame_bytes: 64,
+        }),
+        backpressure_timeout_ms: None,
+        idle_timeout_ms: None,
+    };
+    assert_eq!(
+        resolve_sink_options(&opts).err().as_deref(),
+        Some("E_SINK_BAD_OPTIONS: framing length field does not fit in the header"),
+        "a length field past the header must be refused at open"
+    );
+    let framing = opts.framing.as_mut().unwrap();
+    framing.length_offset = 2;
+    assert_eq!(
+        resolve_sink_options(&opts)
+            .unwrap()
+            .framing
+            .map(|framing| framing.max_frame_bytes()),
+        Some(64)
     );
 }

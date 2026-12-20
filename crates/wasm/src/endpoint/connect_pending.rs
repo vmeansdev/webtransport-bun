@@ -41,10 +41,13 @@ impl WtEndpoint {
                 }
             };
             if ftype != h3::frame::HEADERS {
-                self.sessions
+                if let Some(pending) = self
+                    .sessions
                     .get_mut(&h)
                     .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                    .map(|pending| pending.rx.drain(..total));
+                {
+                    pending.rx.consume(total);
+                }
                 continue;
             }
             let decode_result = match self.sessions.get(&h).and_then(|s| {
@@ -60,10 +63,13 @@ impl WtEndpoint {
             else {
                 return;
             };
-            self.sessions
+            if let Some(pending) = self
+                .sessions
                 .get_mut(&h)
                 .and_then(|s| s.pending_client_connects.get_mut(&stream_id))
-                .map(|pending| pending.rx.drain(..total));
+            {
+                pending.rx.consume(total);
+            }
             let status: Option<u16> = headers
                 .iter()
                 .find(|(k, _)| k == ":status")
@@ -73,10 +79,10 @@ impl WtEndpoint {
                     // Whatever followed the 200 in the same flight (a close
                     // capsule, say) belongs to the session now.
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        if let Some(pending) = s.pending_client_connects.remove(&stream_id) {
-                            if !pending.rx.is_empty() {
-                                s.extra_rx.insert(stream_id, pending.rx);
-                            }
+                        if let Some(pending) = s.pending_client_connects.remove(&stream_id)
+                            && !pending.rx.is_empty()
+                        {
+                            s.extra_rx.insert(stream_id, pending.rx);
                         }
                         s.extra_sessions.insert(stream_id);
                     }

@@ -7,9 +7,9 @@
 //! tasks on a handful of workers) the reader gets one `RECV_TIME_BOUND` slice
 //! per scheduler round and inbound datagrams age in the kernel queue.
 //!
-//! [`SplitRuntime`] routes that first spawn onto a dedicated single-thread
+//! `SplitRuntime` routes that first spawn onto a dedicated single-thread
 //! runtime owned by the server, and everything after it onto the shared
-//! [`crate::RUNTIME`], so the reader never waits behind connection work. The
+//! `crate::RUNTIME`, so the reader never waits behind connection work. The
 //! `shared` mode is byte-for-byte today's behaviour (`TokioRuntime` on the
 //! shared runtime) and stays the default; the knob exists for campaign A/B
 //! measurement, exactly like `WEBTRANSPORT_NATIVE_SERVER_WORKERS`.
@@ -17,8 +17,8 @@
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use wtransport::quinn::{AsyncTimer, AsyncUdpSocket, Runtime, TokioRuntime};
@@ -82,6 +82,7 @@ pub(crate) struct SplitRuntime {
     shutdown: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     spawns: AtomicUsize,
     inner: TokioRuntime,
+    socket: Arc<crate::socket_witness::SocketWitness>,
 }
 
 impl std::fmt::Debug for SplitRuntime {
@@ -93,28 +94,44 @@ impl std::fmt::Debug for SplitRuntime {
 }
 
 impl SplitRuntime {
-    /// Build the reader runtime on its own OS thread. The thread blocks in
-    /// `block_on` until [`Drop`] fires the shutdown signal, so the runtime is
-    /// created and destroyed on that thread and never dropped from async
-    /// context.
-    pub(crate) fn new(server_id: u64) -> io::Result<Arc<Self>> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .thread_name(format!("wt-quic-recv-{server_id}"))
-            .build()?;
-        let reader = runtime.handle().clone();
+    /// Start the reader thread and build its runtime there. The runtime is
+    /// created, driven and destroyed on that thread only: a failed spawn
+    /// leaves nothing to drop on the caller, which may be in async context
+    /// where dropping a runtime panics. The caller blocks until the build
+    /// reports back, once per server start.
+    pub(crate) fn new(
+        server_id: u64,
+        socket: Arc<crate::socket_witness::SocketWitness>,
+    ) -> io::Result<Arc<Self>> {
+        let name = format!("wt-quic-recv-{server_id}");
+        let (handle_tx, handle_rx) = std::sync::mpsc::sync_channel(1);
         let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-        std::thread::Builder::new()
-            .name(format!("wt-quic-recv-{server_id}"))
-            .spawn(move || {
-                let _ = runtime.block_on(shutdown_rx);
-                runtime.shutdown_background();
-            })?;
+        let thread_name = name.clone();
+        spawn_reader_thread(name, move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .thread_name(thread_name)
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(e) => {
+                    let _ = handle_tx.send(Err(e));
+                    return;
+                }
+            };
+            let _ = handle_tx.send(Ok(runtime.handle().clone()));
+            let _ = runtime.block_on(shutdown_rx);
+            runtime.shutdown_background();
+        })?;
+        let reader = handle_rx.recv().map_err(|_| {
+            io::Error::other("the QUIC receive thread exited before building its runtime")
+        })??;
         Ok(Arc::new(Self {
             reader,
             shutdown: std::sync::Mutex::new(Some(shutdown_tx)),
             spawns: AtomicUsize::new(0),
             inner: TokioRuntime,
+            socket,
         }))
     }
 
@@ -126,12 +143,31 @@ impl SplitRuntime {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: fail the next reader-thread spawn made from this thread,
+    /// as an exhausted process would.
+    static FAIL_SPAWN_FOR_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn spawn_reader_thread(name: String, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    if FAIL_SPAWN_FOR_TESTS.with(|fail| fail.replace(false)) {
+        drop(body);
+        return Err(io::Error::other("injected reader spawn failure"));
+    }
+    std::thread::Builder::new()
+        .name(name)
+        .spawn(body)
+        .map(|_| ())
+}
+
 impl Drop for SplitRuntime {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.shutdown.lock() {
-            if let Some(tx) = guard.take() {
-                let _ = tx.send(());
-            }
+        if let Ok(mut guard) = self.shutdown.lock()
+            && let Some(tx) = guard.take()
+        {
+            let _ = tx.send(());
         }
     }
 }
@@ -161,8 +197,9 @@ impl Runtime for SplitRuntime {
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
+        self.socket.record_socket(&inner);
         match flusher_socket {
-            Some(raw) => crate::udp_send_batch::wrap(inner, raw),
+            Some(raw) => crate::udp_send_batch::wrap(inner, raw, &self.socket),
             None => Ok(inner),
         }
     }
@@ -173,68 +210,5 @@ impl Runtime for SplitRuntime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_only_the_two_modes() {
-        assert_eq!(parse_recv_runtime_mode(None), Ok(RecvRuntimeMode::Shared));
-        assert_eq!(
-            parse_recv_runtime_mode(Some("shared")),
-            Ok(RecvRuntimeMode::Shared)
-        );
-        assert_eq!(
-            parse_recv_runtime_mode(Some("dedicated")),
-            Ok(RecvRuntimeMode::Dedicated)
-        );
-        assert_eq!(parse_recv_runtime_mode(Some("")), Err(()));
-        assert_eq!(parse_recv_runtime_mode(Some("Dedicated")), Err(()));
-        assert_eq!(parse_recv_runtime_mode(Some("both")), Err(()));
-    }
-
-    #[test]
-    fn first_spawn_runs_on_the_reader_thread_and_later_spawns_on_the_shared_runtime() {
-        let split = SplitRuntime::new(7).expect("reader runtime");
-        let (tx1, rx1) = std::sync::mpsc::channel::<String>();
-        let (tx2, rx2) = std::sync::mpsc::channel::<String>();
-        let name = || std::thread::current().name().unwrap_or("").to_string();
-        split.spawn(Box::pin(async move {
-            let _ = tx1.send(name());
-        }));
-        split.spawn(Box::pin(async move {
-            let _ = tx2.send(name());
-        }));
-        let first = rx1
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("first spawn ran");
-        let second = rx2
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("second spawn ran");
-        assert_eq!(first, "wt-quic-recv-7");
-        assert!(
-            second.starts_with("wt-server"),
-            "second spawn ran on {second}"
-        );
-        assert_eq!(split.spawn_count(), 2);
-    }
-
-    #[test]
-    fn dropping_the_runtime_stops_the_reader_thread() {
-        let split = SplitRuntime::new(9).expect("reader runtime");
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (exit_tx, exit_rx) = std::sync::mpsc::channel();
-        split.reader.spawn(async move {
-            // Thread-local destructors run only on thread exit.
-            struct Exit(std::sync::mpsc::Sender<()>);
-            impl Drop for Exit { fn drop(&mut self){let _=self.0.send(());} }
-            thread_local!{static EXIT: std::cell::OnceCell<Exit> = const {std::cell::OnceCell::new()};}
-            EXIT.with(|cell| assert!(cell.set(Exit(exit_tx)).is_ok()));
-            ready_tx.send(()).unwrap();
-        });
-        let timeout = std::time::Duration::from_secs(5);
-        ready_rx.recv_timeout(timeout).expect("reader started");
-        assert!(exit_rx.try_recv().is_err());
-        drop(split);
-        exit_rx.recv_timeout(timeout).expect("reader thread exited");
-    }
-}
+#[path = "quic_runtime_tests.rs"]
+mod tests;

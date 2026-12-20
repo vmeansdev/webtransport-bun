@@ -33,7 +33,15 @@ fn the_servers_grants_follow_its_2xx_and_break_nothing() {
     // the response headers.
     assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);
     let cev = drain(&mut client);
-    assert!(client.sessions.values().next().unwrap().established);
+    assert!(
+        client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .primary
+            .established()
+    );
     assert!(!cev.iter().any(|ev| matches!(
         ev,
         WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
@@ -72,20 +80,19 @@ fn second_settings_closes_once_without_replacing_credit_for_any_split() {
     for split in 0..=frames.len() {
         let (mut server, h, sid) = server_with_flow_session(2);
         server.sessions.get_mut(&h).unwrap().qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
-        server.sessions.get_mut(&h).unwrap().control_rx = frames[..split].to_vec();
+        server.sessions.get_mut(&h).unwrap().control_rx = frames[..split].to_vec().into();
         server.parse_control(h);
         if split < frames.len() {
             assert!(server.events.is_empty(), "premature close at {split}");
             let s = &server.sessions[&h];
             if split < first.len() {
                 assert_eq!(s.control_rx, &first[..split]);
-                assert!(!s.settings_received);
                 assert!(s.peer_settings.is_none());
                 assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
                 assert_eq!(limits(&s.flow[&sid]), (None, None, None));
             } else {
                 assert_eq!(s.control_rx, &second[..split - first.len()]);
-                assert!(s.settings_received);
+                assert!(s.peer_settings.is_some());
             }
             server
                 .sessions
@@ -96,7 +103,11 @@ fn second_settings_closes_once_without_replacing_credit_for_any_split() {
             server.parse_control(h);
         }
         let s = &server.sessions[&h];
-        assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
+        assert_eq!(
+            s.peer_settings.as_ref().map(|p| p.max_sessions),
+            Some(2),
+            "a second SETTINGS must not replace the first (split {split})"
+        );
         assert_eq!(s.qpack_encoder.table().max_capacity(), 256);
         assert_eq!(limits(&s.flow[&sid]), (Some(2), Some(3), Some(1000)));
         assert!(s.control_rx.is_empty());
@@ -114,18 +125,21 @@ fn invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame()
         let payload = &first[ty + width..];
         let s = server.sessions.get_mut(&h).unwrap();
         s.qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
-        s.control_rx.push(0x04);
-        crate::varint::encode((payload.len() + tail.len()) as u64, &mut s.control_rx);
+        let mut header = vec![0x04];
+        crate::varint::encode((payload.len() + tail.len()) as u64, &mut header);
+        s.control_rx.extend_from_slice(&header);
         s.control_rx.extend_from_slice(payload);
         s.control_rx.extend_from_slice(tail);
         s.control_rx.extend_from_slice(&first);
         server.parse_control(h);
         assert!(server.locally_closed.contains(&h));
-        server.sessions.get_mut(&h).unwrap().control_rx = first;
+        server.sessions.get_mut(&h).unwrap().control_rx = first.into();
         server.parse_control(h);
         let s = &server.sessions[&h];
-        assert!(s.settings_received);
-        assert!(s.peer_settings.is_none());
+        assert!(
+            s.peer_settings.is_none(),
+            "a valid SETTINGS after a malformed one must not be applied"
+        );
         assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
         assert_eq!(limits(&s.flow[&sid]), (None, None, None));
         assert!(s.control_rx.is_empty());
@@ -138,10 +152,9 @@ fn closing_connection_ignores_its_first_settings_frame() {
     let (mut server, h, sid) = server_with_flow_session(2);
     server.close_conn_protocol_error(h, 0x107, b"earlier frame too large");
     let s = server.sessions.get_mut(&h).unwrap();
-    s.control_rx = settings_with_credit();
+    s.control_rx = settings_with_credit().into();
     server.parse_control(h);
     let s = &server.sessions[&h];
-    assert!(!s.settings_received);
     assert!(s.peer_settings.is_none());
     assert_eq!(limits(&s.flow[&sid]), (None, None, None));
     assert!(s.control_rx.is_empty());
@@ -176,7 +189,7 @@ fn duplicate_settings_reaches_only_the_offending_peer() {
     };
     assert_eq!(closes(&mut server), vec![(offending, 0x105)]);
     assert_eq!(closes(&mut client), vec![(cid, 0x105)]);
-    assert!(server.open_stream(other_id, sid, true) > 0);
+    assert!(server.open_stream(other_id, sid, StreamKind::Bidi) > 0);
 }
 
 #[test]
@@ -199,7 +212,7 @@ fn a_flow_record_lives_exactly_as_long_as_its_session() {
     let primary = primary_id(&server);
     drain(&mut server);
     let h = server.id_to_handle[&sconn];
-    let sid = server.sessions[&h].connect_stream.unwrap();
+    let sid = server.sessions[&h].primary.stream().unwrap();
     server.abort_wt_session(
         h,
         sid,
@@ -347,18 +360,18 @@ fn a_stream_limit_stops_opens_of_that_kind_only_and_a_larger_one_resumes_them() 
     let (mut server, mut client, cid, sconn) = ungranted_pair();
     let sid = primary_id(&server);
     for _ in 0..2 {
-        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
     }
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 4);
     for _ in 0..2 {
-        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
     }
 
     let governor = server.governor.snapshot(sconn, None);
     let next = server.next_stream;
     let indexed = server.stream_index.len();
     let reservations = server.stream_reservations.len();
-    assert_eq!(server.open_stream(sconn, sid, false), -1);
+    assert_eq!(server.open_stream(sconn, sid, StreamKind::Uni), -1);
     assert_eq!(server.take_last_error().as_deref(), Some(LIMIT_ERROR));
     assert_eq!(server.governor.snapshot(sconn, None), governor);
     assert_eq!(server.next_stream, next);
@@ -367,14 +380,14 @@ fn a_stream_limit_stops_opens_of_that_kind_only_and_a_larger_one_resumes_them() 
     assert_eq!(flow_of(&server, sid).uni_opened(), 4);
 
     // Bidi has no limit yet (the Safari 26 case) and still opens and writes.
-    let bidi = server.open_stream(sconn, sid, true);
+    let bidi = server.open_stream(sconn, sid, StreamKind::Bidi);
     assert!(bidi > 0);
     assert_eq!(server.stream_write(bidi as u32, b"still fine"), 10);
 
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 6);
-    assert!(server.open_stream(sconn, sid, false) > 0);
-    assert!(server.open_stream(sconn, sid, false) > 0);
-    assert_eq!(server.open_stream(sconn, sid, false), -1);
+    assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
+    assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
+    assert_eq!(server.open_stream(sconn, sid, StreamKind::Uni), -1);
     assert_eq!(server.take_last_error().as_deref(), Some(LIMIT_ERROR));
 }
 
@@ -383,10 +396,10 @@ fn a_bidi_limit_leaves_uni_opens_alone() {
     let (mut server, mut client, cid, sconn) = ungranted_pair();
     let sid = primary_id(&server);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_BIDI, 1);
-    assert!(server.open_stream(sconn, sid, true) > 0);
-    assert_eq!(server.open_stream(sconn, sid, true), -1);
+    assert!(server.open_stream(sconn, sid, StreamKind::Bidi) > 0);
+    assert_eq!(server.open_stream(sconn, sid, StreamKind::Bidi), -1);
     for _ in 0..5 {
-        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
     }
 }
 
@@ -395,7 +408,7 @@ fn the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header(
     let (mut server, mut client, cid, sconn) = ungranted_pair();
     let sid = primary_id(&server);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 10);
-    let a = server.open_stream(sconn, sid, false) as u32;
+    let a = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
     assert_eq!(server.stream_write(a, &[1u8; 8]), 8);
     assert_eq!(
         server.stream_write(a, &[1u8; 8]),
@@ -407,7 +420,7 @@ fn the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header(
     assert_eq!(flow_of(&server, sid).written(), 10);
 
     // A new stream's header goes out at zero credit and is not counted.
-    let b = server.open_stream(sconn, sid, false);
+    let b = server.open_stream(sconn, sid, StreamKind::Uni);
     assert!(b > 0, "exhausted data credit must allow a uni header");
     let b = b as u32;
     assert_eq!(server.stream_write(b, b"x"), 0);
@@ -429,7 +442,7 @@ fn a_zero_data_limit_still_lets_streams_open() {
     let (mut server, mut client, cid, sconn) = ungranted_pair();
     let sid = primary_id(&server);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 0);
-    let a = server.open_stream(sconn, sid, true);
+    let a = server.open_stream(sconn, sid, StreamKind::Bidi);
     assert!(a > 0, "zero data credit must allow a bidi header");
     let a = a as u32;
     assert_eq!(server.stream_write(a, b"x"), 0);
@@ -465,7 +478,7 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         }
         Bad::Raw(frame) => {
             let ch = client.id_to_handle[&cid];
-            let connect = client.sessions[&ch].connect_stream.unwrap();
+            let connect = client.sessions[&ch].primary.stream().unwrap();
             client.write_protocol(ch, connect, &frame, false);
             pump(&mut client, &mut server, 40);
         }
@@ -487,15 +500,18 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         vec![(primary, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
         "{sev:?}"
     );
-    assert!(!sev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.starts_with("E_PROTOCOL: WebTransport flow control violated")));
+    assert!(
+        !sev.iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+    );
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_PROTOCOL: WebTransport flow control violated"))
+    );
     assert_eq!(flow_records(&server), 1);
     assert!(
-        server.open_stream(sconn, second, true) > 0,
+        server.open_stream(sconn, second, StreamKind::Bidi) > 0,
         "the other session lives"
     );
 
@@ -507,9 +523,10 @@ fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
         )),
         "the peer sees its session end: {cev:?}"
     );
-    assert!(!cev
-        .iter()
-        .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+    assert!(
+        !cev.iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+    );
 }
 
 #[test]
@@ -563,7 +580,7 @@ fn an_equal_limit_and_blocked_capsules_change_nothing() {
         (None, Some(5), None)
     );
     assert!(drain(&mut server).is_empty());
-    assert!(server.open_stream(sconn, sid, true) > 0);
+    assert!(server.open_stream(sconn, sid, StreamKind::Bidi) > 0);
 }
 
 #[test]
@@ -575,13 +592,13 @@ fn a_true_multi_session_peer_starts_us_at_its_initial_limits() {
     let sconn = only_conn(&server);
     let sid = primary_id(&server);
     for _ in 0..3 {
-        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
     }
-    assert_eq!(server.open_stream(sconn, sid, false), -1);
-    let bidi = server.open_stream(sconn, sid, true);
+    assert_eq!(server.open_stream(sconn, sid, StreamKind::Uni), -1);
+    let bidi = server.open_stream(sconn, sid, StreamKind::Bidi);
     assert!(bidi > 0);
-    assert!(server.open_stream(sconn, sid, true) > 0);
-    assert_eq!(server.open_stream(sconn, sid, true), -1);
+    assert!(server.open_stream(sconn, sid, StreamKind::Bidi) > 0);
+    assert_eq!(server.open_stream(sconn, sid, StreamKind::Bidi), -1);
     assert_eq!(server.stream_write(bidi as u32, &[0u8; 1500]), 1000);
     assert_eq!(server.stream_write(bidi as u32, b"x"), 0);
 }
@@ -597,8 +614,8 @@ fn a_peer_with_only_the_draft_07_codepoint_does_not_limit_us() {
     });
     let sconn = only_conn(&server);
     let sid = primary_id(&server);
-    let a = server.open_stream(sconn, sid, false) as u32;
-    assert!(server.open_stream(sconn, sid, false) > 0);
+    let a = server.open_stream(sconn, sid, StreamKind::Uni) as u32;
+    assert!(server.open_stream(sconn, sid, StreamKind::Uni) > 0);
     assert_eq!(server.stream_write(a, &[0u8; 100]), 100);
 }
 
@@ -609,7 +626,7 @@ fn a_per_stream_capsule_is_ignored_for_an_ordinary_peer() {
     drain(&mut server);
     peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAM_DATA, 5);
     assert!(drain(&mut server).is_empty());
-    assert!(server.open_stream(sconn, sid, true) > 0);
+    assert!(server.open_stream(sconn, sid, StreamKind::Bidi) > 0);
 }
 
 #[test]
@@ -629,16 +646,18 @@ fn a_per_stream_capsule_ends_the_session_for_a_true_multi_session_peer() {
         )),
         "{sev:?}"
     );
-    assert!(server
-        .take_last_error()
-        .is_some_and(|e| e.contains("per-stream flow-control capsule")));
+    assert!(
+        server
+            .take_last_error()
+            .is_some_and(|e| e.contains("per-stream flow-control capsule"))
+    );
 }
 
 fn server_with_flow_session(local_max_sessions: u64) -> (WtEndpoint, ConnectionHandle, StreamId) {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     server.set_wt_max_sessions(local_max_sessions);
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
@@ -661,7 +680,8 @@ fn settings_frames(extra: &[(u64, u64)]) -> Vec<u8> {
 #[test]
 fn late_settings_hand_their_initial_limits_to_existing_sessions() {
     let (mut server, h, sid) = server_with_flow_session(2);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&multi_session_settings());
+    server.sessions.get_mut(&h).unwrap().control_rx =
+        settings_frames(&multi_session_settings()).into();
     server.parse_control(h);
     let flow = &server.sessions[&h].flow[&sid];
     assert_eq!(
@@ -679,12 +699,13 @@ fn late_settings_without_the_draft_13_codepoint_or_locally_single_session_change
     let (mut server, h, sid) = server_with_flow_session(2);
     let mut d07_only = multi_session_settings();
     d07_only.remove(0);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only);
+    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only).into();
     server.parse_control(h);
     assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
 
     let (mut server, h, sid) = server_with_flow_session(1);
-    server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&multi_session_settings());
+    server.sessions.get_mut(&h).unwrap().control_rx =
+        settings_frames(&multi_session_settings()).into();
     server.parse_control(h);
     assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
 }

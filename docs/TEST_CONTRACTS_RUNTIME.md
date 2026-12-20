@@ -127,8 +127,8 @@ reconnect Initial count and nullable sever barrier.
 
 ## WASM endpoint state
 
-Server construction without a server crypto configuration must return
-`E_INTERNAL: server config required`. Early data is opt-in. A missing
+A server endpoint is built from a role that carries its server crypto
+configuration, so construction cannot lack one. Early data is opt-in. A missing
 connection neither offers nor accepts it. The generated default certificate
 uses a base64-encoded SHA-256 pin equal to its TLS snapshot fingerprint.
 Start all active session and closed session counters at zero. Clamp the raw

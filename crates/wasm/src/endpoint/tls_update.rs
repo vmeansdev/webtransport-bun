@@ -2,14 +2,16 @@
 
 use super::*;
 
-type SniMap = Vec<(String, std::sync::Arc<rustls::sign::CertifiedKey>)>;
+use crate::server_tls::SniName;
+
+type SniMap = Vec<(SniName, std::sync::Arc<rustls::sign::CertifiedKey>)>;
 
 struct TlsUpdate {
     default_ck: Option<std::sync::Arc<rustls::sign::CertifiedKey>>,
     next_policy: Option<crate::server_tls::UnknownSniPolicy>,
     next_sni: Option<SniMap>,
     next_upserts: SniMap,
-    next_removals: Vec<String>,
+    next_removals: Vec<SniName>,
 }
 
 impl WtEndpoint {
@@ -65,19 +67,11 @@ impl WtEndpoint {
                 None
             };
         let next_sni = if parsed.get("sni").and_then(|v| v.as_array()).is_some() {
+            // parse_sni_entries refuses more than MAX_SNI_ENTRIES entries.
             let mapped = match parse_sni_entries(parsed.get("sni")) {
                 Ok(v) => v,
                 Err(e) => return Err(serde_json::json!({ "error": e }).to_string()),
             };
-            if mapped.len() > crate::server_tls::MAX_SNI_ENTRIES {
-                return Err(serde_json::json!({
-                    "error": format!(
-                        "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
-                        crate::server_tls::MAX_SNI_ENTRIES
-                    )
-                })
-                .to_string());
-            }
             Some(mapped)
         } else {
             None
@@ -93,7 +87,7 @@ impl WtEndpoint {
         })
     }
 
-    fn parse_sni_removals(parsed: &serde_json::Value) -> Result<Vec<String>, String> {
+    fn parse_sni_removals(parsed: &serde_json::Value) -> Result<Vec<SniName>, String> {
         match parsed.get("sniRemove") {
             None => Ok(Vec::new()),
             Some(serde_json::Value::Array(names)) => {
@@ -105,13 +99,13 @@ impl WtEndpoint {
                         })
                         .to_string());
                     };
-                    match crate::server_tls::normalize_sni_name(n) {
+                    match SniName::parse(n) {
                         Ok(normalized) => out.push(normalized),
                         Err(detail) => {
                             return Err(serde_json::json!({
                                 "error": format!("E_INVALID_ARGUMENT: {detail}")
                             })
-                            .to_string())
+                            .to_string());
                         }
                     }
                 }
@@ -128,7 +122,7 @@ impl WtEndpoint {
         resolver: &crate::server_tls::LiveServerCertResolver,
         next_sni: &Option<SniMap>,
         parsed: &serde_json::Value,
-    ) -> Result<(SniMap, Vec<String>), String> {
+    ) -> Result<(SniMap, Vec<SniName>), String> {
         // Incremental map edits. Validated here so a bad PEM or an over-cap
         // insert leaves the live resolver untouched.
         let next_upserts = match parse_sni_entries(parsed.get("sniUpsert")) {
@@ -141,7 +135,7 @@ impl WtEndpoint {
         // replacement (if any) is in place, matching native `removeSniCert`.
         // Checked before anything is applied so a refusal changes nothing.
         if !next_removals.is_empty() {
-            let known: Vec<String> = match &next_sni {
+            let known: Vec<SniName> = match &next_sni {
                 Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
                 None => resolver.sni_names(),
             };
@@ -157,7 +151,7 @@ impl WtEndpoint {
         // over-cap batch is rejected wholesale rather than half-applied. Order
         // matches application order: replace, then remove, then upsert.
         if !next_upserts.is_empty() {
-            let mut names: Vec<String> = match &next_sni {
+            let mut names: Vec<SniName> = match &next_sni {
                 Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
                 None => resolver.sni_names(),
             };
@@ -204,15 +198,14 @@ impl WtEndpoint {
             resolver.set_sni(mapped);
         }
         let mut sni_removed = 0u64;
-        // Names are already normalized and validated, so neither call can fail.
         for name in &next_removals {
-            if resolver.remove_sni(name) == Ok(true) {
+            if resolver.remove_sni(name) {
                 sni_removed += 1;
             }
         }
         let sni_upserted = next_upserts.len() as u64;
         for (name, ck) in next_upserts {
-            let _ = resolver.upsert_sni(&name, ck);
+            resolver.upsert_sni(name, ck);
         }
         // Pin clients trust a specific cert hash; when the default cert just
         // changed, hand back the new hash so the caller can redistribute it

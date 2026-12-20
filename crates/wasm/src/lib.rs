@@ -53,8 +53,8 @@ mod spike_tests {
     fn loopback_handshake_over_ca_root_trust() {
         // Certificate lifetimes are checked against the real clock during the
         // handshake, so the chain has to be valid right now.
-        let now_unix = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now_unix = web_time::SystemTime::now()
+            .duration_since(web_time::SystemTime::UNIX_EPOCH)
             .expect("system clock after unix epoch")
             .as_secs() as i64
             - 3600;

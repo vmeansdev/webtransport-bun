@@ -1,7 +1,7 @@
 //! Atomic server metrics for Phase 4.3.1. Updated by wtransport accept/session logic.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::Notify;
 
 use super::histogram::{self, LatencyHistogram};
@@ -143,6 +143,8 @@ pub struct ServerMetrics {
     /// Where the first abandoned-stream warning goes; set once at server start.
     // Weak, so this never keeps the log channel open past the server's close.
     abandoned_stream_log: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::LogEvent>>,
+    /// The UDP socket the endpoint wrapped, which `close()` waits for.
+    pub(crate) udp_socket: Arc<crate::socket_witness::SocketWitness>,
     /// Sessions the QUIC idle timeout ended — the peer stopped speaking and
     /// never came back.
     pub sessions_closed_by_idle: AtomicU64,
@@ -165,3 +167,20 @@ mod snapshot;
 #[cfg(test)]
 #[path = "server_metrics_tests.rs"]
 mod tests;
+
+/// Runs between a reservation's charge on the global budget and the one on its
+/// session, where a test can stand in for another session racing it. Nothing
+/// outside tests.
+#[inline]
+pub(crate) fn after_global_charge() {
+    #[cfg(test)]
+    if let Some(race) = AFTER_GLOBAL_CHARGE.take() {
+        race();
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_GLOBAL_CHARGE: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}

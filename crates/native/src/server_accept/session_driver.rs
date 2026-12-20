@@ -1,79 +1,55 @@
 //! Post-accept server session registration, 0-RTT gate, and loop launch.
 
+use super::session_counters::SessionCounters;
+use super::session_end::SessionEnd;
 use super::{datagram_loop, stream_accept, stream_create};
 use crate::close_info::{SessionAccepted, SessionEvent};
-use crate::runtime_events::{SESSION_ID_COUNTER, SESSION_ID_SEED};
 use crate::{limits, panic_guard, rate_limit, server_metrics, session_registry};
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-/// Releases per-session lifecycle counters (registry entry, per-IP rate-limit
-/// slot, and the `sessions_active` gauge) exactly once — on the normal teardown
-/// path via `release()`, or on an unwind via `Drop`.
-pub(crate) struct SessionCounters {
-    pub(crate) id: Arc<str>,
-    pub(crate) owner_server_id: u64,
-    pub(crate) peer_ip: std::net::IpAddr,
-    pub(crate) metrics: Arc<server_metrics::ServerMetrics>,
-    pub(crate) released: bool,
-}
-
-impl SessionCounters {
-    pub(crate) fn release(&mut self) {
-        if self.released {
-            return;
-        }
-        self.released = true;
-        session_registry::remove(&self.id);
-        rate_limit::release_per_ip_session(self.owner_server_id, self.peer_ip);
-        self.metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl Drop for SessionCounters {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn drive_accepted_session(
     connection: wtransport::Connection,
-    owner_server_id: u64,
+    session_counters: SessionCounters,
     peer_addr: std::net::SocketAddr,
     peer_ip: String,
     peer_port: u32,
-    is_0rtt: bool,
-    allow_early_session: bool,
-    metrics: Arc<server_metrics::ServerMetrics>,
-    limits: limits::Limits,
-    rate_limits: rate_limit::RateLimits,
-    stx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    shutdown: tokio::sync::watch::Receiver<()>,
+    arrival: session_registry::Arrival,
+    ctx: super::handshake::AcceptCtx,
 ) {
-    let peer_ip_addr = peer_addr.ip();
-    let id: Arc<str> = format!(
-        "sess-{:016x}",
-        SESSION_ID_COUNTER.fetch_add(1, Ordering::Relaxed) ^ *SESSION_ID_SEED
-    )
-    .into();
+    let super::handshake::AcceptCtx {
+        owner_server_id,
+        metrics,
+        limits,
+        rate_limits,
+        session_tx: stx,
+        early_data,
+        shutdown,
+        ..
+    } = ctx;
+    let id = Arc::clone(&session_counters.id);
 
     // Register session BEFORE emitting to JS so acceptBidiStream etc. find it.
-    let (
+    let session_registry::InsertedSession {
         dgram_tx,
         bidi_accept_tx,
         uni_accept_tx,
         create_bi_rx,
         create_uni_rx,
         session_metrics,
-        datagram_capacity_notify,
-    ) = session_registry::insert(
+    } = session_registry::insert(
         id.to_string(),
         owner_server_id,
         connection.clone(),
         metrics.clone(),
         limits.clone(),
-        is_0rtt,
+        arrival,
+    );
+    let mut end = SessionEnd::new(
+        connection.clone(),
+        owner_server_id,
+        session_counters,
+        Arc::clone(&session_metrics),
+        stx,
     );
 
     // Registered after `server.close()` swept the registry: close it as the
@@ -87,31 +63,32 @@ pub(super) async fn drive_accepted_session(
         );
     }
 
-    let session_counters = SessionCounters {
-        id: id.clone(),
-        owner_server_id,
-        peer_ip: peer_ip_addr,
-        metrics: Arc::clone(&metrics),
-        released: false,
-    };
-
-    if is_0rtt {
-        let confirmed_flag = session_registry::zero_rtt_state(&id).map(|(_, flag)| flag);
-        if allow_early_session {
-            if let Some(flag) = confirmed_flag {
+    if arrival == session_registry::Arrival::EarlyData {
+        let zero_rtt = session_registry::zero_rtt_state(&id);
+        if early_data.surfaces_early_session() {
+            if let Some(zero_rtt) = zero_rtt {
                 let conn_confirm = connection.clone();
+                // Exception (A3): this watcher is untracked by gauges and
+                // OWNER_ABORTS. It awaits only `handshake_confirmed()`, which
+                // resolves when the handshake confirms or the connection is
+                // lost, and every close path closes the connection first, so
+                // its lifetime is bounded by the connection; the socket wait in
+                // close covers the residual clone, and PanicScope::Session
+                // observes a panic. Counting it would change the visible
+                // sessionTasksActive/streamTasksActive during early sessions.
+                // Expires if it ever awaits anything but the connection.
                 panic_guard::spawn_quic_task_scoped(
-                    panic_guard::PanicScope::Server(owner_server_id),
+                    panic_guard::PanicScope::Session(id.clone()),
                     async move {
                         let _ = conn_confirm.handshake_confirmed().await;
-                        flag.store(true, Ordering::Release);
+                        zero_rtt.confirm();
                     },
                 );
             }
         } else {
             let _ = connection.handshake_confirmed().await;
-            if let Some(flag) = confirmed_flag {
-                flag.store(true, Ordering::Release);
+            if let Some(zero_rtt) = zero_rtt {
+                zero_rtt.confirm();
             }
         }
     }
@@ -119,90 +96,70 @@ pub(super) async fn drive_accepted_session(
     // The application may close the session as soon as Accepted is delivered.
     let stream_state = session_registry::stream_driver_state(&id);
 
-    if let Some(ref tx) = stx {
-        if tx
+    if let Some(tx) = end.announce()
+        && tx
             .send(SessionEvent::Accepted(SessionAccepted {
                 id: id.to_string(),
-                peer_ip: peer_ip.clone(),
+                peer_ip,
                 peer_port,
             }))
             .await
             .is_err()
-        {
-            eprintln!(
-                "webtransport-native: session accepted event dropped for id={} (listener gone)",
-                id
-            );
-        }
-    }
-
-    if let Some((notify, bidi_discard, uni_discard)) = stream_state {
-        let stream_capacity_notify = Some(notify);
-        stream_accept::spawn_bidi_accept_loop(
-            id.clone(),
-            owner_server_id,
-            peer_ip_addr,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            rate_limits.clone(),
-            stream_capacity_notify.clone(),
-            bidi_discard,
-            bidi_accept_tx,
-        );
-
-        stream_accept::spawn_uni_accept_loop(
-            id.clone(),
-            owner_server_id,
-            peer_ip_addr,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            rate_limits.clone(),
-            stream_capacity_notify.clone(),
-            uni_discard,
-            uni_accept_tx,
-        );
-
-        stream_create::spawn_create_bidi_loop(
-            id.clone(),
-            owner_server_id,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            stream_capacity_notify.clone(),
-            create_bi_rx,
-        );
-
-        stream_create::spawn_create_uni_loop(
-            id.clone(),
-            owner_server_id,
-            connection.clone(),
-            Arc::clone(&metrics),
-            Arc::clone(&session_metrics),
-            limits.clone(),
-            stream_capacity_notify,
-            create_uni_rx,
+    {
+        crate::runtime_events::report_stderr!(
+            "webtransport-native: session accepted event dropped for id={} (listener gone)",
+            id
         );
     }
 
-    // This task owns transport cleanup and the Closed event even if shutdown
-    // claimed the session before its stream loops could start.
-    datagram_loop::spawn_datagram_receive_loop(
+    let ctx = SessionContext {
         id,
         owner_server_id,
         peer_addr,
-        connection,
+        conn: connection,
         metrics,
         session_metrics,
         limits,
         rate_limits,
-        dgram_tx,
-        datagram_capacity_notify,
-        session_counters,
-        stx,
-    );
+    };
+    if let Some((notify, bidi_discard, uni_discard)) = stream_state {
+        let stream_capacity_notify = Some(notify);
+        stream_accept::spawn_bidi_accept_loop(
+            ctx.clone(),
+            stream_capacity_notify.clone(),
+            bidi_discard,
+            bidi_accept_tx,
+        );
+        stream_accept::spawn_uni_accept_loop(
+            ctx.clone(),
+            stream_capacity_notify.clone(),
+            uni_discard,
+            uni_accept_tx,
+        );
+        stream_create::spawn_create_bidi_loop(
+            ctx.clone(),
+            stream_capacity_notify.clone(),
+            create_bi_rx,
+        );
+        stream_create::spawn_create_uni_loop(ctx.clone(), stream_capacity_notify, create_uni_rx);
+    }
+
+    panic_guard::panic_point(owner_server_id, "streams");
+
+    // This task owns transport cleanup and the Closed event even if shutdown
+    // claimed the session before its stream loops could start.
+    datagram_loop::spawn_datagram_receive_loop(ctx, dgram_tx, end);
+}
+
+/// What every loop of one accepted session shares.
+#[derive(Clone)]
+pub(super) struct SessionContext {
+    pub(super) id: Arc<str>,
+    pub(super) owner_server_id: u64,
+    pub(super) peer_addr: std::net::SocketAddr,
+    pub(super) conn: wtransport::Connection,
+    pub(super) metrics: Arc<server_metrics::ServerMetrics>,
+    pub(super) session_metrics: Arc<session_registry::SessionMetrics>,
+    pub(super) limits: limits::Limits,
+    pub(super) rate_limits: rate_limit::RateLimits,
 }

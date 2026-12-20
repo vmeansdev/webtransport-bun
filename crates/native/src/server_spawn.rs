@@ -10,23 +10,23 @@ use crate::rate_limit::RateLimits;
 use crate::server_metrics::ServerMetrics;
 use crate::{LogEvent, SessionEvent};
 
+mod topology;
+
+pub(crate) use topology::{EarlyData, PortSharing, SocketSharing};
+
 /// Endpoint-construction options for one server instance: everything decided
 /// once, at bind time, that the running server cannot change. The default
 /// reproduces the plain `with_bind_address` path with quinn's own CIDs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BindOptions {
-    /// Set `SO_REUSEPORT` on the bind socket so sibling processes can share the
-    /// port. Unix only; the caller rejects it elsewhere.
-    pub reuse_port: bool,
+    /// Whether the port is shared with sibling processes, and how the group
+    /// is steered.
+    pub sharing: PortSharing,
     /// Issue QUIC-LB connection IDs carrying this instance's server ID, so an
     /// L4 balancer can route by CID instead of by 4-tuple. `None` leaves
-    /// quinn's default random 8-octet CIDs in place.
+    /// quinn's default random 8-octet CIDs in place. Valid with or without a
+    /// reuse-port group.
     pub quic_lb: Option<crate::quic_lb::QuicLbConfig>,
-    /// Wire the bound socket into a pinned BPF reuseport sockarray (and
-    /// optionally attach the pinned steering program) so the kernel routes by
-    /// QUIC-LB CID instead of 4-tuple hash. Requires `reuse_port` and
-    /// `quic_lb`; Linux only. Fail-closed at bind.
-    pub steering: Option<crate::reuseport_steering::ReusePortSteering>,
     /// Requested UDP send buffer bytes. `None` preserves the upstream bind
     /// path; `Some` is applied before bind and read back after bind.
     pub udp_send_buffer_bytes: Option<usize>,
@@ -96,7 +96,7 @@ fn allow_receive_bursts(socket: &socket2::Socket) {
 /// `UdpSocketState::new` configures both when the endpoint wraps the socket.
 pub(crate) fn bind_socket_with_options(
     addr: std::net::SocketAddr,
-    reuse_port: bool,
+    sharing: SocketSharing,
     udp_send_buffer_bytes: Option<usize>,
 ) -> std::io::Result<std::net::UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
@@ -112,11 +112,11 @@ pub(crate) fn bind_socket_with_options(
         socket.set_only_v6(false)?;
     }
     #[cfg(unix)]
-    if reuse_port {
+    if sharing == SocketSharing::ReusePort {
         socket.set_reuse_port(true)?;
     }
     #[cfg(not(unix))]
-    if reuse_port {
+    if sharing == SocketSharing::ReusePort {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             REUSE_PORT_UNSUPPORTED,
@@ -142,10 +142,11 @@ fn validate_effective_send_buffer_floor(requested: usize, effective: usize) -> s
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn bind_reuse_port_socket(
     addr: std::net::SocketAddr,
 ) -> std::io::Result<std::net::UdpSocket> {
-    bind_socket_with_options(addr, true, None)
+    bind_socket_with_options(addr, SocketSharing::ReusePort, None)
 }
 
 /// Rejection message for `reusePort` on platforms without `SO_REUSEPORT`.
@@ -157,19 +158,6 @@ pub(crate) const fn reuse_port_supported() -> bool {
     cfg!(unix)
 }
 
-pub(crate) fn is_addr_in_use_error(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    lower.contains("address already in use") || lower.contains("addrinuse")
-}
-
-pub(crate) fn should_retry_startup_error(
-    message: &str,
-    attempt: usize,
-    max_retries: usize,
-) -> bool {
-    is_addr_in_use_error(message) && attempt + 1 < max_retries
-}
-
 pub(crate) fn map_startup_recv_timeout_error(err: std::sync::mpsc::RecvTimeoutError) -> String {
     match err {
         std::sync::mpsc::RecvTimeoutError::Timeout => "server startup timed out".to_string(),
@@ -179,71 +167,70 @@ pub(crate) fn map_startup_recv_timeout_error(err: std::sync::mpsc::RecvTimeoutEr
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_server_instance(
-    server_id: u64,
-    metrics: Arc<ServerMetrics>,
-    limits: &Limits,
-    rate_limits: &RateLimits,
-    host: &str,
-    port: u16,
-    session_tx: &Option<tokio::sync::mpsc::Sender<SessionEvent>>,
-    log_tx: &Option<tokio::sync::mpsc::Sender<LogEvent>>,
-    tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
-    congestion_control: crate::client::CongestionControlMode,
-    debug: bool,
-    enable_0rtt: bool,
-    allow_early_session: bool,
-    qpack_max_table_capacity: u64,
-    bind: BindOptions,
-    max_retries: usize,
-) -> std::result::Result<(watch::Sender<()>, u16), String> {
-    const RETRY_DELAY: Duration = Duration::from_millis(100);
+/// Everything one server instance is started with.
+pub(crate) struct ServerSpawn {
+    pub(crate) server_id: u64,
+    pub(crate) metrics: Arc<ServerMetrics>,
+    pub(crate) limits: Limits,
+    pub(crate) rate_limits: RateLimits,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) session_tx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    pub(crate) log_tx: Option<tokio::sync::mpsc::Sender<LogEvent>>,
+    pub(crate) tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
+    pub(crate) congestion_control: crate::client::CongestionControlMode,
+    pub(crate) debug: bool,
+    pub(crate) early_data: EarlyData,
+    pub(crate) qpack_max_table_capacity: u64,
+    pub(crate) bind: BindOptions,
+}
 
-    crate::udp_send_batch::validate_configured_output_mode()?;
-    let mut last_err: Option<String> = None;
-
-    for attempt in 0..max_retries {
-        let (shutdown_tx, shutdown_rx) = watch::channel(());
-        let (startup_tx, startup_rx) =
-            std::sync::mpsc::channel::<std::result::Result<u16, String>>();
-
-        crate::spawn_wtransport_server(
+#[cfg(test)]
+impl ServerSpawn {
+    /// A loopback server on an ephemeral port with every option at its default.
+    pub(crate) fn local(
+        server_id: u64,
+        metrics: Arc<ServerMetrics>,
+        tls_resolver: Arc<crate::server_tls::LiveServerCertResolver>,
+    ) -> Self {
+        Self {
             server_id,
-            Arc::clone(&metrics),
-            limits.clone(),
-            rate_limits.clone(),
-            host.to_string(),
-            port,
-            shutdown_rx,
-            session_tx.clone(),
-            log_tx.clone(),
-            Arc::clone(&tls_resolver),
-            congestion_control,
-            debug,
-            enable_0rtt,
-            allow_early_session,
-            qpack_max_table_capacity,
-            bind.clone(),
-            startup_tx,
-        );
-
-        match startup_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(bound_port)) => return Ok((shutdown_tx, bound_port)),
-            Ok(Err(msg)) => {
-                if should_retry_startup_error(&msg, attempt, max_retries) {
-                    last_err = Some(msg);
-                    drop(shutdown_tx);
-                    std::thread::sleep(RETRY_DELAY);
-                    continue;
-                }
-                return Err(msg);
-            }
-            Err(err) => return Err(map_startup_recv_timeout_error(err)),
+            metrics,
+            limits: Limits::default(),
+            rate_limits: RateLimits::default(),
+            host: "127.0.0.1".to_string(),
+            port: 0,
+            session_tx: None,
+            log_tx: None,
+            tls_resolver,
+            congestion_control: crate::client::CongestionControlMode::Default,
+            debug: false,
+            early_data: EarlyData::Off,
+            qpack_max_table_capacity: 0,
+            bind: BindOptions::default(),
         }
     }
+}
 
-    Err(last_err.unwrap_or_else(|| "server startup failed".to_string()))
+// Exception (E2): one `String` carries knob, bind, TLS, timeout and
+// disconnect causes. No Rust caller branches on the cause; init.rs renders it
+// into one napi reason whose leading code TypeScript reads, which a typed enum
+// would render back to the same text. Expires with the first caller that must
+// branch on the cause, for example a bind retry on EADDRINUSE.
+pub(crate) fn spawn_server_instance(
+    spawn: ServerSpawn,
+) -> std::result::Result<(watch::Sender<()>, u16), String> {
+    crate::udp_send_batch::validate_configured_output_mode()?;
+    let (shutdown_tx, shutdown_rx) = watch::channel(());
+    let (startup_tx, startup_rx) = std::sync::mpsc::channel::<std::result::Result<u16, String>>();
+
+    crate::spawn_wtransport_server(spawn, shutdown_rx, startup_tx);
+
+    match startup_rx.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(bound_port)) => Ok((shutdown_tx, bound_port)),
+        Ok(Err(msg)) => Err(msg),
+        Err(err) => Err(map_startup_recv_timeout_error(err)),
+    }
 }
 
 /// Sends shutdown when dropped so panic/early-return paths still stop the accept loop.

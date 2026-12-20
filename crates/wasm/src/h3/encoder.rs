@@ -190,10 +190,11 @@ impl QpackEncoder {
     pub fn find_absolute(&self, name: &str, value: &str) -> Option<u64> {
         let count = self.table.insert_count();
         for abs in self.table.oldest_absolute()?..=count {
-            if let Some((n, v)) = self.table.get_absolute(abs) {
-                if n == name && v == value {
-                    return Some(abs);
-                }
+            if let Some((n, v)) = self.table.get_absolute(abs)
+                && n == name
+                && v == value
+            {
+                return Some(abs);
             }
         }
         None

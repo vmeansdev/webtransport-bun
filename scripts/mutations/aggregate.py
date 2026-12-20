@@ -9,7 +9,7 @@ from targets import ADDON, CONTAINED, RUST, TARGETS
 
 # Pin the audit inventory independently of the executable manifest. A deleted
 # or renumbered target must not shrink the expected evidence set.
-LINUX = {389, 390, 535, 3604, *range(3720, 3725)}
+LINUX = {389, 390, 535, 3604, *range(3720, 3725), 5620, 5621, 5742, 5758}
 WINDOWS = {252, 393}
 REQUIRED = {
     12, 40, 65, 82, 91, 142, 150, 161, 166, 231, 260, 261, 262,
@@ -17,6 +17,21 @@ REQUIRED = {
     520, 678, 722, 792, 794, *range(1501, 1507), *range(1601, 1611), 1701, 1702, 1703,
     *range(1801, 1833), *range(1835, 1846), *range(1850, 1859), *range(1860, 1896), *range(1901, 2004),
     *range(2101, 2109),
+    *range(5805, 5843),
+    *range(5843, 5855),
+    *range(5855, 5862),
+    *range(5862, 5868),
+    *range(5868, 5878),
+    *range(5878, 5882),
+    *range(5882, 5888),
+    *range(5888, 5895),
+    *range(5895, 5901),
+    *range(5901, 5910),
+    *range(5910, 5913),
+    *range(5913, 5922),
+    *range(5922, 5934),
+    *range(5934, 5939),
+    *range(5939, 5945),
     *range(2151, 2160),
     *range(2251, 2259),
     *range(2111, 2119),
@@ -218,7 +233,11 @@ REQUIRED = {
     *range(5400, 5417),
     *range(5450, 5459),
     *range(5500, 5501),
-    *range(5501, 5617),
+    *range(5501, 5664),
+    *range(5665, 5710),
+    *range(5710, 5789),
+    *range(5790, 5799),
+    *range(5799, 5805),
 } | LINUX | WINDOWS
 
 

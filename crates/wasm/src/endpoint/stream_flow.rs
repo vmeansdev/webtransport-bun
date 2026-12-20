@@ -14,10 +14,10 @@ impl WtEndpoint {
             return 1;
         };
         if matches!(kind, h3::stream_type::WT_UNI | h3::frame::WT_BIDI) {
-            if !stream.sid_read {
+            if stream.wt_session_id().is_none() {
                 return 1;
             }
-            let Some(handle) = stream.handle else {
+            let Some(handle) = stream.handle() else {
                 return 0;
             };
             let Some(&conn) = self.handle_to_id.get(&h) else {
@@ -51,7 +51,7 @@ impl WtEndpoint {
         let Some(st) = s.in_streams.get(&id) else {
             return;
         };
-        if st.sid_read || st.handle.is_some() {
+        if st.wt_session_id().is_some() {
             return;
         }
         let may_be_wt = st.kind.is_none_or(|kind| {
@@ -63,10 +63,10 @@ impl WtEndpoint {
         if !may_be_wt {
             return;
         }
-        let bidi = st.is_bidi;
+        let kind = st.stream_kind();
         for rec in s.recv_flow.values_mut() {
-            rec.flow.note_peer_opened(bidi);
-            rec.flow.note_released(bidi);
+            rec.flow.note_peer_opened(kind);
+            rec.flow.note_released(kind);
         }
     }
 
@@ -75,27 +75,27 @@ impl WtEndpoint {
     /// due (it carries the newest value later); nothing is written for a
     /// session that no longer resolves.
     pub(super) fn emit_flow_grants(&mut self, h: ConnectionHandle) {
-        use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+        use crate::capsule::{FlowCapsule, flow_capsule_data_frame};
         let mut grants: Vec<(StreamId, FlowCapsule, u64)> = Vec::new();
         if let Some(s) = self.sessions.get_mut(&h) {
-            let live: Vec<StreamId> = s
-                .recv_flow
-                .keys()
-                .copied()
-                .filter(|sid| {
-                    s.resolve_wt_session(u64::from(*sid)).is_some()
-                        && !s.pending_out.contains_key(sid)
-                })
-                .collect();
-            for sid in live {
-                let Some(rec) = s.recv_flow.get_mut(&sid) else {
+            let Session {
+                recv_flow,
+                primary,
+                extra_sessions,
+                pending_out,
+                ..
+            } = s;
+            for (sid, rec) in recv_flow.iter_mut() {
+                if live_wt_session(primary, extra_sessions, u64::from(*sid)).is_none()
+                    || pending_out.contains_key(sid)
+                {
                     continue;
-                };
-                if let Some(limit) = rec.flow.take_due_grant(true) {
-                    grants.push((sid, FlowCapsule::MaxStreamsBidi, limit));
                 }
-                if let Some(limit) = rec.flow.take_due_grant(false) {
-                    grants.push((sid, FlowCapsule::MaxStreamsUni, limit));
+                if let Some(limit) = rec.flow.take_due_grant(StreamKind::Bidi) {
+                    grants.push((*sid, FlowCapsule::MaxStreamsBidi, limit));
+                }
+                if let Some(limit) = rec.flow.take_due_grant(StreamKind::Uni) {
+                    grants.push((*sid, FlowCapsule::MaxStreamsUni, limit));
                 }
             }
         }
@@ -111,11 +111,11 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if let Some(st) = s.in_streams.remove(&id) {
-            if let Some(hd) = st.handle {
-                self.paused.remove(&hd);
-                self.mark_stream_half_done(hd, HALF_RECV);
-            }
+        if let Some(st) = s.in_streams.remove(&id)
+            && let Some(hd) = st.handle()
+        {
+            self.paused.remove(&hd);
+            self.mark_stream_half_done(hd, HALF_RECV);
         }
     }
 
@@ -151,8 +151,9 @@ impl WtEndpoint {
         let Some(&session_id) = self.stream_sessions.get(&handle) else {
             return;
         };
+        let kind = StreamKind::from_bidi(id.dir() == Dir::Bi);
         if let Some(s) = self.sessions.get_mut(&h) {
-            release_recv_credit(&mut s.recv_flow, session_id, id.dir() == Dir::Bi);
+            release_recv_credit(&mut s.recv_flow, session_id, kind);
         }
     }
 
@@ -185,7 +186,7 @@ impl WtEndpoint {
             .and_then(|s| {
                 s.in_streams
                     .get(&id)
-                    .and_then(|st| st.handle)
+                    .and_then(InStream::handle)
                     .or_else(|| s.self_bidi.get(&id).copied())
             })
             // Self-opened uni streams have no recv-side entry, only the index.
@@ -260,10 +261,8 @@ impl WtEndpoint {
             .sessions
             .get_mut(&h)
             .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
-        if closing {
-            if let Some(conn) = self.conns.get_mut(&h) {
-                let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
-            }
+        if closing && let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
         }
     }
 
@@ -286,13 +285,13 @@ impl WtEndpoint {
 
     /// Resume a paused WT stream and immediately drain what buffered.
     pub fn stream_resume(&mut self, stream: u32) {
-        if self.paused.remove(&stream) {
-            if let Some(&(h, _)) = self.stream_index.get(&stream) {
-                let now = Instant::now();
-                self.note_now(now);
-                self.read_streams(h, now);
-                self.reap_locally_closed(now);
-            }
+        if self.paused.remove(&stream)
+            && let Some(&(h, _)) = self.stream_index.get(&stream)
+        {
+            let now = Instant::now();
+            self.note_now(now);
+            self.read_streams(h, now);
+            self.reap_locally_closed(now);
         }
     }
 }

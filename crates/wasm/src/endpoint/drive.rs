@@ -85,10 +85,10 @@ impl WtEndpoint {
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
-        if !s.established {
+        if !s.primary.established() {
             return;
         }
-        if session_less_after_handshake(s.established, s.active_wt_count()) {
+        if session_less_after_handshake(s.primary.established(), s.active_wt_count()) {
             s.connect_deadline.get_or_insert(now + grace);
             self.session_reservations.remove(&h);
         } else {
@@ -113,7 +113,7 @@ impl WtEndpoint {
         let unpause: Vec<u32> = self
             .stream_index
             .iter()
-            .filter(|(_, &(sh, _))| sh == h)
+            .filter(|&(_, &(sh, _))| sh == h)
             .map(|(&handle, _)| handle)
             .collect();
         for handle in unpause {
@@ -231,20 +231,18 @@ impl WtEndpoint {
             s.qpack_encoder_send = encoder;
             s.qpack_decoder_send = decoder;
         }
-        if !self.is_server {
-            if let Some(bidi) = self
+        if !self.is_server
+            && let Some(bidi) = self
                 .conns
                 .get_mut(&h)
                 .and_then(|c| c.streams().open(Dir::Bi))
-            {
-                let Some(s) = self.sessions.get_mut(&h) else {
-                    return;
-                };
-                s.connect_stream = Some(bidi);
-                s.connect_self_opened = true;
-                let encoded = s.encode_connect_request(bidi);
-                self.write_encoded_headers(h, bidi, encoded);
-            }
+        {
+            let Some(s) = self.sessions.get_mut(&h) else {
+                return;
+            };
+            s.primary.open(bidi);
+            let encoded = s.encode_connect_request(bidi);
+            self.write_encoded_headers(h, bidi, encoded);
         }
     }
 }

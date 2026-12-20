@@ -62,8 +62,10 @@ export type InternalServerMetrics = {
 	 * through them, datagrams sent one at a time instead, WouldBlocks handed
 	 * to a driver because the ring was full, datagrams dropped because the
 	 * flusher was gone or a fallback WouldBlocked, congestion drops admitted
-	 * by EAGAIN drop mode, send errors, largest batch flushed. All zero while
-	 * batching is off. */
+	 * by EAGAIN drop mode, send errors, largest batch flushed, and datagrams
+	 * skipped as lost after a transient send error (ENOBUFS, an unreachable
+	 * or refusing peer or route, a packet filter's EPERM, or EINVAL for one
+	 * datagram). All zero while batching is off. */
 	udpSendBatchCalls?: number;
 	udpSendBatchMessages?: number;
 	udpSendBatchFallback?: number;
@@ -72,6 +74,7 @@ export type InternalServerMetrics = {
 	udpSendBatchCongestionDropped?: number;
 	udpSendBatchErrors?: number;
 	udpSendBatchMaxBatch?: number;
+	udpSendBatchTransientDropped?: number;
 	/** Per-connection datagram pump tasks of the wtransport fork's driver. */
 	datagramPumpsSpawned?: number;
 	datagramPumpsLive?: number;
@@ -124,6 +127,7 @@ export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [
 	"udpSendBatchCongestionDropped",
 	"udpSendBatchErrors",
 	"udpSendBatchMaxBatch",
+	"udpSendBatchTransientDropped",
 	"datagramPumpsSpawned",
 	"datagramPumpsLive",
 	"quicSessions",

@@ -1,6 +1,6 @@
 use super::ServerMetrics;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 #[test]
@@ -212,7 +212,14 @@ fn stream_admission_release_returns_capacity() {
     let metrics = Arc::new(ServerMetrics::default());
     let session = Arc::new(SessionMetrics::default());
     let admit = || metrics.try_admit_stream_with_session(&session.streams_uni_active, 1, 1);
-    let guard = || StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), false, None);
+    let guard = || {
+        StreamGuard::server(
+            Arc::clone(&metrics),
+            Arc::clone(&session),
+            crate::client_stream::StreamKind::Uni,
+            None,
+        )
+    };
 
     assert!(admit());
     let first = guard();
@@ -233,7 +240,7 @@ fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
     metrics.record_stream_abandoned();
 
     let event = rx.try_recv().expect("the first one is logged");
-    assert_eq!(event.level, "warn");
+    assert_eq!(event.level, crate::LogLevel::Warn);
     assert!(event.msg.contains("released by garbage collection"));
     assert!(event.msg.contains("streamsAbandoned"));
     assert_eq!(metrics.snapshot(None).streams_abandoned, Some(1.0));
@@ -265,8 +272,12 @@ async fn stream_admission_guard_released_when_create_future_is_cancelled() {
         let (metrics, session) = (Arc::clone(&metrics), Arc::clone(&session));
         tokio::spawn(async move {
             assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
-            let _guard =
-                StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), true, None);
+            let _guard = StreamGuard::server(
+                Arc::clone(&metrics),
+                Arc::clone(&session),
+                crate::client_stream::StreamKind::Bidi,
+                None,
+            );
             let _ = started_tx.send(());
             std::future::pending::<()>().await;
         })

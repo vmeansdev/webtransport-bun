@@ -1,4 +1,4 @@
-use super::{ca_pem_fingerprint, EndpointShape, PoolKey};
+use super::{EndpointShape, PoolKey, ca_pem_fingerprint};
 use crate::limits::Limits;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -21,7 +21,7 @@ fn key_with(ca_pem: Option<&str>, pinned: bool, insecure: bool, shape: EndpointS
         has_pinned_hashes: pinned,
         ca_pem_fingerprint: ca_pem_fingerprint(ca_pem),
         require_unreliable: false,
-        congestion: "default".to_string(),
+        congestion: crate::client::CongestionControlMode::Default,
         shape,
     }
 }
@@ -226,10 +226,10 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
-    use super::{now_ms, pool_metrics_snapshot, ClientPoolManager, PoolEntry};
+    use super::{ClientPoolManager, PoolEntry, now_ms, pool_metrics_snapshot};
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     };
     let pool = Arc::new(ClientPoolManager::new());
     let make_endpoint = || {
@@ -287,10 +287,8 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .err()
         .unwrap();
     assert!(
-        matches!(
-            failure.downcast_ref::<wtransport::error::ConnectingError>(),
-            Some(wtransport::error::ConnectingError::InvalidUrl(_))
-        ),
+        failure.code == crate::error::WtCode::EInternal
+            && failure.detail.starts_with("codeless: invalid URL: "),
         "pooled hit must fail URL parsing: {failure}"
     );
     let hit = pool_metrics_snapshot();
@@ -304,10 +302,8 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         .err()
         .expect("invalid URL must fail after creating endpoint");
     assert!(
-        matches!(
-            miss_failure.downcast_ref::<wtransport::error::ConnectingError>(),
-            Some(wtransport::error::ConnectingError::InvalidUrl(_))
-        ),
+        miss_failure.code == crate::error::WtCode::EInternal
+            && miss_failure.detail.starts_with("codeless: invalid URL: "),
         "pooled miss must fail URL parsing: {miss_failure}"
     );
     let miss = pool_metrics_snapshot();
@@ -331,4 +327,39 @@ async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity()
         &replacement
     ));
     assert_eq!(replacement.active_refs.load(Ordering::SeqCst), 1);
+}
+
+/// A connect that is dropped or panics while it waits must give its reference
+/// back, or the entry counts as busy for ever.
+#[tokio::test]
+async fn a_pooled_connect_that_is_dropped_releases_its_reference() {
+    use std::sync::{Arc, atomic::Ordering};
+    let pool = Arc::new(super::ClientPoolManager::new());
+    let key = key(None, false, true);
+    // Bound and silent, so the handshake cannot finish.
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}/", silent.local_addr().unwrap());
+    let connect = pool.acquire_connect(key.clone(), &url, 60_000, || {
+        let config = crate::client::insecure_loopback_client_config()?;
+        wtransport::Endpoint::client(config)
+            .map_err(|e| crate::error::WtError::foreign(e.to_string()))
+    });
+    let wait = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(wait, connect).await.is_err());
+    let entries = pool.entries.lock().unwrap();
+    let refs = entries[&key].active_refs.load(Ordering::SeqCst);
+    assert_eq!(refs, 0, "the dropped connect released its reference");
+}
+
+#[tokio::test]
+async fn a_poisoned_pool_still_connects() {
+    let pool = std::sync::Arc::new(super::ClientPoolManager::new());
+    crate::panic_guard::poison(&pool.entries);
+    let refused = pool
+        .acquire_connect(key(None, false, true), "https://127.0.0.1:1/", 50, || {
+            Err(crate::error::WtError::foreign("endpoint probe".to_string()))
+        })
+        .await;
+    let error = refused.err().expect("the probe endpoint fails").to_string();
+    assert_eq!(error, "E_INTERNAL: codeless: endpoint probe");
 }

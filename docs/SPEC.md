@@ -79,6 +79,7 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 - **Stable `E_*` codes:** Transport errors expose a string `code`, such as `E_TLS` or `E_HANDSHAKE_TIMEOUT`. W3C operations that require a native `InvalidStateError` DOMException retain its standard numeric code. Examples are using a send group from another transport and querying native facade stats after a failed connection. The experimental `WasmCertRotator` rejects an invalid validity period with `RangeError`.
 - **One option validator for both client APIs:** `connect()` and `new WebTransport()` run the same validation before anything is dialed. A malformed option (wrong type, unknown `congestionControl`, an empty `serverCertificateHashes`) is `E_INVALID_ARGUMENT`; a combination the client cannot honor is `E_UNSUPPORTED_ARGUMENT`: `allowPooling` with `serverCertificateHashes`, and (on `connect()`, the only API that takes it) `enable0Rtt` with `allowPooling`. `new WebTransport(url, options)` declares no `enable0Rtt` and ignores it, whatever its value, like any other unknown key; its `tls.insecureSkipVerify` and `strictW3CErrors` must be booleans and each `serverCertificateHashes` entry an object, as on `connect()` (until 1.0.0 a non-boolean `strictW3CErrors` read as `false` on all three W3C constructors, and a `null` entry threw a raw `TypeError`).
 - **Deterministic browser name for validation:** `allowPooling + serverCertificateHashes` throws with `name: "NotSupportedError"` and `code: E_UNSUPPORTED_ARGUMENT`, whether or not `strictW3CErrors` is set (W3C mandates `NotSupportedError` here).
+- **The addon refuses the same options itself:** a caller of the native addon that skips this validator gets the validator's codes. An unknown `congestionControl`, on a client connect and on server creation, is `E_INVALID_ARGUMENT` with the validator's message; a `serverCertificateHashes` entry whose algorithm is not `sha-256` is `E_UNSUPPORTED_ARGUMENT`, and one whose value is not 32 bytes `E_INVALID_ARGUMENT`, on a connect and on `exportTicketVault()` / `importTicketVault()` (until 1.0.0 the addon labelled all three `E_INTERNAL`). Two trust inputs together are `E_INVALID_ARGUMENT` there too, with the validator's message and order: `tls.insecureSkipVerify: true` beside a non-empty `tls.caPem`, then a non-empty `serverCertificateHashes` beside a `tls.caPem` or `tls.insecureSkipVerify: true` (until 1.0.0 the addon let skip-verify override a CA or a pin, and a pin override a CA, without an error).
 - **strictW3CErrors option:** When `strictW3CErrors: true` is passed to `connect()` or `new WebTransport()`, connect-path, session, and Web Streams facade errors use browser-style DOMException names while retaining `code: E_*`. Each mapped transport failure on either facade is a `WebTransportError` carrying its `E_*` code, named from the one table below with strict on and `WebTransportError` with it off, whatever the strictness of a session the facade wraps; `datagrams.createWritable()` on a closed transport throws `E_SESSION_CLOSED` (named `InvalidStateError` under strict, as W3C requires). Default is `false` for backward compatibility. Strict mode affects error surface only, not transport internals.
 - **Mapping rules (when strictW3CErrors):** E_TLS → NetworkError; E_HANDSHAKE_TIMEOUT/E_BACKPRESSURE_TIMEOUT → TimeoutError; E_SESSION_CLOSED/E_SESSION_IDLE_TIMEOUT → InvalidStateError; E_STREAM_RESET/E_STOP_SENDING → AbortError; E_LIMIT_EXCEEDED/E_QUEUE_FULL/E_RATE_LIMITED → QuotaExceededError; E_INVALID_ARGUMENT → TypeError; E_UNSUPPORTED_ARGUMENT → NotSupportedError; E_INTERNAL → OperationError.
 - **Session end on incoming-stream iteration:** A local `close()`, a peer application close and an idle timeout all end the Node-style incoming-stream iterators (`ClientSession.incomingBidirectionalStreams()` and its uni twin) and the server-session incoming readables (native `ServerSession`, `WasmServerSession`, and so the `/portable` server session on either engine) cleanly, without throwing; the cause is read from `closed` (`E_SESSION_IDLE_TIMEOUT` for an idle timeout). The browser-shaped client facades (`WebTransport`, `WasmWebTransport`) follow the W3C cleanup algorithm instead: a local `close()` or a peer application close closes `incomingBidirectionalStreams` / `incomingUnidirectionalStreams` (`done: true`), while an idle timeout errors them, so a pending or later `read()` rejects with `WebTransportError` `code: E_SESSION_IDLE_TIMEOUT` (named `InvalidStateError` under `strictW3CErrors`). `closed` still resolves with the close info. The facade `datagrams.readable` ends cleanly on an idle timeout. Only an unexpected transport failure throws, with one stable code and a single message. Opening a stream on an ended session rejects with `E_SESSION_CLOSED` (or `E_SESSION_IDLE_TIMEOUT` when the call raced the idle close); `E_LIMIT_EXCEEDED` is unchanged.
@@ -377,7 +378,8 @@ export type ServerOptions = {
   // Native 0-RTT. Off by default; see SECURITY.md "Native 0-RTT / early data".
   enable0Rtt?: boolean;
   // Deliver 0-RTT sessions to onSession before the handshake is confirmed
-  // (replayable). Off by default; true without enable0Rtt: true is E_INVALID_ARGUMENT.
+  // (replayable). Off by default; true without enable0Rtt: true is E_INVALID_ARGUMENT,
+  // refused with the same text by the facade and by the native addon itself.
   allowEarlySession?: boolean;
   // SETTINGS_QPACK_MAX_TABLE_CAPACITY, 0..65536 bytes; default 0 (static table only).
   qpackMaxTableCapacity?: number;
@@ -651,7 +653,9 @@ and do nothing there. The options get `connect()`'s checks, so a malformed
 `tls` or `serverCertificateHashes` is refused as `connect()` refuses it, and a
 `serverName` or `token` that is not a string is `E_INVALID_ARGUMENT` (an
 omitted `serverName` exports every name; `null` is `serverName must not be
-null`).
+null`). A string `serverName` the TLS stack does not take as a server name is
+`E_INVALID_ARGUMENT: invalid vault serverName: <name>` (until 1.0.0 it was
+`E_INTERNAL`, a plain `Error` from the addon).
 
 #### Client log events
 
@@ -659,7 +663,8 @@ null`).
 (`{ level, msg, sessionId?, peerIp?, peerPort? }`), the server's shape. Each
 connect has its own bounded channel (64 events, delivered in batches of up to
 32 or every 10 ms; an event that finds it full is dropped with a
-`webtransport-native: log event dropped` line on stderr). Without `log` no
+`webtransport-native: log event dropped` line on stderr, rate-limited to one
+summary line per second; see OPERATIONS.md). Without `log` no
 channel, task or callback reference exists. The channel and its callback are
 released when the connect fails or its session ends, so a logging client never
 keeps the process alive past its session; an event raised after that (a stream
@@ -1131,7 +1136,7 @@ event, and `streamsIdle` is still reported.
 
 
 ### Semantics (must be implemented)
-- `sendDatagram()` behaves the same on both engines (native and wasm, every server-session surface: root, `/portable`, `WasmServerSession`). A payload longer than `maxDatagramSize` rejects at once with `E_QUEUE_FULL` and never waits. Otherwise the payload must fit the session's and the server's queued-byte budgets (`maxQueuedBytesPerSession`, `maxQueuedBytesGlobal`), which inbound datagrams and stream data the application has not read yet occupy; a sent datagram holds no budget past the call. A **server** send that does not fit waits: it is retried whenever budget is released or another datagram is sent, resolves once it fits, and rejects with `E_BACKPRESSURE_TIMEOUT` once `backpressureTimeoutMs` has passed since the call (`E_SESSION_CLOSED` at once if the session closes first, locally or by the peer). A session's waiting sends go out in the order they were called: only the earliest one still waiting takes budget, a send made while others wait goes behind them even if it would fit, and when the earliest leaves (sent, timed out or closed) the next one tries at once. Every send that waits counts once in the server's `backpressureWaitCount`, however often it is retried, and every timeout counts in `backpressureTimeoutCount`. Each waiting send has its own deadline and holds only its own payload, and the payload bytes of one session's waiting sends never exceed `maxQueuedBytesPerSession`: a server send that would take them past it rejects at once with `E_QUEUE_FULL` and counts no wait (so does a payload larger than `maxQueuedBytesPerSession`, which could never fit). Payload bytes are what is capped, so many tiny waiting sends still cost a promise each. A **client** send (`connect()`'s session, `connectWasm`, the W3C `datagrams.writable`) that does not fit fails at once with `E_QUEUE_FULL` and counts nothing; the W3C writable errors with it. A native client send that fits waits only when its session's send channel (256 datagrams) is full, until `backpressureTimeoutMs` (`E_BACKPRESSURE_TIMEOUT`); sends that wait go out in the order they were called, and a send made while one waits goes behind it (until 1.0.0 waiting client sends left in the order the addon happened to run them). The W3C writable discards an oversize chunk and resolves.
+- `sendDatagram()` behaves the same on both engines (native and wasm, every server-session surface: root, `/portable`, `WasmServerSession`). A payload longer than `maxDatagramSize` rejects at once with `E_QUEUE_FULL` and never waits. On native the limit is also what the connection's path carries when the send is made, which can be lower than the configured `maxDatagramSize` and can shrink during a session: a payload over it rejects the same way, and the session keeps sending (until 1.0.0 the server reported `E_SESSION_CLOSED` and a client's later sends were all lost). If the path shrinks after a client send was admitted, that datagram is dropped, as datagrams may be, and later ones still go out. Otherwise the payload must fit the session's and the server's queued-byte budgets (`maxQueuedBytesPerSession`, `maxQueuedBytesGlobal`), which inbound datagrams and stream data the application has not read yet occupy; a sent datagram holds no budget past the call. A **server** send that does not fit waits: it is retried whenever budget is released or another datagram is sent, resolves once it fits, and rejects with `E_BACKPRESSURE_TIMEOUT` once `backpressureTimeoutMs` has passed since the call (`E_SESSION_CLOSED` at once if the session closes first, locally or by the peer). A session's waiting sends go out in the order they were called: only the earliest one still waiting takes budget, a send made while others wait goes behind them even if it would fit, and when the earliest leaves (sent, timed out or closed) the next one tries at once. Every send that waits counts once in the server's `backpressureWaitCount`, however often it is retried, and every timeout counts in `backpressureTimeoutCount`. Each waiting send has its own deadline and holds only its own payload, and the payload bytes of one session's waiting sends never exceed `maxQueuedBytesPerSession`: a server send that would take them past it rejects at once with `E_QUEUE_FULL` and counts no wait (so does a payload larger than `maxQueuedBytesPerSession`, which could never fit). Payload bytes are what is capped, so many tiny waiting sends still cost a promise each. A **client** send (`connect()`'s session, `connectWasm`, the W3C `datagrams.writable`) that does not fit fails at once with `E_QUEUE_FULL` and counts nothing; the W3C writable errors with it. A native client send that fits waits only when its session's send channel (256 datagrams) is full, until `backpressureTimeoutMs` (`E_BACKPRESSURE_TIMEOUT`); sends that wait go out in the order they were called, and a send made while one waits goes behind it (until 1.0.0 waiting client sends left in the order the addon happened to run them). The payload bytes of one native client session's waiting sends never exceed the smaller of `maxQueuedBytesPerSession` and `maxQueuedBytesGlobal`: a send that would take them past it fails at once with `E_QUEUE_FULL`, copies nothing and counts no wait. A `sendDatagramBatch` is charged its whole payload (up to its first 256 elements) when called, before anything is copied, gives each element's share back as it enters the send channel, and resolves `{ sent: 0, error }` with `E_QUEUE_FULL` past the cap, except that a batch is always let in when none of the session's sends is waiting, so a batch larger than the cap still goes out on an idle session. At worst one session holds that cap, or one batch of up to 256 datagrams if larger, waiting, plus what its send channel holds (until 1.0.0 waiting client sends were unbounded). The W3C writable discards an oversize chunk and resolves. On a connection that cannot carry QUIC datagrams (the peer did not offer them) sends fail with `E_SESSION_CLOSED` on both engines: a native server or wasm send rejects at once, and a native client's sender stops, so its later sends reject. The wasm engine used to report `E_QUEUE_FULL`, which promised a retry that could never succeed. Every transport the wasm engine builds enables QUIC datagrams locally, so a send refused for datagrams disabled on the local side is an engine fault and reports `E_INTERNAL`.
 - Reliable-stream receive paths apply the same bound: when the byte budget (`maxQueuedBytesPerStream`/`maxQueuedBytesPerSession`) stays exhausted — a reader that consumes nothing for a full `backpressureTimeoutMs` — the stream is stopped and pending reads reject with `E_BACKPRESSURE_TIMEOUT`. A reader that frees any capacity within the window keeps the stream. This bound is load-bearing for memory: an abandoned reader must not pin the stream's native state for the life of the process.
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
@@ -1330,6 +1335,18 @@ Contract points worth stating:
 - **The byte reservation is per element**, never `sum(len)` against
   `maxQueuedBytesPerSession`: a whole-batch reservation larger than the session
   budget would wait on a release that can never come.
+- **The copies are capped while they wait.** A server session's batch is
+  charged its whole payload (the elements one crossing carries) against the
+  session's waiting payload bytes when it is called, before anything is
+  copied, and each element gives its share back as it takes its reservation.
+  A batch that would take the waiting bytes past `maxQueuedBytesPerSession`
+  resolves `{ sent: 0, error: "E_QUEUE_FULL" }` at once and copies nothing,
+  except that a batch is always let in when nothing of the session's is
+  waiting, so a batch larger than the cap still goes out on an idle session.
+  Concurrent batches that together pass the cap therefore see `E_QUEUE_FULL`
+  even when budget is free (until 1.0.0 a server batch was charged one
+  element at a time, after all of it was copied). The native client charges
+  its batches the same way (see `sendDatagram()` semantics).
 - **No length limit.** Native carries at most 256 elements per call (the same
   constant as the receive cap) and the JavaScript layer chunks, so `sent` is
   always an absolute index into the caller's array. A raw-addon caller that
@@ -1459,7 +1476,9 @@ paced envelope is a different object with a different vocabulary.
   nothing is pending. A caller counts deliveries as `admitted` minus the
   failures it drains. `E_SESSION_CLOSED` reports are the reap list and
   `E_QUEUE_FULL` reports are the retry list, the same two lists the synchronous
-  envelope hands back immediately.
+  envelope hands back immediately. A payload too long for a target's path also lands
+  in the retry list, and retrying it there cannot succeed: keep payloads within
+  the session's `maxDatagramSize`.
 - **The ring is fixed at 4,096 entries** and drops oldest on overflow, counting
   every drop in `metricsSnapshot().mirrorReportsDropped`. Bounded by
   construction: a caller that never polls costs a constant. `drained +
@@ -1879,6 +1898,13 @@ in the document named:
   `E_SINK_FRAME_FAULT`, `E_SINK_INTERNAL`, `E_SINK_LIMIT`, `E_SINK_OVERSIZED`,
   `E_SINK_READ_ACTIVE`, `E_SINK_STALLED`). Those are **experimental** with the
   sink and may change in a 1.x minor. Native sink admission failures use a plain `Error` whose message starts with the complete sink code. The capacity refusal is `E_SINK_LIMIT`, optionally followed by a colon or whitespace and diagnostic text.
+  Called directly on the addon's stream handle, `openReadSink` refuses a
+  view whose buffer is not a `SharedArrayBuffer` with `E_SINK_BAD_BUFFER` (a
+  plain or resizable `ArrayBuffer` can be detached while the sink writes into
+  it), and a read issued while another direct read on the same handle is in
+  flight resolves `E_SINK_READ_ACTIVE` instead of `E_STREAM_RESET`. The
+  package always passes a fresh `SharedArrayBuffer` and serializes reads, so
+  neither refusal is reachable through it.
 - **Error messages are not stable**: match on `.code` (and `.name` under
   `strictW3CErrors`), never on `.message`. The two engines word the same
   refusal differently (a bare code, a code repeated as a prefix, a wrapper code

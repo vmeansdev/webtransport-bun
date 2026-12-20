@@ -1,7 +1,7 @@
 use super::{
+    ArrivalProfile, ClientMode, Counters, DatagramSchedule, LatencyProbe,
     count_refused_after_accept, load_summary_json, parse_arrival_profile, parse_client_mode,
-    parse_or_default, session_load_pending, ArrivalProfile, ClientMode, Counters, DatagramSchedule,
-    LatencyProbe,
+    parse_or_default, session_load_pending,
 };
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -24,6 +24,16 @@ fn parse_arrival_profile_accepts_tick_and_falls_back_otherwise() {
         parse_arrival_profile(Some("burst")),
         ArrivalProfile::Uniform
     );
+}
+
+#[test]
+fn uniform_arrivals_spread_over_one_period_and_tick_arrivals_share_its_start() {
+    let offsets = |profile: ArrivalProfile| -> Vec<u64> {
+        (0..4).map(|i| profile.offset_ns(1_000, i, 4)).collect()
+    };
+    assert_eq!(offsets(ArrivalProfile::Uniform), [0, 250, 500, 750]);
+    assert_eq!(offsets(ArrivalProfile::Tick), [0, 0, 0, 0]);
+    assert_eq!(ArrivalProfile::Uniform.offset_ns(1_000, 0, 1), 0);
 }
 
 #[test]
@@ -481,4 +491,33 @@ fn timer_reader_tokens_stop_at_quota_and_exclusive_cutoff() {
     assert_eq!(sent, 3);
     assert!(!available(sent, 3, second, last));
     assert_eq!(counters.datagrams_err.load(Ordering::Relaxed), 1);
+}
+
+fn cli(args: &[&str]) -> Result<super::Cli, Box<dyn std::error::Error>> {
+    super::parse_args(args.iter().map(|arg| (*arg).to_string()))
+}
+
+/// A typo must not run the default workload while the summary reports it as
+/// the requested one.
+#[test]
+fn an_unknown_flag_is_refused_instead_of_running_on_defaults() {
+    let err = cli(&["--datagram-per-sec", "5000"]).expect_err("an unknown flag must be refused");
+    assert_eq!(
+        err.to_string(),
+        "load-client: unknown flag --datagram-per-sec"
+    );
+    let parsed = cli(&["--datagrams-per-sec", "5000", "--skip-probes"]).expect("known flags");
+    assert_eq!(parsed.datagrams_per_sec, 5000);
+    assert!(parsed.skip_probes);
+}
+
+/// The stream timer's period is whole nanoseconds; a faster rate rounds it to
+/// zero, which tokio's interval refuses with a panic.
+#[test]
+fn a_stream_rate_whose_period_rounds_to_zero_is_refused() {
+    let parsed = cli(&["--streams-per-sec", "1000000000"]).expect("one stream a nanosecond");
+    assert_eq!(parsed.streams_per_sec, 1_000_000_000);
+    let err = cli(&["--streams-per-sec", "3000000000"])
+        .expect_err("a zero stream period must be refused");
+    assert_eq!(err.to_string(), "--streams-per-sec exceeds 1000000000");
 }

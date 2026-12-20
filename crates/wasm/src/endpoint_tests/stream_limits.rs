@@ -11,8 +11,10 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
         max_streams_global: 1,
         ..WasmLimits::default()
     };
-    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    let mut server =
+        WtEndpoint::new_with_limits(Side::Server, saddr, caddr, server_limits).unwrap();
+    let mut client =
+        WtEndpoint::new_with_limits(Side::Client, caddr, saddr, client_limits).unwrap();
     let conn = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..400 {
@@ -34,7 +36,7 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
     );
 
     assert!(
-        client.open_stream(conn, 0, true) > 0,
+        client.open_stream(conn, 0, StreamKind::Bidi) > 0,
         "exact limit succeeds"
     );
     // The parser accepts both WebTransport signals. Verify what was sent
@@ -54,13 +56,17 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
     }
     assert_eq!(signal, Some(0x41));
     let next_handle = client.next_stream;
-    assert_eq!(client.open_stream(conn, 0, true), -1, "limit+1 fails");
+    assert_eq!(
+        client.open_stream(conn, 0, StreamKind::Bidi),
+        -1,
+        "limit+1 fails"
+    );
     assert_eq!(
         client.next_stream, next_handle,
         "rejected open must not consume or expose a stream handle"
     );
     assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
-    assert_eq!(client.retry_open_stream(conn, 0, true), -1);
+    assert_eq!(client.retry_open_stream(conn, 0, StreamKind::Bidi), -1);
     assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
     assert_eq!(client.stream_index.len(), 1);
     assert_eq!(client.stream_reservations.len(), 1);
@@ -82,7 +88,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         max_streams_global: 1,
         ..WasmLimits::default()
     };
-    let mut endpoint = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    let mut endpoint = WtEndpoint::new_with_limits(Side::Server, saddr, caddr, limits).unwrap();
     let h = ConnectionHandle(0);
     // CONNECT session id 0 (client bidi index 0); WT data arrives on a
     // different stream so session-id demux can validate against a live session.
@@ -91,8 +97,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
     let mut session = Session {
-        connect_stream: Some(session_sid),
-        established: true,
+        primary: Primary::live_accepted(session_sid),
         ..Default::default()
     };
     session.in_streams.insert(
@@ -100,12 +105,8 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         InStream {
             kind: None,
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, session);
@@ -144,7 +145,7 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
 
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let stream_id = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -155,12 +156,8 @@ fn incoming_stream_without_owner_mapping_fails_closed_without_allocating_state()
         InStream {
             kind: None,
             is_bidi: true,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, session);
@@ -270,7 +267,7 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     assert_eq!(endpoint.required_event_slots_for_read(h, sid), 0);
@@ -282,12 +279,11 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            sid_read: true,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Wt {
+                session: 0,
+                handle: None,
+            },
+            buf: Vec::new().into(),
         },
     );
     sess.in_streams.insert(
@@ -295,12 +291,11 @@ fn required_event_slots_for_read_covers_self_bidi_and_missing() {
         InStream {
             kind: Some(h3::stream_type::WT_UNI),
             is_bidi: false,
-            sid_read: true,
-            wt_session_id: None,
-            handle: Some(3),
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Wt {
+                session: 0,
+                handle: Some(3),
+            },
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, sess);
@@ -324,7 +319,7 @@ fn open_stream_and_write_fail_when_quic_conn_missing() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -332,12 +327,11 @@ fn open_stream_and_write_fail_when_quic_conn_missing() {
     endpoint.sessions.insert(
         h,
         Session {
-            established: true,
-            connect_stream: Some(sid),
+            primary: Primary::live_accepted(sid),
             ..Session::default()
         },
     );
-    assert_eq!(endpoint.open_stream(1, 0, true), -1);
+    assert_eq!(endpoint.open_stream(1, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: connection missing")
@@ -355,7 +349,7 @@ fn self_bidi_read_outcome_finished_reset_and_open() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     endpoint.handle_to_id.insert(h, 1);
@@ -399,7 +393,7 @@ fn in_stream_read_limit_covers_classification_branches() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     assert_eq!(
         endpoint.in_stream_read_limit(h, StreamId::new(Side::Client, Dir::Uni, 0)),
@@ -414,12 +408,8 @@ fn in_stream_read_limit_covers_classification_branches() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     endpoint.sessions.insert(h, sess);
@@ -444,7 +434,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .get_mut(&sid)
             .unwrap();
         st.kind = Some(h3::stream_type::WT_UNI);
-        st.sid_read = false;
+        st.role = InRole::Unrouted;
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 1);
     {
@@ -455,7 +445,7 @@ fn in_stream_read_limit_covers_classification_branches() {
             .in_streams
             .get_mut(&sid)
             .unwrap();
-        st.sid_read = true;
+        st.set_wt_session(0);
     }
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 0); // no handle yet
     endpoint
@@ -465,7 +455,7 @@ fn in_stream_read_limit_covers_classification_branches() {
         .in_streams
         .get_mut(&sid)
         .unwrap()
-        .handle = Some(3);
+        .set_handle(3);
     // The budget a stream reads against is its session's; a handle without a
     // session reads nothing.
     assert_eq!(endpoint.in_stream_read_limit(h, sid), 0);
@@ -484,12 +474,8 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     let mut bytes = Vec::new();
@@ -497,16 +483,20 @@ fn reject_wt_unknown_session_resets_live_connection_stream() {
     crate::varint::encode(999, &mut bytes); // unknown session id
     bytes.extend_from_slice(b"x");
     server.process_in_stream(h, wt, &bytes, false, Instant::now());
-    assert!(server
-        .take_last_error()
-        .unwrap_or_default()
-        .contains("unknown WebTransport session id"));
-    assert!(!server
-        .sessions
-        .get(&h)
-        .unwrap()
-        .in_streams
-        .contains_key(&wt));
+    assert!(
+        server
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("unknown WebTransport session id")
+    );
+    assert!(
+        !server
+            .sessions
+            .get(&h)
+            .unwrap()
+            .in_streams
+            .contains_key(&wt)
+    );
 }
 
 /// §4.6: a WebTransport stream the receiver cannot associate with a session is
@@ -537,11 +527,11 @@ fn unassociated_wt_stream_is_rejected_with_buffered_stream_rejected() {
         let b = relay_server_to_client(&mut server, &mut client);
         while client.poll_event().is_some() {}
         while server.poll_event().is_some() {}
-        if let Some(conn) = client.conns.get_mut(&ch) {
-            if let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload") {
-                stop_code = Some(code.into_inner());
-                break;
-            }
+        if let Some(conn) = client.conns.get_mut(&ch)
+            && let Err(WriteError::Stopped(code)) = conn.send_stream(sid).write(b"payload")
+        {
+            stop_code = Some(code.into_inner());
+            break;
         }
         if !a && !b {
             let now = Instant::now();
@@ -602,11 +592,11 @@ fn stream_handles_stop_at_the_signed_abi_boundary_before_opening_a_quic_stream()
     let last = i32::MAX as u32;
     client.next_stream = last;
     server.next_stream = last;
-    let stream = client.open_stream(cid, 0, true);
+    let stream = client.open_stream(cid, 0, StreamKind::Bidi);
     assert_eq!(stream, i32::MAX);
     let quic_stream = client.stream_index[&last].1;
-    assert_eq!(client.open_stream(cid, 0, true), -1);
-    assert_eq!(client.retry_open_stream(cid, 0, true), -1);
+    assert_eq!(client.open_stream(cid, 0, StreamKind::Bidi), -1);
+    assert_eq!(client.retry_open_stream(cid, 0, StreamKind::Bidi), -1);
     assert_eq!(
         client.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: stream handle space exhausted")
@@ -627,9 +617,11 @@ fn stream_handles_stop_at_the_signed_abi_boundary_before_opening_a_quic_stream()
             break;
         }
     }
-    assert!(server
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::StreamOpened { stream, .. } if *stream == last)));
+    assert!(
+        server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::StreamOpened { stream, .. } if *stream == last))
+    );
     assert_eq!(server.next_stream, last + 1);
 }

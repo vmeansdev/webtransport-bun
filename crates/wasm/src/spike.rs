@@ -254,7 +254,7 @@ pub(crate) fn run_handshake_with(
                 // Surface the TLS alert instead of letting a rejected
                 // certificate look like a generic stall.
                 Event::ConnectionLost { reason } => {
-                    return Err(format!("client connection lost: {reason}"))
+                    return Err(format!("client connection lost: {reason}"));
                 }
                 _ => {}
             }

@@ -40,16 +40,6 @@ pub(crate) fn admit_count(pending: u64, wanted: usize, max_pending: u64) -> usiz
     (wanted as u64).min(room) as usize
 }
 
-/// The same rule as [`admit_count`], answered **per index**.
-///
-/// Paced admission accepts the prefix that fits both bounds. Each
-/// remaining position is reported independently. Only the synchronous
-/// mirror can accept later targets after an earlier refusal.
-pub(crate) fn admit_per_index(pending: u64, wanted: usize, max_pending: u64) -> Vec<bool> {
-    let room = admit_count(pending, wanted, max_pending);
-    (0..wanted).map(|index| index < room).collect()
-}
-
 /// Fixed capacity of the deferred-report ring.
 ///
 /// Bounded by construction rather than by caller discipline: a caller that never
@@ -82,9 +72,13 @@ pub(super) static REPORTS_DROPPED: AtomicU64 = AtomicU64::new(0);
 /// including the ones that lose the entry, which is what makes
 /// `drained + mirrorReportsDropped == deferredFailures` a falsifier for the
 /// reporting path rather than a hope.
-pub(super) fn record_report(owner_server_id: u64, target: &str, code: &'static str) {
+pub(super) fn record_report(
+    owner_server_id: u64,
+    target: &str,
+    refusal: crate::session::SendRefusal,
+) {
     DEFERRED_FAILURES.fetch_add(1, Ordering::Relaxed);
-    let failure = crate::datagram_mirror::MirrorFailure::from_code(code);
+    let failure = crate::datagram_mirror::MirrorFailure::from_refusal(refusal);
     let Ok(mut ring) = reports().lock() else {
         // A poisoned ring loses the entry; saying so keeps the identity above
         // true instead of quietly breaking it.
@@ -118,7 +112,9 @@ pub(crate) fn drain_reports(owner_server_id: u64, max: usize) -> Vec<(String, u8
     let mut index = 0;
     while index < ring.len() && drained.len() < max {
         if ring[index].owner_server_id == owner_server_id {
-            let report = ring.remove(index).expect("index is in range");
+            let Some(report) = ring.remove(index) else {
+                break;
+            };
             drained.push((report.target.to_string(), report.code));
         } else {
             index += 1;

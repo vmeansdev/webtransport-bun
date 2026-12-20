@@ -32,15 +32,15 @@ fn wt_bidi_stream_echo() {
             }
         }
         if server_est && client_est && client_stream.is_none() {
-            let s = client.open_stream(cid, 0, true);
+            let s = client.open_stream(cid, 0, StreamKind::Bidi);
             assert!(s > 0);
             client_stream = Some(s as u32);
         }
-        if let Some(s) = client_stream {
-            if !sent {
-                client.stream_write(s, b"hello-bidi");
-                sent = true;
-            }
+        if let Some(s) = client_stream
+            && !sent
+        {
+            client.stream_write(s, b"hello-bidi");
+            sent = true;
         }
         if echo.len() >= b"hello-bidi".len() {
             break;
@@ -84,7 +84,7 @@ fn wt_uni_stream_oneway() {
             }
         }
         if server_est && client_est && !opened {
-            let s = client.open_stream(cid, 0, false);
+            let s = client.open_stream(cid, 0, StreamKind::Uni);
             assert!(s > 0);
             client.stream_write(s as u32, b"uni-msg");
             client.stream_finish(s as u32);
@@ -109,8 +109,8 @@ fn wt_uni_stream_oneway() {
 fn finished_streams_are_pruned() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
@@ -138,7 +138,7 @@ fn finished_streams_are_pruned() {
             }
         }
         if server_est && client_est && opened < ROUNDS && fins.len() == opened {
-            let s = client.open_stream(cid, 0, false);
+            let s = client.open_stream(cid, 0, StreamKind::Uni);
             assert!(s > 0);
             client.stream_write(s as u32, b"cycle");
             client.stream_finish(s as u32);
@@ -161,7 +161,10 @@ fn finished_streams_are_pruned() {
     // must be gone (control/qpack/CONNECT streams legitimately remain).
     let s_session = server.sessions.values().next().expect("server session");
     assert!(
-        s_session.in_streams.values().all(|st| st.handle.is_none()),
+        s_session
+            .in_streams
+            .values()
+            .all(|st| st.handle().is_none()),
         "no finished WT stream should retain recv state"
     );
     assert!(
@@ -181,8 +184,8 @@ fn finished_streams_are_pruned() {
 fn finished_bidi_streams_are_pruned() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut server = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
@@ -233,7 +236,7 @@ fn finished_bidi_streams_are_pruned() {
         }
         if server_est && client_est && opened < ROUNDS && open_handle.is_none() && echoes == opened
         {
-            let s = client.open_stream(cid, 0, true);
+            let s = client.open_stream(cid, 0, StreamKind::Bidi);
             assert!(s > 0);
             let s = s as u32;
             client.stream_write(s, b"bidi-cycle");
@@ -282,7 +285,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let mut client = WtEndpoint::new(Side::Client, caddr, saddr).unwrap();
     let h = ConnectionHandle(0);
     client.handle_to_id.insert(h, 9);
     client.id_to_handle.insert(9, h);
@@ -293,12 +296,8 @@ fn uni_push_stream_bytes_do_not_accumulate() {
         InStream {
             kind: None,
             is_bidi: false,
-            sid_read: false,
-            wt_session_id: None,
-            handle: None,
-            connect_admitted: false,
-            request_headers_seen: false,
-            buf: Vec::new(),
+            role: InRole::Unrouted,
+            buf: Vec::new().into(),
         },
     );
     client.sessions.insert(h, sess);
@@ -323,7 +322,7 @@ fn uni_push_stream_bytes_do_not_accumulate() {
 #[test]
 fn stream_pause_resume_reset_stop_and_close_all_on_live_session() {
     let (mut server, mut client, cid) = establish_pair(1);
-    let stream = u32::try_from(client.open_stream(cid, 0, true)).expect("client bidi");
+    let stream = u32::try_from(client.open_stream(cid, 0, StreamKind::Bidi)).expect("client bidi");
     assert_eq!(client.stream_write(stream, b"pause-me"), 8);
     let mut peer = None;
     let mut received = Vec::new();
@@ -388,7 +387,7 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
     use quinn_proto::{Dir, Side};
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 3);
     endpoint.id_to_handle.insert(3, h);
@@ -430,7 +429,7 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
 fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut endpoint = WtEndpoint::new(Side::Server, saddr, caddr).unwrap();
     assert_eq!(endpoint.stream_write(99, b"x"), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
@@ -444,14 +443,8 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     let h = ConnectionHandle(0);
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
-    endpoint.sessions.insert(
-        h,
-        Session {
-            connect_stream: None,
-            ..Session::default()
-        },
-    );
-    assert_eq!(endpoint.open_stream(1, 0, true), -1);
+    endpoint.sessions.insert(h, Session::default());
+    assert_eq!(endpoint.open_stream(1, 0, StreamKind::Bidi), -1);
     assert_eq!(
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_CLOSED: session not established")
@@ -461,7 +454,7 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
 #[test]
 fn stream_write_blocked_and_reset_error_arms() {
     let (mut server, mut client, cid) = establish_pair(2);
-    let stream = client.open_stream(cid, 0, true);
+    let stream = client.open_stream(cid, 0, StreamKind::Bidi);
     assert!(stream > 0);
     let stream = stream as u32;
     // Deliver STREAM frames so the stream exists, then stop pumping so the
@@ -489,7 +482,7 @@ fn stream_write_blocked_and_reset_error_arms() {
     }
     assert!(saw_blocked, "unpumped large writes must eventually Block");
 
-    let stream2 = client.open_stream(cid, 0, true);
+    let stream2 = client.open_stream(cid, 0, StreamKind::Bidi);
     assert!(stream2 > 0);
     let stream2 = stream2 as u32;
     for _ in 0..40 {
@@ -500,10 +493,12 @@ fn stream_write_blocked_and_reset_error_arms() {
     }
     client.stream_reset(stream2, 7);
     assert_eq!(client.stream_write(stream2, b"after-reset"), -1);
-    assert!(client
-        .take_last_error()
-        .unwrap_or_default()
-        .starts_with("E_STREAM_RESET: "));
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .starts_with("E_STREAM_RESET: ")
+    );
 }
 
 /// §6 teardown must not reach for a stream half that does not exist. A
@@ -538,9 +533,9 @@ fn closing_a_session_with_unidirectional_streams_does_not_trap() {
 
     // Send-only half locally, and let the peer's uni stream arrive so the
     // recv-only case is covered on the client too.
-    assert!(client.open_stream(cid, 0, false) > 0);
+    assert!(client.open_stream(cid, 0, StreamKind::Uni) > 0);
     let scid = *server.id_to_handle.keys().next().unwrap();
-    assert!(server.open_stream(scid, 0, false) > 0);
+    assert!(server.open_stream(scid, 0, StreamKind::Uni) > 0);
     let mut peers = [0; 2];
     for _ in 0..200 {
         let a = relay_client_to_server(&mut client, &mut server);
@@ -674,7 +669,7 @@ fn read_streams_skips_self_opened_connect_streams() {
     assert!(client.sessions[&h].extra_sessions.contains(&extra));
     drain(&mut client);
     drain(&mut server);
-    let plain = u32::try_from(client.open_stream(cid, 0, true)).expect("primary bidi");
+    let plain = u32::try_from(client.open_stream(cid, 0, StreamKind::Bidi)).expect("primary bidi");
     pump(&mut client, &mut server, 40);
     let peer = opened_handle(&drain(&mut server));
     drain(&mut client);
@@ -709,10 +704,12 @@ fn read_streams_skips_self_opened_connect_streams() {
     ] if *conn == cid && *stream == plain && data == b"reply" && *drain_conn == cid && *session_id == sid),
         "live WT reply must precede the secondary drain: {events:?}"
     );
-    assert!(client.sessions[&h]
-        .extra_rx
-        .get(&extra)
-        .is_none_or(Vec::is_empty));
+    assert!(
+        client.sessions[&h]
+            .extra_rx
+            .get(&extra)
+            .is_none_or(|buf| buf.is_empty())
+    );
 
     // Also model a stale generic index for this CONNECT. With both CONNECTs
     // now idle, each must be polled exactly once, in the protocol pass only.
@@ -724,7 +721,7 @@ fn read_streams_skips_self_opened_connect_streams() {
         .insert(extra, 77);
     stream_read_one::PROTOCOL_READS.with_borrow_mut(Vec::clear);
     client.read_streams(h, now);
-    let primary = client.sessions[&h].connect_stream.unwrap();
+    let primary = client.sessions[&h].primary.stream().unwrap();
     assert_ne!(primary, extra);
     let mut reads = stream_read_one::PROTOCOL_READS.take();
     reads.sort_unstable();
@@ -741,7 +738,7 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
     let sid = server_primary_session(&server);
     let bulk = exhaust_send_window(&mut server, sconn);
 
-    let victim = server.open_stream(sconn, sid, false);
+    let victim = server.open_stream(sconn, sid, StreamKind::Uni);
     assert!(
         victim > 0,
         "open must succeed or fail, never lose the header"
@@ -835,16 +832,21 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
             .sum::<usize>()
     };
     let before = pending_count(&server);
-    let victim = u32::try_from(server.open_stream(sconn, sid, false)).expect("late stream");
+    let victim =
+        u32::try_from(server.open_stream(sconn, sid, StreamKind::Uni)).expect("late stream");
     let (connection, wire_id) = server.stream_index[&victim];
-    assert!(server.sessions[&connection]
-        .pending_out
-        .contains_key(&wire_id));
+    assert!(
+        server.sessions[&connection]
+            .pending_out
+            .contains_key(&wire_id)
+    );
     assert_eq!(pending_count(&server), before + 1);
     server.stream_reset(victim, 5);
-    assert!(!server.sessions[&connection]
-        .pending_out
-        .contains_key(&wire_id));
+    assert!(
+        !server.sessions[&connection]
+            .pending_out
+            .contains_key(&wire_id)
+    );
     assert_eq!(pending_count(&server), before);
 }
 
@@ -877,7 +879,7 @@ fn a_peer_stream_delivers_nothing_until_the_host_resumes_it() {
     };
     let (mut server, mut client, cid) = establish_pair(1);
     let sid = server_primary_session(&server);
-    let s = client.open_stream(cid, sid, false);
+    let s = client.open_stream(cid, sid, StreamKind::Uni);
     assert!(s > 0);
     assert_eq!(client.stream_write(s as u32, b"held"), 4);
     client.stream_finish(s as u32);
@@ -905,38 +907,39 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
 
     let h = ConnectionHandle(0);
     let id = StreamId::new(Side::Server, Dir::Uni, 0);
-    let known = HashSet::from([64]);
+    // Session 64 is live: its id is the CONNECT stream's.
+    let connect = StreamId::new(Side::Client, Dir::Bi, 16);
+    assert_eq!(u64::from(connect), 64);
     for finished in [false, true] {
         let mut client =
-            WtEndpoint::new(false, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+            WtEndpoint::new(Side::Client, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
         client.handle_to_id.insert(h, 9);
         client.id_to_handle.insert(9, h);
-        let mut session = Session::default();
+        let mut session = Session {
+            primary: Primary::live_opened(connect),
+            ..Session::default()
+        };
         session.in_streams.insert(
             id,
             InStream {
                 kind: Some(h3::stream_type::WT_UNI),
                 is_bidi: false,
-                sid_read: false,
-                wt_session_id: None,
-                handle: None,
-                connect_admitted: false,
-                request_headers_seen: false,
+                role: InRole::Unrouted,
                 // 0x40 starts a two-byte varint. The second byte is still missing.
-                buf: vec![0x40],
+                buf: vec![0x40].into(),
             },
         );
         client.sessions.insert(h, session);
         let next = client.next_stream;
-        // Failed decode leaves sid_read false. Taking the !finished return
-        // or falling through to the adjacent !sid_read return is equivalent.
-        let route = client.route_wt_in_stream(h, id, &known, false, finished, Instant::now());
+        // Failed decode leaves the session id unread. Taking the !finished
+        // return or falling through to the adjacent unread-id return is
+        // equivalent.
+        let route = client.route_wt_in_stream(h, id, false, finished, Instant::now());
         assert!(matches!(route, InStreamRoute::None));
         let stream = &client.sessions[&h].in_streams[&id];
         assert_eq!(stream.buf, [0x40]);
-        assert!(!stream.sid_read);
-        assert_eq!(stream.wt_session_id, None);
-        assert_eq!(stream.handle, None);
+        assert_eq!(stream.wt_session_id(), None);
+        assert_eq!(stream.handle(), None);
         assert_eq!(client.next_stream, next);
         assert!(client.stream_reservations.is_empty());
         if !finished {
@@ -949,11 +952,55 @@ fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
                 .get_mut(&id)
                 .unwrap()
                 .buf
-                .push(0x40);
-            let route = client.route_wt_in_stream(h, id, &known, false, false, Instant::now());
+                .extend_from_slice(&[0x40]);
+            let route = client.route_wt_in_stream(h, id, false, false, Instant::now());
             assert!(matches!(route, InStreamRoute::WtData {
                 handle, opened: Some((9, 64, opened, false)), payload
             } if handle == next && opened == next && payload.is_empty()));
         }
     }
+}
+
+#[test]
+fn a_wt_stream_naming_the_second_of_two_live_sessions_opens_on_it() {
+    use crate::endpoint::stream_dispatch_wt::InStreamRoute;
+    use quinn_proto::{Dir, Side};
+
+    let h = ConnectionHandle(0);
+    let id = StreamId::new(Side::Server, Dir::Uni, 0);
+    let primary = StreamId::new(Side::Client, Dir::Bi, 16);
+    let extra = StreamId::new(Side::Client, Dir::Bi, 20);
+    assert_eq!((u64::from(primary), u64::from(extra)), (64, 80));
+    let mut client =
+        WtEndpoint::new(Side::Client, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+    client.handle_to_id.insert(h, 9);
+    client.id_to_handle.insert(9, h);
+    let mut session = Session {
+        primary: Primary::live_opened(primary),
+        ..Session::default()
+    };
+    session.extra_sessions.insert(extra);
+    session.in_streams.insert(
+        id,
+        InStream {
+            kind: Some(h3::stream_type::WT_UNI),
+            is_bidi: false,
+            role: InRole::Unrouted,
+            // Two-byte varint 80, then one payload byte.
+            buf: vec![0x40, 0x50, 7].into(),
+        },
+    );
+    client.sessions.insert(h, session);
+    let next = client.next_stream;
+    let route = client.route_wt_in_stream(h, id, false, false, Instant::now());
+    assert!(
+        matches!(route, InStreamRoute::WtData {
+            handle, opened: Some((9, 80, opened, false)), ref payload
+        } if handle == next && opened == next && payload == &[7]),
+        "a stream naming a live non-primary session must open on it"
+    );
+    assert_eq!(
+        client.sessions[&h].in_streams[&id].wt_session_id(),
+        Some(80)
+    );
 }

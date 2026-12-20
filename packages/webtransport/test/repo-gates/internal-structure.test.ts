@@ -484,4 +484,51 @@ describe("resolved structural boundaries", () => {
 			);
 		}, 25000);
 	}
+	it("allows web_time clocks, Duration and test-only std clocks in crates/wasm/src", () => {
+		const res = runStructure({
+			"crates/wasm/src/ok.rs":
+				'use web_time::{Instant, SystemTime}; use std::time::Duration; thread_local! { static X: u8 = 0; }\n// std::time::Instant::now() in a comment\nfn f() -> web_time::Instant { let _ = "std::thread::spawn"; Instant::now() + Duration::ZERO }\n',
+			"crates/wasm/src/ok_tests.rs":
+				"fn t() { let _ = std::time::Instant::now(); std::thread::sleep(std::time::Duration::ZERO); }\n",
+		});
+		expect(res.status, `portable WASM clocks: ${res.stderr}`).toBe(0);
+	}, 25000);
+	for (const [label, code, found] of [
+		[
+			"std Instant path",
+			"fn f() { let _ = std::time::Instant::now(); }",
+			"std::time::Instant",
+		],
+		[
+			"grouped SystemTime",
+			"use std::{sync::Mutex, time::{Duration, SystemTime}};",
+			"std::time::SystemTime",
+		],
+		["glob clock import", "use std::time::*;", "std::time::*"],
+		[
+			"UNIX_EPOCH",
+			"const E: u8 = { let _ = std :: time :: UNIX_EPOCH; 0 };",
+			"std::time::UNIX_EPOCH",
+		],
+		[
+			"aliased time module",
+			"use std::time as clock; fn f() { let _ = clock::Instant::now(); }",
+			"std::time as clock::Instant",
+		],
+		["thread spawn", "fn f() { std::thread::spawn(|| {}); }", "std::thread"],
+		["grouped thread import", "use std::{io, thread};", "std::thread"],
+		[
+			"aliased std thread",
+			"use std as s; fn f() { s::thread::yield_now(); }",
+			"std as s::thread",
+		],
+	] as const) {
+		it(`rejects a WASM ${label}`, () => {
+			const res = runStructure({ "crates/wasm/src/bad.rs": code });
+			expect(res.status, `unportable WASM ${label}`).toBe(1);
+			expect(res.stderr).toContain(
+				`crates/wasm/src/bad.rs: WASM crate uses "${found}"`,
+			);
+		}, 25000);
+	}
 });

@@ -3,10 +3,10 @@
 //! the command queue until the test drops them, which gives their bytes back.
 
 use super::send_budget::SendChunk;
-use super::write_admit::{admit_write, WriteTarget};
+use super::write_admit::{WriteTarget, admit_write};
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -174,7 +174,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new(BridgeRuntime::Server);
+    let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -345,7 +345,7 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
     let bidi = Arc::new(ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx));
-    *bidi.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+    *bidi.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
         Arc::clone(&s.server),
         Arc::clone(&s.session),
         1 << 40,
@@ -405,8 +405,12 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .await
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
-    let (tx, state) =
-        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
+    let (tx, state) = spawn_uni_send_bridge_on(
+        BridgeRuntime::Server { owner: 0 },
+        send,
+        None,
+        Some(budget.clone()),
+    );
     let real = Half {
         handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
@@ -541,7 +545,7 @@ async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
         let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
         let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
         let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-        *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+        *handle.budget.lock().unwrap() = BudgetSlot::Deferred(DeferredStreamBudgetConfig::new(
             Arc::clone(&s.server),
             Arc::clone(&s.session),
             1 << 40,
@@ -657,7 +661,7 @@ struct Gated {
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new(BridgeRuntime::Server);
+        let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),
@@ -1138,7 +1142,7 @@ async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
     let (_read_tx, read_rx) = mpsc::channel(1);
     let (stop_tx, _stop_rx) = oneshot::channel();
     let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
-    *handle.budget.lock().unwrap() = Some(s.budget(STEP, 256 * KIB, LONG_MS));
+    *handle.budget.lock().unwrap() = BudgetSlot::Installed(s.budget(STEP, 256 * KIB, LONG_MS));
     let writer = Arc::clone(&handle);
     let (done, outcome) = std::sync::mpsc::channel();
     tokio::spawn(async move {

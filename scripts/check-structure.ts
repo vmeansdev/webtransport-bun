@@ -9,7 +9,8 @@
  *     into index.ts outside explicit entrypoints).
  *  3. Rust floored-logic vs N-API Env boundary in crates/native/src (floored
  *     modules stay free of #[napi] and napi::Env bindings).
- *  4. WASM sans-IO crate purity in crates/wasm/src (no napi/tokio/wtransport).
+ *  4. WASM sans-IO crate purity in crates/wasm/src (no napi/tokio/wtransport)
+ *     and wasm32 portability (no std clocks or threads outside test sources).
  *  5. No runtime (value) import cycles among packages/webtransport/src modules.
  */
 import { resolve } from "node:path";
@@ -17,7 +18,10 @@ import { readTsImports } from "./checks/structure/ts-imports.ts";
 import { checkFileSizes } from "./checks/structure/line-cap.ts";
 import { violations } from "./checks/structure/report.ts";
 import { ROOT, rootOverride } from "./checks/structure/root.ts";
-import { checkRustBoundaries } from "./checks/structure/rust-boundaries.ts";
+import {
+	checkRustBoundaries,
+	checkWasmPortability,
+} from "./checks/structure/rust-boundaries.ts";
 import { checkTsRuntimeCycles } from "./checks/structure/ts-cycles.ts";
 import { checkTsLayering } from "./checks/structure/ts-layering.ts";
 
@@ -34,6 +38,7 @@ const imports = readTsImports(resolve(ROOT, "packages/webtransport/src"));
 checkTsLayering(imports);
 checkTsRuntimeCycles(imports);
 checkRustBoundaries();
+checkWasmPortability();
 
 if (violations.length > 0) {
 	for (const violation of violations) {

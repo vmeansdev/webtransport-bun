@@ -1,9 +1,9 @@
 //! Optional admission fixture for the reference overload campaign.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use wtransport::Connection;
 
 #[derive(Default)]
-pub struct Admission {
+pub(crate) struct Admission {
     cap: usize,
     active: usize,
     peak: usize,
@@ -11,16 +11,24 @@ pub struct Admission {
     refused: usize,
     released: usize,
 }
-pub struct Permit(Arc<Mutex<Admission>>);
+pub(crate) struct Permit(Arc<Mutex<Admission>>);
 impl Admission {
-    pub fn new(cap: usize) -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         Self {
             cap,
             ..Self::default()
         }
     }
-    pub fn acquire(state: &Arc<Mutex<Self>>) -> Option<Permit> {
-        let mut a = state.lock().unwrap();
+    /// The counters behind `state`. They are plain integers every holder
+    /// leaves consistent, so a holder that panicked poisons nothing worth
+    /// refusing: the accept path, the health reply and `Permit::drop` all
+    /// keep counting instead of panicking (in a drop, a second panic aborts).
+    pub(crate) fn lock(state: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn acquire(state: &Arc<Mutex<Self>>) -> Option<Permit> {
+        let mut a = Self::lock(state);
         if a.active >= a.cap {
             a.refused += 1;
             return None;
@@ -30,7 +38,7 @@ impl Admission {
         a.peak = a.peak.max(a.active);
         Some(Permit(Arc::clone(state)))
     }
-    pub fn json(&self) -> String {
+    pub(crate) fn json(&self) -> String {
         format!(
             concat!(
                 "{{\"cap\":{},\"sessionsActive\":{},\"sessionHighWater\":{},",
@@ -49,13 +57,13 @@ impl Admission {
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        let mut a = self.0.lock().unwrap();
+        let mut a = Admission::lock(&self.0);
         a.active -= 1;
         a.released += 1;
     }
 }
 
-pub async fn exercise(conn: Connection, _permit: Permit) {
+pub(crate) async fn exercise(conn: Connection, _permit: Permit) {
     // Serve all three operation classes until connection ownership ends.
     let bidi = async {
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
@@ -88,13 +96,12 @@ pub async fn exercise(conn: Connection, _permit: Permit) {
                     break;
                 }
             }
-            if data.starts_with(b"probe:uni-echo:") {
-                if let Ok(opening) = conn.open_uni().await {
-                    if let Ok(mut send) = opening.await {
-                        let _ = send.write_all(&data).await;
-                        let _ = send.finish().await;
-                    }
-                }
+            if data.starts_with(b"probe:uni-echo:")
+                && let Ok(opening) = conn.open_uni().await
+                && let Ok(mut send) = opening.await
+            {
+                let _ = send.write_all(&data).await;
+                let _ = send.finish().await;
             }
         }
     };
@@ -124,5 +131,23 @@ mod tests {
             (a.peak, a.refused, a.admitted, a.released, a.active),
             (1, 1, 2, 2, 0)
         );
+    }
+
+    #[test]
+    fn a_poisoned_admission_lock_keeps_counting_instead_of_panicking() {
+        let state = Arc::new(Mutex::new(Admission::new(2)));
+        let permit = Admission::acquire(&state).unwrap();
+        let poisoner = Arc::clone(&state);
+        let _ = std::thread::spawn(move || {
+            let _held = poisoner.lock().unwrap();
+            panic!("poison the admission lock");
+        })
+        .join();
+        assert!(state.is_poisoned());
+        drop(permit);
+        drop(Admission::acquire(&state).expect("acquire after poison"));
+        let a = Admission::lock(&state);
+        assert_eq!((a.admitted, a.released, a.active), (2, 2, 0));
+        assert!(a.json().contains("\"released\":2"));
     }
 }

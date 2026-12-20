@@ -133,61 +133,61 @@ impl ReportInputs<'_> {
         let (reconnect_total_ms, reconnect_mean_ms) = (*reconnect_total_ms, *reconnect_mean_ms);
         format!(
             concat!(
-            "{{",
-            "\"schema\":\"mmo-client/2\",",
-            "\"startedAt\":\"{}\",",
-            "\"preRegistration\":{{\"id\":\"{}\",\"path\":\"{}\",\"sha256\":{}}},",
-            "\"role\":\"{}\",",
-            "\"staggerSends\":{},",
-            "\"sessionsRequested\":{},",
-            "\"activeWorkloadSessions\":{},",
-            "\"sessionsOk\":{},",
-            "\"sessionsErr\":{},",
-            "\"sessionsLost\":{},",
-            "\"connectWallSec\":{:.3},",
-            "\"connectTimedOut\":{},",
-            "\"connectConcurrency\":{},",
-            "\"connectRatePerSec\":{},",
-            "\"connectStarts\":{},",
-            "\"acceptMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}},",
-            "\"storm\":{{\"concurrency\":{},\"cohort\":{},\"ran\":{},\"windowSec\":{},\"reconnectOk\":{},\"reconnectErr\":{},\"reconnectTotalMs\":{},\"reconnectMeanMs\":{},\"reconnectMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}}}},",
+                "{{",
+                "\"schema\":\"mmo-client/2\",",
+                "\"startedAt\":{},",
+                "\"preRegistration\":{{\"id\":\"{}\",\"path\":\"{}\",\"sha256\":{}}},",
+                "\"role\":\"{}\",",
+                "\"staggerSends\":{},",
+                "\"sessionsRequested\":{},",
+                "\"activeWorkloadSessions\":{},",
+                "\"sessionsOk\":{},",
+                "\"sessionsErr\":{},",
+                "\"sessionsLost\":{},",
+                "\"connectWallSec\":{:.3},",
+                "\"connectTimedOut\":{},",
+                "\"connectConcurrency\":{},",
+                "\"connectRatePerSec\":{},",
+                "\"connectStarts\":{},",
+                "\"acceptMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}},",
+                "\"storm\":{{\"concurrency\":{},\"cohort\":{},\"ran\":{},\"windowSec\":{},\"reconnectOk\":{},\"reconnectErr\":{},\"reconnectTotalMs\":{},\"reconnectMeanMs\":{},\"reconnectMs\":{{\"p50\":{},\"p90\":{},\"p99\":{},\"max\":{}}}}},",
             ),
-        started_at_iso,
-        G6_CLOSEOUT_SPEC_ID,
-        G6_CLOSEOUT_SPEC_PATH,
-        json_string(Some(pre_registration_sha256.as_str())),
-        options.role.as_str(),
-        options.stagger_sends,
-        options.sessions,
-        active_workload_sessions,
-        shared.sessions.ok.load(Ordering::Relaxed),
-        shared.sessions.err.load(Ordering::Relaxed),
-        shared.sessions.lost.load(Ordering::Relaxed),
-        connect_wall.as_secs_f64(),
-        connect_timed_out,
-        options.connect_concurrency,
-        options.connect_rate_per_sec,
-        connect_start_proof.to_json(),
-        json_u64(percentile(accepts, 0.50)),
-        json_u64(percentile(accepts, 0.90)),
-        json_u64(percentile(accepts, 0.99)),
-        json_u64(accepts.last().copied()),
-        if options.storm_concurrency == 0 {
-            "null".to_string()
-        } else {
-            options.storm_concurrency.to_string()
-        },
-        options.storm_cohort,
-        storm_ran,
-        options.storm_window.as_secs(),
-        shared.sessions.reconnect_ok.load(Ordering::Relaxed),
-        shared.sessions.reconnect_err.load(Ordering::Relaxed),
-        reconnect_total_ms,
-        json_num(reconnect_mean_ms),
-        json_u64(percentile(reconnects, 0.50)),
-        json_u64(percentile(reconnects, 0.90)),
-        json_u64(percentile(reconnects, 0.99)),
-        json_u64(reconnects.last().copied()),
+            json_string(Some(started_at_iso)),
+            G6_CLOSEOUT_SPEC_ID,
+            G6_CLOSEOUT_SPEC_PATH,
+            json_string(Some(pre_registration_sha256.as_str())),
+            options.role.as_str(),
+            options.stagger_sends,
+            options.sessions,
+            active_workload_sessions,
+            shared.sessions.ok.load(Ordering::Relaxed),
+            shared.sessions.err.load(Ordering::Relaxed),
+            shared.sessions.lost.load(Ordering::Relaxed),
+            connect_wall.as_secs_f64(),
+            connect_timed_out,
+            options.connect_concurrency,
+            options.connect_rate_per_sec,
+            connect_start_proof.to_json(),
+            json_u64(percentile(accepts, 0.50)),
+            json_u64(percentile(accepts, 0.90)),
+            json_u64(percentile(accepts, 0.99)),
+            json_u64(accepts.last().copied()),
+            if options.storm_concurrency == 0 {
+                "null".to_string()
+            } else {
+                options.storm_concurrency.to_string()
+            },
+            options.storm_cohort,
+            storm_ran,
+            options.storm_window.as_secs(),
+            shared.sessions.reconnect_ok.load(Ordering::Relaxed),
+            shared.sessions.reconnect_err.load(Ordering::Relaxed),
+            reconnect_total_ms,
+            json_num(reconnect_mean_ms),
+            json_u64(percentile(reconnects, 0.50)),
+            json_u64(percentile(reconnects, 0.90)),
+            json_u64(percentile(reconnects, 0.99)),
+            json_u64(reconnects.last().copied()),
         )
     }
 
@@ -222,35 +222,35 @@ impl ReportInputs<'_> {
         };
         format!(
             concat!(
-            "\"phaseBarrier\":{},",
-            "\"qos\":{},",
-            "\"windows\":{{\"steady\":{},\"steadyDrain\":{},\"stormSurvivors\":{}}},",
-            "\"lifetime\":{},",
-            "\"quicSteady\":{},",
-            "\"quicDrive\":{},",
-            "\"client\":{{\"rssMbSteady\":{},\"rssMbDrive\":{},\"rssMbIdle\":{},\"cpuMsConnect\":{},\"cpuMsSteady\":{},\"cpuMsDrive\":{},\"cpuMsIdle\":{},\"endpoints\":{},\"distinctSourceIps\":{},\"endpointSourceAddresses\":[{}]}},",
+                "\"phaseBarrier\":{},",
+                "\"qos\":{},",
+                "\"windows\":{{\"steady\":{},\"steadyDrain\":{},\"stormSurvivors\":{}}},",
+                "\"lifetime\":{},",
+                "\"quicSteady\":{},",
+                "\"quicDrive\":{},",
+                "\"client\":{{\"rssMbSteady\":{},\"rssMbDrive\":{},\"rssMbIdle\":{},\"cpuMsConnect\":{},\"cpuMsSteady\":{},\"cpuMsDrive\":{},\"cpuMsIdle\":{},\"endpoints\":{},\"distinctSourceIps\":{},\"endpointSourceAddresses\":[{}]}},",
             ),
-        phase_barrier
-            .as_ref()
-            .map(PhaseBarrierProof::to_json)
-            .unwrap_or_else(|| "null".to_string()),
-        thread_qos::report_json(),
-        shared.steady.to_json(),
-        shared.steady_drain.to_json(),
-        shared.storm_survivors.to_json(),
-        shared.lifetime.to_json(),
-        quic_after_steady.delta(&quic_before_steady).to_json(),
-        quic_after_drive.delta(&quic_after_connect).to_json(),
-        json_num(rss_after_steady.or(rss_before_steady)),
-        json_num(rss_drive),
-        json_num(rss_idle),
-        json_num(window_ms(cpu0, cpu_after_connect)),
-        json_num(window_ms(cpu_before_steady, cpu_after_steady)),
-        json_num(window_ms(cpu_after_connect, cpu_after_drive)),
-        json_num(window_ms(cpu_after_drive, cpu_after_idle)),
-        options.endpoints,
-        distinct_source_ips,
-        endpoint_source_addresses,
+            phase_barrier
+                .as_ref()
+                .map(PhaseBarrierProof::to_json)
+                .unwrap_or_else(|| "null".to_string()),
+            thread_qos::report_json(),
+            shared.steady.to_json(),
+            shared.steady_drain.to_json(),
+            shared.storm_survivors.to_json(),
+            shared.lifetime.to_json(),
+            quic_after_steady.delta(&quic_before_steady).to_json(),
+            quic_after_drive.delta(&quic_after_connect).to_json(),
+            json_num(rss_after_steady.or(rss_before_steady)),
+            json_num(rss_drive),
+            json_num(rss_idle),
+            json_num(window_ms(cpu0, cpu_after_connect)),
+            json_num(window_ms(cpu_before_steady, cpu_after_steady)),
+            json_num(window_ms(cpu_after_connect, cpu_after_drive)),
+            json_num(window_ms(cpu_after_drive, cpu_after_idle)),
+            options.endpoints,
+            distinct_source_ips,
+            endpoint_source_addresses,
         )
     }
 
@@ -260,35 +260,35 @@ impl ReportInputs<'_> {
         let recorded_errors = &collected.recorded_errors;
         format!(
             concat!(
-            "\"config\":{{\"sendIntervalMs\":{},\"actionEvery\":{},\"payloadBytes\":{},\"steadySec\":{},\"drainMs\":{},\"stormWindowSec\":{},\"postStormSec\":{},\"idleSec\":{},\"passiveClassificationSettleMs\":{},\"fixedSourcePortBase\":{},\"bindDefault\":{}}},",
-            "{}",
-            "\"connectErrorsSample\":[{}]",
-            "}}"
+                "\"config\":{{\"sendIntervalMs\":{},\"actionEvery\":{},\"payloadBytes\":{},\"steadySec\":{},\"drainMs\":{},\"stormWindowSec\":{},\"postStormSec\":{},\"idleSec\":{},\"passiveClassificationSettleMs\":{},\"fixedSourcePortBase\":{},\"bindDefault\":{}}},",
+                "{}",
+                "\"connectErrorsSample\":[{}]",
+                "}}"
             ),
-        options.send_interval.as_millis(),
-        options.action_every,
-        options.payload_bytes,
-        options.steady.as_secs(),
-        options.drain.as_millis(),
-        options.storm_window.as_secs(),
-        options.post_storm.as_secs(),
-        options.idle.as_secs(),
-        if active_workload_sessions < options.sessions {
-            PASSIVE_CLASSIFICATION_SETTLE.as_millis()
-        } else {
-            0
-        },
-        options
-            .fixed_source_port_base
-            .map(|port| port.to_string())
-            .unwrap_or_else(|| "null".to_string()),
-        options.bind_default,
-        host_udp_field,
-        recorded_errors
-            .iter()
-            .map(|e| format!("\"{}\"", escape(e)))
-            .collect::<Vec<_>>()
-            .join(",")
-    )
+            options.send_interval.as_millis(),
+            options.action_every,
+            options.payload_bytes,
+            options.steady.as_secs(),
+            options.drain.as_millis(),
+            options.storm_window.as_secs(),
+            options.post_storm.as_secs(),
+            options.idle.as_secs(),
+            if active_workload_sessions < options.sessions {
+                PASSIVE_CLASSIFICATION_SETTLE.as_millis()
+            } else {
+                0
+            },
+            options
+                .fixed_source_port_base
+                .map(|port| port.to_string())
+                .unwrap_or_else(|| "null".to_string()),
+            options.bind_default,
+            host_udp_field,
+            recorded_errors
+                .iter()
+                .map(|e| format!("\"{}\"", escape(e)))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
     }
 }
