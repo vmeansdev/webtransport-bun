@@ -75,3 +75,16 @@ async fn refused_opens_keep_their_messages() {
         "E_SESSION_CLOSED"
     );
 }
+
+#[tokio::test]
+async fn reported_close_rejects_even_with_a_live_unserviced_queue() {
+    let (sender, mut receiver) = mpsc::channel::<tokio::sync::oneshot::Sender<()>>(1);
+    let closed = std::sync::atomic::AtomicBool::new(true);
+    let reply = super::session_ops::request(&sender, &closed);
+    let error = bounded("closed queue admission", reply).await.unwrap_err();
+    assert_eq!(error.reason, "E_SESSION_CLOSED");
+    assert!(matches!(
+        receiver.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}

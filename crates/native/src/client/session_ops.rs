@@ -195,7 +195,7 @@ impl ClientSessionHandle {
     pub(super) fn create_bidi_stream_inner(
         &self,
     ) -> impl Future<Output = Result<ClientBidiStreamHandle>> + Send + use<> {
-        let reply = request(&self.stream_open_bi_tx);
+        let reply = request(&self.stream_open_bi_tx, &self.closed);
         async move {
             let handle = reply.await?.map_err(napi::Error::from)?;
             handle.mark_delivered();
@@ -206,7 +206,7 @@ impl ClientSessionHandle {
     pub(super) fn create_uni_stream_inner(
         &self,
     ) -> impl Future<Output = Result<ClientUniSendHandle>> + Send + use<> {
-        let reply = request(&self.stream_open_uni_tx);
+        let reply = request(&self.stream_open_uni_tx, &self.closed);
         async move {
             let handle = reply.await?.map_err(napi::Error::from)?;
             handle.mark_delivered();
@@ -217,7 +217,7 @@ impl ClientSessionHandle {
     pub(super) fn accept_bidi_stream_inner(
         &self,
     ) -> impl Future<Output = Result<Option<ClientBidiStreamHandle>>> + Send + use<> {
-        let reply = request(&self.stream_accept_bi_tx);
+        let reply = request(&self.stream_accept_bi_tx, &self.closed);
         async move {
             match reply.await? {
                 Ok(h) => {
@@ -233,7 +233,7 @@ impl ClientSessionHandle {
     pub(super) fn accept_uni_stream_inner(
         &self,
     ) -> impl Future<Output = Result<Option<ClientUniRecvHandle>>> + Send + use<> {
-        let reply = request(&self.stream_accept_uni_tx);
+        let reply = request(&self.stream_accept_uni_tx, &self.closed);
         async move {
             match reply.await? {
                 Ok(h) => {
@@ -270,11 +270,15 @@ impl ClientSessionHandle {
 /// Queues a reply slot on a stream task's request queue and waits for the
 /// reply; a task that is gone, before or after taking the slot, is
 /// `E_SESSION_CLOSED`.
-fn request<R: Send + 'static>(
+pub(super) fn request<R: Send + 'static>(
     requests: &mpsc::Sender<oneshot::Sender<R>>,
+    closed: &std::sync::atomic::AtomicBool,
 ) -> impl Future<Output = Result<R>> + Send + use<R> {
-    let requests = requests.clone();
+    // The close callback can run before the forwarder drains and the
+    // request workers exit. Reject at invocation even if the queue is live.
+    let requests = (!closed.load(Ordering::Acquire)).then(|| requests.clone());
     async move {
+        let requests = requests.ok_or_else(|| napi::Error::from_reason("E_SESSION_CLOSED"))?;
         let (reply_tx, reply_rx) = oneshot::channel();
         requests
             .send(reply_tx)
