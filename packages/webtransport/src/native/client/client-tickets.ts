@@ -102,5 +102,9 @@ export function importTicketVault(
 	const native = getNativeOrThrow();
 	assertVaultArguments(opts, "token", token, false);
 	if (typeof native.importZeroRttVault !== "function") return false;
-	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
+	try {
+		return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
+	} catch (err) {
+		throw toWebTransportError(err);
+	}
 }

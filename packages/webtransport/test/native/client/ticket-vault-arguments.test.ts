@@ -6,7 +6,7 @@
  * never a raw `TypeError`, a plain `Error` from the addon, or accepted.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
@@ -14,6 +14,7 @@ import {
 	importTicketVault,
 	WebTransportError,
 } from "../../../src/index.js";
+import { getNativeOrThrow } from "../../../src/native/addon.js";
 
 function refusal(call: () => unknown): unknown {
 	try {
@@ -99,6 +100,20 @@ describe("ticket vault identity options", () => {
 			expect(refusal(() => exportTicketVault({}, serverName))).toEqual(
 				invalid(`invalid vault serverName: ${serverName}`),
 			);
+		}
+	});
+
+	test("importTicketVault maps an addon refusal to WebTransportError", () => {
+		const addon = getNativeOrThrow();
+		const stub = spyOn(addon, "importZeroRttVault").mockImplementation(() => {
+			throw new Error("E_INVALID_ARGUMENT: invalid identity");
+		});
+		try {
+			expect(refusal(() => importTicketVault("token"))).toEqual(
+				invalid("invalid identity"),
+			);
+		} finally {
+			stub.mockRestore();
 		}
 	});
 
