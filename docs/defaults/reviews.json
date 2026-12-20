@@ -2,7 +2,7 @@
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
     "digest": "260a3fa9620418ed3cf0751dabcd8e1a235fa679d9a2c7b8754870db697ea6d1",
-    "reason": ".github/workflows/test.yml: Precompile Windows jobs for the existing matrix with unchanged gates, versions and runtime defaults."
+    "reason": ".github/workflows/test.yml: Remove the matrix job condition so Rust lint and Clippy remain mandatory after Windows cache preparation. No transport defaults change."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
