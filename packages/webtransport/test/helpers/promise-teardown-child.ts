@@ -161,6 +161,8 @@ startFeeding();
 // Wake the terminated server worker’s pending reads and accepts while
 // the child is still observing late settlements.
 session?.close();
+// Release peer credit waits and parked feeds while the process still observes settlement.
+if (side === "streams" || side === "client-streams") served?.close();
 // A settle routed into the freed environment lands within this window.
 await sleep(1500);
 await Promise.race([server?.close(), sleep(3000)]);

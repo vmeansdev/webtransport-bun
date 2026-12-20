@@ -29,8 +29,7 @@ for kind in ("bidi", "uni_recv"):
 for kind in ("bidi", "uni"):
     edit("client/session_handle", "env.spawn_settled(UNSETTLED,",
          f'env.spawn_settled("control/open/{kind}",', f"create_{kind}_stream")
-edit("server_napi/ops", "env.spawn_settled(ROTATION_UNSETTLED,",
-     'env.spawn_settled("control/tls",')
+edit("server_napi/ops", '"E_INTERNAL: server TLS rotation ended unsettled"', '"control/tls"')
 edit("promise_napi", "let (promise, settle) = promise(self, unsettled)?;", """
         if unsettled.starts_with("control/") {
             if std::env::var("WT_CONTROL").as_deref() == Ok(unsettled) {
