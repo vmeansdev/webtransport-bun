@@ -178,6 +178,30 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		expect(expectSeq).toBe(500);
 	});
 
+	it("rejects unsafe frame lengths without rounding the wire value", () => {
+		for (const endianness of ["le", "be"] as const) {
+			for (const split of [0, 5]) {
+				const cutter = new FrameCutter({
+					headerBytes: 8,
+					lengthOffset: 0,
+					lengthWidth: 8,
+					endianness,
+					maxFrameBytes: 2 ** 53,
+				});
+				const header = new Uint8Array(8);
+				new DataView(header.buffer).setBigUint64(
+					0,
+					9007199254740993n,
+					endianness === "le",
+				);
+				cutter.push(header.subarray(0, split));
+				expect(() => cutter.push(header.subarray(split))).toThrow(
+					"E_SINK_FRAME_FAULT: frame of 9007199254740993 bytes",
+				);
+			}
+		}
+	});
+
 	it("FrameCutter matches the Rust deframer at every split point", () => {
 		const framing = {
 			headerBytes: 8,
@@ -367,6 +391,33 @@ describe("wasm sink terminal ownership", () => {
 			}
 		});
 	}
+	it("discards completed frames only in the chunk with a framing fault", async () => {
+		const stream = new MockWasmStream();
+		const handle = openWasmReadSink(stream, {
+			ringBytes: 65536,
+			framing: {
+				headerBytes: 1,
+				lengthOffset: 0,
+				lengthWidth: 1,
+				maxFrameBytes: 64,
+			},
+		});
+		try {
+			stream.deliver(Uint8Array.of(2, 11));
+			stream.deliver(Uint8Array.of(2, 22, 255), true);
+			const records = await drainUntilEnded(readerFor(handle));
+			expect(records).toEqual([
+				expect.objectContaining({
+					type: "message",
+					payload: Uint8Array.of(2, 11),
+				}),
+				expect.objectContaining({ type: "error", code: "E_SINK_FRAME_FAULT" }),
+			]);
+		} finally {
+			await handle.close();
+		}
+	});
+
 	it("preserves the framing error when stopping an already closed wire throws", async () => {
 		const stream = new MockWasmStream();
 		stream.stop = (code) => {

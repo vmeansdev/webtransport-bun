@@ -80,6 +80,20 @@ export class FrameCutter {
 			}
 		}
 		const total = f.lengthIncludesHeader ? value : f.headerBytes + value;
+		// Only eight-byte lengths can exceed the exact range of a JS number.
+		// Recover the wire value for diagnostics before staging any payload.
+		if (!Number.isSafeInteger(total)) {
+			let exact = 0n;
+			for (let i = 0; i < f.lengthWidth; i++) {
+				const index =
+					f.lengthOffset + (f.littleEndian ? f.lengthWidth - 1 - i : i);
+				exact = exact * 256n + BigInt(header[index] ?? 0);
+			}
+			if (!f.lengthIncludesHeader) exact += BigInt(f.headerBytes);
+			throw new Error(
+				`E_SINK_FRAME_FAULT: frame of ${exact} bytes exceeds the safe integer range`,
+			);
+		}
 		if (f.lengthIncludesHeader && value < f.headerBytes) {
 			throw new Error(
 				`E_SINK_FRAME_FAULT: claimed length ${value} is shorter than the ${f.headerBytes} byte header`,
