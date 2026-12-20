@@ -19189,7 +19189,7 @@
     "",
     "native",
     "server::tests::a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once",
-    "panicked at crates/native/src/server_tests.rs:728"
+    "the socket wait lasts its 1 s limit"
   ],
   "5707": [
     "crates/native/src/server/drain.rs",
@@ -19197,7 +19197,7 @@
     "            if true {\n                wait_for_socket_release",
     "native",
     "server::tests::after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_wait",
-    "panicked at crates/native/src/server_tests.rs:817"
+    "an abort close skips the socket wait"
   ],
   "5708": [
     "crates/native/src/server/drain.rs",
@@ -19205,7 +19205,7 @@
     "    let limit = tokio::time::Instant::now() + timing.socket_release;",
     "native",
     "server::tests::the_socket_wait_never_outlasts_the_current_phase_deadline",
-    "panicked at crates/native/src/server_tests.rs:782"
+    "the socket wait ends at the phase deadline"
   ],
   "5709": [
     "crates/native/src/server/drain.rs",
@@ -19260,8 +19260,8 @@
     "        Some(Self::new(code, rest.to_string()))",
     "        Some(Self::with_code(code, rest.to_string()))",
     "native",
-    "client::connect_error_tests::every_connect_failure_keeps_its_wire_message",
-    "congestion"
+    "client::connect_error_tests::local_io_failures_keep_their_wire_message",
+    "platform root preload join"
   ],
   "5716": [
     "crates/native/src/client/session_streams.rs",
@@ -19721,8 +19721,8 @@
   ],
   "5773": [
     "crates/native/src/client_stream/discard.rs",
-    "        .take();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
-    "        .is_none();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
+    "    slots\n        .read_rx\n        .lock()\n        .unwrap_or_else(std::sync::PoisonError::into_inner)\n        .take();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
+    "    let _ = slots\n        .read_rx\n        .lock()\n        .unwrap_or_else(std::sync::PoisonError::into_inner)\n        .is_none();\n    Err(wt_from_reason(\"E_STREAM_RESET\"))",
     "native",
     "client_stream::bridge_fault_tests::a_bridge_started_under_a_stop_gives_its_queued_reservations_back_at_once",
     "timed out: the queued chunks give their reservations back"
