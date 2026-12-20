@@ -51,7 +51,7 @@ for (let i = 0; i < 50; i += 1) {
 }
 console.log("downstream=" + seen.size);
 const m = __TESTING__.serverInternals(server).metricsSnapshot();
-console.log("batchCalls=" + (m.udpSendBatchCalls ?? -1) + " batchMessages=" + (m.udpSendBatchMessages ?? -1) + " batchFallback=" + (m.udpSendBatchFallback ?? -1) + " batchBlocked=" + (m.udpSendBatchBlocked ?? -1) + " batchDropped=" + (m.udpSendBatchDropped ?? -1) + " batchCongestionDropped=" + (m.udpSendBatchCongestionDropped ?? -1) + " batchErrors=" + (m.udpSendBatchErrors ?? -1));
+console.log("batchCalls=" + (m.udpSendBatchCalls ?? -1) + " batchMessages=" + (m.udpSendBatchMessages ?? -1) + " batchFallback=" + (m.udpSendBatchFallback ?? -1) + " batchBlocked=" + (m.udpSendBatchBlocked ?? -1) + " batchDropped=" + (m.udpSendBatchDropped ?? -1) + " batchCongestionDropped=" + (m.udpSendBatchCongestionDropped ?? -1) + " batchOversized=" + (m.udpSendBatchOversized ?? -1) + " batchErrors=" + (m.udpSendBatchErrors ?? -1));
 await fromClient.return?.();
 await fromServer.return?.();
 client.close();
@@ -147,6 +147,7 @@ describe("server udp send batch", () => {
 		expect((c.batchMessages ?? 0) + (c.batchFallback ?? 0)).toBeGreaterThan(0);
 		expect(c.batchDropped).toBe(0);
 		expect(c.batchCongestionDropped).toBe(0);
+		expect(c.batchOversized).toBe(0);
 		expect(c.batchErrors).toBe(0);
 		if (process.platform === "linux") {
 			expect(c.batchCalls).toBeGreaterThan(0);

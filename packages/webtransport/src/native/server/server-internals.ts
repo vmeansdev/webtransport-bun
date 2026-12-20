@@ -72,6 +72,7 @@ export type InternalServerMetrics = {
 	udpSendBatchBlocked?: number;
 	udpSendBatchDropped?: number;
 	udpSendBatchCongestionDropped?: number;
+	udpSendBatchOversized?: number;
 	udpSendBatchErrors?: number;
 	udpSendBatchMaxBatch?: number;
 	udpSendBatchTransientDropped?: number;
@@ -125,6 +126,7 @@ export const INTERNAL_METRIC_KEYS: readonly (keyof InternalServerMetrics)[] = [
 	"udpSendBatchBlocked",
 	"udpSendBatchDropped",
 	"udpSendBatchCongestionDropped",
+	"udpSendBatchOversized",
 	"udpSendBatchErrors",
 	"udpSendBatchMaxBatch",
 	"udpSendBatchTransientDropped",

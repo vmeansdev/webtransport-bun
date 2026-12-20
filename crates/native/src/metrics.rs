@@ -97,6 +97,7 @@ pub struct ServerMetricsSnapshot {
     pub udp_send_batch_blocked: Option<f64>,
     pub udp_send_batch_dropped: Option<f64>,
     pub udp_send_batch_congestion_dropped: Option<f64>,
+    pub udp_send_batch_oversized: Option<f64>,
     pub udp_send_batch_errors: Option<f64>,
     pub udp_send_batch_max_batch: Option<f64>,
     /// Datagrams the batched sender skipped after a transient send error
