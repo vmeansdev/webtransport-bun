@@ -50,6 +50,10 @@ class AggregateChecks(unittest.TestCase):
         for name, ids in inventory.items():
             host, shard = name.split("-", 1)
             supported = supported_ids("win32" if host == "Windows" else "linux")
+            # A native probe rebuilds the test binary for each control
+            # and the inversion. Bound work without relaxing any timeout.
+            native = [i for i in ids if i in CASES and CASES[i][3] == "native"]
+            self.assertLessEqual(len(native), 6, name)
             expected = set(ids)
             self.assertEqual(len(ids), len(expected))
             class Selected(Exception):
@@ -168,10 +172,14 @@ class AggregateChecks(unittest.TestCase):
             "rust-cadence-b": set(range(5505, 5508)),
             "rust-owner-a": {3401, 3402, 5545, 5546, 5547},
             "rust-batch": {3370, 3371, 3372, 3373, 3374, 3400},
-"rust-owner-b": set(range(5548, 5551)),
-"rust-owner-c": set(range(5551, 5554)),
-"rust-owner-d": {3405, 5554, 5555, 5556, 5564},
-            "rust-lifecycle": {2874, 2875, 3310, 3311, 3312, 3403, 3404},
+            "rust-owner-b": set(range(5548, 5551)),
+            "rust-owner-c": set(range(5551, 5554)),
+            "rust-owner-d": {3405, 5554, 5555, 5556, 5564},
+            "rust-lifecycle": {2874, 2875, 3310, 3311, 3312, 3403},
+            "rust-native-1": {1883, 1884, 2257, 2258, 2277, 2278},
+            "rust-native-2": {2633, 2635, 2636, 3171, 3175, 3336},
+            "rust-native-3": {3404, 3646, 3676, 3677, 4054, 4055},
+            "rust-native-4": {4406, 4407, 4766, 4767},
             "rust-writes-a": set(range(1949, 1953)),
             "rust-writes-b": {1953, 2281, 2282, 2283},
         }
@@ -185,7 +193,14 @@ class AggregateChecks(unittest.TestCase):
             artifact = "evidence/probes-Linux-" + shard
             self.assertEqual(workflow.count(artifact + " "), 1)
             self.assertEqual(plan.count(artifact + " "), 1)
-        self.assertEqual(set.union(*expected.values()), set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508)) | set(range(5545, 5557)) | set(range(5564, 5597)) | set(range(3370, 3375)) | set(range(3400, 3406)) | {2874, 2875, 3310, 3311, 3312})
+        self.assertEqual(
+            set.union(*expected.values()),
+            set(range(1949, 1954)) | set(range(2281, 2284)) | set(range(5501, 5508))
+            | set(range(5545, 5557)) | set(range(5564, 5597)) | set(range(3370, 3375))
+            | set(range(3400, 3406)) | {2874, 2875, 3310, 3311, 3312}
+            | {1883, 1884, 2257, 2258, 2277, 2278, 2633, 2635, 2636, 3171, 3175, 3336}
+            | {3646, 3676, 3677, 4054, 4055, 4406, 4407, 4766, 4767},
+        )
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

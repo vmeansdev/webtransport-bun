@@ -12,4 +12,10 @@ SPLITS = {
     'rust-tls-b': frozenset([1978, 1979, 1981, 1982]),
     'rust-wait': frozenset([2637, 2639, 2811, 3196, 3197]),
     'rust-wait-b': frozenset([2638, 2812, 2813, 3198]),
+    # Native controls compile three times. At 73 seconds per probe,
+    # six leave 162 seconds for setup and uploads under the 10 minute cap.
+    'rust-native-1': frozenset([1883, 1884, 2257, 2258, 2277, 2278]),
+    'rust-native-2': frozenset([2633, 2635, 2636, 3171, 3175, 3336]),
+    'rust-native-3': frozenset([3404, 3646, 3676, 3677, 4054, 4055]),
+    'rust-native-4': frozenset([4406, 4407, 4766, 4767]),
 }
