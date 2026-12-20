@@ -148,10 +148,11 @@ class AggregateChecks(unittest.TestCase):
         from unittest.mock import patch
         workflow = Path(".github/workflows/mutations.yml").read_text()
         plan = Path("docs/TESTPLAN.md").read_text()
-        for base in ("rust-wire", "engine-pairs", "rust-tls", "rust-wait"):
+        for base in ("harness", "rust-snapshot", "rust-wire", "engine-pairs", "rust-tls", "rust-wait"):
             a, b = SPLITS[base], SPLITS[base + "-b"]
             self.assertFalse(a & b)
-            with patch.object(runner, "SPLITS", {}):
+            remaining = {k: v for k, v in SPLITS.items() if k not in (base, base + "-b")}
+            with patch.object(runner, "SPLITS", remaining):
                 original = {n for n in CASES if runner.kind(n) == base}
             self.assertEqual(a | b, original)
             for shard, ids in ((base, a), (base + "-b", b)):
