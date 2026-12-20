@@ -1011,7 +1011,6 @@ jobs:
 
   test:
     needs: windows-build-cache
-    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
