@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "52873e04461dd6c6bc334ebc68bc1294e1f294f3b0a8b748d5c4eea5ddab9e94",
-    "reason": ".github/workflows/test.yml: Add fail-fast repetitions on three platforms with unchanged ten-minute deadlines and full matrix gates."
+    "digest": "a0e1d4833bbbbf17dc7d85dc196542b553e7198f6eba678bc9cdc0699bfd423b",
+    "reason": ".github/workflows/test.yml: Add opt-in historical socket comparisons in separate jobs. Matrix deadlines, production bindings and all required checks are unchanged."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
