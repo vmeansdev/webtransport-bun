@@ -766,7 +766,7 @@ async fn a_clean_close_waits_for_the_socket_at_most_its_limit_and_notes_it_once(
     let waited = started.elapsed();
     assert!(
         waited >= Duration::from_secs(1) && waited < Duration::from_millis(1100),
-        "{waited:?}"
+        "the socket wait lasts its 1 s limit: {waited:?}"
     );
     let note: crate::LogEvent = rx.try_recv().expect("one note");
     assert_eq!(
@@ -820,7 +820,7 @@ async fn the_socket_wait_never_outlasts_the_current_phase_deadline() {
     let waited = started.elapsed();
     assert!(
         waited >= Duration::from_millis(300) && waited < Duration::from_millis(400),
-        "{waited:?}"
+        "the socket wait ends at the phase deadline: {waited:?}"
     );
 }
 
@@ -855,7 +855,7 @@ async fn after_an_abort_close_returns_at_the_first_idle_poll_without_the_socket_
     assert_eq!(result, None);
     assert!(
         started.elapsed() < Duration::from_millis(500),
-        "{:?}",
+        "an abort close skips the socket wait: {:?}",
         started.elapsed()
     );
 }

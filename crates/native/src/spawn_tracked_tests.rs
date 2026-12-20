@@ -438,12 +438,26 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
                 "{stage}: only the panicking session ends"
             );
         }
-        wait_for(|| metrics.sessions_active.load(Ordering::SeqCst) == 1).await;
-        wait_for(|| metrics.handshakes_in_flight.load(Ordering::SeqCst) == 0).await;
-        assert!(
-            crate::session_registry::get(&survivor_info.id).is_some(),
-            "{stage}: the other session must survive"
-        );
+        // A reap leaves the registry before its session task gives back the
+        // gauge, so checking survival on every poll reports a wrongly closed
+        // survivor as such, not as a gauge that never settles.
+        let survives = || {
+            assert!(
+                crate::session_registry::get(&survivor_info.id).is_some(),
+                "{stage}: the other session must survive"
+            );
+        };
+        wait_for(|| {
+            survives();
+            metrics.sessions_active.load(Ordering::SeqCst) == 1
+        })
+        .await;
+        wait_for(|| {
+            survives();
+            metrics.handshakes_in_flight.load(Ordering::SeqCst) == 0
+        })
+        .await;
+        survives();
         assert!(events.try_recv().is_err(), "{stage}: no further event");
         drop(survivor);
     }
