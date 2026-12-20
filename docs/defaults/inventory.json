@@ -3,7 +3,7 @@
     "sha256": "1df4cb1329db01a0315d3ae54ebb06c6dbb770291aa21c7e6646cbd786ce9603"
   },
   ".github/workflows/test.yml": {
-    "sha256": "5c3165c79c8f4d97592bcac9cfa35a7946ca6585b9f6a14d268e86ebbfb24348"
+    "sha256": "d7bf08888bf882f95004bd4e75818ca6cd2b8e25dcba19ebf80a33a856194f01"
   },
   "Cargo.lock": {
     "sha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c"
@@ -259,7 +259,7 @@
     "sha256": "acce091737656e25d9bbb67adc1a1ce6d785a450e32be7d24df500de02148cca"
   },
   "crates/native/src/client/open_reply_tests.rs": {
-    "sha256": "8ca4bf8ddea06bfb3c6da6304582efd3ceb04602d21f61701906f33a61db39e7",
+    "sha256": "1f97d64c0dab2c99cd12fe2cd277ac39a586113c7c57400b43ae65ae7d99b1f8",
     "candidates": [
       "out.unwrap_or_else(|_| panic!(\"timed out: {what}\"))",
       "max_streams_per_session_bidi: 1,",
@@ -311,7 +311,7 @@
     ]
   },
   "crates/native/src/client/session_ops.rs": {
-    "sha256": "6b1ec090b09df4ab6ef8ca514787c5f9b25a2fe1bd6e5c04dfbecc2832fac7fe",
+    "sha256": "475a151121f051809f0232a739fed33c6fb9cb18029718ac919e75bad91aa39d",
     "candidates": [
       "pub(super) const UNSETTLED: &str = \"E_INTERNAL: client session operation ended unsettled\";",
       "let elapsed = u64::from(elapsed_ms.unwrap_or(0));",
@@ -543,7 +543,7 @@
     ]
   },
   "crates/native/src/client_stream/client_stream_tests.rs": {
-    "sha256": "b2ca9bbeac3b4e9ff79620782665577672cfbc1192bffdd8f19e501eb6045a20",
+    "sha256": "163567245fc4fceb2d7a6fa0137188c9045258f005961f7169cca763a590069d",
     "candidates": [
       "server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),",
       "session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),",
@@ -1565,7 +1565,7 @@
     ]
   },
   "crates/native/src/server_accept/datagram_loop.rs": {
-    "sha256": "75edbeafb1cf7dd744f69c7b87c8063f967813d56e0bfdd3d69f6f2f50794829"
+    "sha256": "18bcd8b5929318387a77c499593f4ff5c24bc509374a7b29664f9142c79ff4d3"
   },
   "crates/native/src/server_accept/handshake.rs": {
     "sha256": "226915c7904f470bc88a8cb406336f5e8dff6a91d5c5e66dd7ab53e5d77e17c2"
@@ -2239,7 +2239,7 @@
     "sha256": "30a0be8b16170de049ae79cc41a9d44fb35a87b187d1d6ce2c6f75459f7013e5"
   },
   "crates/native/src/spawn_tracked_tests.rs": {
-    "sha256": "a07f0a5572f52a81aabd9fdd01d6333c7a28e8b2a2052df7bd86f1611bb00f2e",
+    "sha256": "92cf2b2386de06e9b1bd543c92c169b482779e0857f79dd3dbcd1cafe3850719",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
@@ -2596,7 +2596,7 @@
     ]
   },
   "crates/native/src/udp_send_batch_tests.rs": {
-    "sha256": "081292ce311a7beafb38943aabe876a049d783b1332cafee28fc4ab13c76deb2",
+    "sha256": "11fe07b30344ffee7b31a3820c33d5cf5d5bfae19697fd17d32c4e2fe5dfeee5",
     "candidates": [
       "let backpressure = Arc::new(Backpressure::default());",
       "let old_socket = Arc::new(Backpressure::default());",
@@ -2636,7 +2636,9 @@
       "const TEST_EINVAL: i32 = 10022; // WSAEINVAL",
       ".unwrap_or_else(|error| panic!(\"errno {errno} ended the socket: {error}\"));",
       "flush(&sender, &state, &pending, &Backpressure::default()).expect(\"the socket stays usable\");",
+      "const CHILD: &str = \"WT_TEST_RUNTIME_REBIND\";",
       "let witness = Arc::<crate::socket_witness::SocketWitness>::default();",
+      "const CHILD: &str = \"WT_TEST_BATCH_REBIND\";",
       "let witness = crate::socket_witness::SocketWitness::default();"
     ]
   },
@@ -5502,7 +5504,7 @@
     ]
   },
   "packages/webtransport/src/native/options/validate-client.ts": {
-    "sha256": "966330ea08d68cd60f9ce416bd8268a5299f9710541fb5817b395a2dbf203a4d"
+    "sha256": "ff615fcbf53278c5fb0c7af0a45c35300415baea3dea6c6a2336f5c33573a28d"
   },
   "packages/webtransport/src/native/options/validate-limits.ts": {
     "sha256": "bb14fe07dbf43d6ee75482aaa54fb06362feb934fd2782385d8051b0c3523e20",

@@ -14,6 +14,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  repeat-lifecycle:
+    name: Repeat lifecycle regressions (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.100.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Require 30 consecutive native passes with concurrent tests
+        run: |
+          set -euo pipefail
+          for round in {1..30}; do
+            echo "Native round $round"
+            cargo test --locked -p native --lib -- --exact --test-threads=6 \
+              spawn_tracked::tests::a_panicking_connection_ends_alone_at_every_stage \
+              client::open_reply_tests::refused_opens_keep_their_messages \
+              client::open_reply_tests::reported_close_rejects_even_with_a_live_unserviced_queue \
+              client_stream::client_stream_tests::an_unfinished_send_stream_dropped_is_counted_as_abandoned \
+              udp_send_batch::tests::the_runtime_wrapper_records_its_socket_and_sees_it_closed \
+              udp_send_batch::tests::a_batched_socket_reads_released_only_once_every_descriptor_is_closed \
+              | tee "$RUNNER_TEMP/lifecycle.log"
+            grep -F 'test result: ok. 6 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/lifecycle.log"
+          done
+      - name: Repeat both reset modes and TLS validation three times
+        env:
+          WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1"
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun run build:native
+          for round in {1..3}; do
+            echo "Bun round $round"
+            bun test packages/webtransport/test/native/recv/stream-chunk-batch-reset.test.ts packages/webtransport/test/native/client/client-tls-option-types.test.ts
+          done
+
   g6-dispatch:
     name: G6 Linux reuseport dispatch
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository

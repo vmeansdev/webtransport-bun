@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "260a3fa9620418ed3cf0751dabcd8e1a235fa679d9a2c7b8754870db697ea6d1",
-    "reason": ".github/workflows/test.yml: Remove the matrix job condition so Rust lint and Clippy remain mandatory after Windows cache preparation. No transport defaults change."
+    "digest": "52873e04461dd6c6bc334ebc68bc1294e1f294f3b0a8b748d5c4eea5ddab9e94",
+    "reason": ".github/workflows/test.yml: Add fail-fast repetitions on three platforms with unchanged ten-minute deadlines and full matrix gates."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -391,8 +391,8 @@
   },
   "file/crates/native/src/client_stream/client_stream_tests.rs": {
     "decision": "no-default",
-    "digest": "8e8812b4ae28498bba442ede3b1226799a94c0e456f335320871021335cf23eb",
-    "reason": "crates/native/src/client_stream/client_stream_tests.rs: phase 8 maintainer decisions (native streams) — 307919fd Claim the parked stream for a receive bridge with a CAS so a read racing a direct read in flight reports E_SINK_READ_ACTIVE instead of E_STREAM_RESET. No shipped default is added or changed. Earlier: phase 8 audit — 64bf605d Pin that an Infinity sink exit wait ends at the exit instead of overflowing its deadline. No shipped default is added or changed; phase 8 review — f5f27774 Tests a failed bridge start before and after the claim. Test code only; no default.; phase 8h group 3 stream handles — 7ee7cdd9 Settle stream handle promises through spawn_settled: the handle's state moves into an Arc core its calls' futures own; STREAM_UNSETTLED is a rejection reason, not a default. No shipped default is added or changed"
+    "digest": "7960b19268ac9ca55885e6132f18a37209af981e91b600c4afcbc1d145623ebf",
+    "reason": "crates/native/src/client_stream/client_stream_tests.rs: Bind both test peers to IPv4 loopback and bound both halves of the fixture handshake within the original deadline."
   },
   "file/crates/wasm/src/ticket_store.rs": {
     "decision": "no-default",
@@ -781,8 +781,8 @@
   },
   "file/crates/native/src/udp_send_batch_tests.rs": {
     "decision": "no-default",
-    "digest": "f6f4085988e8a4ace9e03cafa9c4f8a281168a32a261b450043ddc353f2455c0",
-    "reason": "crates/native/src/udp_send_batch_tests.rs: Separate immediate-rebind test fixtures from concurrent ephemeral binds, without changing production sockets."
+    "digest": "4cbeb7524a6892819e33955075853af04291bf507f74e7531b3862a174eb62ef",
+    "reason": "crates/native/src/udp_send_batch_tests.rs: Run immediate one-shot rebind checks in dedicated child processes without concurrent child creation."
   },
   "file/vendor/quinn-proto-fork/src/connection/cid_state.rs": {
     "decision": "no-default",
@@ -1156,8 +1156,8 @@
   },
   "file/crates/native/src/client/session_ops.rs": {
     "decision": "no-default",
-    "digest": "0c21af241823c245bc8c7cef46de704ae0d1ab1378a300c9f485f4a369913dc2",
-    "reason": "crates/native/src/client/session_ops.rs: phase 8 audit — 6ec6810d Make the client session handle's request channels non-optional because every handle is built with all of them. No shipped default is added or changed; phase 8h session promises — 344805d9 Settle session promises through spawn_settled: datagram and drain promises settle through env.spawn_settled; UNSETTLED is the E_INTERNAL rejection reason, not a default. No shipped default is added or changed; phase 8h group 2 handle promises — 6cd784ea Settle client stream, TLS rotation and read group promises through spawn_settled: the stream request futures own a clone of their queue's sender through request(); UNSETTLED is shared with session_handle and is the E_INTERNAL rejection reason, not a default. No shipped default is added or changed"
+    "digest": "2b0b7fb82491e5861385b373f4b831d357fa36a4a169e9c31dbefb8a8fe4d72b",
+    "reason": "crates/native/src/client/session_ops.rs: Reject new stream work after the existing close flag is published. Preserve all limits and the session-closed error."
   },
   "file/crates/native/src/client/session_streams.rs": {
     "decision": "no-default",
@@ -1416,8 +1416,8 @@
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
-    "digest": "348311555f07deb1b180a8594d7f12b9589f6f1e21dac6aacaf10303a2d676f5",
-    "reason": "crates/native/src/server_accept/datagram_loop.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: the datagram receive loop parks on its session's notifier only, read from SessionMetrics. No shipped default is added or changed."
+    "digest": "c53fadd505a7c864b7d2553e3cf30e9114919a6f362b640f0b41c9d2c0f0785b",
+    "reason": "crates/native/src/server_accept/datagram_loop.rs: Place the test-only receive injection at task entry so wakes cannot consume another session’s fault."
   },
   "file/crates/native/src/server_accept/handshake_tests.rs": {
     "decision": "no-default",
@@ -1521,8 +1521,8 @@
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "335f3a5034851ce351dc5c9ef90b5a5f8923cd324ff4ee961d610041a4a8b94e",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 mutation re-run — d3b31a55 checks the survivor on every poll of the gauge waits in a_panicking_connection_ends_alone_at_every_stage. Test code only; no shipped default is added or changed."
+    "digest": "32e4d5150231da743bbfaf100e48f016979fd27686645b7ead86809867d06dec",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: Require the survivor to demonstrate receive progress before arming the fault for the next connection."
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
@@ -1946,8 +1946,8 @@
   },
   "file/crates/native/src/client/open_reply_tests.rs": {
     "decision": "no-default",
-    "digest": "be0392418d8d91b2c5966680a6e9174f91714096696f082046e0c48e09c6836e",
-    "reason": "crates/native/src/client/open_reply_tests.rs: wave 2 — c2a52329 Reply to client stream opens with WtError. No shipped default is added or changed; phase 8h group 2 handle promises — 6cd784ea Settle client stream, TLS rotation and read group promises through spawn_settled: the first open is awaited after its handle clone is dropped and an accept after the session ends is checked for E_SESSION_CLOSED. No shipped default is added or changed"
+    "digest": "4aaf955b77e44678312f4f9ac2008d78c92a0c06c72e25204f1384d32c58300b",
+    "reason": "crates/native/src/client/open_reply_tests.rs: Exercise closed stream admission with a live unserviced queue to remove dependence on worker exit timing."
   },
   "file/crates/native/src/client/options.rs": {
     "decision": "registered",
@@ -2648,5 +2648,10 @@
     "decision": "no-default",
     "digest": "08dcb8fcd43de67ca52adcb3128dfb5a4908734de46727f0bd2ec6823b764881",
     "reason": "tools/interop/package.json: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
+  },
+  "file/packages/webtransport/src/native/options/validate-client.ts": {
+    "decision": "no-default",
+    "digest": "692b4a446b4d077f4a1616e51c0d86245301b684d4ee61da207dbfea74c4f7cc",
+    "reason": "packages/webtransport/src/native/options/validate-client.ts: Reject overlong ASCII DNS names before the handshake timer starts. Preserve IDNA handling and the existing error code."
   }
 }
