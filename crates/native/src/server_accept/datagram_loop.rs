@@ -90,8 +90,10 @@ pub(super) fn spawn_datagram_receive_loop(
             let conn_dgram = end.conn.clone();
             // This park is counted; a wake that brings no room continues it.
             let mut parked = false;
+            // The injection models entry into this session's receive task.
+            // A later wake on another established session must not consume it.
+            panic_guard::panic_point(owner_server_id, "receive");
             loop {
-                panic_guard::panic_point(owner_server_id, "receive");
                 if server_metrics::ServerMetrics::session_queue_cannot_fit(
                     &sm_dgram.queued_bytes,
                     lim_dgram.max_queued_bytes_per_session,

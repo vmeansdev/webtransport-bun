@@ -402,6 +402,10 @@ async fn a_panicking_connection_ends_alone_at_every_stage() {
             panic!("{stage}: expected the survivor, got {accepted:?}");
         };
 
+        // Accepted is published before the stream and receive tasks start.
+        // Observe the survivor past both injection sites before arming either.
+        survivor.send_datagram(b"ready").expect("survivor sends");
+        wait_for(|| metrics.datagrams_in.load(Ordering::Relaxed) == 1).await;
         crate::panic_guard::PANIC_POINTS
             .lock()
             .unwrap()
