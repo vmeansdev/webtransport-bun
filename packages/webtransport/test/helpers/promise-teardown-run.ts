@@ -86,8 +86,15 @@ export async function runTeardownChild(
 		throw new Error(`${runtime} ${side} child did not exit within 40 s`);
 	}
 	const [exitCode, stdout, stderr] = outcome;
+	// Both callers assert the actual exit and Rust panic together before
+	// checking survival. Keep a clean exit with a worker panic observable.
+	if (exitCode !== 0 || stderr.includes("panicked")) {
+		console.error(
+			`${runtime} ${side} exited ${exitCode}, signal ${proc.signalCode ?? "none"}\nstdout: ${stdout}\nstderr: ${stderr}`,
+		);
+		return { exitCode, stderr, result: undefined };
+	}
 	if (
-		exitCode !== 0 ||
 		proc.signalCode ||
 		/panicked|fatal error|check failed|aborted/i.test(`${stdout}\n${stderr}`)
 	)
