@@ -1794,7 +1794,7 @@
     ]
   },
   "crates/native/src/server_tests.rs": {
-    "sha256": "183dc9742f82e268a0b0bc0cc4c0eee4fdd3b5b3c733bdb28a57438ae99b6287",
+    "sha256": "13c7c99607150649e5e4523c18d5d5dac743feab18dc76c2a0d623aa85f57177",
     "candidates": [
       "shutdown_tx: Some(tokio::sync::watch::channel(()).0),",
       "let (shutdown_tx, _shutdown_rx) = watch::channel(());",
@@ -2223,7 +2223,7 @@
     "sha256": "30a0be8b16170de049ae79cc41a9d44fb35a87b187d1d6ce2c6f75459f7013e5"
   },
   "crates/native/src/spawn_tracked_tests.rs": {
-    "sha256": "818687158839f55e967775bab0049679d59934a97fe5ff5de5c777c0ec38bf28",
+    "sha256": "a07f0a5572f52a81aabd9fdd01d6333c7a28e8b2a2052df7bd86f1611bb00f2e",
     "candidates": [
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",

@@ -51,8 +51,8 @@
   },
   "file/crates/native/src/server_tests.rs": {
     "decision": "no-default",
-    "digest": "900cd4450348f390557a8e76fa19dd5a02efe96ace420823f8efa2610921c03e",
-    "reason": "crates/native/src/server_tests.rs: phase 8 audit — 721f293d Drop the error type from TLS resolver writes and the snapshot because none of them can fail. No shipped default is added or changed."
+    "digest": "d35a12bddf2e7aafc1568b08f6c208e88049c67f9b3bbc4debfafe51be3ab12b",
+    "reason": "crates/native/src/server_tests.rs: phase 8 mutation re-run — d3b31a55 gives the three socket-wait timing assertions their own messages so probes 5706-5708 pin text, not line numbers. Test code only; no shipped default is added or changed."
   },
   "file/crates/reference/src/admission.rs": {
     "decision": "no-default",
@@ -1521,8 +1521,8 @@
   },
   "file/crates/native/src/spawn_tracked_tests.rs": {
     "decision": "no-default",
-    "digest": "d65f03d8530a04cbecce8d256f7bf110229e7756f097c254948d3f316c111e80",
-    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 audit — 3156562c Report only the child's exit status when the teardown-panic test fails so the mutation runner sees a failed test, not an abort; 8953d9f8 Report every contained QUIC task panic through one function so both spawns honour the debug option and WEBTRANSPORT_VERBOSE_PANICS; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process. No shipped default is added or changed."
+    "digest": "335f3a5034851ce351dc5c9ef90b5a5f8923cd324ff4ee961d610041a4a8b94e",
+    "reason": "crates/native/src/spawn_tracked_tests.rs: phase 8 mutation re-run — d3b31a55 checks the survivor on every poll of the gauge waits in a_panicking_connection_ends_alone_at_every_stage. Test code only; no shipped default is added or changed."
   },
   "file/crates/native/src/stream_fault_tests.rs": {
     "decision": "no-default",
