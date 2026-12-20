@@ -489,8 +489,8 @@ async fn failed_close_start_rejects_the_returned_promise() {
 #[tokio::test]
 async fn failed_close_promise_still_runs_the_drain() {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let made: napi::Result<((), fn(napi::Result<()>))> =
-        Err(napi::Error::from_reason("promise unavailable"));
+    type Settle = fn(napi::Result<()>);
+    let made: napi::Result<((), Settle)> = Err(napi::Error::from_reason("promise unavailable"));
     let error = super::ops::finish_close(
         &tokio::runtime::Handle::current(),
         Ok(async move {
