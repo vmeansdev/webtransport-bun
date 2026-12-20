@@ -20113,8 +20113,8 @@
   ],
   "5824": [
     "scripts/checks/rust-lints/flags.ts",
-    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)/;",
-    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)\\b/;",
+    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)/.test(",
+    "(?:-A|-W(?!l,)|--allow|--warn|--force-warn|--cap-lints)\\b/.test(",
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "rejects lint-lowering rustflags in a cargo config",
     "crates/native/.cargo/config.toml: lowers a lint level through rustc flags"
