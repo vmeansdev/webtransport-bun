@@ -319,8 +319,10 @@ def kind(number):
             return "rust-frames"
         if suite == "native" and 3440 <= number <= 3444:
             return "rust-pacer"
-        if suite == "native" and (3370 <= number <= 3374 or 3400 <= number <= 3402):
+        if suite == "native" and (3370 <= number <= 3374 or number == 3400):
             return "rust-batch"
+        if suite == "native" and number in (3401, 3402):
+            return "rust-owner-a"
         if suite == "native" and 3330 <= number <= 3336:
             return "rust-route"
         if suite == "native" and (2874 <= number <= 2875 or 3310 <= number <= 3312 or 3403 <= number <= 3404):
