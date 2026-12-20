@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 helpers = Path("packages/webtransport/test/helpers").resolve()
@@ -34,9 +35,14 @@ for side, methods in sides.items():
     for runtime in [node, ["bun"]]:
         args = [*runtime, child, side]
         for target in ["", *methods]:
-            result = run(args, WT_CONTROL=f"control/{target}")
+            # Worker and child can interleave writes to stderr. Read a dedicated
+            # per-run file published synchronously before worker termination.
+            with tempfile.TemporaryDirectory() as tmp:
+                receipt = Path(tmp) / "ready.json"
+                result = run(args, WT_CONTROL=f"control/{target}", WT_READY_FILE=str(receipt))
+                require(receipt.is_file(), result)
+                ready = json.loads(receipt.read_text())
             log = result.stderr.splitlines()
-            ready = next((json.loads(s[8:]) for s in log if s.startswith("READY = ")), None)
             require(ready is not None, result)
             for key, name in methods.items():
                 require(name in ready["pending"], result)

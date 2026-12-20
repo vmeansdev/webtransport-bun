@@ -63,7 +63,7 @@ if sys.argv[1:] == ["--apply"]:
     if code.count("await worker.terminate();") != 1:
         raise ValueError("worker termination anchor")
     child.write_text(code.replace("await worker.terminate();",
-        'console.error("READY = " + JSON.stringify({pending,depth}));\nawait worker.terminate();'))
+        '(await import("node:fs")).writeFileSync(process.env.WT_READY_FILE!, JSON.stringify({pending,depth}), {flag:"wx"});\nawait worker.terminate();'))
     for path, code in files.items():
         path.write_text(code)
 print(f"Verified instrumentation anchors in {len(files)} files")
