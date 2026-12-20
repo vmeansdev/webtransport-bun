@@ -1,5 +1,5 @@
 /**
- * Runs promise-teardown-child.ts for one side under Bun or Node and returns
+ * Runs promise-teardown-child.ts for one side under Bun, Node or Deno and returns
  * how the process ended: its exit code, its stderr, and the `__RESULT__`
  * line it printed (whether it outlived the worker, which native methods
  * had a promise pending when the worker was terminated and, for a side that
@@ -12,7 +12,17 @@ const CHILD = fileURLToPath(new URL("promise-teardown-child.ts", HELPERS));
 const NODE_TS = new URL("node-ts-register.mjs", HELPERS).href;
 const PACKAGE = fileURLToPath(new URL("../..", import.meta.url));
 
+export const teardownRuntimes =
+	process.env.WEBTRANSPORT_TEARDOWN_DENO === "1"
+		? (["node", "bun", "deno"] as const)
+		: (["node", "bun"] as const);
+
 const RUNTIMES = {
+	deno: () => {
+		const deno = Bun.which("deno");
+		if (!deno) throw new Error("deno is not on PATH");
+		return [deno, "run", "-A", "--unstable-sloppy-imports", CHILD];
+	},
 	bun: () => [process.execPath, CHILD],
 	node: () => {
 		const node = Bun.which("node");
@@ -76,9 +86,17 @@ export async function runTeardownChild(
 		throw new Error(`${runtime} ${side} child did not exit within 40 s`);
 	}
 	const [exitCode, stdout, stderr] = outcome;
+	if (/panicked|fatal error|check failed|aborted/i.test(`${stdout}\n${stderr}`))
+		throw new Error(`${runtime} ${side}: ${stdout} ${stderr}`);
 	const line = stdout
 		.split("\n")
 		.find((l) => l.startsWith("__RESULT__"))
 		?.slice("__RESULT__".length);
-	return { exitCode, stderr, result: line ? JSON.parse(line) : undefined };
+	const result = line ? JSON.parse(line) : undefined;
+	if (
+		process.env.WEBTRANSPORT_TEARDOWN_DENO === "1" &&
+		result?.survived === true
+	)
+		console.log(`TEARDOWN_RESULT ${runtime} ${side}`);
+	return { exitCode, stderr, result };
 }

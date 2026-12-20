@@ -11,7 +11,10 @@
  * process, so an abort fails this test rather than the run.
  */
 import { describe, expect, it } from "bun:test";
-import { runTeardownChild } from "../../helpers/promise-teardown-run.js";
+import {
+	runTeardownChild,
+	teardownRuntimes,
+} from "../../helpers/promise-teardown-run.js";
 
 const PENDING = {
 	server: [
@@ -26,7 +29,7 @@ const PENDING = {
 };
 
 describe("a worker terminated with session promises in flight", () => {
-	for (const runtime of ["node", "bun"] as const) {
+	for (const runtime of teardownRuntimes) {
 		for (const side of ["server", "client"] as const) {
 			it(`leaves the ${runtime} process running (${side} session)`, async () => {
 				const { exitCode, stderr, result } = await runTeardownChild(

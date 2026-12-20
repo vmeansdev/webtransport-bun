@@ -15,6 +15,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	runTeardownChild,
 	type TeardownSide,
+	teardownRuntimes,
 } from "../../helpers/promise-teardown-run.js";
 
 const PENDING: Record<Exclude<TeardownSide, "server" | "client">, string[]> = {
@@ -33,10 +34,15 @@ const PENDING: Record<Exclude<TeardownSide, "server" | "client">, string[]> = {
 		"updateCert",
 	],
 	streams: [
+		"bidi.feedReadGroup",
+		"bidi.sinkWaitExit",
 		"bidi.finishWait",
 		"bidi.read",
 		"bidi.readBatch",
 		"bidi.write",
+		"uniRecv.feedReadGroup",
+		"uniRecv.sinkWaitExit",
+		"uniRecv.readBatch",
 		"uniRecv.read",
 		"uniSend.finishWait",
 		"uniSend.write",
@@ -53,7 +59,7 @@ const DEPTH: Partial<Record<keyof typeof PENDING, Record<string, number>>> = {
 };
 
 describe("a worker terminated with handle promises in flight", () => {
-	for (const runtime of ["node", "bun"] as const) {
+	for (const runtime of teardownRuntimes) {
 		for (const side of Object.keys(PENDING) as (keyof typeof PENDING)[]) {
 			it(`leaves the ${runtime} process running (${side})`, async () => {
 				const { exitCode, stderr, result } = await runTeardownChild(

@@ -43,14 +43,17 @@ const server =
 				onSession: (session) => {
 					served = session;
 					session.closed.catch(quiet);
-					// The streams side reads one byte from a stream of ours.
+					// Independent uni receivers for read, batch, feeder and sink.
+					const senders: unknown[] = [];
 					if (side === "streams")
-						session.createUnidirectionalStream().then((writable) => {
-							// Keep the send half alive until worker termination.
-							Object.assign(globalThis, { teardownSender: writable });
-							writable.on("error", quiet);
-							writable.write(Buffer.from("x"));
-						}, quiet);
+						for (let i = 0; i < 4; i++)
+							session.createUnidirectionalStream().then((writable) => {
+								// Keep the send half alive until worker termination.
+								senders.push(writable);
+								Object.assign(globalThis, { teardownSenders: senders });
+								writable.on("error", quiet);
+								writable.write(Buffer.from("x"));
+							}, quiet);
 				},
 			})
 		: undefined;

@@ -12,6 +12,10 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { ClientSession, ServerSession } from "../../src/index.js";
 import { connect, createServer } from "../../src/index.js";
 import { getNativeOrThrow } from "../../src/native/addon.js";
+import {
+	openReadSinkOnNativeHandle,
+	type SinkCapableNativeHandle,
+} from "../../src/sink/sink.js";
 import { nextWithTimeout, readWithTimeout, withTimeout } from "./harness.js";
 
 type Side =
@@ -168,10 +172,16 @@ if (side === "client-streams") {
 		for (let i = 0; i < 4; i++) filler.write(chunk).catch(quiet);
 	Object.assign(globalThis, { fillers });
 	await new Promise((resolve) => setTimeout(resolve, 100));
-	keepGoing(200, () => {
-		handle.createBidiStream().catch(quiet);
-		handle.createUniStream().catch(quiet);
-	});
+	keepGoing(
+		200,
+		() => {
+			handle.createBidiStream().catch(quiet);
+			handle.createUniStream().catch(quiet);
+		},
+		() =>
+			(pending.get("createBidiStream") ?? 0) >= 120 &&
+			(pending.get("createUniStream") ?? 0) >= 120,
+	);
 } else if (side === "streams") {
 	countPromises("ClientSessionHandle");
 	countPromises("ClientBidiStreamHandle", "bidi.");
@@ -189,10 +199,12 @@ if (side === "client-streams") {
 		"datagram",
 	).catch(quiet);
 	await new Promise((resolve) => setTimeout(resolve, 50));
-	type Stream = Record<"read" | "finishWait", () => Promise<unknown>> & {
-		readBatch(max: number): Promise<unknown>;
-		write(chunk: Buffer): Promise<unknown>;
-	};
+	type Stream = SinkCapableNativeHandle &
+		Record<"read" | "finishWait", () => Promise<unknown>> & {
+			feedReadGroup(group: number, key: number, max: number): Promise<unknown>;
+			readBatch(max: number): Promise<unknown>;
+			write(chunk: Buffer): Promise<unknown>;
+		};
 	const handle = lastHandle as Record<
 		"createBidiStream" | "createUniStream" | "acceptUniStream",
 		() => Promise<Stream | string | null>
@@ -222,11 +234,33 @@ if (side === "client-streams") {
 	const batcher = await open("createBidiStream");
 	batcher.write(chunk.subarray(0, 1)).catch(quiet);
 	batcher.readBatch(64 * 1024).catch(quiet);
-	// The parent's server opens one stream and writes it one byte.
+	// The parent's server opens four streams and writes one byte to each.
 	const recv = await open("acceptUniStream");
 	await read(recv, 10_000, "first byte");
 	Object.assign(globalThis, { teardownReceiver: recv });
 	read(recv, 60_000, "uni read").catch(quiet);
+	const retained: unknown[] = [];
+	Object.assign(globalThis, { teardownStreams: retained });
+	const uniBatch = await open("acceptUniStream");
+	retained.push(uniBatch);
+	await read(uniBatch, 10_000, "batch first byte");
+	uniBatch.readBatch(64 * 1024).catch(quiet);
+	const { StreamReadGroup } = getNativeOrThrow() as unknown as {
+		StreamReadGroup: new () => {
+			readonly id: number;
+			prepare(key: number, credit: number): void;
+		};
+	};
+	for (const how of ["createBidiStream", "acceptUniStream"] as const) {
+		const feeder = await open(how);
+		const sink = await open(how);
+		const group = new StreamReadGroup();
+		group.prepare(1, 1 << 30);
+		feeder.feedReadGroup(group.id, 1, 64 * 1024).catch(quiet);
+		const ring = openReadSinkOnNativeHandle(sink, { ringBytes: 65536 });
+		retained.push(feeder, group, sink, ring);
+		sink.sinkWaitExit(60_000).catch(quiet);
+	}
 	// The peer never reads what it is sent and its stream window is 256 KiB:
 	// 2 MiB of writes leaves the later ones waiting for room.
 	for (const how of ["createBidiStream", "createUniStream"] as const) {
