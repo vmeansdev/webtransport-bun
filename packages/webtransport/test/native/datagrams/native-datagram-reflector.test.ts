@@ -270,7 +270,7 @@ describe("native datagram reflector", () => {
 				),
 			);
 			expect(internalNames.sort()).toEqual([...INTERNAL_METRIC_KEYS].sort());
-			expect(new Set(internalNames).size).toBe(14 + 9 + 2 + 7 + 3);
+			expect(new Set(internalNames).size).toBe(14 + 10 + 2 + 7 + 3);
 			const missing = INTERNAL_METRIC_KEYS.filter((key) => !(key in internal));
 			expect(missing).toEqual([]);
 			const publicSnapshot = publicServer.metricsSnapshot();
