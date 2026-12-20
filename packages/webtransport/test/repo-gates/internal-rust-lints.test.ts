@@ -650,7 +650,7 @@ const CI_STEPS = [
 		if: "runner.os == 'Linux'",
 	},
 	{
-		run: "cargo clippy --workspace -- -D clippy::all",
+		run: "cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
 		if: "runner.os == 'Windows'",
 	},
 ];
@@ -803,4 +803,82 @@ describe("the reviewed lint table under clippy -D warnings", () => {
 		expect(dirty.stderr).toContain("-D clippy::unwrap-used");
 		expect(dirty.status, "clippy exit status").toBe(101);
 	}, 220_000);
+});
+
+describe("strict Rust lint entry points", () => {
+	it("pins strict pre-commit clippy", () => {
+		expect(
+			readFileSync(join(PROJECT_ROOT, ".githooks/pre-commit"), "utf8").split(
+				"\n",
+			),
+		).toContain(
+			'  "${cargo_cmd[@]}" clippy --workspace --locked --all-targets -- -D clippy::all -D warnings',
+		);
+	});
+	it("rejects workspace wrappers in cargo and workflow configuration", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			".cargo/config.toml",
+			'[build]\nrustc-workspace-wrapper = "local"\n',
+		);
+		writeFile(
+			root,
+			WORKFLOW,
+			workflow("env:\n  RUSTC_WORKSPACE_WRAPPER: local\n", "cargo test"),
+		);
+		const res = runGate(root);
+		expect(res.status).toBe(1);
+		for (const file of [WORKFLOW, ".cargo/config.toml"])
+			expect(res.stderr).toContain(file + ": sets a workspace rustc wrapper");
+	});
+	it("checks encoded flags in composite actions outside .github", () => {
+		const root = copyRepo();
+		const path = "tools/actions/lint/action.yaml";
+		const action = (flag: string) =>
+			writeFile(
+				root,
+				path,
+				`runs:\n  using: composite\n  steps:\n    - shell: bash\n      env:\n        CARGO_ENCODED_RUSTFLAGS: "-Copt-level=1\\x1f${flag}"\n      run: cargo test\n`,
+			);
+		action("-Dwarnings");
+		expect(runGate(root).status).toBe(0);
+		action("-Awarnings");
+		expectRejected(
+			root,
+			path + " (CARGO_ENCODED_RUSTFLAGS): lowers a lint level",
+		);
+	});
+	it("rejects a shell-escaped encoded lint override", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			"scripts/encoded.sh",
+			"export CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=1\\x1f-Awarnings'\n",
+		);
+		expectRejected(root, "scripts/encoded.sh:1: lowers a lint level");
+	});
+	it("pins exactly two bench-only spawn_future owners", () => {
+		const root = copyRepo();
+		const file = "tools/bench/mirror-send/fanout/src/lib.rs";
+		edit(root, file, "fn mirror_group_async(", "fn moved(");
+		const res = runGate(root);
+		expect(res.status).toBe(1);
+		expect(res.stderr).toContain(
+			"missing reviewed bench-only spawn_future in mirror_group_async",
+		);
+		expect(res.stderr).toContain("spawn_future settles through");
+	});
+	it("rejects extra bench-only spawn_future calls", () => {
+		const root = copyRepo();
+		writeFile(
+			root,
+			"tools/bench/extra/src/lib.rs",
+			"fn other(){env.spawn_future(async move {});}",
+		);
+		expectRejected(
+			root,
+			"tools/bench/extra/src/lib.rs:1: spawn_future settles through",
+		);
+	});
 });

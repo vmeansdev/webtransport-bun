@@ -14,7 +14,7 @@ const LINT_STEPS: { run: string; if?: string }[] = [
 		if: "runner.os == 'Linux'",
 	},
 	{
-		run: "cargo clippy --workspace -- -D clippy::all",
+		run: "cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
 		if: "runner.os == 'Windows'",
 	},
 ];

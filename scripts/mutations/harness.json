@@ -20193,11 +20193,11 @@
   ],
   "5834": [
     "scripts/checks/rust-lints/ci.ts",
-    "\t{\n\t\trun: \"cargo clippy --workspace -- -D clippy::all\",\n\t\tif: \"runner.os == 'Windows'\",\n\t},\n",
+    "\t{\n\t\trun: \"cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings\",\n\t\tif: \"runner.os == 'Windows'\",\n\t},\n",
     "",
     "packages/webtransport/test/repo-gates/internal-rust-lints.test.ts",
     "rejects a test job without each lint step",
-    "must run `cargo clippy --workspace -- -D clippy::all` in exactly one step"
+    "must run `cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings` in exactly one step"
   ],
   "5835": [
     "scripts/checks/rust-lints/ci.ts",

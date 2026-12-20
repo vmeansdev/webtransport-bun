@@ -938,6 +938,7 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - name: Cache cargo downloads
         # Keyed exactly on the lockfiles and the pinned compiler with no
         # restore prefix; build output is always rebuilt from this checkout.
@@ -974,6 +975,10 @@ jobs:
         run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
       - name: cargo clippy (fuzz targets)
         run: cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings
+      - name: cargo clippy (wasm32 library)
+        run: cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings
+      - name: cargo clippy (bench fanout)
+        run: cargo clippy --locked --manifest-path tools/bench/mirror-send/fanout/Cargo.toml --all-targets -- -D warnings
 
   macos-rust-checks:
     name: macOS Rust clippy/test gates
@@ -1083,7 +1088,7 @@ jobs:
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: |
           bun install --frozen-lockfile
-          cargo clippy --workspace -- -D clippy::all
+          cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
           cargo test --workspace --no-run
           cargo build -p adversary
           bun run build:native
@@ -1165,10 +1170,8 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: cargo clippy (Windows)
-        # Not yet run with --all-targets -D warnings on Windows; the
-        # [workspace.lints] table still denies every listed lint here.
         if: runner.os == 'Windows'
-        run: cargo clippy --workspace -- -D clippy::all
+        run: cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings
       # The vendored fork suites no longer run in the matrix: macOS moved to
       # macos-rust-checks, Linux runs them in linux-rust-checks and Windows in
       # windows-forks.

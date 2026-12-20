@@ -42,9 +42,18 @@ function lineAt(code: string, offset: number): number {
 
 /** Returns how many #[napi] items were checked. */
 export function checkNapiPromises(): number {
+	// Only this unshipped benchmark compares napi-rs promise overhead.
+	// Pin both call sites to their function and opening statements. A moved,
+	// removed or additional site requires a fresh review.
+	const fanout = "tools/bench/mirror-send/fanout/src/lib.rs";
+	const pending = new Set(["per_target_promise", "mirror_group_async"]);
 	let napiItems = 0;
 	for (const file of firstPartyFiles()) {
-		if (!file.startsWith(NATIVE_SRC) || !file.endsWith(".rs")) continue;
+		if (
+			(!file.startsWith(NATIVE_SRC) && !file.startsWith("tools/bench/")) ||
+			!file.endsWith(".rs")
+		)
+			continue;
 		const src = read(file);
 		const code = codeOnly(src);
 		for (const attr of findAttributes(src)) {
@@ -59,13 +68,27 @@ export function checkNapiPromises(): number {
 					"#[napi] async fn settles through napi-rs's unguarded threadsafe function and borrows a handle the host can finalize; return a promise from env.spawn_settled (promise_napi.rs) with a future that owns its state",
 				);
 		}
-		for (const m of code.matchAll(UNGUARDED))
+		for (const m of code.matchAll(UNGUARDED)) {
+			if (
+				file === fanout &&
+				m[0] === "spawn_future" &&
+				code.startsWith("spawn_future(async move {", m.index)
+			) {
+				const owner =
+					/pub fn (\w+)\(env: Env,[^{}]*\) -> Result<JsObject> \{\s+let payload = Bytes::from\(data.as_ref\(\).to_vec\(\)\);\s+env\.$/.exec(
+						code.slice(0, m.index),
+					)?.[1];
+				if (owner && pending.delete(owner)) continue;
+			}
 			report(
 				`${file}:${lineAt(code, m.index)}`,
 				m[0] === "AsyncTask"
 					? "AsyncTask settles through napi async work, outside promise_napi; use env.spawn_settled (promise_napi.rs)"
 					: `${m[0]} settles through napi-rs's unguarded threadsafe function; use env.spawn_settled (promise_napi.rs)`,
 			);
+		}
 	}
+	for (const name of pending)
+		report(fanout, "missing reviewed bench-only spawn_future in " + name);
 	return napiItems;
 }

@@ -6,8 +6,8 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	rmSync,
 	realpathSync,
+	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -1390,6 +1390,8 @@ describe("GitHub Actions release policy", () => {
 		"cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins",
 		"cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --all-targets --all-features -- -D warnings",
 		"cargo clippy --locked --manifest-path tools/fuzz/Cargo.toml --all-targets -- -D warnings",
+		"cargo clippy --locked --manifest-path crates/wasm/Cargo.toml --lib --target wasm32-unknown-unknown -- -D warnings",
+		"cargo clippy --locked --manifest-path tools/bench/mirror-send/fanout/Cargo.toml --all-targets -- -D warnings",
 	] as const;
 
 	const macosRustCommands = [
@@ -1533,7 +1535,7 @@ describe("GitHub Actions release policy", () => {
 			linuxRustCommands.length
 		) {
 			throw new Error(
-				"linux-rust-checks must contain exactly the nine Rust gate commands",
+				"linux-rust-checks must contain exactly the eleven Rust gate commands",
 			);
 		}
 	}
@@ -1749,7 +1751,7 @@ describe("GitHub Actions release policy", () => {
 		}
 	}
 
-	it("runs the nine Linux Rust gates unconditionally in linux-rust-checks", () => {
+	it("runs the eleven Linux Rust gates unconditionally in linux-rust-checks", () => {
 		requireLinuxRustChecks(TEST_WORKFLOW);
 		const jobs = parseWorkflow(TEST_WORKFLOW).jobs as Record<
 			string,
@@ -1777,6 +1779,7 @@ describe("GitHub Actions release policy", () => {
 		expect(toolchainStep.with).toEqual({
 			toolchain: RELEASE_TOOLCHAIN.rust[0],
 			components: "rustfmt, clippy",
+			targets: "wasm32-unknown-unknown",
 		});
 		const cache = requiredStep(steps, (step) =>
 			String(step.uses ?? "").startsWith("actions/cache@"),
@@ -1860,7 +1863,9 @@ describe("GitHub Actions release policy", () => {
 		).toBe("runner.os == 'Linux'");
 		expect(
 			testSteps.find(
-				(step) => step.run === "cargo clippy --workspace -- -D clippy::all",
+				(step) =>
+					step.run ===
+					"cargo clippy --workspace --locked --all-targets -- -D clippy::all -D warnings",
 			)?.if,
 		).toBe("runner.os == 'Windows'");
 		expect(testSteps.some((step) => step.run === macosRustCommands[0])).toBe(
