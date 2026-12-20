@@ -10726,7 +10726,7 @@
     "sha256": "a9721013249c7d2bb4c950d90f8d85de8ce645e003a816b7a295dc4552710fec"
   },
   "vendor/wtransport-fork/VENDORED.md": {
-    "sha256": "25a9420b1078a9e63f7d69526fcbfbbbea90b5715273dc45f6488b9e9a104b1c"
+    "sha256": "3f0a5aa7a3f11cc8bf690adc14b63ed8049644d8fff132653200ed694446894a"
   },
   "vendor/wtransport-fork/clippy.toml": {
     "sha256": "172029cebfe934f3ddde4b29fa0a411bed15e2e7eb6a9a10def5308c7bf952f0"
@@ -10972,7 +10972,7 @@
     "sha256": "efe7d5f28729f1bd3addaee1f073e577ecb65e45453cfbdd2369bd1712872d01"
   },
   "vendor/wtransport-fork/wtransport/examples/full.rs": {
-    "sha256": "02525d7edb37331d0252fb08aa02746c12e569a9dfdaa61c9fbf3665b80a61a6",
+    "sha256": "be20ad67c52fc2ac431944a12dc298fbf6e696a5cb6b27495558ce330439f880",
     "candidates": [
       "const PORT: u16 = 8080;",
       "pub const INDEX_DATA: &str = r#\"",
@@ -11002,7 +11002,7 @@
     ]
   },
   "vendor/wtransport-fork/wtransport/examples/server.rs": {
-    "sha256": "2a04b4ec9d4201001ba787061011a5d947caaeb4edb8ca6e6bc2f3c04d857826"
+    "sha256": "fffe831dc85fefbd1b0fd794826cf16acec835b09949046165640b8f1f286fa8"
   },
   "vendor/wtransport-fork/wtransport/src/config.rs": {
     "sha256": "64547a59bdeb426dca7e6f0722a20759b4219f0b306fe018bf722056a6165854",

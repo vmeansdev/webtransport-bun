@@ -726,8 +726,8 @@
   },
   "file/vendor/wtransport-fork/VENDORED.md": {
     "decision": "no-default",
-    "digest": "3732407d75ca76ec2f03af775ab7b63a31b09da5f59e936addd0fe46ee56d574",
-    "reason": "vendor/wtransport-fork/VENDORED.md: Documents the explicit identifier width in the server example."
+    "digest": "3cbb83480795de77767486743ff828d406cb295c623d9d52e01371f5b969606b",
+    "reason": "vendor/wtransport-fork/VENDORED.md: Record the bounds on both example counters."
   },
   "file/crates/reference/src/load_client/probes.rs": {
     "decision": "no-default",
@@ -2666,7 +2666,7 @@
   },
   "file/vendor/wtransport-fork/wtransport/examples/server.rs": {
     "decision": "no-default",
-    "digest": "07f3b03295562647903a9c58fda5c08cf2c202bc1dbfe11895e1b1861c34e225",
+    "digest": "4f553df4950f2338b3354d3942d8a1da75c400f774ab6d69ac772db10e80cf15",
     "reason": "vendor/wtransport-fork/wtransport/examples/server.rs: Uses a u64 counter for log identifiers in the vendored example only."
   },
   "file/tools/bench/parked-sends.ts": {
@@ -2693,5 +2693,10 @@
     "decision": "no-default",
     "digest": "cea241c34247772fc07c7b7cea07478e201241aac33fd633e0f0ce78fb4fe1c6",
     "reason": "crates/native/src/client_stream/sink_bridge/teardown.rs: Keep sink pins and release callbacks under the owning environment without modifying configuration."
+  },
+  "file/vendor/wtransport-fork/wtransport/examples/full.rs": {
+    "decision": "no-default",
+    "digest": "e76dd7104bcb6ebbd9859d650910b488cd90800f72d05b15f294d02b9fe59927",
+    "reason": "vendor/wtransport-fork/wtransport/examples/full.rs: Bound the example connection log counter at u64::MAX."
   }
 }
