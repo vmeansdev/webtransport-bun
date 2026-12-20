@@ -530,7 +530,7 @@
     "sha256": "fb3378727dbec330030d14eb4f175eb03de073e4799c51a6b0a4be65c2324ca5"
   },
   "crates/native/src/client_stream/budget.rs": {
-    "sha256": "3b0a5bd5328539ec45f9a1d7ebdd1fbc83f9e79f5592d2f387427b26dcf09aca"
+    "sha256": "022632ca684a8c273782304cca8e4250fa952283413f04999ea4e534050f8c62"
   },
   "crates/native/src/client_stream/chunk.rs": {
     "sha256": "3dcf16c7e00dcf6bd273aeeeb3a1adc45da6f15c7ad53923b76efb06a8b16af2",
@@ -1556,7 +1556,7 @@
     ]
   },
   "crates/native/src/server_accept/datagram_loop.rs": {
-    "sha256": "6859ca9f5d6d74167dce8f3ea7e0df6c4f7767157d2280a21012a4417eff00ab"
+    "sha256": "75edbeafb1cf7dd744f69c7b87c8063f967813d56e0bfdd3d69f6f2f50794829"
   },
   "crates/native/src/server_accept/handshake.rs": {
     "sha256": "226915c7904f470bc88a8cb406336f5e8dff6a91d5c5e66dd7ab53e5d77e17c2"
@@ -1583,7 +1583,7 @@
     ]
   },
   "crates/native/src/server_accept/session_driver.rs": {
-    "sha256": "d39b9a5ea88fc524c3ca038683efa5552ceb0b6a70821ab92f3c7683d9edc6ab",
+    "sha256": "565501a58411924d7721fa78f840054ae2257e9e88e0280637a808de7647d7ab",
     "candidates": [
       "if shutdown.has_changed().unwrap_or(true) {"
     ]
@@ -1621,7 +1621,7 @@
     ]
   },
   "crates/native/src/server_metrics/counters.rs": {
-    "sha256": "e8b2e02630ab3013d12fd1def0bfbf829faef6c85e9fca1ba9d37d2a08ef1fa1"
+    "sha256": "ac7fe162a5d1daea84c828d1057b11ddde80525814eefac191202c44504cd2be"
   },
   "crates/native/src/server_metrics/snapshot.rs": {
     "sha256": "8ea0f6ae76aab14921fb69ec9acc42128760dd64b5449a1605448a6fb83efdbc",
@@ -1864,7 +1864,7 @@
     ]
   },
   "crates/native/src/session/datagrams_park.rs": {
-    "sha256": "1db166656fbd61f58b1e5ca3908095baabe21a043616a613a529d8cf175bb13a"
+    "sha256": "a81e83372dda8c7109d24a96540452bd81fd84f29ac78d06510f26545d9a87e4"
   },
   "crates/native/src/session/datagrams_recv.rs": {
     "sha256": "14bb1108508670b9674acd8c5a955607d81575048eda0d7e565b35c7f0bbccd7",
@@ -1873,7 +1873,7 @@
     ]
   },
   "crates/native/src/session/datagrams_send.rs": {
-    "sha256": "7526fbaea99e75d5b410ec48a62a613561c70b1360e1816f43fb71a0af73d726"
+    "sha256": "81ff765c2f036158153a8ea85749c1162187faeec655bc38d8b642c6e2009a70"
   },
   "crates/native/src/session/registry_lifecycle_tests.rs": {
     "sha256": "e92340783440bc04f9f82a9aebd04c2629666c34b9acb4bdf5226ce48db88084",
@@ -1941,7 +1941,7 @@
     ]
   },
   "crates/native/src/session_registry.rs": {
-    "sha256": "24558bb1faaf963dd9a2b32277a2163405435216c33a7e92c74a181991f736c8",
+    "sha256": "41b04976e8ee7d70563b5d110ca4c148171d583f14759d7c8f7cd946f8501dcf",
     "candidates": [
       "pub(crate) const DGRAM_CHANNEL_CAPACITY: usize = 2048;",
       "const STREAM_ACCEPT_CAPACITY: usize = 256;",
@@ -1958,10 +1958,10 @@
     ]
   },
   "crates/native/src/session_registry/datagram_capacity.rs": {
-    "sha256": "4bce12d75b660ef363d9f41437bd4b2aee48345610a7de0506e4fa3472f5b200"
+    "sha256": "053edd19849a1e5915443d4e72e0c51975f0c0edbf32c2cb0903e56afc08ff22"
   },
   "crates/native/src/session_registry/datagram_slot.rs": {
-    "sha256": "166ae624e8688082a752b2e689cae60d61fdab15fa01326e6dff59bc871c993f",
+    "sha256": "68ec6cdf0b8ee955c203ca0f974f1bb53595cf79cdce45438df21702d481c76b",
     "candidates": [
       "pub(super) const TRANSPORT_DATAGRAM_BACKING_ESTIMATE: usize = 1500;",
       "pub(crate) const TRANSPORT_ZERO_COPY_MIN_PAYLOAD: usize = TRANSPORT_DATAGRAM_BACKING_ESTIMATE / 2;"
@@ -1975,10 +1975,10 @@
     ]
   },
   "crates/native/src/session_registry/lifecycle.rs": {
-    "sha256": "869c5c5d4e6a7db5776b2fd4b9d4a4dfec99ead4b8affd95bf92e11903252e4f"
+    "sha256": "609a75d0f293cd47fb8bcc1c09e50af654407f55337e68efcd4f93abf67ec55c"
   },
   "crates/native/src/session_registry/ops.rs": {
-    "sha256": "006924a053f7467f5a1bb1f982d5839dd025992c61af3385c2d36837b060ac42",
+    "sha256": "5fda5ce181cf517da440991497b861c76280f8aa8a5b11b3252118528968989e",
     "candidates": [
       "let mut agg = crate::metrics::QuicAggregate::default();",
       "let (dgram_tx, dgram_rx) = mpsc::channel(DGRAM_CHANNEL_CAPACITY);",
@@ -1990,14 +1990,14 @@
     ]
   },
   "crates/native/src/session_registry/send_line.rs": {
-    "sha256": "8a36a325f3ad134c0c80b4acb0806270ade1b585733d80d0f551d7c0ff4f0d43",
+    "sha256": "9d0ee91af171d20730589e0775432403ee7195576236c81c6dcabefdc24632a5",
     "candidates": [
       "self.tickets.lock().unwrap_or_else(|e| e.into_inner())",
       "parked_at_call: false,"
     ]
   },
   "crates/native/src/session_registry_tests.rs": {
-    "sha256": "5d0db30b0f53707af8abf4072e65b96b4fe298fbc2fb364d7631361eea4f7437",
+    "sha256": "351a9fe22f0caaa24ab9ac85e8f96c40ded07fb8cb21808f9fa9ce55405ab461",
     "candidates": [
       "const GLOBAL_MAX: u64 = 1 << 20;",
       "const SESSION_MAX: u64 = 1 << 18;",
@@ -2017,7 +2017,13 @@
       "..crate::limits::Limits::default()",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let sm = Arc::new(SessionMetrics::default());",
+      "Arc::default(),",
       "let observed = Arc::new(ObservedWake::default());",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "let sm = Arc::new(SessionMetrics::default());",
+      "Arc::default(),",
+      "Arc::new(ObservedWake::default()),",
+      "Arc::new(ObservedWake::default()),",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let sm = Arc::new(SessionMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
@@ -2067,8 +2073,9 @@
       "backpressure_timeout_ms: 1,",
       "Arc::default(),",
       "Arc::default(),",
-      "Arc::default(),",
       "let metrics = Arc::new(ServerMetrics::default());",
+      "let metrics = Arc::new(ServerMetrics::default());",
+      "Arc::default(),",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let metrics = Arc::new(ServerMetrics::default());",
       "let sm = Arc::new(SessionMetrics::default());",
@@ -2077,7 +2084,7 @@
     ]
   },
   "crates/native/src/session_tests.rs": {
-    "sha256": "ce72ae8899a6e590935f0675e04fc03fb962ee94dde3bbccbb6c85a1cffa3578",
+    "sha256": "c05f4c64912278f094c6e290856a55e4cdba62883698382465f0f3c40f60333e",
     "candidates": [
       "const CLOSED: DiscardFault = DiscardFault::Stream(StreamFault::Code(\"E_SESSION_CLOSED\"));",
       "const RESET: DiscardFault = DiscardFault::Stream(StreamFault::Code(\"E_STREAM_RESET\"));",

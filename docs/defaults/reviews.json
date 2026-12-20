@@ -211,23 +211,23 @@
   },
   "file/crates/native/src/session/datagrams_park.rs": {
     "decision": "no-default",
-    "digest": "ca3e401891e0e369477d2a7a326856a01ac3063e5d4f90492787c1e1f656be48",
-    "reason": "crates/native/src/session/datagrams_park.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "8170b77068ed9402f150b52e302a721f5030eff18752f196f82ae17a6031f36c",
+    "reason": "crates/native/src/session/datagrams_park.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: parked sends join the line and release credit through SessionMetrics, not a passed notifier. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry.rs": {
     "decision": "no-default",
-    "digest": "4e7eb2991b497fddc86caf282b7cf172ff4324e3d42a927987be7fff9b601298",
-    "reason": "crates/native/src/session_registry.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
+    "digest": "a7fa8bf31c962f93387af17bbf122e9b2e5b526ba2a3d2e19c4c13a00a307428",
+    "reason": "crates/native/src/session_registry.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: SessionMetrics gains capacity_notify and SessionState drops its copy of it. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry/send_line.rs": {
     "decision": "no-default",
-    "digest": "8387abab2344406588a7e855312e2cd8878131609a3057b94258b9b5a6a96a9f",
-    "reason": "crates/native/src/session_registry/send_line.rs: wave 2 — 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed."
+    "digest": "5af63dccec7d5b65bc807e5bc6d920d2a35921b73790de7498a1364b65b9dc7a",
+    "reason": "crates/native/src/session_registry/send_line.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: the send line wakes the session's notifier through SessionMetrics. No shipped default is added or changed."
   },
   "file/crates/native/src/session_registry_tests.rs": {
     "decision": "no-default",
-    "digest": "a9e40446b8bacb4e460d4994760380f5de85eff06c864ff1866ed94b25d548da",
-    "reason": "crates/native/src/session_registry_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
+    "digest": "7b718f99d905ba9cf9eccc91efb5661810b5248a8acc033a053b91e3f29736d1",
+    "reason": "crates/native/src/session_registry_tests.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: tests for the targeted wakes (counting wakers, behind-the-line send, same-session stream release); test code only. No shipped default is added or changed."
   },
   "file/crates/wasm/src/endpoint_tests/helpers.rs": {
     "decision": "no-default",
@@ -371,8 +371,8 @@
   },
   "file/crates/native/src/client_stream/budget.rs": {
     "decision": "no-default",
-    "digest": "0c7f0179e9f311378120567531a7b01f1258d61c9efb84b8653d344babe9e691",
-    "reason": "crates/native/src/client_stream/budget.rs: No shipped default value changes. Commits: Keep a stream's receive budget in one slot instead of two locked options; Wake datagram sends when stream data frees the global budget so none waits for its deadline; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "58f73199c66b3017935f39e9f61106ccbdf69fd9b153a0c7f7bca2d4e627b599",
+    "reason": "crates/native/src/client_stream/budget.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: a receive release and rollback also wake the session's own datagram capacity notifier. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/write_admit.rs": {
     "decision": "no-default",
@@ -491,8 +491,8 @@
   },
   "file/crates/native/src/session_tests.rs": {
     "decision": "no-default",
-    "digest": "3e365a77d28235ae7ceed7f243cb39473a9707e6361ca4ce3af9ddeff4fbad96",
-    "reason": "crates/native/src/session_tests.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
+    "digest": "0c0ca705a3d4c23390b3117e8d797667461b92cd04de82215d50c5270bedab98",
+    "reason": "crates/native/src/session_tests.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: the receive-loop skip test wakes the notifier the loop parks on; test code only. No shipped default is added or changed."
   },
   "file/tools/load/rss-cycle-repeat.ts": {
     "decision": "no-default",
@@ -551,8 +551,8 @@
   },
   "file/crates/native/src/server_metrics/counters.rs": {
     "decision": "no-default",
-    "digest": "22b0d2e2138759d2a3f4f888087a764dc63b3f9ada286a94002b167c931dc431",
-    "reason": "crates/native/src/server_metrics/counters.rs: wave 2 — 3e03138e Type log levels and redaction and copy the peer's authority only where a line shows it. No shipped default is added or changed."
+    "digest": "fba2ac57094f8346b44a33a28dd4dd661f72ba8ed9772b03be3b87eefd33fbd3",
+    "reason": "crates/native/src/server_metrics/counters.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: release_datagram_capacity takes the SessionMetrics and wakes its capacity notifier. No shipped default is added or changed."
   },
   "file/crates/native/src/client_stream/guard.rs": {
     "decision": "no-default",
@@ -631,8 +631,8 @@
   },
   "file/crates/native/src/session_registry/ops.rs": {
     "decision": "no-default",
-    "digest": "a93f6de840f2005d1cfda577ecf7f058848dc928f06ffcd72d5f9416bb0fb374",
-    "reason": "crates/native/src/session_registry/ops.rs: phase 8 audit — 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently. No shipped default is added or changed."
+    "digest": "7e1494e600909ca80d905f8ac909e1bbfd903f04804ad6b03fb51a561d874b37",
+    "reason": "crates/native/src/session_registry/ops.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: insert derives the datagram notifier from SessionMetrics; send state and InsertedSession drop their copies. No shipped default is added or changed."
   },
   "file/vendor/quinn-proto-fork/src/config/transport.rs": {
     "decision": "no-default",
@@ -1416,8 +1416,8 @@
   },
   "file/crates/native/src/server_accept/datagram_loop.rs": {
     "decision": "no-default",
-    "digest": "818411bad472fe4c563c14de50943a12314b9cf4e9062b322f4bab2c53534c31",
-    "reason": "crates/native/src/server_accept/datagram_loop.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap. No shipped default is added or changed."
+    "digest": "348311555f07deb1b180a8594d7f12b9589f6f1e21dac6aacaf10303a2d676f5",
+    "reason": "crates/native/src/server_accept/datagram_loop.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: the datagram receive loop parks on its session's notifier only, read from SessionMetrics. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/handshake_tests.rs": {
     "decision": "no-default",
@@ -1431,8 +1431,8 @@
   },
   "file/crates/native/src/server_accept/session_driver.rs": {
     "decision": "no-default",
-    "digest": "010a297d4dc828847fef9b66e750f7523e16526c1c9d7dd35b5a859943283709",
-    "reason": "crates/native/src/server_accept/session_driver.rs: phase 8 audit — ff153fe9 Move WriteError and SessionEnd into their own modules so write_gate.rs and session_driver.rs fit the 300-line structure cap; 5143dc95 Contain the quinn calls in a panicked session's teardown so a poisoned connection mutex cannot abort the process; 6d6ebe4a Pass a session's arrival as an Ordinary or EarlyData value instead of a bare bool so a registry insert cannot swap it silently; 0c3e4370 Track a server session's end as one Open, Settled or Finished state instead of two booleans so an impossible pair cannot be written. No shipped default is added or changed."
+    "digest": "5d9431d332def3b8aaa94dfe70ead2e9591595ffbeb4dbc92f0ed571ab5d60ae",
+    "reason": "crates/native/src/server_accept/session_driver.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: the receive loop no longer takes a separately passed notifier. No shipped default is added or changed."
   },
   "file/crates/native/src/server_accept/stream_accept.rs": {
     "decision": "no-default",
@@ -1486,8 +1486,8 @@
   },
   "file/crates/native/src/session/datagrams_send.rs": {
     "decision": "no-default",
-    "digest": "d9943079e4e462805b69d6cac49ab06c44f117839bf6c1d67cbeee63ac340370",
-    "reason": "crates/native/src/session/datagrams_send.rs: No shipped default value changes. Commits: Move paced mirror targets and payload into the job instead of copying; Name the session registry's lookup results so callers bind fields, not tuple positions; Type datagram send refusals so the would-block signal is not a code compared as text; Refuse datagrams the path cannot carry so one oversized payload cannot end a session's sends"
+    "digest": "6d3af0c5eb3db0655405c5f8a8d13cad1728e21d5204100574757832b6efaa71",
+    "reason": "crates/native/src/session/datagrams_send.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: a refused send releases credit through SessionMetrics, not a passed notifier. No shipped default is added or changed."
   },
   "file/crates/native/src/session/registry_lifecycle_tests.rs": {
     "decision": "no-default",
@@ -1506,8 +1506,8 @@
   },
   "file/crates/native/src/session_registry/datagram_capacity.rs": {
     "decision": "no-default",
-    "digest": "4bb863a18d1666363fe44768858c7d8e1244389e9c4d69b7a559efa23c3fbf70",
-    "reason": "crates/native/src/session_registry/datagram_capacity.rs: wave 2 — 215414b9 Record the wave-2 exceptions at their sites; 81a80b86 Charge a server datagram batch its whole payload at the call. No shipped default is added or changed.; phase 6 native edition 2024 — 2ade8854 Reformat the native crate under rustfmt style edition 2024 and re-anchor probe 5676. No shipped default is added or changed."
+    "digest": "bccaab6ae3d095c72c3794f5231fc511fdea7867af236b791d575d4803478a13",
+    "reason": "crates/native/src/session_registry/datagram_capacity.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: a parked send keeps the server-wide wake only after a Global refusal. No shipped default is added or changed."
   },
   "file/crates/native/src/socket_witness.rs": {
     "decision": "no-default",
@@ -2603,5 +2603,15 @@
     "decision": "no-default",
     "reason": "crates/native/src/client_stream/core_tests.rs: phase 8h group 3 — tests that a stream call's future outlives its handle; SETTLES is a test timeout, not a shipped default. No shipped default is added or changed",
     "digest": "8bade9c89809d1ba84641c4b47079b12f510f455a4a1057971a37db450da3845"
+  },
+  "file/crates/native/src/session_registry/datagram_slot.rs": {
+    "decision": "no-default",
+    "digest": "72907a3dd37b5742ba99069f34f98d5a15dedddf0dbc85e01432317dbb050396",
+    "reason": "crates/native/src/session_registry/datagram_slot.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: reservations release through SessionMetrics instead of holding their own notifier. No shipped default is added or changed."
+  },
+  "file/crates/native/src/session_registry/lifecycle.rs": {
+    "decision": "no-default",
+    "digest": "2483de80bbf3a2523f1438b11133c060903891312fdb52066f501cb1f8c6617b",
+    "reason": "crates/native/src/session_registry/lifecycle.rs: exception 4.38 fix — 357a14b4 wakes a parked datagram waiter only for what can free it: session close wakes the notifier SessionMetrics owns. No shipped default is added or changed."
   }
 }
