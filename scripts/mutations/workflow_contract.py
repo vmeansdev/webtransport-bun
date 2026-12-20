@@ -61,7 +61,7 @@ def verify(text, routes):
     bun_i, bun = action("oven-sh/setup-bun", "Bun setup")
     install_i, install = find(lambda s: s.get("run") == "bun install --frozen-lockfile", "Bun dependencies")
     require(bun.get("if") == install.get("if") == "runner.os == 'Linux'" and
-            bun.get("with", {}).get("bun-version") == "1.4.5" and rust_i < bun_i < install_i, "Bun setup order")
+            bun.get("with", {}).get("bun-version") == "1.5.0" and rust_i < bun_i < install_i, "Bun setup order")
     setup_i, setup = find(lambda s: "scripts/install-wasm-ubuntu.sh" in s.get("run", ""), "WASM setup step")
     expression = setup.get("if", "")
     terms = [term.strip() for term in expression.split("||")]

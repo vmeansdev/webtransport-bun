@@ -72,7 +72,7 @@ function campaign(sessions: number, pid: number, delta: number) {
 			addonOverride: false,
 			glibc: null,
 		},
-		bunVersion: "1.4.5",
+		bunVersion: "1.5.0",
 		rustcVersion: "rustc 1.100.1",
 		serverReceiveRuntimeRequested: null,
 		loadClientEnv: { probeTimeoutMs: null, clientBinOverridden: false },

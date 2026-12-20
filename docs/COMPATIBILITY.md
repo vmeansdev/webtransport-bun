@@ -7,7 +7,7 @@ commit-bound passing evidence.
 
 ## Runtime targets
 
-- **Bun**: the package minimum is 1.3.14. CI exercises the full package suite at that minimum on Linux and uses 1.4.5 in the three-OS matrix. Candidate evidence is pending.
+- **Bun**: only stable 1.5.x releases are targeted. CI exercises 1.5.0 in the full Linux suite and the three-OS matrix. Candidate evidence is pending.
 - **Node**: `>= 18` (`engines.node` in the package). The CI package-consumer
   job runs on Node 18.20.4, 20.19.0 and 22.23.1 (evidence pending)
 - **Deno**: npm + Node-API addon support target. The same job runs on Deno
@@ -111,9 +111,9 @@ skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` and
 `webtransport-like.test.ts` (the `packages/webtransport/test/wasm/`
 directory in `bun run test:wasm`, with a count guard of at least 22);
 `wasm-native-interop.test.ts` also runs on its own through
-`bun run test:wasm:interop`. The same Linux job exercises the full suite with Bun 1.3.14.
+`bun run test:wasm:interop`. The same Linux job exercises the full suite with Bun 1.5.0.
 The coverage workflow builds both WASM artifacts before running the package
-suite with Bun 1.4.5 and collecting LCOV. See
+suite with Bun 1.5.0 and collecting LCOV. See
 `docs/release-status.json` → `support.scopeLimits`.
 
 | Scenario | Environment | Status |

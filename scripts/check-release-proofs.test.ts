@@ -330,7 +330,7 @@ test("R5P4 smoke requires runtime identity and a single terminal marker", () => 
 			"20.19.0",
 		),
 	).not.toThrow();
-	expect(() => verifyRuntime("bun", "1.4.5", "20.19.0")).not.toThrow();
+	expect(() => verifyRuntime("bun", "1.5.0", "20.19.0")).not.toThrow();
 	expect(
 		() => verifyRuntime("node", "v18.20.4", "20.19.0"),
 		"runtime version must match CI lane",

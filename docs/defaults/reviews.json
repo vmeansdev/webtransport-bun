@@ -1,8 +1,8 @@
 {
   "file/.github/workflows/test.yml": {
     "decision": "no-default",
-    "digest": "dd82450a5677df099e636ec197e1d82009985f839a2f343cccff53939d8084cd",
-    "reason": ".github/workflows/test.yml integration review: Strict Linux and dedicated macOS Clippy, Windows linting and vendor caches affect CI only."
+    "digest": "5a3159d7ca9004a81ec7e33f5e81fddb5778e808165760df4f6190c6353eefd6",
+    "reason": ".github/workflows/test.yml: Pin stable Bun 1.5.x in release tooling and version fixtures without changing transport defaults."
   },
   "file/crates/native/src/client_stream/send_admission_server.rs": {
     "decision": "no-default",
@@ -181,13 +181,13 @@
   },
   "file/tools/load/scale-residency.test.ts": {
     "decision": "no-default",
-    "digest": "125250422dd90db38d072950e12d98b980f9d1766824ac438f19ac34d8bbebd4",
-    "reason": "New test: joinDiag-suffixed incomplete-tasks stderr and embedded incomplete-tasks probe diagnostic stay fatal in checkPrimary; control line proves allowance path still passes."
+    "digest": "07ad95eef44c19c8ae09e7128258cf1fdeb7c5d5b6b9311b93171ace4f5ae743",
+    "reason": "tools/load/scale-residency.test.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
   },
   "file/tools/load/scale-residency.ts": {
     "decision": "no-default",
-    "digest": "e16c46cce73b6dd452eed380f7c356ec7a6bbaa277169d1bc8723cf6da5ec0db",
-    "reason": "Residency acceptance predicate now requires a rustc 1.100.1 label; 1.95.0 evidence is no longer promotable."
+    "digest": "2dd598bbb31edaac8e3e30617d24702eb2fbfdf2a99101c352d7281e8e462c50",
+    "reason": "tools/load/scale-residency.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
   },
   "file/crates/reference/src/g6_protocol.rs": {
     "decision": "no-default",
@@ -196,8 +196,8 @@
   },
   "file/scripts/check-defaults.test.py": {
     "decision": "no-default",
-    "digest": "c0be96e4fefeb4638544f4647216304f2e6de34b4768237d55aa645685d6ddc0",
-    "reason": "Require the intended drift rejection and positive controls on the registry fixture. No implementation settings changed."
+    "digest": "5fcebf6f23772a2856264e1af1f7a75a3bc87d259e476ca81acde69c3ef4558c",
+    "reason": "scripts/check-defaults.test.py: Pin stable Bun 1.5.x in release tooling and version fixtures without changing transport defaults."
   },
   "file/crates/native/src/rate_limit/acquire.rs": {
     "decision": "no-default",
@@ -236,13 +236,13 @@
   },
   "file/tools/load/soak-addon.test.ts": {
     "decision": "no-default",
-    "digest": "d7762485bdc10fa48e830399169ae56b4e9b5d3be27f9105e719459ce61310ab",
-    "reason": "Positive soak/segment/runtime fixtures follow 1.100.1; the Bun 1.3.13 negative leak fixture and synthetic hashes preserved; workflow-contract expectation tracks soak-long.yml's new pin."
+    "digest": "0edc86a2a51b0e6fc20c5fd170b0f5380bcafe161e8a4f716b0a730c2d57b0e9",
+    "reason": "tools/load/soak-addon.test.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
   },
   "file/tools/load/soak-addon.ts": {
     "decision": "no-default",
-    "digest": "40a6c39b8fcf51a31110e38ea7416b047f406e3145e20fe35cbd921b9095893e",
-    "reason": "Require canonical safe runtime versions and coherent complete lsof reports before using soak measurements."
+    "digest": "d2719cc59c2ca55560c2060f40d8432d0360f096ce94212cbd8c73012a87e667",
+    "reason": "tools/load/soak-addon.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
   },
   "file/crates/native/src/client_stream/send_admission_server_tests.rs": {
     "decision": "no-default",
@@ -961,8 +961,8 @@
   },
   "file/tools/load/verify-warmup.test.ts": {
     "decision": "no-default",
-    "digest": "b01c8e339d9cc63ab8109281ed1ffb1d92e0c1c903f690691f240556b231842f",
-    "reason": "Synthetic warmup toolchain fixture follows the 1.100.1 pin."
+    "digest": "f0905e55b2d74612fd72a6ca80f44cab18511496b6199a063d3253d83e5f9d51",
+    "reason": "tools/load/verify-warmup.test.ts: Qualify only Bun 1.5 evidence with the same memory, traffic and recovery thresholds."
   },
   "file/crates/native/src/ack_cadence.rs": {
     "decision": "no-default",
@@ -1031,8 +1031,8 @@
   },
   "file/.github/release-toolchain.json": {
     "decision": "no-default",
-    "digest": "ede1781894eeda9aa1da8b56a960d406b620ea6acc3e290807a13e72521f46f0",
-    "reason": "Release-toolchain inventory rust entry moved to 1.100.1 so CI, evidence gates and external runners select the same pinned stable."
+    "digest": "267adcba2c014b939a2ba4a7cd57ec34dac6e705e2f42c4dccc0640029585bd3",
+    "reason": ".github/release-toolchain.json: Pin stable Bun 1.5.x in release tooling and version fixtures without changing transport defaults."
   },
   "file/tools/bench/bench-lib.test.ts": {
     "decision": "no-default",
@@ -2451,8 +2451,8 @@
   },
   "file/package.json": {
     "decision": "no-default",
-    "digest": "538095e6e8b0c3fa762073572065e5ba4e19e159af25ab20d469c8092a24fbc0",
-    "reason": "package.json: no shipped default is added or changed; phase 7 enforcement — adds the check:rust script, the local Rust gate (fmt, strict clippy, lint policy, fast repo gates); no shipped default is added or changed"
+    "digest": "f20b3f181301cafb4ab5e419c725ba27ab83e8442f37c33798b40d847ee7f4c9",
+    "reason": "package.json: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
   },
   "file/crates/native/src/client/tls_pinning.rs": {
     "decision": "no-default",
@@ -2628,5 +2628,25 @@
     "decision": "no-default",
     "digest": "b2fdfe3ea970479327bf3517c0bb4e0cc63e0d3d88e7fbd8027c504cac891b8f",
     "reason": "tools/load/procfs-observer-selftest.py integration review: Exercise long and interrupted sleeps, wall cutoff, CPU exhaustion and the number of completed observer samples with fake clocks and live process controls."
+  },
+  "file/bun.lock": {
+    "decision": "no-default",
+    "digest": "55873a7238952a31c39fd11d6aabc0eff5cff9fc10f580a5e0440e6a9273a47c",
+    "reason": "bun.lock: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
+  },
+  "file/packages/webtransport/package.json": {
+    "decision": "no-default",
+    "digest": "20dbc8a22cf215f0fc5b476c621e896cdafd36a141ef86be4a7d2c017d23b2bf",
+    "reason": "packages/webtransport/package.json: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
+  },
+  "file/tools/interop/bun.lock": {
+    "decision": "no-default",
+    "digest": "14e1ff5c93714a32c97efbfe72252e022e6fa209fc8d7f15842452d865053cb9",
+    "reason": "tools/interop/bun.lock: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
+  },
+  "file/tools/interop/package.json": {
+    "decision": "no-default",
+    "digest": "08dcb8fcd43de67ca52adcb3128dfb5a4908734de46727f0bd2ec6823b764881",
+    "reason": "tools/interop/package.json: Align the Bun engine range or type dependencies with 1.5 without changing transport defaults."
   }
 }

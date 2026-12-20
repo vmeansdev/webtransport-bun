@@ -16381,7 +16381,7 @@
     "if (!bunVersionAtLeast(segment.toolchain.bun.split(\".\").slice(0,3).join(\".\"), MIN_BUN_VERSION)) {",
     "tools/load/soak-addon.test.ts",
     "soak runtime requires",
-    "invalid evidence runtime 1.3.14.canary"
+    "invalid evidence runtime 1.5.0.canary"
   ],
   "5086": [
     "tools/load/soak-addon.ts",

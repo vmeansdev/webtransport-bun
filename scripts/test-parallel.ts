@@ -84,7 +84,7 @@ if (files.length === 0) {
 	process.exit(2);
 }
 
-// Bun 1.3.14 and 1.4.5 emit one JUnit suite per nonempty file. A
+// Bun 1.5.0 emits one JUnit suite per nonempty file. A
 // nested test command can print its own summary, even before an early exit.
 const reportsRoot = mkdtempSync(join(tmpdir(), "bun-pool-"));
 process.once("exit", () =>

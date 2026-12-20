@@ -3,7 +3,7 @@
 Map and non-negotiable invariants for working in `webtransport-bun`. Detailed specifications, defaults, and operational workflows live in `docs/`.
 
 ## Project scope
-- **Goal:** Production-ready WebTransport for **Bun >= 1.3.14** (primary) plus **Node** and **Deno** on **macOS, Linux, and Windows**, backed by a Rust `napi-rs` + `wtransport` native addon and a sans-IO `quinn-proto` WASM engine (`crates/wasm/`).
+- **Goal:** Production-ready WebTransport for **Bun 1.5.x** (primary) plus **Node** and **Deno** on **macOS, Linux, and Windows**, backed by a Rust `napi-rs` + `wtransport` native addon and a sans-IO `quinn-proto` WASM engine (`crates/wasm/`).
 - **Capabilities:** In-process server & client, datagrams with Promise backpressure, uni/bidi Node streams (`Readable`/`Writable`/`Duplex`), and W3C client-facade parity.
 - **Non-goals:** Transparent reverse proxying; implementing QUIC from scratch.
 

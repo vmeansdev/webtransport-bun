@@ -92,7 +92,7 @@ Use `replaceSniCerts()` when you want to swap the full hostname map while preser
 
 ## Requirements
 
-- Bun >= 1.3.14, Node >= 18 (CI tests 18.20.4, 20.19.0 and 22.23.1), or Deno
+- Bun 1.5.x, Node >= 18 (CI tests 18.20.4, 20.19.0 and 22.23.1), or Deno
   (CI tests 2.9.3)
 - TLS certificate and key (PEM format)
 - The UDP port you pass as `port` open in your firewall (there is no default;

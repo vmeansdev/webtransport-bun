@@ -74,7 +74,7 @@ function fixture(pid = 1, t = 0): Campaign {
 	const ready = sample(t + 2, 64, 16);
 	return {
 		source: { dirty: false, sha: "a".repeat(40) },
-		bunVersion: "1.4.5",
+		bunVersion: "1.5.0",
 		rustcVersion: "rustc 1.100.1 (test)",
 		loadClientEnv: { probeTimeoutMs: null, clientBinOverridden: false },
 		transportPolicy: {

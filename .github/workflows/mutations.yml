@@ -183,7 +183,7 @@ jobs:
       - if: runner.os == 'Linux'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: "1.4.5"
+          bun-version: "1.5.0"
       - if: runner.os == 'Linux'
         run: bun install --frozen-lockfile
       - if: matrix.shard == 'wasm-fixtures' || matrix.shard == 'engine-pairs' || matrix.shard == 'engine-pairs-b'
@@ -191,6 +191,10 @@ jobs:
           rustup target add wasm32-unknown-unknown
           bash scripts/install-wasm-ubuntu.sh
           cargo install wasm-bindgen-cli --version 0.2.121 --locked
+      - if: runner.os == 'Linux' && matrix.shard == 'core'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.17.0"
       - name: Run supported probes against the PR head
         run: python -B scripts/mutations/run.py --shard ${{ matrix.shard }} --output mutation-results
       - if: always()

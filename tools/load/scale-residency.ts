@@ -75,7 +75,7 @@ export function matchesProfile(a: Campaign): boolean {
 		h.serverWorkers === "6" &&
 		h.tokioWorkers === "2" &&
 		h.batch === "64" &&
-		a.bunVersion === "1.4.5" &&
+		a.bunVersion === "1.5.0" &&
 		a.rustcVersion?.startsWith("rustc 1.100.1 ") === true &&
 		a.serverReceiveRuntimeRequested === "dedicated" &&
 		a.loadClientEnv.clientBinOverridden === false &&

@@ -171,7 +171,7 @@ describe("release evidence lifecycle", () => {
 						workflowName: "test",
 						jobs: [
 							{
-								name: "test (ubuntu-24.04, 1.4.5)",
+								name: "test (ubuntu-24.04, 1.5.0)",
 								status: "completed",
 								conclusion: "success",
 							},
@@ -722,7 +722,7 @@ describe("release evidence lifecycle", () => {
 					artifact: `release-evidence-native-gates-${os}`,
 					jobs: ["ubuntu-24.04", "macos-latest", "windows-latest"].map(
 						(platform) => ({
-							name: `test (${platform}, 1.4.5)`,
+							name: `test (${platform}, 1.5.0)`,
 							status: "completed",
 							conclusion: "success",
 						}),

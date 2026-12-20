@@ -321,12 +321,13 @@ describe("CI compatibility and release gates", () => {
 	});
 
 	it("runs the entire package suite on the declared minimum with both WASM builds required", () => {
-		const floor =
-			WEBTRANSPORT_PACKAGE_JSON.engines?.bun?.replace(/^>=/, "") ?? "";
-		expect(RELEASE_TOOLCHAIN.bun).toContain(floor);
+		const floor = "1.5.0";
+		expect(WEBTRANSPORT_PACKAGE_JSON.engines?.bun).toBe(">=1.5.0 <1.6.0");
+		expect(RELEASE_TOOLCHAIN.bun).toEqual([floor]);
 		const steps = parseWorkflow(TEST_WORKFLOW).jobs?.wasm?.steps ?? [];
 		const setup = steps.findIndex(
 			(step) =>
+				step.name === "Set up the minimum supported Bun" &&
 				String(step.uses).startsWith("oven-sh/setup-bun@") &&
 				(step.with as Record<string, unknown>)["bun-version"] === floor,
 		);

@@ -105,7 +105,7 @@ class Register(unittest.TestCase):
         item = copy.deepcopy(entries[0])
         item["confidence"] = "partial"
         old = scan({"tools/load/campaign.ts": b"run(5)", "Cargo.lock": b"old"})
-        item["calibration"] = dict(fingerprint=digest(old), runtime="Bun 1.4.5",
+        item["calibration"] = dict(fingerprint=digest(old), runtime="Bun 1.5.0",
                                    allocator="glibc", method="cold", platform="Linux",
                                    revision=item["origin"], artifact="a" * 64)
         gate["freshness"]([item], old)

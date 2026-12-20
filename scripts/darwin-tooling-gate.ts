@@ -100,7 +100,7 @@ export async function collectCommand(
 if (import.meta.main) {
 	if (process.platform !== "darwin")
 		throw Error("Darwin tooling requires macOS");
-	if (Bun.version !== "1.4.5" || !Bun.which("lsof"))
+	if (Bun.version !== "1.5.0" || !Bun.which("lsof"))
 		throw Error("Darwin tooling prerequisites missing");
 	const result = await collectCommand(
 		[process.execPath, ...testArgs],

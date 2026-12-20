@@ -634,7 +634,7 @@ export function fuzzSmoke() {
 					"--test-name-pattern",
 					"WASM event decoder property harness",
 				],
-				"bun test v1.4.5 (a7733435c)",
+				"bun test v1.5.0 (a7733435c)",
 				[
 					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
 					"(pass) wasm resource governor (WASM limits) > WASM event decoder property harness preserves host-token release on unhandled datagrams and null events [0.09ms]",

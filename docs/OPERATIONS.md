@@ -605,10 +605,10 @@ drift. Its debug knobs:
   the knobs are recorded in the segment artifact (`debugKnobs`) so evidence
   readers can see when they were active.
 
-**Minimum Bun runtime: 1.3.14.** Bun `<= 1.3.13` permanently leaks one
+**Supported Bun runtime: 1.5.x.** Bun `<= 1.3.13` permanently leaks one
 `WritableStream` + rejection `Error` per stream whose close is rejected
 (peer STOP_SENDING racing a close). The soak harness refuses to record or
-aggregate evidence from older runtimes, and the library warns once at
+aggregate evidence outside the stable 1.5.x line, and the library warns once at
 startup on them.
 
 ## Troubleshooting
@@ -1264,7 +1264,7 @@ The rules that follow from the measurements, in order of leverage:
 
 - Client `connect()` surface: datagrams, bidi/uni streams, metrics, configurable limits
 - Configured target matrix: macOS + Linux + Windows (arm64/x64 on macOS, x64 on Linux/Windows)
-- Configured runtime matrix: Bun >= 1.3.14, Node, Deno
+- Configured runtime matrix: Bun 1.5.x, Node, Deno
 - Node-API addon portability applies across the configured runtime matrix
 
 ## Public internet deployment

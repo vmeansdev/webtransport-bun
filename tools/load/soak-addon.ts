@@ -138,7 +138,7 @@ const DEFAULT_SAMPLE_INTERVAL_MS = 30_000;
 // load-bidi stream takes) — enough to OOM a long soak. Segment evidence must
 // never be generated on such a runtime, and aggregation must reject segments
 // that were.
-const MIN_BUN_VERSION = "1.3.14";
+const MIN_BUN_VERSION = "1.5.0";
 
 /** Strict semver floor: every part must be a bare integer. Prereleases and
  * malformed strings fail closed (a "1.3.14-canary" predates the fix). */
@@ -163,9 +163,12 @@ export function bunVersionAtLeast(actual: string, floor: string): boolean {
  * analysis helpers only read artifacts produced elsewhere and stay importable
  * on any runtime. */
 function assertBunVersion(): void {
-	if (!bunVersionAtLeast(Bun.version, MIN_BUN_VERSION)) {
+	if (
+		!bunVersionAtLeast(Bun.version, MIN_BUN_VERSION) ||
+		bunVersionAtLeast(Bun.version, "1.6.0")
+	) {
 		throw new Error(
-			`soak-addon requires Bun >= ${MIN_BUN_VERSION} (found ${Bun.version}): ` +
+			`soak-addon requires Bun >= ${MIN_BUN_VERSION} and < 1.6.0 (found ${Bun.version}): ` +
 				"older runtimes leak WritableStreams on rejected close and " +
 				"invalidate long-soak memory evidence",
 		);
@@ -1832,10 +1835,12 @@ function validateSegment(segment: SegmentMetadata): void {
 	// Segments recorded on a WritableStream-leaking runtime are not evidence,
 	// no matter what verdict they carry; refuse them at aggregation too, not
 	// just at generation.
+	if (bunVersionAtLeast(segment.toolchain.bun, "1.6.0"))
+		throw new Error("soak evidence requires Bun >= 1.5.0 and < 1.6.0");
 	if (!bunVersionAtLeast(segment.toolchain.bun, MIN_BUN_VERSION)) {
 		throw new Error(
 			`segment ${segment.segmentIndex} was recorded on Bun ${segment.toolchain.bun}; ` +
-				`soak evidence requires Bun >= ${MIN_BUN_VERSION} (WritableStream leak on rejected close)`,
+				`soak evidence requires Bun >= ${MIN_BUN_VERSION} and < 1.6.0 (WritableStream leak on rejected close)`,
 		);
 	}
 	const expectedHash = sha256Hex({

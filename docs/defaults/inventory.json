@@ -1,9 +1,9 @@
 {
   ".github/release-toolchain.json": {
-    "sha256": "27081f57f3af8b5db40e96aeb12e25352a85268bbb52e2f001f7c761a014737b"
+    "sha256": "1df4cb1329db01a0315d3ae54ebb06c6dbb770291aa21c7e6646cbd786ce9603"
   },
   ".github/workflows/test.yml": {
-    "sha256": "8530af5daacf60ce4c0cb9870521cdd3b619bc6a66ba884d1124258f89abe31e"
+    "sha256": "c2143dcf6f75f3d56811bd11b65b178dd1936f1f2b645449798ebf8151879d42"
   },
   "Cargo.lock": {
     "sha256": "cb848297ae6899ab364775acabdd6798ad4aaee50e3beedeb4e3deb01933943c"
@@ -12,7 +12,7 @@
     "sha256": "53e15b5aba0a9dca1db639e250bd03dc777d276d24d279334134166bd8546cf1"
   },
   "bun.lock": {
-    "sha256": "f14288c89706bf5c020a8c79fb0dd467c7be294695bdb4b35881b5c3c653c525"
+    "sha256": "20a087e2b6092eb12085ae251bb88ef9042187684ad57b4c2a624d43222a15a3"
   },
   "crates/adversary/Cargo.toml": {
     "sha256": "384278cd04c376b81236f1c81a1e2b4cb15d53d666794cdef1a4b43cb432798d"
@@ -5271,10 +5271,10 @@
     ]
   },
   "package.json": {
-    "sha256": "607d50f8817c08c274ee0508be7f062808ce29dea1d8d8b61a32a1234bdfd3a6"
+    "sha256": "dac461a6b0bd276074f8ab7f2d4d9011fadaf14b6ef986d56d189eac4aa3279e"
   },
   "packages/webtransport/package.json": {
-    "sha256": "42c66d509c558235c30944b72d296f954521d3adad33d402b5019bd5db1a3bb3"
+    "sha256": "75c7f97918ba608a0711de7d0507995187006e92b077451d8ecbe62c9c993b01"
   },
   "packages/webtransport/src/index.ts": {
     "sha256": "6ebafe6502351dd7cfd667f26de96e8b3a3ceca48ba59aa09c1b65e2966d9a31"
@@ -6665,7 +6665,7 @@
     "sha256": "a5aed54c865e5f3ad0f117f805e60b0a928ddd268ac095b324fff5a11b8e253d"
   },
   "scripts/check-defaults.test.py": {
-    "sha256": "53d7680ebee170b75cab46322b76a5617aa80d1eb12077b4de282c4fa9a0d58a"
+    "sha256": "efd78e8f45336dea766574c461b6727afe6d1da095d71ece258e0f6ae04ad4f2"
   },
   "tools/bench/README.md": {
     "sha256": "60908e1767853da8fd7db99f5814b32b6287af83b8ff7ef5d1a59a88e38202f9"
@@ -7076,10 +7076,10 @@
     "sha256": "ad6c994f45c22abb1941bdb08fb5927b47179950eb3891a3914e66d309b8e533"
   },
   "tools/interop/bun.lock": {
-    "sha256": "b16566115026b3f21814b11ae0b57ba34ccff6c51d8d808db2e194c148cee1b9"
+    "sha256": "3f31a4777c9a2d17da2b72dee970155ac0c6915ed4a957c40162d126627a4006"
   },
   "tools/interop/package.json": {
-    "sha256": "f1bfd47333b63207498c7855ba65a42a00f0db40a6e7212ad61940779c1a2786"
+    "sha256": "103875044eceeff51573671f352496d5feb9d4f7e360338f471237416282120b"
   },
   "tools/iwa/bun.lock": {
     "sha256": "fe11656577712b9cb18dae85d95140e795094d5cd59807e6c09c29a88d6e71b6"
@@ -8468,7 +8468,7 @@
     ]
   },
   "tools/load/scale-residency.test.ts": {
-    "sha256": "4f0fa06b3ad6a7fa236c89c5e54541b631caf4f10ac6cb7ef3381fc103658b6a",
+    "sha256": "d4ce562ae3f0b49d802931b38bb4c18236579f3541ecbe7dad082951c969d3d9",
     "candidates": [
       "lazyFree: 0,",
       "sharedClean: 0,",
@@ -8614,7 +8614,7 @@
     ]
   },
   "tools/load/scale-residency.ts": {
-    "sha256": "52edbab7cc65dd949372e36311e1e232486b70d1f544b3eb7f9a65090d43e471",
+    "sha256": "c2294001c333a02bfcb85fb20fe116b1401adc59dd91ca7684db9d5a0f473639",
     "candidates": [
       "sessions: 10000,",
       "durationSec: 60,",
@@ -8668,7 +8668,7 @@
     ]
   },
   "tools/load/soak-addon.test.ts": {
-    "sha256": "5abc8ccdec66d2e1c85bd06c90a412fe7210746aa50469748a186e357e75c270",
+    "sha256": "aa0a6043e2f1d5d7cc663f57a94b511e5b79f79a12c86a27dedde7fd422513df",
     "candidates": [
       "const ROOT = join(import.meta.dir, \"..\", \"..\");",
       "const HARNESS = join(import.meta.dir, \"soak-addon.ts\");",
@@ -9225,7 +9225,7 @@
     ]
   },
   "tools/load/soak-addon.ts": {
-    "sha256": "896389007313d5f8217ad796f796aa8f1c7a609aebc05f10c4908886b3d06a86",
+    "sha256": "60a649cdf2f5acb6e8f157676a36694116863630fb12cc182bc14afd9c8df35e",
     "candidates": [
       "const ROOT = process.cwd();",
       "const CLIENT_BIN = `${ROOT}/target/release/load-client`;",
@@ -9247,7 +9247,7 @@
       "const OVERLAP_SKEW_MS = continuityLimit(",
       "const SEGMENT_MAX_SECONDS = 6 * 60 * 60;",
       "const DEFAULT_SAMPLE_INTERVAL_MS = 30_000;",
-      "const MIN_BUN_VERSION = \"1.3.14\";",
+      "const MIN_BUN_VERSION = \"1.5.0\";",
       "return [nums[0] ?? 0, nums[1] ?? 0, nums[2] ?? 0];",
       "const RELIEF_INTERVAL_MS = Number(",
       "process.env.SOAK_RELIEF_INTERVAL_MS ?? String(5 * 60_000),",
@@ -9440,7 +9440,7 @@
     "sha256": "8e21d749a4528bda102e050dbffec9773d5a3ab7fcbd5be9f003e747c1bc4b6b"
   },
   "tools/load/verify-warmup.test.ts": {
-    "sha256": "03e254f196aae4ba891d16a702a8a53c89941e2498f394ff9272e44a2605a868",
+    "sha256": "7ddb7d47d960b8c465c074610abfe64ccff7e150070b7681bec88aaaefe9ec9c",
     "candidates": [
       "count: 1,",
       "sumSecs: 0.001,",

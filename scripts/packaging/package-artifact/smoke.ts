@@ -17,7 +17,7 @@ export function verifyRuntime(
 	};
 	const observed = patterns[runtime].exec(version)?.[1];
 	const pinned = expectedNode
-		? { bun: "1.4.5", node: expectedNode, deno: "2.9.3" }[runtime]
+		? { bun: "1.5.0", node: expectedNode, deno: "2.9.3" }[runtime]
 		: undefined;
 	if (!observed || (pinned && observed !== pinned))
 		throw new Error(

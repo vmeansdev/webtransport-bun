@@ -180,7 +180,7 @@ function segment(
 			deliveryRatio: 0.8,
 		},
 		toolchain: {
-			bun: "1.3.14",
+			bun: "1.5.0",
 			rustc: "rustc 1.100.1",
 			cc: { path: "/usr/bin/clang", version: "clang version 18.1.8" },
 			cxx: { path: "/usr/bin/clang++", version: "clang version 18.1.8" },
@@ -1624,7 +1624,7 @@ describe("soak campaign integrity", () => {
 			},
 		});
 		expect(() => aggregateSegments([leakyRuntime])).toThrow(
-			/Bun 1\.3\.13.*requires Bun >= 1\.3\.14/,
+			/Bun 1\.3\.13.*requires Bun >= 1\.5\.0/,
 		);
 	});
 
@@ -1673,7 +1673,7 @@ describe("soak campaign integrity", () => {
 				false,
 			);
 		}
-		for (const version of ["1.3.14.canary", 123]) {
+		for (const version of ["1.5.0.canary", 123, "1.4.5", "1.6.0", "2.0.0"]) {
 			// Keep both segments identical so a toolchain drift rejection
 			// cannot hide acceptance of a malformed runtime.
 			const pair = [segment(1), segment(2)];
@@ -1684,7 +1684,7 @@ describe("soak campaign integrity", () => {
 			expect(
 				() => aggregateSegments(pair),
 				"invalid evidence runtime " + version,
-			).toThrow("requires Bun >= 1.3.14");
+			).toThrow("requires Bun >= 1.5.0");
 		}
 	});
 
@@ -2520,7 +2520,7 @@ describe("hosted soak orchestration policy", () => {
 		for (const [action, key, value] of [
 			["dtolnay/rust-toolchain", "toolchain", "1.100.1"],
 			["actions/setup-node", "node-version", "22.23.1"],
-			["oven-sh/setup-bun", "bun-version", "1.4.5"],
+			["oven-sh/setup-bun", "bun-version", "1.5.0"],
 		] as const) {
 			const matching = actions.filter((step) =>
 				step.uses?.startsWith(`${action}@`),

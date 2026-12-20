@@ -673,7 +673,7 @@ initial limits fill only previously unspecified dimensions.
   handing the final hash to the next job and during aggregation. The first
   segment has no predecessor. Later segments carry a lowercase SHA-256
   digest matching the preceding final state.
-- The long soak workflow must set Rust 1.100.1, Node 22.23.1 and Bun 1.4.5
+- The long soak workflow must set Rust 1.100.1, Node 22.23.1 and Bun 1.5.0
   on the respective setup actions. Use one pinned setup action per tool.
   Keep these versions in sync with the release toolchain inventory.
 - For predecessor and aggregate downloads, select the newest nonexpired
