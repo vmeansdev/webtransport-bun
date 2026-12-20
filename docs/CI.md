@@ -143,7 +143,7 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 
 ### release.yml (tag push `v*`, workflow_dispatch)
 
-The release jobs depend on the security checks listed below.
+The release jobs depend on the security checks listed below. A manual branch run can set `defer_distributed_scale=true` to run qualification without the advisory distributed campaign. The default runs the campaign. Tag runs always require both measurement reports.
 
 1. **security** — cargo audit, Trivy filesystem scan, Trivy library vulnerability scan (CRITICAL/HIGH blocking)
 2. **codeql** — full JavaScript/TypeScript and Rust analysis, with a blocking check of each local SARIF for high and critical findings

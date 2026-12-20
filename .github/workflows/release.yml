@@ -5,7 +5,12 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      defer_distributed_scale:
+        description: "Defer the advisory distributed campaign for branch verification only"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -877,6 +882,7 @@ jobs:
           retention-days: 90
 
   distributed-scale:
+    if: github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || inputs.defer_distributed_scale != true
     # Advisory per Nikita (2026-11-08): scale-10k-multisource is gaRequired
     # false and a hosted runner cannot carry 10k sessions; capacity is covered
     # by the G1-G11 gate ruling. It runs and attaches its evidence but cannot

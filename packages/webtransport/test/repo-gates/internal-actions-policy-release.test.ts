@@ -85,6 +85,16 @@ function browserJob(name: string) {
 describe("GitHub Actions release policy", () => {
 	it("requires coverage and both advisory measurement reports before release", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
+		expect(workflow.on).toMatchObject({
+			workflow_dispatch: {
+				inputs: {
+					defer_distributed_scale: { type: "boolean", default: false },
+				},
+			},
+		});
+		expect(workflow.jobs?.["distributed-scale"]?.if).toBe(
+			"github.event_name != 'workflow_dispatch' || github.ref_type != 'branch' || inputs.defer_distributed_scale != true",
+		);
 		const releaseJob = workflow.jobs?.release;
 		expect(releaseJob).toBeDefined();
 
