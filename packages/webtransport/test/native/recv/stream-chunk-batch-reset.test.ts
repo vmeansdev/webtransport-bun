@@ -33,14 +33,9 @@
  *
  * ## Accounting
  *
- * A reset can overtake the stream's WebTransport header: the client resets
- * one macrotask after opening, and RESET_STREAM discards whatever of the
- * stream was still unsent, header included. The server then cannot attribute
- * the stream to a session and drops it without surfacing it, so it is never
- * accepted (observed 1/20 runs under CPU load, 1 of 200 streams; macOS CI run
- * 41070430710). Every stream the server *accepted* must still reach a
- * terminal — that is what keeps the EOF assertion from being vacuous — and
- * almost all streams must be accepted, so the race is still exercised.
+ * RESET_STREAM can discard an unsent WebTransport header. Wait for the
+ * peer to accept each stream after the first write, then race the reset
+ * against the rest of the burst. Never wait for the drain before resetting.
  */
 
 import { describe, expect, it } from "bun:test";
@@ -55,6 +50,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 
 	const outcomes = [];let writes=0;let corrupt=false;const drains=[];
 	let accepted = 0;
+	let acknowledge;
 	const note = (o) => {
 		outcomes.push(o);
 	};
@@ -66,6 +62,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		onSession: async (session) => {
 			await childWait.forEachWithTimeout(session.incomingBidirectionalStreams,30000,"child iteration",duplex=>{
 				accepted++;
+				acknowledge();
 				// Drain concurrently: the swallow needs the batch loop to be
 				// running when the reset is processed, so the reader must not
 				// wait for the writer.
@@ -94,8 +91,12 @@ if(!next.value.byteLength || bytes>2048000)throw new Error("invalid byte count")
 
 	const payload = new Uint8Array(CHUNK).fill(7);
 	for (let s = 0; s < STREAMS; s++) {
+		const admission = new Promise(resolve => { acknowledge = resolve; });
 		const stream = await client.createBidirectionalStream();
-		for (let i = 0; i < CHUNKS; i++) {stream.write(payload);writes++;}
+		stream.write(payload);
+		writes++;
+		await childWait.withTimeout(admission, 5000, "peer accepted stream " + s);
+		for (let i = 1; i < CHUNKS; i++) {stream.write(payload);writes++;}
 		// One macrotask only: the peer is mid-drain of the burst, which is
 		// where the reset has to land.
 		await new Promise((r) => setTimeout(r, 0));
@@ -159,9 +160,7 @@ describe("receive batching and a peer reset", () => {
 			};
 
 			// Every accepted stream must have been accounted for: a silent hang
-			// would make the EOF assertion vacuous rather than satisfied. Only a
-			// stream whose reset overtook its header may go unaccepted (see the
-			// header), and those must stay rare or the race is not exercised.
+			// would make the EOF assertion vacuous rather than satisfied.
 			expect(res.streams, "exercise all two hundred resets").toBe(200);
 			expect(res.writes, "preserve all 4000 writes per stream").toBe(800000);
 			expect(res.chunk).toBe(512);
@@ -174,7 +173,7 @@ describe("receive batching and a peer reset", () => {
 			expect(res.settled).toBe(res.accepted);
 			expect(res.accepted).toBeLessThanOrEqual(200);
 			expect(res.outcomes.length).toBe(res.accepted);
-			expect(res.accepted).toBeGreaterThanOrEqual(res.streams - 5);
+			expect(res.accepted).toBe(res.streams);
 
 			const clean = res.outcomes.filter((o) => o.end === "eof");
 			expect(clean).toEqual([]);
