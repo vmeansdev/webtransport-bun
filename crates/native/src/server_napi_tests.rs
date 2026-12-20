@@ -462,3 +462,47 @@ async fn a_teardown_takes_back_a_closing_servers_callbacks_without_closing_it_ag
     let err = tokio::time::timeout(std::time::Duration::from_secs(5), drain).await;
     assert!(matches!(err, Ok(None)), "its own close drains: {err:?}");
 }
+
+#[tokio::test]
+async fn failed_close_start_rejects_the_returned_promise() {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let begun: napi::Result<std::future::Ready<Option<String>>> =
+        Err(napi::Error::from_reason("E_INTERNAL: begin failed"));
+    let promise = super::ops::finish_close(
+        &tokio::runtime::Handle::current(),
+        begun,
+        Ok((42, move |result: napi::Result<()>| tx.send(result).unwrap())),
+    )
+    .unwrap();
+    assert_eq!(promise, 42);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err()
+            .reason,
+        "E_INTERNAL: begin failed"
+    );
+}
+
+#[tokio::test]
+async fn failed_close_promise_still_runs_the_drain() {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let made: napi::Result<((), fn(napi::Result<()>))> =
+        Err(napi::Error::from_reason("promise unavailable"));
+    let error = super::ops::finish_close(
+        &tokio::runtime::Handle::current(),
+        Ok(async move {
+            tx.send(()).unwrap();
+            None
+        }),
+        made,
+    )
+    .unwrap_err();
+    assert_eq!(error.reason, "promise unavailable");
+    tokio::time::timeout(std::time::Duration::from_secs(2), rx)
+        .await
+        .unwrap()
+        .unwrap();
+}

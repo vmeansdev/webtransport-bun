@@ -77,29 +77,10 @@ impl ServerHandle {
     /// the close it asked for still runs.
     pub(super) fn close_impl(&self, env: &Env) -> Result<JsObject> {
         let begun = self.begin_closing();
-        let (promise, settle) =
-            match crate::promise_napi::promise(env, "E_INTERNAL: server close ended unsettled") {
-                Ok(made) => made,
-                Err(err) => {
-                    if let Ok(drain) = begun {
-                        self.core.runtime.spawn(drain);
-                    }
-                    return Err(err);
-                }
-            };
-        match begun {
-            Ok(drain) => {
-                self.core.runtime.spawn(async move {
-                    settle.settle(
-                        drain
-                            .await
-                            .map_or(Ok(()), |reason| Err(napi::Error::from_reason(reason))),
-                    );
-                });
-            }
-            Err(err) => settle.settle(Err(napi::Error::from_reason(err.reason))),
-        }
-        Ok(promise)
+        let made =
+            crate::promise_napi::promise::<()>(env, "E_INTERNAL: server close ended unsettled")
+                .map(|(promise, settle)| (promise, move |result| settle.settle(result)));
+        finish_close(&self.core.runtime, begun, made)
     }
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::ServerMetricsSnapshot> {
@@ -176,4 +157,34 @@ impl ServerHandle {
             ))
         })
     }
+}
+
+/// Keep the drain alive even if the caller cannot receive a promise.
+pub(super) fn finish_close<P>(
+    runtime: &tokio::runtime::Handle,
+    begun: Result<impl Future<Output = Option<String>> + Send + 'static>,
+    made: Result<(P, impl FnOnce(Result<()>) + Send + 'static)>,
+) -> Result<P> {
+    let (promise, settle) = match made {
+        Ok(made) => made,
+        Err(err) => {
+            if let Ok(drain) = begun {
+                runtime.spawn(drain);
+            }
+            return Err(err);
+        }
+    };
+    match begun {
+        Ok(drain) => {
+            runtime.spawn(async move {
+                settle(
+                    drain
+                        .await
+                        .map_or(Ok(()), |reason| Err(napi::Error::from_reason(reason))),
+                );
+            });
+        }
+        Err(err) => settle(Err(napi::Error::from_reason(err.reason))),
+    }
+    Ok(promise)
 }
