@@ -181,9 +181,15 @@ jobs:
         with:
           python-version: '3.12.10'
       - run: python -m pip install -r scripts/mutations/requirements.txt
+      # A partially installed runner toolchain can leave bin/cargo-clippy
+      # behind during rustup recovery. Install into an empty job-local home.
+      - name: Isolate Linux Rust toolchains from the runner image
+        if: runner.os == 'Linux'
+        run: echo "RUSTUP_HOME=$(mktemp -d "$RUNNER_TEMP/rustup.XXXXXXXX")" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
           toolchain: 1.100.1
+          components: rustfmt, clippy
       - if: runner.os == 'Linux'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
