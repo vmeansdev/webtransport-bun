@@ -660,8 +660,15 @@ struct Gated {
 
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
+        Self::with_state(
+            s,
+            budget,
+            WriteState::new(BridgeRuntime::Server { owner: 0 }),
+        )
+    }
+
+    fn with_state(s: &Session, budget: StreamBudget, state: Arc<WriteState>) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new(BridgeRuntime::Server { owner: 0 });
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),
@@ -1252,7 +1259,14 @@ async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterL
     } else {
         LONG_MS
     };
-    let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, timeout));
+    // A full channel defers FIN. Give the fixture's Tokio runtime ownership
+    // of that task so its workers are joined when this test ends. The addon
+    // normally uses a process-lifetime runtime, which survives libtest exit.
+    let mut state = WriteState::new(BridgeRuntime::Server { owner: 0 });
+    Arc::get_mut(&mut state)
+        .expect("unique before construction")
+        .fixture_runtime = Some(tokio::runtime::Handle::current());
+    let mut g = Gated::with_state(&s, s.budget(1 << 30, 1 << 30, timeout), state);
     g.fill_queue().await;
     let holder = g.write(10, 1);
     waiting_write(&s, &holder, 1).await;

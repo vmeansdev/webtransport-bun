@@ -68,6 +68,8 @@ pub(super) async fn abortable<F: std::future::Future>(
 /// Failure slot plus abort signal for one stream's write half.
 pub struct WriteState {
     runtime: BridgeRuntime,
+    #[cfg(test)]
+    pub(super) fixture_runtime: Option<tokio::runtime::Handle>,
     /// Reset, dispose, or a peer fault cancels enqueues already waiting on
     /// the bridge. A graceful FIN waits for those writes.
     enqueue_cancelled: AtomicBool,
@@ -85,6 +87,8 @@ impl WriteState {
     pub(super) fn new(runtime: BridgeRuntime) -> Arc<Self> {
         Arc::new(Self {
             runtime,
+            #[cfg(test)]
+            fixture_runtime: None,
             enqueue_cancelled: AtomicBool::new(false),
             fault: Mutex::new(None),
             abort: SendAbort::new(),
@@ -132,7 +136,14 @@ impl WriteState {
     pub(super) fn send_finish(&self, tx: &mpsc::Sender<StreamCmd>) {
         if let Err(mpsc::error::TrySendError::Full(cmd)) = tx.try_send(StreamCmd::Finish) {
             let tx = tx.clone();
-            self.runtime.get().spawn(async move {
+            #[cfg(test)]
+            let runtime = self
+                .fixture_runtime
+                .as_ref()
+                .unwrap_or_else(|| self.runtime.get().handle());
+            #[cfg(not(test))]
+            let runtime = self.runtime.get().handle();
+            runtime.spawn(async move {
                 let _ = tx.send(cmd).await;
             });
         }
