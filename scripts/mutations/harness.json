@@ -5458,7 +5458,7 @@
   "2635": [
     "crates/native/src/session_registry/discard.rs",
     "Some((count, _)) => *count = count.saturating_add(1),",
-    "Some((count, first)) => { *count = count.saturating_add(1); *first = error.into_boxed_str(); },",
+    "Some((count, first)) => { *count = count.saturating_add(1); *first = error; },",
     "native",
     "session::tests::direct_first_error_precedes_queued_closure",
     "direct diagnostic preceded queued"
@@ -7498,7 +7498,7 @@
   "3130": [
     "crates/native/src/session_registry/ops.rs",
     "closed_notify: Arc::clone(&entry.datagram_lifecycle_notify),\n    })\n}\n\n/// The datagram queue",
-    "closed_notify: Arc::clone(&entry.datagram_capacity_notify),\n    })\n}\n\n/// The datagram queue",
+    "closed_notify: Arc::clone(&entry.metrics.datagram_capacity_notify),\n    })\n}\n\n/// The datagram queue",
     "native",
     "session::tests::stream_accepts_share_session_close_even_when_queues_are_locked",
     "bidi pull missed lifecycle wake"
