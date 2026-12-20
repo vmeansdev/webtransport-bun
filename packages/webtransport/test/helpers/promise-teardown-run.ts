@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const HELPERS = new URL("./", import.meta.url);
 const CHILD = fileURLToPath(new URL("promise-teardown-child.ts", HELPERS));
-const NODE_TS = fileURLToPath(new URL("node-ts-register.mjs", HELPERS));
+const NODE_TS = new URL("node-ts-register.mjs", HELPERS).href;
 const PACKAGE = fileURLToPath(new URL("../..", import.meta.url));
 
 const RUNTIMES = {
