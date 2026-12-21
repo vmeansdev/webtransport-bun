@@ -148,7 +148,7 @@ class AggregateChecks(unittest.TestCase):
         from unittest.mock import patch
         workflow = Path(".github/workflows/mutations.yml").read_text()
         plan = Path("docs/TESTPLAN.md").read_text()
-        for base in ("rust-line", "rust-wasm", "harness", "rust-snapshot", "rust-wire", "engine-pairs", "rust-tls", "rust-wait"):
+        for base in ("evidence", "rust-line", "rust-wasm", "harness", "rust-snapshot", "rust-wire", "engine-pairs", "rust-tls", "rust-wait"):
             a, b = SPLITS[base], SPLITS[base + "-b"]
             self.assertFalse(a & b)
             remaining = {k: v for k, v in SPLITS.items() if k not in (base, base + "-b")}
